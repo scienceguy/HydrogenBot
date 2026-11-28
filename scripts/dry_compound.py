@@ -59,10 +59,17 @@ def run(df, balance, pct, lo, hi, w_start, w_end, min_edge, gate=True):
                     if trade_p * 100.0 - entry_c - fee1 < min_edge:
                         continue
                 stake = balance * pct
-                contracts = stake / (entry_c / 100.0)
+                price = entry_c / 100.0
+                fee_per_contract = fees.taker_fee_dollars(1.0, price)
+                contracts = stake / (price + fee_per_contract)
                 if contracts <= 0:
                     continue
-                cost = fees.buy_cash_out(contracts, entry_c / 100.0, taker=True)
+                cost = fees.buy_cash_out(contracts, price, taker=True)
+                while contracts > 0 and cost > stake + 1e-9:
+                    contracts = round(contracts - 0.01, 2)
+                    cost = fees.buy_cash_out(contracts, price, taker=True)
+                if contracts <= 0 or cost <= 0:
+                    continue
                 won = (r.yes_win == 1.0) if side == "YES" else (r.yes_win == 0.0)
                 balance += (contracts if won else 0.0) - cost
                 if balance <= 0:

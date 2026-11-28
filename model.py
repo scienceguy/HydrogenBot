@@ -240,5 +240,4 @@ def model_probability_from_market(market, model_type: str = "gbm",
         return base_prob
 
     else:
-        log.warning("Unknown model_type %s, using raw mid", model_type)
-        return base_prob
+        raise ValueError(f"Unknown model_type {model_type!r}; refusing to price")

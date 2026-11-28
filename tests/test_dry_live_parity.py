@@ -2,9 +2,11 @@
 import importlib.util
 from pathlib import Path
 import sys
+import time
 from types import SimpleNamespace
 
 import pandas as pd
+import pytest
 
 import config
 import risk
@@ -40,6 +42,52 @@ def test_micro_balance_floor_decision_matches_live(monkeypatch):
     live = manager.check(5.0, 0.0, 2.5, "KXBTC15M-MICRO", total_value=5.0, paper=False)
     paper = manager.check(5.0, 0.0, 2.5, "KXBTC15M-MICRO", total_value=5.0, paper=True)
     assert live == paper == (True, "ok")
+
+
+@pytest.mark.parametrize("paper", [False, True])
+def test_consecutive_loss_cooldown_matches_with_paper_guards_disabled(monkeypatch, paper):
+    monkeypatch.setattr(config, "PAPER_GUARDS_ENABLED", False)
+    monkeypatch.setattr(risk.time, "time", lambda: 1000.0)
+    manager = risk.RiskManager()
+    manager.state.consecutive_losses = 3
+    manager.state.cooldown_started_at = 1000.0
+    allowed, reason = manager.check(
+        100.0, 0.0, 1.0, "KXBTC15M-COOLDOWN", total_value=100.0, paper=paper)
+    assert not allowed
+    assert reason == "consecutive loss cooldown"
+
+
+@pytest.mark.parametrize("paper", [False, True])
+def test_market_daily_loss_matches_with_paper_guards_disabled(monkeypatch, paper):
+    monkeypatch.setattr(config, "PAPER_GUARDS_ENABLED", False)
+    monkeypatch.setattr(config, "MARKET_DAILY_LOSS_PCT", 0.01)
+    manager = risk.RiskManager()
+    manager.record_market_loss("KXBTC15M-LOSS", 2.0)
+    allowed, reason = manager.check(
+        100.0, 0.0, 1.0, "KXBTC15M-LOSS", total_value=100.0, paper=paper)
+    assert not allowed
+    assert "market daily loss limit" in reason
+
+
+@pytest.mark.parametrize("paper", [False, True])
+def test_liquidity_guard_matches_with_paper_guards_disabled(monkeypatch, paper):
+    monkeypatch.setattr(config, "PAPER_GUARDS_ENABLED", False)
+    market = SimpleNamespace(
+        yes_bid=95, yes_ask=95, no_bid=5, no_ask=5,
+        yes_liquidity=100, no_liquidity=100)
+    allowed, reason = risk.RiskManager().check(
+        100.0, 0.0, 1.0, "KXBTC15M-LIQUIDITY", total_value=100.0,
+        market=market, side="yes", paper=paper)
+    assert not allowed
+    assert "liquidity check failed" in reason
+
+
+@pytest.mark.parametrize("paper", [False, True])
+def test_allowed_non_halted_decision_matches_with_paper_guards_disabled(monkeypatch, paper):
+    monkeypatch.setattr(config, "PAPER_GUARDS_ENABLED", False)
+    assert risk.RiskManager().check(
+        100.0, 0.0, 1.0, "KXBTC15M-ALLOWED", total_value=100.0,
+        paper=paper) == (True, "ok")
 
 
 def test_sizing_constraints_match_with_contradictory_paper_config(monkeypatch):

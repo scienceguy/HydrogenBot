@@ -114,7 +114,7 @@ def test_sizing_inputs_override_global_style(monkeypatch):
     assert taker_ev < config.MIN_EV_EDGE_PCT
     balance = sizing.VenueBalance("kalshi", 100.0, 0.0, 100.0, 0.0)
     common = dict(kalshi_balance=balance, win_prob=probability,
-                  entry_price_cents=75, series="KXBTC15M")
+                  entry_price_cents=75, series="KXBTC15M", depth_at_price=1000.0)
     maker = sizing.calculate_sizing(sizing.SizingInputs(
         **common, aggressive_fill=False))
     taker = sizing.calculate_sizing(sizing.SizingInputs(
