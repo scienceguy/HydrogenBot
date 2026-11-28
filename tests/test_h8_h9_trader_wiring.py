@@ -147,10 +147,8 @@ def test_cycle_unknown_placement_outcome_leaves_intent_pending(monkeypatch, db):
     assert row["confirmed_at"] == ""   # untouched default
 
 
-def test_prune_marks_stale_pending_intent_abandoned_row_kept(monkeypatch, db):
-    """A 'pending' intent older than 24h is flipped by prune_control_tables()
-    to status='failed' / venue_status='abandoned_stale' and the row STAYS
-    (audit trail, never deleted); a 1-hour-old pending row is untouched."""
+def test_prune_preserves_stale_pending_intent_without_venue_evidence(monkeypatch, db):
+    """Age alone cannot prove rejection, so old and fresh intents stay pending."""
     db.record_order_intent(order_id="coid-stale", ticker=TICKER, side="yes",
                            price_cents=93, contracts=1.0, dollar_risk=0.93,
                            venue="kalshi", mode="dry")
@@ -167,15 +165,15 @@ def test_prune_marks_stale_pending_intent_abandoned_row_kept(monkeypatch, db):
 
     out = db.prune_control_tables()
 
-    assert out["pending_abandoned"] == 1
-    assert out["pending_deleted"] == 0  # the abandoned row is NOT deleted
+    assert out["pending_abandoned"] == 0
+    assert out["pending_deleted"] == 0
     rows = _rows(db.db_path,
                  "SELECT order_id, status, venue_status FROM pending_send "
                  "WHERE order_id IN ('coid-stale', 'coid-fresh')")
     by_id = {r["order_id"]: r for r in rows}
-    assert set(by_id) == {"coid-stale", "coid-fresh"}  # row still exists
-    assert by_id["coid-stale"]["status"] == "failed"
-    assert by_id["coid-stale"]["venue_status"] == "abandoned_stale"
+    assert set(by_id) == {"coid-stale", "coid-fresh"}
+    assert by_id["coid-stale"]["status"] == "pending"
+    assert by_id["coid-stale"]["venue_status"] == ""
     assert by_id["coid-fresh"]["status"] == "pending"   # 1h old: untouched
     assert by_id["coid-fresh"]["venue_status"] == ""
 
