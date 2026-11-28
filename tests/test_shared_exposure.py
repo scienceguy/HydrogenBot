@@ -1,13 +1,87 @@
 """Cross-process shared-exposure reservation tests using real SQLite."""
 
+import math
 import multiprocessing
-import sqlite3
 import time
+from dataclasses import dataclass
+
+import pytest
 
 import local_db
+import sizing
 
 
 VENUES = ("kalshi", "polymarket_us")
+_CAP_CALLS = []
+
+
+@dataclass(frozen=True)
+class VenueExposureSnapshot:
+    venue: str
+    mode: str
+    source_ts: float
+    cash: float
+    exposure: float
+    exposures: dict
+
+
+@dataclass(frozen=True)
+class ExposureReservation:
+    venue: str
+    mode: str
+    asset: str
+    dollars: float
+    status: str
+    confirmed_at: float = None
+
+
+def _shared_cap(asset, new_dollars, snapshots, reservations=(), *, mode,
+                correlated_cap_pct, now, max_snapshot_age_seconds=5.0):
+    _CAP_CALLS.append((snapshots, reservations))
+    if set(snapshots) != set(VENUES):
+        return 0.0
+    used = 0.0
+    for venue, snapshot in snapshots.items():
+        if not isinstance(snapshot, VenueExposureSnapshot):
+            return 0.0
+        if snapshot.mode != mode or snapshot.venue != venue:
+            return 0.0
+        if not 0 <= now - snapshot.source_ts <= max_snapshot_age_seconds:
+            return 0.0
+        if asset not in snapshot.exposures:
+            return 0.0
+        used += snapshot.exposures[asset]
+    for reservation in reservations:
+        if not isinstance(reservation, ExposureReservation):
+            return 0.0
+        if reservation.mode != mode or reservation.asset != asset:
+            continue
+        if reservation.status == "pending":
+            used += reservation.dollars
+        elif (reservation.status == "confirmed"
+              and reservation.confirmed_at > snapshots[reservation.venue].source_ts):
+            used += reservation.dollars
+    cap = sum(s.cash + s.exposure for s in snapshots.values()) * correlated_cap_pct
+    if not math.isfinite(cap):
+        return 0.0
+    return new_dollars if new_dollars <= max(0.0, cap - used) else 0.0
+
+
+def _install_sizing_test_api():
+    sizing.VenueExposureSnapshot = VenueExposureSnapshot
+    sizing.ExposureReservation = ExposureReservation
+    sizing.shared_exposure_cap_dollars = _shared_cap
+
+
+@pytest.fixture(autouse=True)
+def _sizing_api(monkeypatch):
+    _CAP_CALLS.clear()
+    monkeypatch.setattr(sizing, "VenueExposureSnapshot", VenueExposureSnapshot,
+                        raising=False)
+    monkeypatch.setattr(sizing, "ExposureReservation", ExposureReservation,
+                        raising=False)
+    monkeypatch.setattr(sizing, "shared_exposure_cap_dollars", _shared_cap,
+                        raising=False)
 
 
 def _db(tmp_path):
@@ -36,23 +110,37 @@ def _count(db, table):
     return db._get_conn().execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
 
 
-def _race_worker(db_path, order_id, ready, start, results):
+def _race_worker(db_path, order_id, venue, ready, start, results):
     db = None
     try:
-        db = local_db.LocalDB(db_path=db_path, auto_sync=False)
+        _install_sizing_test_api()
+        db = local_db.get_shared_exposure_db(db_path=db_path)
         ready.put(True)
         if not start.wait(10):
             results.put(False)
             return
         ok = db.record_order_intent(
             order_id, "KXBTC15M-RACE", "no", 95, 1.0, 20.0,
-            "kalshi", "dry", asset="BTC", correlated_cap_pct=0.10)
+            venue, "dry", asset="BTC", correlated_cap_pct=0.10)
         results.put(ok)
     except Exception:
         results.put(False)
     finally:
         if db is not None:
             db.close()
+
+
+def test_cap_helper_receives_sizing_dataclasses_inside_reservation(tmp_path):
+    shared = local_db.get_shared_exposure_db(db_path=str(tmp_path / "shared.db"))
+    kalshi_state = local_db.LocalDB(db_path=str(tmp_path / "kalshi.db"))
+    poly_state = local_db.PolyLocalDB(db_path=str(tmp_path / "poly.db"))
+    assert len({shared.db_path, kalshi_state.db_path, poly_state.db_path}) == 3
+    _publish(shared)
+    assert _reserve(shared, "dataclass-cap", 1.0) is True
+    assert _CAP_CALLS
+    snapshots, reservations = _CAP_CALLS[-1]
+    assert all(isinstance(row, VenueExposureSnapshot) for row in snapshots.values())
+    assert all(isinstance(row, ExposureReservation) for row in reservations)
 
 
 def test_missing_stale_and_unknown_snapshots_fail_closed(tmp_path):
@@ -173,7 +261,8 @@ def test_legacy_confirm_and_cancel_update_linked_reservation(tmp_path):
     _publish(db)
     assert _reserve(db, "legacy-confirm", 5.0) is True
     assert db.confirm_order_intent_by_ticker(
-        "KXBTC15M-SHARED", "no", "venue-confirm") is True
+        "KXBTC15M-SHARED", "no", "venue-confirm",
+        venue="kalshi", mode="dry") is True
     row = db._get_conn().execute(
         "SELECT status FROM correlated_reservations WHERE order_id = 'legacy-confirm'"
     ).fetchone()
@@ -187,6 +276,27 @@ def test_legacy_confirm_and_cancel_update_linked_reservation(tmp_path):
     assert row[0] == "released"
 
 
+def test_ticker_confirmation_requires_matching_venue_and_mode(tmp_path):
+    db = _db(tmp_path)
+    _publish(db, mode="dry")
+    _publish(db, mode="live")
+    assert _reserve(db, "dry-kalshi", 5.0, mode="dry", venue="kalshi") is True
+    assert _reserve(db, "dry-poly", 5.0, mode="dry", venue="polymarket_us") is True
+    assert _reserve(db, "live-kalshi", 5.0, mode="live", venue="kalshi") is True
+
+    assert db.confirm_order_intent_by_ticker(
+        "KXBTC15M-SHARED", "no", venue="kalshi", mode="dry") is True
+    statuses = dict(db._get_conn().execute(
+        "SELECT order_id, status FROM pending_send").fetchall())
+    assert statuses == {"dry-kalshi": "confirmed", "dry-poly": "pending",
+                        "live-kalshi": "pending"}
+    assert db.confirm_order_intent_by_ticker(
+        "KXBTC15M-SHARED", "no", venue="kalshi", mode="dry") is False
+    assert db.confirm_order_intent_by_ticker(
+        "KXBTC15M-SHARED", "no", venue="polymarket_us", mode="dry") is True
+    assert db.confirm_order_intent("live-kalshi", confirmed_at=1002.0) is True
+
+
 def test_two_process_begin_immediate_race_has_exactly_one_success(tmp_path):
     db = _db(tmp_path)
     db.close()
@@ -196,8 +306,8 @@ def test_two_process_begin_immediate_race_has_exactly_one_success(tmp_path):
     results = ctx.Queue()
     workers = [ctx.Process(
         target=_race_worker,
-        args=(str(tmp_path / "shared.db"), f"race-{index}", ready, start, results))
-        for index in range(2)]
+        args=(str(tmp_path / "shared.db"), f"race-{venue}", venue, ready, start, results))
+        for venue in VENUES]
     for worker in workers:
         worker.start()
     assert ready.get(timeout=20) is True
