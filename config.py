@@ -751,6 +751,8 @@ SERIES_FEE_REFRESH_HOURS = _env_float("SERIES_FEE_REFRESH_HOURS", 6.0)
 # ══════════════════════════════════════════════════════════════════════
 # FINANCIAL GUARDRAILS (Hardening Pillar B)
 # ═════════════════════════════════════════════════════════════════════
+# Dry and live modes share the live constraint construction and these values;
+# there are no paper-only guardrail percentages or alternate drawdown semantics.
 # Daily loss circuit breaker: halt new entries if daily P&L drops below this
 # fraction of starting balance (e.g., 0.05 = 5% daily loss limit). Open orders
 # are not cancelled by the halt.
