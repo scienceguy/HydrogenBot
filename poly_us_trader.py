@@ -2653,11 +2653,6 @@ class PolyUSPaperTrader:
             good_till_dt = min(now_dt + timedelta(seconds=ttl_seconds), market_end_dt)
             good_till_time = good_till_dt.isoformat().replace("+00:00", "Z")
 
-        # Validate order syntax with Polymarket US production API (at the fill price)
-        valid = self.preview_order(slug, side, fill_price, qty, good_till_time=good_till_time)
-        if not valid:
-            return False
-
         order_id = None
         intent_id = f"poly-{uuid.uuid4().hex[:16]}"
         dollar_risk = float(cost)
@@ -2690,6 +2685,19 @@ class PolyUSPaperTrader:
             return False
         if not recorded:
             log.warning("Order intent rejected for %s - no order", slug)
+            return False
+
+        # Reservation is durable before preview/create. Explicit preview
+        # rejection releases; any ambiguous outcome remains pending.
+        valid = self.preview_order(
+            slug, side, fill_price, qty, good_till_time=good_till_time)
+        if not valid:
+            if _correlated_db(db):
+                db.release_correlated_reservation(
+                    intent_id, venue_status="preview_rejected")
+            elif self.live_mode:
+                db.cancel_order_intent(
+                    intent_id, venue_status="preview_rejected")
             return False
 
         if getattr(self, "live_mode", False):

@@ -723,6 +723,32 @@ def test_live_mode_places_real_order(temp_trader):
 
 # ── R3: live resting-order reconcile + confirm gate ──────────────────────────
 
+def test_preview_rejection_releases_reservation(temp_trader, monkeypatch):
+    import poly_us_trader as put
+
+    temp_trader.state["cash"] = 35.0
+    temp_trader.state["window_budget"] = 1.05
+    temp_trader.preview_order = MagicMock(return_value=False)
+    db = MagicMock()
+    db.reconcile_correlated_reservations.return_value = []
+    db.upsert_venue_snapshot.return_value = True
+    db.record_order_intent.return_value = True
+    monkeypatch.setattr(put, "get_local_db", lambda path=None: db)
+    opp = {"slug": "preview-reject", "question": "Q", "side": "yes",
+           "price": 0.89, "ref_prob": 0.98, "depth_at_price": 1000.0,
+           "symbol": "BTC"}
+    book = {"bbo": {"yes_bid": "0.89", "yes_ask": "0.90"}}
+
+    with patch("poly_us_trader.polymarket_us_client.get_market_book",
+               return_value=book):
+        assert temp_trader.execute_paper_trade(opp) is False
+
+    intent_id = db.record_order_intent.call_args.kwargs["order_id"]
+    db.release_correlated_reservation.assert_called_once_with(
+        intent_id, venue_status="preview_rejected")
+    assert temp_trader.state["positions"] == []
+
+
 def test_dry_order_reserves_confirms_and_publishes_fresh_snapshot(
         temp_trader, monkeypatch):
     import poly_us_trader as put
@@ -785,6 +811,7 @@ def test_db_failure_places_no_order_and_sanitizes_error(
         assert temp_trader.execute_paper_trade(opp) is False
 
     place.assert_not_called()
+    temp_trader.preview_order.assert_not_called()
     assert "12345.67" not in caplog.text
     assert temp_trader.state.get("resting_orders", []) == []
 
