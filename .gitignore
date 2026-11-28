@@ -121,7 +121,6 @@ data/cfb/
 # Planning/audit docs moved to docs/ (B18); !docs/*.md covers them there.
 # Audit reports written under docs/ are part of the record (same reason as above).
 !docs/*.md
-!HANDOFF.md
 # A blanket `!*.md` would sweep unrelated new notes onto the private remote.
 # Add each doc's name here when it earns tracking.
 SUMMARY_README

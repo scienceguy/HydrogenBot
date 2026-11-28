@@ -4,8 +4,6 @@
 # Lines starting with # are comments
 
 # Audit reports (reviewed, kept for history)
-docs/AUDIT_REPORT_PONYTAIL.md
-docs/AUDIT_REPORT_100.md
 
 # Strategy research docs
 docs/STRATEGY_RESEARCH.md
@@ -14,4 +12,3 @@ docs/POSITION_RECONCILIATION_RESEARCH.md
 docs/TROUBLESHOOTING_RESEARCH.md
 
 # Ponytail review reports
-docs/ponytail-review-nemotron-ultra-2026-11-14.md
