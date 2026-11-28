@@ -121,6 +121,13 @@ class TestRunBacktest:
         assert result["ev"] == 0.0
 
 
+class TestDefaultParameters:
+    def test_default_parameters_allow_valid_in_band_trade(self):
+        m = _make_market(mid_cents=85, yes_won=True)
+        result = run_backtest(StratParams(), [m])
+        assert result["n_trades"] == 1
+
+
 class TestDefaultSettlement:
     """Tests for _default_settlement_yes_won."""
 

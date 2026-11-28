@@ -193,7 +193,10 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
     if not side_bullish and ep > params.MAX_NO_ENTRY_CENTS:
         return None
 
-    max_dollars = min(params.MAX_TRADE_DOLLARS, balance * params.BALANCE_PCT_PER_TRADE)
+    max_dollars = min(
+        params.MAX_TRADE_DOLLARS,
+        balance * min(params.BALANCE_PCT_PER_TRADE, params.PER_TRADE_PCT),
+    )
     cost = ep / 100.0
     # Fractional contracts.
     n = max_dollars / cost if cost > 0 else 0.0
