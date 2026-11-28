@@ -200,6 +200,20 @@ def _taker_collected(tmp_path, with_spot=True):
     return str(p)
 
 
+def test_paper_experiment_flag_does_not_relax_guards(monkeypatch, capsys):
+    monkeypatch.setattr(config, "PAPER_GUARDS_ENABLED", True)
+    saved_aggressive = config.AGGRESSIVE_FILL
+    import sys
+    monkeypatch.setattr(sys, "argv", ["dryrun_growth_sim.py", "--paper-experiment", "--taker"])
+    try:
+        rc = MOD.main()
+    finally:
+        config.AGGRESSIVE_FILL = saved_aggressive
+    assert rc == 2
+    assert config.PAPER_GUARDS_ENABLED is True
+    assert "guard blocks bypassed" not in capsys.readouterr().out
+
+
 def test_taker_mode_refuses_when_no_spot_was_recorded(tmp_path, capsys):
     # A historical strike priced against today's feed is a phantom edge; the
     # run must refuse instead of reporting a number nobody can trust.

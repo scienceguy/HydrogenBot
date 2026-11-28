@@ -42,16 +42,6 @@ def market_asset(key: str) -> str:
     return m.group(1) if m else s
 
 
-def _paper_guards_relaxed() -> bool:
-    """True when a DRY_RUN runs with the paper guards switched off.
-
-    # reviewed: paper-only relaxation (config.PAPER_GUARDS_ENABLED); the live
-    # path never takes this branch because config.DRY_RUN is False there, so
-    # live halt/cooldown/market-loss behaviour is unchanged.
-    """
-    return bool(config.DRY_RUN) and not bool(config.PAPER_GUARDS_ENABLED)
-
-
 @dataclass
 class RiskState:
     start_balance: float = 0.0
@@ -147,13 +137,10 @@ class RiskManager:
         peak = max(self.state.session_high, self.state.start_balance)
         drawdown = (total_value - peak) / peak
 
-        # Paper experiments may raise the halt threshold (PAPER_DRAWDOWN_HALT_PCT)
-        # so a losing streak cannot deadlock the run. # reviewed: paper-only
-        # threshold swap, live keeps config.DRAWDOWN_HALT_PCT.
-        halt_pct = (config.PAPER_DRAWDOWN_HALT_PCT if _paper_guards_relaxed()
-                    else config.DRAWDOWN_HALT_PCT)
+        # Dry and live use the same drawdown threshold and recovery rule.
+        halt_pct = config.DRAWDOWN_HALT_PCT
 
-        if drawdown <= -halt_pct and not self.state.halted:  # reviewed: halt_pct is paper-swapped above, live unchanged
+        if drawdown <= -halt_pct and not self.state.halted:
             self.state.halted = True
             self.state.halted_at = time.time()  # reviewed: halt start time bounds the block (B3)
             self.state.halt_reason = (
@@ -465,8 +452,8 @@ class RiskManager:
         Maximum we can spend on one trade right now.
         Returns 0.0 if no trades should be placed.
 
-        paper=True uses the same cash, exposure, and per-trade caps as live.
-        Experimental guard bypasses are controlled separately.
+        The paper flag is retained for caller compatibility only. Every guard
+        and financial constraint is identical to live.
 
         If mark_to_market_exposure is provided, it's used for the exposure
         ceiling check (more accurate than cost-basis). The cost-basis exposure
@@ -475,15 +462,12 @@ class RiskManager:
         If ticker, win_prob, entry_price_cents are provided, applies Kelly sizing
         with min EV edge (Pillar B).
         """
-        # Paper-only guard bypass (PAPER_GUARDS_ENABLED=false); live keeps the
-        # drawdown halt and the consecutive-loss cooldown.
-        if not _paper_guards_relaxed():  # reviewed: bypass is paper-only, live always runs the guards
-            if self.state.halted:  # reviewed: live drawdown halt blocks all sizing
-                return 0.0
+        if self.state.halted:  # reviewed: drawdown halt blocks all sizing
+            return 0.0
 
-            # Consecutive loss cooldown (from Momentum v16), time-bounded (B3)
-            if self._loss_cooldown_active():  # reviewed: live cooling-off after 3 straight losses, expires LOSS_COOLDOWN_MINUTES after it started
-                return 0.0
+        # Consecutive loss cooldown (from Momentum v16), time-bounded (B3)
+        if self._loss_cooldown_active():  # reviewed: cooling-off after 3 straight losses expires after the configured interval
+            return 0.0
 
         portfolio = cash + exposure
         if portfolio <= 0:
@@ -552,38 +536,29 @@ class RiskManager:
               side: str = "",
               aggressive_fill: bool | None = None) -> Tuple[bool, str]:
         """Final pre-order check. Returns (allowed, reason)."""
-        # Paper-only guard bypass (PAPER_GUARDS_ENABLED=false); the live path
-        # still enforces the halt, cooldown and per-market loss limit.
-        if not _paper_guards_relaxed():  # reviewed: bypass is paper-only, live always runs the guards
-            # S4 fix: use pure is_halted read; daily window roll happens at cycle boundary
-            if self.is_halted:  # reviewed: pure read of halt state; daily window roll happens at cycle boundary via check_halt_and_reset()
-                # Daily loss circuit breaker takes precedence over generic halt message
-                # reviewed: K6 daily-loss halt message priority
-                if "daily loss" in self.state.halt_reason:
-                    return False, f"daily loss circuit breaker: {self.state.halt_reason}"
-                # reviewed: live drawdown halt blocks every new order
-                return False, f"session halted ({self.state.halt_reason})"
+        # S4 fix: use pure is_halted read; daily window roll happens at cycle boundary
+        if self.is_halted:  # reviewed: daily window roll happens at cycle boundary via check_halt_and_reset()
+            # Daily loss circuit breaker takes precedence over generic halt message
+            if "daily loss" in self.state.halt_reason:
+                return False, f"daily loss circuit breaker: {self.state.halt_reason}"
+            return False, f"session halted ({self.state.halt_reason})"
 
-            if self._loss_cooldown_active():  # reviewed: live cooling-off after 3 straight losses, expires LOSS_COOLDOWN_MINUTES after it started
-                return False, "consecutive loss cooldown"
+        if self._loss_cooldown_active():  # reviewed: cooldown expires after the configured interval
+            return False, "consecutive loss cooldown"
 
-            # Per-market daily loss limit check. The config value is a fraction of
-            # total portfolio value (cash + exposure), so it scales with the full
-            # account. Using cash alone makes the limit artificially tight when
-            # exposure is high (cash << total_value).
-            # reviewed: base market daily limit on actual mark-to-market equity so limits tighten during drawdowns
-            portfolio_value = max(total_value or (cash + exposure), 1.0)
-            market_limit = portfolio_value * config.MARKET_DAILY_LOSS_PCT
-            if self.market_loss_exceeded(ticker, market_limit):  # reviewed: live per-market realized+unrealized loss cap
-                return False, f"market daily loss limit reached: {self.market_loss_total(ticker):.2f} >= {market_limit:.2f}"
+        # Per-market daily loss limit uses the full portfolio value.
+        portfolio_value = max(total_value or (cash + exposure), 1.0)
+        market_limit = portfolio_value * config.MARKET_DAILY_LOSS_PCT
+        if self.market_loss_exceeded(ticker, market_limit):
+            return False, f"market daily loss limit reached: {self.market_loss_total(ticker):.2f} >= {market_limit:.2f}"
 
-            # Liquidity/slippage protection (Pillar B)
-            if market:
-                if side not in ("yes", "no"):  # reviewed: explicit check replaces assert for production safety
-                    return False, f"risk.check called with invalid side={side!r}"
-                liq_ok, liq_reason = self.check_liquidity(market, side)
-                if not liq_ok:
-                    return False, f"liquidity check failed: {liq_reason}"
+        # Liquidity/slippage protection (Pillar B)
+        if market:
+            if side not in ("yes", "no"):  # reviewed: explicit check replaces assert for production safety
+                return False, f"risk.check called with invalid side={side!r}"
+            liq_ok, liq_reason = self.check_liquidity(market, side)
+            if not liq_ok:
+                return False, f"liquidity check failed: {liq_reason}"
 
         mtm_exp = (total_value - cash) if (total_value is not None and cash is not None) else None
         max_trade = self.max_trade_dollars(
@@ -603,7 +578,7 @@ class RiskManager:
 
         # On micro-balances (<$10.00), allow $0.00 cash floor for microstructure bootstrap
         # reviewed: microstructure bootstrap allows deploying cash on accounts under $10
-        if not paper and (cash + exposure) < 10.0:
+        if (cash + exposure) < 10.0:
             min_cash = 0.00
         else:
             min_cash = config.MIN_CASH_ABSOLUTE

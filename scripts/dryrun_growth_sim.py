@@ -67,8 +67,7 @@ import signals as sig  # noqa: E402
 from market_finder import MarketInfo  # noqa: E402
 
 # Match `trader.py --dry`: the dry run sets DRY_RUN=True at runtime (the repo
-# .env ships DRY_RUN=false for live). Guards stay on (PAPER_GUARDS_ENABLED)
-# with the live per-trade cap and the experimental drawdown halt setting.
+# .env ships DRY_RUN=false for live). Every guard and sizing cap matches live.
 config.DRY_RUN = True
 
 log = logging.getLogger("dryrun_sim")
@@ -537,11 +536,7 @@ def main():
                              "2026-10-02", "2026-10-03"])
     ap.add_argument("--start", type=float, default=35.0)
     ap.add_argument("--paper-experiment", action="store_true",
-                    help="Run with PAPER_GUARDS_ENABLED=false (the built-in "
-                         "paper knobs: 90% drawdown halt, no halt block), the "
-                         "mode designed for growth-trajectory experiments. "
-                         "Without it the guards are the production dry-run "
-                         "ones and the run halts on the first 8% drawdown.")
+                    help="Deprecated compatibility flag; guards always match live.")
     ap.add_argument("--taker", action="store_true",
                     help="Run the taker strategy (AGGRESSIVE_FILL=true: cross "
                          "the ask, model gate, taker fee) instead of the "
@@ -566,9 +561,7 @@ def main():
     args = ap.parse_args()
 
     if args.paper_experiment:
-        config.PAPER_GUARDS_ENABLED = False
-        print("Paper-experiment mode: PAPER_GUARDS_ENABLED=false "
-              "(halt threshold 90%, guard blocks bypassed)")
+        print("Paper-experiment flag is deprecated; guards match live")
     if args.taker:
         config.AGGRESSIVE_FILL = True
         if not args.collected:
