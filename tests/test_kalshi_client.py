@@ -20,6 +20,7 @@ class TestKalshiClientInit:
 
     def test_target_balance_allocation(self, monkeypatch):
         """set_target_balance_allocation sends percent field matching Kalshi schema."""
+        monkeypatch.setattr(config, "DRY_RUN", False)
         monkeypatch.setattr(config, "KALSHI_KEY_ID", "test_key_id")
         monkeypatch.setattr(config, "REQUEST_MIN_GAP_SECONDS", 0.0)
 
@@ -214,6 +215,60 @@ class TestOrderPayload:
         assert sent["side"] == "bid"
         assert sent["price"] == "0.6100"
 
+    def test_ordinary_maker_is_post_only_gtc(self, monkeypatch):
+        monkeypatch.setattr(config, "DRY_RUN", False)
+        monkeypatch.setattr(config, "AGGRESSIVE_FILL", False)
+        c, sent = self._client()
+        c.place_order("T", "yes", 2, 61, "maker")
+        assert sent["post_only"] is True
+        assert sent["time_in_force"] == "good_till_canceled"
+
+    def test_forced_taker_is_not_post_only_and_explicit_ioc(self, monkeypatch):
+        monkeypatch.setattr(config, "DRY_RUN", False)
+        monkeypatch.setattr(config, "AGGRESSIVE_FILL", False)
+        c, sent = self._client()
+        c.place_order("T", "yes", 2, 61, "taker", post_only=False,
+                      time_in_force="immediate_or_cancel")
+        assert sent["post_only"] is False
+        assert sent["time_in_force"] == "immediate_or_cancel"
+
+    def test_explicit_post_only_stays_gtc_in_global_aggressive_mode(self, monkeypatch):
+        monkeypatch.setattr(config, "DRY_RUN", False)
+        monkeypatch.setattr(config, "AGGRESSIVE_FILL", True)
+        c, sent = self._client()
+        c.place_order("T", "yes", 2, 61, "cross-venue", post_only=True)
+        assert sent["post_only"] is True
+        assert sent["time_in_force"] == "good_till_canceled"
+
+    def test_post_only_rejects_non_gtc(self, monkeypatch):
+        monkeypatch.setattr(config, "DRY_RUN", False)
+        c, _ = self._client()
+        with pytest.raises(ValueError):
+            c.place_order("T", "yes", 2, 61, "invalid", post_only=True,
+                          time_in_force="immediate_or_cancel")
+
+
+class TestDryAccountWrites:
+    def test_shard_writes_and_rebalance_never_call_request_in_dry_mode(self, monkeypatch):
+        monkeypatch.setattr(config, "DRY_RUN", True)
+        client = KalshiClient.__new__(KalshiClient)
+        client._request = MagicMock()
+        assert client.transfer_shard(0, 2, 1.0) == ""
+        assert client.transfer_interindex(0, 2, 1.0) == ""
+        assert client.set_target_balance_allocation(100)["dry_run"] is True
+        assert client.auto_rebalance_shards() is False
+        client._request.assert_not_called()
+
+    def test_live_rebalance_log_excludes_amount_and_transfer_id(self, monkeypatch, caplog):
+        monkeypatch.setattr(config, "DRY_RUN", False)
+        client = KalshiClient.__new__(KalshiClient)
+        client.get_shard_balance = MagicMock(side_effect=[0.25, 100.0])
+        client.transfer_shard = MagicMock(return_value="sensitive-transfer-id")
+        with caplog.at_level("INFO", logger="kalshi_client"):
+            assert client.auto_rebalance_shards(min_shard_cash=1.0) is True
+        assert "0.75" not in caplog.text
+        assert "sensitive-transfer-id" not in caplog.text
+
 
 class TestGetBalance:
     """Tests for get_balance() sanity guard."""
@@ -258,6 +313,8 @@ class TestGetBalance:
                 result = client.get_balance()
                 assert result == 150_000_000.0  # still divides
                 assert "seems mislabeled" in caplog.text
+                assert "15000000000" not in caplog.text
+                assert "150000000.00" not in caplog.text
 
     def test_get_balance_zero(self, monkeypatch):
         """Zero balance returns 0.0 without warning."""

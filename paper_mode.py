@@ -95,11 +95,11 @@ def _load() -> dict:
         if saved_pnl is not None:
             _state = {"start_balance": _seed(), "pnl": float(saved_pnl),
                       "settlement_pnl": 0.0, "exit_pnl": 0.0, "ledger": []}
-            log.info("Recovered paper pnl $%.2f from local_db backup", _state["pnl"])
+            log.info("Recovered paper pnl from local_db backup")
         else:
             _state = {"start_balance": _seed(), "pnl": 0.0,
                       "settlement_pnl": 0.0, "exit_pnl": 0.0, "ledger": []}
-            log.info("Paper ledger seeded at $%.2f", _state["start_balance"])
+            log.info("Paper ledger seeded")
     except Exception as e:
         log.warning("Could not read %s (%s) — reseeding", STATE_FILE, e)
         _state = {"start_balance": _seed(), "pnl": 0.0,
