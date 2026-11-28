@@ -55,16 +55,15 @@ def test_size_with_kelly():
         config.MIN_EV_EDGE_PCT = original_min_ev
 
 
-def test_maker_price_clamp():
-    """Prices must be 1-99."""
+def test_maker_price_missing_quotes_fail_closed():
+    """Safety contract: no quote means no synthetic maker price."""
     market = MagicMock()
     market.yes_bid = 0
     market.yes_ask = 0
     market.no_bid = 0
     market.no_ask = 0
     config.AGGRESSIVE_FILL = False
-    # No quotes → result = yes_ask or yes_bid or 1 = 1
-    assert _maker_price(market, True) == 1
+    assert _maker_price(market, True) is None
 
 
 def test_maker_price_aggressive():
