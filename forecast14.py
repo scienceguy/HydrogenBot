@@ -26,7 +26,6 @@ import numpy as np
 # Import model components
 import config
 from model import gbm_probability_yes_wins
-from ml_model_lgb import MLFairValueLGB, load_model_if_exists
 from llm_eval import evaluate_trade, LAYERS
 from crossvenue import compute_kl_divergence, fetch_kalshi_ladder, fetch_pm_ladder_us, to_cdf
 from box_arbitrage import (
@@ -122,6 +121,8 @@ class ForecastEngine:
 
     def _load_ml_models(self) -> None:
         """Load ML models for each asset."""
+        from ml_model_lgb import load_model_if_exists
+
         model_dir = Path("local_data/models")
         if not model_dir.exists():
             log.info("No ML model directory found, skipping ML model")

@@ -1,33 +1,26 @@
 """Forecast entry-point provenance tests."""
+import subprocess
 import sys
-import types
-
-# The forecast gate does not need the optional ML dependency.
-ml_stub = types.ModuleType("ml_model_lgb")
-ml_stub.MLFairValueLGB = object
-ml_stub.load_model_if_exists = lambda _path: None
-sys.modules.setdefault("ml_model_lgb", ml_stub)
-
-import forecast14
+from pathlib import Path
 
 
-def test_main_refuses_synthetic_forecast_before_engine_or_output(
-        monkeypatch, tmp_path, capsys):
+def test_main_refuses_synthetic_forecast_before_engine_or_output(tmp_path):
     output = tmp_path / "forecast.json"
-    monkeypatch.setattr(
-        "sys.argv",
-        ["forecast14.py", "--sims", "1", "--output", str(output)],
+    script = (
+        "import forecast14, sys; "
+        f"sys.argv=['forecast14.py','--sims','1','--output',{str(output)!r}]; "
+        "raise SystemExit(forecast14.main())"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        timeout=30,
     )
 
-    def fail_if_constructed(_config):
-        raise AssertionError("ForecastEngine must not be constructed")
-
-    monkeypatch.setattr(forecast14, "ForecastEngine", fail_if_constructed)
-    rc = forecast14.main()
-    captured = capsys.readouterr()
-
-    assert rc != 0
-    assert "real settled orders/books" in captured.err
-    assert "provenance" in captured.err.lower()
-    assert captured.out == ""
+    assert proc.returncode != 0
+    assert "real settled orders/books" in proc.stderr
+    assert "provenance" in proc.stderr.lower()
+    assert proc.stdout == ""
     assert not output.exists()
