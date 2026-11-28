@@ -143,21 +143,23 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
         if quotes:
             entry_minute_key = min(quotes, key=lambda m: abs(m - params.ENTRY_WINDOW_START_MIN))
             bid_at_entry, ask_at_entry = quotes[entry_minute_key]
-            # Determine which side is the favorite (ask >= 75c)
-            if ask_at_entry and params.ENTRY_BAND_MIN <= ask_at_entry <= params.ENTRY_BAND_MAX:
-                ep = ask_at_entry
-                side_bullish = True
-            elif bid_at_entry and params.ENTRY_BAND_MIN <= (100 - bid_at_entry) <= params.ENTRY_BAND_MAX:
-                # NO side is favorite: YES bid low means NO ask high
-                ep = 100 - bid_at_entry
-                side_bullish = False
-            else:
-                ep = ask_at_entry if ask_at_entry else ya
-                side_bullish = ep <= 50 if ep else True
+            yes_ask_entry = ask_at_entry or ya
+            no_ask_entry = 100 - bid_at_entry if bid_at_entry else na
         else:
-            ep = ya if ya else 0
-            side_bullish = ep <= 50 if ep else True
-        entry_price_proxy = ep
+            yes_ask_entry = ya
+            no_ask_entry = na
+        if not yes_ask_entry or not no_ask_entry:
+            return None
+        yes_in_band = params.ENTRY_BAND_MIN <= yes_ask_entry <= params.ENTRY_BAND_MAX
+        no_in_band = params.ENTRY_BAND_MIN <= no_ask_entry <= params.ENTRY_BAND_MAX
+        if yes_in_band and (not no_in_band or yes_ask_entry >= no_ask_entry):
+            entry_price_proxy = yes_ask_entry
+            side_bullish = True
+        elif no_in_band:
+            entry_price_proxy = no_ask_entry
+            side_bullish = False
+        else:
+            return None
     else:
         # Early maker: enter at mid near the entry window
         if quotes:

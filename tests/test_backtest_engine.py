@@ -180,6 +180,32 @@ class TestMinuteQuotes:
         assert r["won"] is False
 
 
+class TestFinalTakerFallback:
+    def test_high_yes_ask_without_minute_quotes_buys_yes(self):
+        m = _make_market(mid_cents=95, yes_won=True)
+        m["yes_ask_dollars"] = "0.9700"
+        m.pop("minute_quotes", None)
+        params = StratParams(
+            STRATEGY_MODE="final_taker", ENTRY_BAND_MIN=95, ENTRY_BAND_MAX=99,
+        )
+        r = simulate_trade(m, params, balance=100.0)
+        assert r["direction"] == "YES"
+        assert r["entry_price"] == 97
+        assert r["won"] is True
+
+    def test_missing_opposite_ask_without_minute_quotes_means_no_trade(self):
+        m = _make_market(mid_cents=95, yes_won=True)
+        m["yes_ask_dollars"] = "0.9900"
+        m["yes_bid_dollars"] = ""
+        m["no_bid_dollars"] = ""
+        m["no_ask_dollars"] = ""
+        m.pop("minute_quotes", None)
+        params = StratParams(
+            STRATEGY_MODE="final_taker", ENTRY_BAND_MIN=95, ENTRY_BAND_MAX=99,
+        )
+        assert simulate_trade(m, params, balance=100.0) is None
+
+
 class TestParameterGrid:
     """Tests for parameter_grid — combination generation."""
 
