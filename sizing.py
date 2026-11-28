@@ -224,21 +224,8 @@ class SizingResult:
 
 
 def _paper_constraints() -> SizingConstraints:
-    """Paper sizing uses the same financial constraints as live sizing."""
-    return SizingConstraints(
-        kelly_fraction=config.KELLY_FRACTION,
-        min_ev_edge_cents=config.MIN_EV_EDGE_PCT * 100,
-        cash_floor_pct=config.CASH_FLOOR_PCT,
-        min_cash_absolute=config.MIN_CASH_ABSOLUTE,
-        exposure_ceiling_pct=config.EXPOSURE_CEILING_PCT,
-        per_trade_pct=config.PER_TRADE_PCT,
-        depth_cap_fraction=0.10,
-        impact_coefficient=0.001,
-        max_trade_dollars=config.MAX_TRADE_DOLLARS,
-        correlated_exposure_pct=0.20,
-        micro_balance_threshold=10.0,
-        micro_max_fraction=0.50,
-    )
+    """Compatibility adapter: paper sizing is exactly live sizing."""
+    return _live_constraints()
 
 
 def _live_constraints() -> SizingConstraints:

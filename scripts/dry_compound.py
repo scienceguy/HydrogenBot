@@ -3,8 +3,8 @@
 
 Reads the HF 15m set, walks each settled window in chronological order, and
 takes the first in-band favourite (default 95-99c) inside the entry window
-(6-11 min) that clears the model gate. Sizing is PAPER_PER_TRADE_PCT of the
-current balance; the entry pays the ask and the taker fee — the same reality
+(6-11 min) that clears the model gate. Sizing is PER_TRADE_PCT of the current
+balance; the entry pays the ask and the taker fee - the same reality
 tax the dry run charges (trader.py:1923). Output is the compounded final
 balance, so a "$10k dry balance" claim can be checked against real quotes
 instead of asserted.
@@ -78,7 +78,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--days", type=int, default=25)
     ap.add_argument("--balance", type=float, default=100.0)
-    ap.add_argument("--pct", type=float, default=config.PAPER_PER_TRADE_PCT)
+    ap.add_argument("--pct", type=float, default=config.PER_TRADE_PCT)
     ap.add_argument("--no-gate", action="store_true")
     ap.add_argument("--target", type=float, default=10000.0)
     ap.add_argument("--band-min", type=int, default=config.ENTRY_BAND_MIN)
