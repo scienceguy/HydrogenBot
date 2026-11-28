@@ -373,3 +373,19 @@ class TestStopLoss:
         r = simulate_trade(m, self._params(8), balance=100.0, settlement_yes_won=self._settle)
         assert r["stopped"] is False
         assert r["won"] is True
+
+    def test_no_stop_uses_no_bid_derived_from_yes_ask(self):
+        # NO enters at 90c with an 80c stop. At minute 7, YES 85/86 means
+        # NO bid 14c; the YES bid of 85c must not be used as the NO exit.
+        m = self._market({5: (12, 14), 6: (9, 11), 7: (85, 86)}, "no")
+        params = StratParams(
+            STRATEGY_MODE="momentum_maker", ENTRY_WINDOW_START_MIN=6.0,
+            ENTRY_BAND_MIN=85, ENTRY_BAND_MAX=99, EXIT_STOP_LOSS_CENTS=10,
+            MAX_TRADE_DOLLARS=1.0, BALANCE_PCT_PER_TRADE=1.0,
+            PER_TRADE_PCT=1.0,
+        )
+        r = simulate_trade(m, params, balance=100.0, settlement_yes_won=self._settle)
+        assert r["direction"] == "NO"
+        assert r["entry_price"] == 90
+        assert r["stopped"] is True
+        assert r["sell_revenue"] == 0.15

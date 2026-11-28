@@ -222,9 +222,10 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
             for minute in sorted(quotes):
                 if minute <= entry_minute_key:
                     continue  # only the entry minute and later
-                bid, _ask = quotes[minute]
-                if bid and bid <= limit:
-                    exit_price_dollars = bid / 100.0
+                bid, ask = quotes[minute]
+                exit_bid = bid if side_bullish else (100 - ask if ask else None)
+                if exit_bid and exit_bid <= limit:
+                    exit_price_dollars = exit_bid / 100.0
                     stopped = True
                     break
 
