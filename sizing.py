@@ -34,6 +34,112 @@ class VenueBalance:
     
 
 @dataclass
+class VenueExposureSnapshot:
+    """One venue's complete, mode-scoped asset exposure snapshot."""
+    venue: str
+    mode: str
+    source_ts: float
+    cash: float
+    exposure: float
+    exposures: Dict[str, float]
+
+
+@dataclass
+class ExposureReservation:
+    """An atomic reservation recorded by the caller's protected database."""
+    venue: str
+    mode: str
+    asset: str
+    dollars: float
+    status: str
+    confirmed_at: float | None = None
+
+
+def shared_exposure_cap_dollars(
+        asset: str, new_dollars: float, snapshots, reservations=(),
+        *, mode: str, correlated_cap_pct: float, now: float,
+        max_snapshot_age_seconds: float = 5.0) -> float:
+    """Return new_dollars when it fits the shared cap, otherwise zero.
+
+    Used exposure includes pending reservations and confirmed reservations
+    newer than their venue snapshot. Missing, stale, unknown, or invalid data
+    fails closed. The helper performs no database or observability calls.
+    """
+    def nonnegative(value):
+        if isinstance(value, bool):
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        return number if math.isfinite(number) and number >= 0 else None
+
+    if mode not in ("dry", "live") or not isinstance(asset, str) or not asset.strip():
+        return 0.0
+    new = nonnegative(new_dollars)
+    cap_pct = nonnegative(correlated_cap_pct)
+    current_time = nonnegative(now)
+    max_age = nonnegative(max_snapshot_age_seconds)
+    if new is None or cap_pct is None or cap_pct > 1 or current_time is None or max_age is None:
+        return 0.0
+
+    asset = asset.strip().upper()
+    combined_equity = 0.0
+    used = 0.0
+    source_times = {}
+    for venue in ("kalshi", "polymarket_us"):
+        try:
+            snapshot = snapshots.get(venue)
+            exposures = snapshot.exposures
+            if (snapshot.venue != venue or snapshot.mode != mode
+                    or asset not in exposures):
+                return 0.0
+            source_ts = nonnegative(snapshot.source_ts)
+            cash = nonnegative(snapshot.cash)
+            total_exposure = nonnegative(snapshot.exposure)
+            asset_exposure = nonnegative(exposures[asset])
+        except (AttributeError, TypeError):
+            return 0.0
+        if None in (source_ts, cash, total_exposure, asset_exposure):
+            return 0.0
+        if source_ts > current_time or current_time - source_ts > max_age:
+            return 0.0
+        source_times[venue] = source_ts
+        combined_equity += cash + total_exposure
+        used += asset_exposure
+
+    for reservation in reservations or ():
+        try:
+            if reservation.mode != mode:
+                continue
+            if not isinstance(reservation.asset, str):
+                return 0.0
+            if reservation.asset.strip().upper() != asset:
+                continue
+            if reservation.venue not in source_times:
+                return 0.0
+            dollars = nonnegative(reservation.dollars)
+            status = reservation.status.strip().lower()
+        except (AttributeError, TypeError):
+            return 0.0
+        if dollars is None:
+            return 0.0
+        if status == "pending":
+            used += dollars
+        elif status == "confirmed":
+            confirmed_at = nonnegative(reservation.confirmed_at)
+            if confirmed_at is None:
+                return 0.0
+            if confirmed_at > source_times[reservation.venue]:
+                used += dollars
+        else:
+            return 0.0
+
+    remaining = max(0.0, combined_equity * cap_pct - used)
+    return new if new <= remaining else 0.0
+
+
+@dataclass
 class SizingConstraints:
     """All constraints that apply to a sizing decision."""
     # Kelly fraction ceiling
