@@ -34,6 +34,11 @@ def control_db(tmp_path):
 def _secret(monkeypatch):
     monkeypatch.setattr(config, "SUPERBOT_WEBHOOK_SECRET", "c2-test-secret",
                         raising=False)
+    for identity in ("operator", "n8n", "ubuntu:opencode:kalshi_deepbot",
+                     "agent-a", "agent-b", "mallory"):
+        suffix = n8n_webhook_auth._identity_suffix(identity)
+        monkeypatch.setenv(f"SUPERBOT_WEBHOOK_SECRET_{suffix}",
+                           f"c2-test-secret-{suffix}")
     monkeypatch.delenv("SUPERBOT_WEBHOOK_SECRET_FILE", raising=False)
     monkeypatch.delenv("SUPERBOT_CONTROL_SENDERS", raising=False)
 
@@ -52,7 +57,7 @@ def _signed_row(db, command="pause_entries", agent_id="operator",
         nonce = uuid.uuid4().hex
     body = json.dumps({"command": command, **(payload or {})},
                       separators=(",", ":"), ensure_ascii=False)
-    sig = n8n_webhook_auth.sign_body(ts, nonce, body)
+    sig = n8n_webhook_auth.sign_body(ts, nonce, body, identity=agent_id)
     row_id = db.enqueue_control_command(command, agent_id, nonce, ts, body, sig)
     return row_id, ts, nonce, body
 
@@ -196,7 +201,7 @@ def _stdin_payload(agent_id, command="pause_entries"):
     nonce = "c" * 32
     body = json.dumps({"command": command, "agent_id": agent_id},
                       separators=(",", ":"), ensure_ascii=False)
-    sig = n8n_webhook_auth.sign_body(ts, nonce, body)
+    sig = n8n_webhook_auth.sign_body(ts, nonce, body, identity=agent_id)
     return json.dumps({
         "body": json.loads(body),
         "headers": {"x-superbot-timestamp": str(ts),

@@ -12,7 +12,7 @@ Two modes:
 2. Operator path on the VPS (the "manual" escape hatch):
        scripts/send_command.py --command pause_entries --by <agent-id> \
            [--reason "..."] [--payload-json '{"per_trade_pct": 0.04}']
-   Signs with the shared secret and inserts directly.
+   Signs with the identity-specific secret and inserts directly.
 
 Stdin body shape (mode 1): the command object itself, e.g.
     {"command": "pause_entries", "agent_id": "ubuntu:opencode:kalshi_deepbot",
@@ -46,7 +46,8 @@ def _enqueue(command: str, agent_id: str, nonce: str, ts_ms: int,
     db = get_local_db()
     row_id = db.enqueue_control_command(
         command=command, agent_id=agent_id, nonce=nonce, ts=ts_ms,
-        payload_json=json.dumps(payload, separators=(",", ":"), ensure_ascii=False),
+        payload_json=(payload if isinstance(payload, str) else
+                      json.dumps(payload, separators=(",", ":"), ensure_ascii=False)),
         signature=signature)
     if row_id is None:
         return _refuse("replayed nonce or DB insert failed")
@@ -96,8 +97,7 @@ def _from_stdin() -> int:
     if not isinstance(payload_obj, dict):
         return _refuse("payload must be a JSON object")
     # the command itself rides in the signed body; the DB row stores it too
-    return _enqueue(command, agent_id, nonce, int(ts),
-                    {"command": command, **payload_obj}, sig)
+    return _enqueue(command, agent_id, nonce, int(ts), body_str, sig)
 
 
 def _from_args(args) -> int:

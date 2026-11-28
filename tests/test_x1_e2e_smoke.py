@@ -12,6 +12,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import e2e_smoke
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _operator_identity_secret(monkeypatch):
+    monkeypatch.setenv("SUPERBOT_WEBHOOK_SECRET_OPERATOR",
+                       e2e_smoke.WEBHOOK_SECRET)
 
 
 def test_all_pillars_pass():

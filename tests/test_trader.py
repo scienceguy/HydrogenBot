@@ -1554,6 +1554,7 @@ def test_cycle_detects_partial_fill_on_resting_order(monkeypatch):
     
     # Mock local DB to accept the settlement and provide required methods
     mock_db = MagicMock()
+    mock_db.get_control_state.return_value = None
     mock_db.apply_settlement_pnl.return_value = True
     mock_db.get_portfolio_value.return_value = 100.0  # for risk.drawdown calculation
     mock_db.get_sync_lag_stats.return_value = {"lag_ms": 0, "healthy": True}
@@ -1639,6 +1640,7 @@ def test_p4_foreign_position_not_adopted(monkeypatch):
     client.invalidate_markets.return_value = None
 
     mock_db = MagicMock()
+    mock_db.get_control_state.return_value = None
     mock_db.get_latest_order_id.return_value = None  # No local record
     monkeypatch.setattr(trader, "get_local_db", lambda: mock_db)
     monkeypatch.setattr(trader, "find_active_markets", lambda c, target_series=None: [])
@@ -1679,7 +1681,9 @@ def test_p9_dry_run_fill_increments_trades_placed_once(monkeypatch):
     monkeypatch.setattr(trader.paper_mode, "cash", lambda open_risk, mtm=None: 100.0)
     monkeypatch.setattr(trader.paper_mode, "start_balance", lambda: 10.0)
     monkeypatch.setattr(trader.paper_mode, "pnl", lambda: 0.0)
-    monkeypatch.setattr(trader, "get_local_db", lambda: MagicMock())
+    mock_db = MagicMock()
+    mock_db.get_control_state.return_value = None
+    monkeypatch.setattr(trader, "get_local_db", lambda: mock_db)
     monkeypatch.setattr(trader, "get_n8n_client", lambda: MagicMock())
     monkeypatch.setattr(trader.gates, "prefetch", lambda assets: None)
     monkeypatch.setattr(
