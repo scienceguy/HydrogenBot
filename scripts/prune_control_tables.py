@@ -4,8 +4,9 @@
 Scheduled by superbot-jobs.timer (see scripts/scheduled_jobs.py). Deletes
 rows older than the configured retention windows (config.RETENTION_*_DAYS)
 from the unbounded control tables: event_outbox, alert_history, bus_inbox,
-pending_send, latency_measurements, sync_quarantine. Prints a JSON summary;
-alerts only on failure.
+pending_send, latency_measurements, sync_quarantine. Pending intents are never
+failed or deleted merely by age. pending_abandoned remains a legacy zero-valued
+summary key. Prints a JSON summary; alerts only on failure.
 """
 
 import json
