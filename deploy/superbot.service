@@ -1,0 +1,57 @@
+# Kalshi SuperBot — LIVE trader, hardened (V2). REFERENCE UNIT.
+#
+# THIS UNIT RUNS WITH REAL MONEY. It is NOT installed or enabled by any
+# deploy path; installing it and starting it are operator actions:
+#   sudo install -m 644 deploy/superbot.service /etc/systemd/system/
+#   sudo install -d -m 755 /etc/systemd/system/superbot.service.d
+#   printf '[Service]\nEnvironment=KALSHI_CONFIRM_LIVE=true\n' | \
+#       sudo tee /etc/systemd/system/superbot.service.d/live-confirm.conf
+#   sudo chmod 644 /etc/systemd/system/superbot.service.d/live-confirm.conf
+#   sudo systemctl daemon-reload && sudo systemctl restart superbot.service
+#
+# H14: the second key is deliberately NOT in this file. The repo ships the
+# unit without the confirmation, so a clone cannot start live trading; the
+# operator creates the drop-in above, outside git, owned by root. Without it
+# the code refuses live orders (config.require_live_confirmation) and logs an
+# ERROR. Never add it back to this file.
+#
+# After=/Wants= n8n.service (monitor webhook + control lane; n8n down must
+# not block trading). Writable paths mirror deploy/superbot-dry.service.
+#
+# H4: Shared MemPalace directory for all identities. The superbot group
+# (containing ubuntu and polybot) owns /var/lib/superbot/mempalace with
+# setgid bit so SQLite -wal/-shm files stay writable by all.
+
+[Unit]
+Description=Kalshi SuperBot live trader
+After=network-online.target n8n.service
+Wants=network-online.target n8n.service
+
+StartLimitIntervalSec=300
+StartLimitBurst=5
+[Service]
+Type=simple
+User=ubuntu
+Group=superbot
+WorkingDirectory=/opt/superbot-releases/current
+Environment=DRY_RUN=false
+Environment=TMPDIR=/opt/superbot-releases/current/local_data
+Environment=MEMPALACE_DIR=/var/lib/superbot/mempalace
+ExecStart=/opt/superbot-releases/current/.venv/bin/python trader.py --live --interval 15
+Restart=on-failure
+RestartSec=15
+# In-flight cycle drain + resting-order cancel + ledger flush + bridge stop.
+TimeoutStopSec=90
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/superbot-releases/current/local_data /var/lib/superbot/mempalace -/opt/superbot-releases/current/.lock_kalshi
+PrivateTmp=true
+LimitNOFILE=65536
+# Measured RSS of the dry twin ~306 MiB (2026-11-17); 1G = 3x headroom.
+MemoryMax=1G
+UMask=0002
+
+[Install]
+WantedBy=multi-user.target

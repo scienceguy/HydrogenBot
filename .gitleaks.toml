@@ -1,0 +1,6 @@
+title = "Gitleaks config"
+[allowlist]
+  description = "Test files with fake API keys"
+  files = ['tests/test_polymarket_us_client.py']
+  # generic-api-key rule matches "test-key-id-36-char-long-xyz1234" in tests
+  rules = ['generic-api-key']
