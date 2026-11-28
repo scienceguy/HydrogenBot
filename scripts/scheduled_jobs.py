@@ -32,7 +32,6 @@ BASE_DIR = Path(__file__).resolve().parents[1]
 # timeout_s overrides SUPERBOT_JOB_TIMEOUT_SECONDS for that job
 JOBS = (
     ("daily-digest", ["scripts/daily_digest.py"], 86400, 600, 600),
-    ("sync-lag", ["scripts/sync_lag_alert.py"], 600, 120, 120),
     ("heartbeat-kalshi", ["scripts/heartbeat_watchdog.py", "--source", "kalshi",
                           "--max-age-s", "1200"], 300, 60, 120),
     ("heartbeat-poly", ["scripts/heartbeat_watchdog.py", "--source", "poly_us",
@@ -86,8 +85,6 @@ def _alert_key(result: dict) -> str:
     if "age_s" in result and result["age_s"] is not None:
         # Round age to nearest 60s for dedup stability
         key_parts.append(f"age:{int(result['age_s'] // 60) * 60}")
-    if "unsynced_count" in result:
-        key_parts.append(f"unsynced:{result['unsynced_count']}")
     if "unsettled_count" in result:
         key_parts.append(f"unsettled:{result['unsettled_count']}")
     if "digest_text" in result:
@@ -105,8 +102,6 @@ def _alert_type_from_job(name: str, result: dict) -> str:
         return "digest"
     if name.startswith("heartbeat"):
         return "heartbeat"
-    if name == "sync-lag":
-        return "sync_lag"
     if name == "position-watchdog":
         return "position"
     if name == "db-prune":
@@ -201,11 +196,6 @@ def _alert_summary(name: str, result: dict, alert_type: str) -> dict:
         summary["trader"] = result.get("trader", "")
         summary["reason"] = result.get("reason", "")
         summary["age_s"] = result.get("age_s", 0.0)
-    elif name == "sync-lag":
-        summary["trader"] = result.get("trader", "")
-        summary["reason"] = result.get("reason", "")
-        summary["unsynced_count"] = result.get("unsynced_count", 0)
-        summary["lag_s"] = result.get("lag_s", 0.0)
     elif name == "position-watchdog":
         summary["trader"] = result.get("trader", "")
         summary["reason"] = result.get("reason", "")

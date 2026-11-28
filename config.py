@@ -464,31 +464,10 @@ GATES_BRTI_ENABLED = _env_bool("GATES_BRTI_ENABLED", False)
 GATES_BRTI_MAX_DEVIATION_BPS = _env_float("GATES_BRTI_MAX_DEVIATION_BPS", 50.0)  # max proxy-vs-settlement error
 GATES_BRTI_MIN_SAMPLES = _env_int("GATES_BRTI_MIN_SAMPLES", 30)  # min samples in 60s window
 
-# Local DB → Supabase background sync interval. Trading bots need fast crash
-# protection: a 5-minute sync window can lose up to 5 minutes of P&L/state on
-# a crash. 30s keeps the local→online gap small without hammering Supabase.
-LOCAL_DB_SYNC_INTERVAL = _env_float("LOCAL_DB_SYNC_INTERVAL", 30.0)
-
-# Sync circuit breaker: opens after N consecutive Supabase sync failures so
-# the background thread stops hammering a dead Supabase. Cooldown seconds
-# before a half-open probe is allowed. D2 hardening.
-LOCAL_DB_SYNC_BREAKER_MAX_FAILURES = _env_int("LOCAL_DB_SYNC_BREAKER_MAX_FAILURES", 5)
-LOCAL_DB_SYNC_BREAKER_COOLDOWN_SECONDS = _env_float("LOCAL_DB_SYNC_BREAKER_COOLDOWN_SECONDS", 300.0)
-
-# Per-row sync retry: max attempts before a row is marked dead (skipped by
-# future sync cycles) to prevent permanently failed rows from blocking sync.
-LOCAL_DB_SYNC_MAX_ROW_ATTEMPTS = _env_int("LOCAL_DB_SYNC_MAX_ROW_ATTEMPTS", 10)
-
-# M2: Maximum backoff for sync thread on persistent failures (seconds).
-# Exponential backoff starts at SYNC_INTERVAL and doubles on each consecutive
-# failure, capped at this value. Default 300s (5 minutes).
-LOCAL_DB_SYNC_MAX_BACKOFF_SECONDS = _env_float("LOCAL_DB_SYNC_MAX_BACKOFF_SECONDS", 300.0)
-
-# Issue #15: session_pnl reconciliation across local state, the n8n settlement
-# lane (n8n PATCHes orders.pnl_dollars in Supabase) and the Supabase mirror.
+# Issue #15: session_pnl reconciliation against the local SQLite reference.
 # Reconciliation runs at most every PNL_RECONCILE_INTERVAL_S seconds from the
 # main loop; drift beyond PNL_DRIFT_TOLERANCE (1 cent) triggers a local repair
-# plus a batched bot_state re-write and a reconcile.mismatch alert.
+# plus a batched bot_state re-write. Unresolved drift emits reconcile.mismatch.
 PNL_RECONCILE_INTERVAL_S = _env_float("PNL_RECONCILE_INTERVAL_S", 600.0)
 PNL_DRIFT_TOLERANCE = _env_float("PNL_DRIFT_TOLERANCE", 0.01)
 
@@ -524,7 +503,7 @@ SPOT_TICK_RECORD_SECONDS = _env_float("SPOT_TICK_RECORD_SECONDS", 1.0)
 N8N_WEBHOOK_REQ_PER_SEC = _env_float("N8N_WEBHOOK_REQ_PER_SEC", 10.0)
 
 # Per-host bot_state namespace. Two dry-run traders (a VPS one and a local
-# boot-started one) write the SAME Supabase bot_state keys, so `balance` and
+# boot-started one) wrote the same bot_state keys, so `balance` and
 # `session_pnl` flip-flopped between them (last-writer-wins) and the audit trail
 # was ambiguous — the local bot even carried a phantom +$4.00. Set this to a
 # short host tag (e.g. "local") on any non-authoritative machine: its bot_state
@@ -772,6 +751,8 @@ SERIES_FEE_REFRESH_HOURS = _env_float("SERIES_FEE_REFRESH_HOURS", 6.0)
 # ══════════════════════════════════════════════════════════════════════
 # FINANCIAL GUARDRAILS (Hardening Pillar B)
 # ═════════════════════════════════════════════════════════════════════
+# Dry and live modes share the live constraint construction and these values;
+# there are no paper-only guardrail percentages or alternate drawdown semantics.
 # Daily loss circuit breaker: halt new entries if daily P&L drops below this
 # fraction of starting balance (e.g., 0.05 = 5% daily loss limit). Open orders
 # are not cancelled by the halt.

@@ -5,8 +5,7 @@ Acceptance (AGENT_TASKS_v7.md §D2):
   one transaction;
 - killing the process mid-cycle (simulated) never leaves a position without
   its order row;
-- the legacy importer run twice yields identical row counts;
-- sync marks rows synced only after a successful upsert.
+- the legacy importer run twice yields identical row counts.
 """
 import json
 
@@ -104,33 +103,6 @@ def test_importer_run_twice_yields_identical_counts(tmp_path):
     assert first["poly_orders"] == 2  # open + rotate_exit
     assert first["poly_fills"] == 2
     assert first["poly_calibration"] == 2
-
-
-def test_sync_marks_rows_synced_only_after_successful_upsert(tmp_path, monkeypatch):
-    monkeypatch.setattr(local_db, "supabase_is_enabled", lambda: True)
-    db = _db(tmp_path)
-    db.apply_poly_cycle({"poly_orders": _cycle_rows()["poly_orders"]})
-
-    class FakeClient:
-        def __init__(self, ok):
-            self.ok = ok
-            self.calls = 0
-
-        def upsert_table(self, table, row):
-            self.calls += 1
-            return self.ok
-
-    ok_client = FakeClient(True)
-    res = db.sync_to_supabase(supabase_client=ok_client)
-    assert res["poly_orders"] == 1
-    assert db.unsynced_count("poly_orders") == 0, "successful upsert must mark synced"
-
-    bad_db = _db(tmp_path)
-    bad_db.apply_poly_cycle({"poly_orders": _cycle_rows()["poly_orders"]})
-    fail_client = FakeClient(False)
-    res = bad_db.sync_to_supabase(supabase_client=fail_client)
-    assert res["poly_orders"] == 0
-    assert bad_db.unsynced_count("poly_orders") == 1, "failed upsert must stay unsynced"
 
 
 def test_mirror_ledger_open_maps_to_order_and_fill(tmp_path):

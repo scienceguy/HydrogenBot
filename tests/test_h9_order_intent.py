@@ -22,7 +22,8 @@ def test_intent_roundtrip_then_confirm_by_ticker(tmp_path):
     assert pending[0]["ticker"] == "KXBTC15M-1"
     assert pending[0]["side"] == "yes"
     assert db.confirm_order_intent_by_ticker(
-        "KXBTC15M-1", "yes", venue_order_id="oid-1", venue_status="executed") is True
+        "KXBTC15M-1", "yes", venue_order_id="oid-1", venue_status="executed",
+        venue="kalshi", mode="dry") is True
     assert db.get_pending_sends() == []
 
 
@@ -46,9 +47,11 @@ def test_confirm_by_ticker_ignores_other_side(tmp_path):
     db = _db(tmp_path)
     db.record_order_intent("coid-3", "KXBTC15M-2", "no", 91, 2.0, 1.82, "kalshi", "dry")
     # wrong side must not resolve the intent — and must not report success
-    assert db.confirm_order_intent_by_ticker("KXBTC15M-2", "yes", "oid-x") is False
+    assert db.confirm_order_intent_by_ticker(
+        "KXBTC15M-2", "yes", "oid-x", venue="kalshi", mode="dry") is False
     assert len(db.get_pending_sends()) == 1
-    assert db.confirm_order_intent_by_ticker("KXBTC15M-2", "no", "oid-3") is True
+    assert db.confirm_order_intent_by_ticker(
+        "KXBTC15M-2", "no", "oid-3", venue="kalshi", mode="dry") is True
     assert db.get_pending_sends() == []
 
 

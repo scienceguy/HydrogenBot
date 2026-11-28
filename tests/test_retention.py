@@ -97,7 +97,7 @@ def test_prune_deletes_only_expired_rows(tmp_path):
     assert _count(db, "event_outbox") == 2  # new-sent + old-pending
     assert _count(db, "alert_history") == 1
     assert _count(db, "bus_inbox") == 2     # new-deliv + old-pend
-    assert _count(db, "pending_send") == 2  # new-confirmed + old-pending2 (abandoned, not deleted)
+    assert _count(db, "pending_send") == 2  # new-confirmed + old-pending2
     assert _count(db, "latency_measurements") == 1
     assert _count(db, "sync_quarantine") == 1
 
@@ -116,7 +116,7 @@ def test_prune_respects_explicit_retention_args(tmp_path):
     assert result["quarantine_deleted"] == 0
 
 
-def test_prune_never_deletes_pending_intents(tmp_path):
+def test_prune_never_deletes_or_fails_pending_intents(tmp_path):
     db = _db(tmp_path)
     _seed_old_rows(db)
     db.prune_control_tables()
@@ -124,9 +124,7 @@ def test_prune_never_deletes_pending_intents(tmp_path):
     with db._lock:
         row = conn.execute(
             "SELECT status, venue_status FROM pending_send WHERE order_id = 'old-pending2'").fetchone()
-    # stale pending intent is abandoned (marked failed), never deleted
-    assert row[0] == "failed"
-    assert row[1] == "abandoned_stale"
+    assert tuple(row) == ("pending", "")
 
 
 def test_config_retention_constants_exist():

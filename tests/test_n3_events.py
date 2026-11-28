@@ -18,7 +18,7 @@ from pathlib import Path
 
 import events
 from events import EVENT_TYPES, delivery_class, make_event
-from emit import LANE_WEBHOOK_PATH, emit_event, emit_sync_lag
+from emit import LANE_WEBHOOK_PATH, emit_event
 
 REPO = Path(__file__).resolve().parent.parent
 TRADER_FILES = ["trader.py", "poly_us_trader.py", "risk.py", "n8n_client.py",
@@ -90,7 +90,7 @@ def test_emit_sites_all_produce_valid_envelopes():
     for required in ("risk.halt", "risk.resume", "reconcile.mismatch",
                      "order.placed", "order.filled", "order.cancelled",
                      "position.settled", "daily.summary", "cycle.degraded",
-                     "sync.lag", "auth.failure"):
+                     "auth.failure"):
         assert required in found, f"no emit_event call site for {required}"
     # breaker events route through a variable in the delivery path
     # (_emit_breaker_event(event_type)); assert the literals exist there.
@@ -133,31 +133,6 @@ def test_emit_event_uses_lane_path(monkeypatch):
     emit_event("poly_us_trader", "heartbeat", {"probe": True}, key="r3")
     assert [p for p, _ in sent] == ["superbot-critical-alert", "superbot-trade", "superbot-monitor"]
     assert all(d.get("schema_version") == 1 for _, d in sent)
-
-
-def test_emit_sync_lag_gates():
-    assert emit_sync_lag("kalshi_trader", unsynced_count=0, oldest_age_s=0) is None
-    assert emit_sync_lag("kalshi_trader", unsynced_count=5, oldest_age_s=100.0) is None
-    e = emit_sync_lag("kalshi_trader", unsynced_count=1001, oldest_age_s=5.0)
-    assert e is not None and e.type == "sync.lag" and e.severity == "warning"
-    e = emit_sync_lag("kalshi_trader", unsynced_count=10, oldest_age_s=601.0)
-    assert e is not None and e.type == "sync.lag"
-
-
-def test_publish_sync_lag_needs_no_network():
-    """Standalone sync_lag_alert check prints zero-diff verdict."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location(
-        "sync_lag_alert", REPO / "scripts" / "sync_lag_alert.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    db = type("DB", (), {"get_sync_lag_stats": lambda self: {
-        "unsynced_count": 2000, "oldest_unsynced_age_s": 900.0}})()
-    verdict = mod.check(db=db)
-    assert verdict["alert"] is True
-    db_ok = type("DB", (), {"get_sync_lag_stats": lambda self: {
-        "unsynced_count": 3, "oldest_unsynced_age_s": 5.0}})()
-    assert mod.check(db=db_ok)["alert"] is False
 
 
 # ── no secrets in envelopes or emit call sites ────────────────────────
