@@ -10,14 +10,14 @@ Rules (spec AGENT_TASKS_v7.md N4):
   nonce and body (n8n_webhook_auth), an allowlisted type and a bounded
   payload — free text is never parsed;
 - replay protection: UNIQUE(nonce) in control_inbox;
-- destructive or risk-increasing commands (resume_entries after a risk
-  halt) require a second confirmation identity in `confirm_by`, different
-  from the issuing agent;
+- resume_entries after a risk halt requires a different allowlisted
+  identity's independently signed confirmation for the resume nonce;
 - reduce_exposure_caps can only lower caps, never raise them;
 - every command gets a result event (control.applied / control.rejected).
 """
 
 import json
+import math
 import os
 import time
 from dataclasses import dataclass
@@ -53,9 +53,8 @@ def allowed_senders() -> frozenset:
         return DEFAULT_CONTROL_SENDERS
     return frozenset(p for p in raw.replace(",", " ").split() if p)
 
-# Caps live in the running process only; on restart config raises them back
-# to .env defaults. Persisting them would require a risk-state format bump —
-# out of scope for N4.
+# Reductions persist in control_state. Every drainer reconciles them before
+# sizing, so a second venue process or a restart cannot restore higher defaults.
 
 
 @dataclass
@@ -153,9 +152,53 @@ def _snapshot(db, source: str, **context) -> dict:
     return snap
 
 
+def _validate_confirmation(row: dict, confirm_by: str, confirm_for: str) -> tuple:
+    """Verify an independently signed resume confirmation."""
+    if row is None:
+        return False, "resume requires an independent signed confirmation"
+    ok, reason, payload, agent_id, _key = verify_command(row)
+    if not ok:
+        return False, f"independent confirmation invalid: {reason}"
+    if agent_id not in allowed_senders():
+        return False, f"confirmer not allowlisted: {agent_id!r}"
+    if agent_id != confirm_by or row.get("command") != "resume_entries":
+        return False, "independent confirmation identity does not match confirm_by"
+    if str(payload.get("confirm_for") or "") != confirm_for:
+        return False, "independent confirmation does not name this resume nonce"
+    return True, "ok"
+
+
+def _reconcile_caps(db) -> bool:
+    """Apply valid persisted reductions before sizing; pause on bad state."""
+    try:
+        stored = db.get_control_state("exposure_caps")
+        if stored is None:
+            stored = {}
+        if not isinstance(stored, dict):
+            raise ValueError(
+                f"exposure caps must be an object, got {type(stored).__name__}")
+        for key, attr in CAP_ATTRS.items():
+            if key not in stored:
+                continue
+            value = stored[key]
+            if (isinstance(value, bool) or
+                    not isinstance(value, (int, float)) or
+                    not math.isfinite(value) or not 0.0 < value <= 1.0):
+                raise ValueError(f"invalid persisted cap: {key}")
+            setattr(config, attr, min(float(getattr(config, attr)), value))
+        return True
+    except Exception as exc:
+        STATE.pause_entries = True
+        import logging
+        logging.getLogger(__name__).error(
+            "exposure cap reconciliation failed; entries paused: %s", exc)
+        return False
+
+
 def apply_command(db, row: dict, *, risk_halted: bool = False,
                   positions: Optional[dict] = None,
-                  source: str = "kalshi_trader") -> dict:
+                  source: str = "kalshi_trader",
+                  confirmation: Optional[dict] = None) -> dict:
     """Verify and apply one drained row. Never raises."""
     command = (row.get("command") or "").strip()
     try:
@@ -195,6 +238,10 @@ def apply_command(db, row: dict, *, risk_halted: bool = False,
                         db, row,
                         "resume after a risk halt requires confirm_by from a different identity",
                         source)
+                confirmed, reason = _validate_confirmation(
+                    confirmation, confirm_by, str(row.get("nonce") or ""))
+                if not confirmed:
+                    return _reject(db, row, reason, source)
                 # second confirmation accepted: lift the control pause only; the
                 # risk halt itself still needs HALT_AUTO_RESUME / VPS --resume.
                 STATE.pause_entries = False
@@ -212,12 +259,15 @@ def apply_command(db, row: dict, *, risk_halted: bool = False,
                                             "persisted": persisted})
 
         if command == "reduce_exposure_caps":
+            params = payload.get("payload", payload)
+            if not isinstance(params, dict):
+                return _reject(db, row, "payload must be an object", source)
             new_caps = {}
             for key, attr in CAP_ATTRS.items():
-                if key not in payload:
+                if key not in params:
                     continue
                 try:
-                    value = float(payload[key])
+                    value = float(params[key])
                 except (TypeError, ValueError):
                     return _reject(db, row, f"{key} must be a number", source)
                 if not (0.0 < value <= 1.0):
@@ -229,6 +279,11 @@ def apply_command(db, row: dict, *, risk_halted: bool = False,
                                    "reduce_exposure_caps can only lower caps",
                                    source)
                 new_caps[attr] = value
+            stored_caps = dict(db.get_control_state("exposure_caps") or {})
+            stored_caps.update({key: new_caps[attr] for key, attr in CAP_ATTRS.items()
+                                if attr in new_caps})
+            if not db.set_control_state("exposure_caps", stored_caps):
+                return _reject(db, row, "exposure cap persistence failed", source)
             for attr, value in new_caps.items():
                 setattr(config, attr, value)
             return _apply(db, row, source,
@@ -273,13 +328,42 @@ def drain_and_apply(db, *, risk_halted: bool = False,
                     source: str = "kalshi_trader") -> list:
     """Apply every pending command oldest-first. Never raises."""
     results = []
+    if not _reconcile_caps(db):
+        return results
     try:
         rows = db.get_pending_control_commands()
     except Exception as e:
         import logging
         logging.getLogger(__name__).warning("control inbox drain failed: %s", e)
         return results
+
+    confirmations = {}
     for row in rows:
-        results.append(apply_command(db, row, risk_halted=risk_halted,
-                                     positions=positions, source=source))
+        try:
+            payload = json.loads(row.get("payload_json") or "{}")
+        except (TypeError, ValueError):
+            continue
+        target = str(payload.get("confirm_for") or "") if isinstance(payload, dict) else ""
+        if row.get("command") == "resume_entries" and target:
+            confirmations[target] = row
+
+    used = set()
+    for row in rows:
+        if row in confirmations.values():
+            continue
+        confirmation = confirmations.get(str(row.get("nonce") or ""))
+        result = apply_command(db, row, risk_halted=risk_halted,
+                               positions=positions, source=source,
+                               confirmation=confirmation)
+        results.append(result)
+        if risk_halted and result["status"] == "applied" and confirmation is not None:
+            _apply(db, confirmation, source,
+                   {"confirmed_for": row.get("nonce")})
+            used.add(confirmation["id"])
+
+    for row in confirmations.values():
+        if row["id"] not in used:
+            results.append(_reject(
+                db, row, "independent confirmation has no applied resume request",
+                source))
     return results

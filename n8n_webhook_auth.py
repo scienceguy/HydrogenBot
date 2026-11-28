@@ -13,7 +13,10 @@ Both sides of every webhook call use this module:
 
 J10: Per-identity HMAC secrets for the control lane (real two-person rule).
 Each agent identity has its own secret; a resume_entries after risk halt
-must be signed by a DIFFERENT identity's secret.
+must be signed by a DIFFERENT identity's secret. Provision each identity as
+SUPERBOT_WEBHOOK_SECRET_<SUFFIX> (or its matching _FILE) in both the n8n and
+command-handler environments. The global secret never substitutes for a
+control identity; the operator and independent confirmer need distinct keys.
 
 Body canonicalization: the sender signs
 ``json.dumps(data, separators=(",", ":"), ensure_ascii=False)`` — byte-equal
@@ -70,8 +73,8 @@ def _identity_suffix(identity: str) -> str:
 def _secret_bytes(identity: Optional[str] = None) -> bytes:
     """Resolve the webhook secret for a specific identity.
 
-    J10: First tries per-identity secret (SUPERBOT_WEBHOOK_SECRET_<SUFFIX>),
-    then falls back to global SUPERBOT_WEBHOOK_SECRET.
+    J10: An identity requires its own SUPERBOT_WEBHOOK_SECRET_<SUFFIX>.
+    Only callers without an identity use the global SUPERBOT_WEBHOOK_SECRET.
 
     Raises RuntimeError when nothing is configured. Never logs the secret.
     """
@@ -98,7 +101,10 @@ def _secret_bytes(identity: Optional[str] = None) -> bytes:
         except OSError:
             pass
 
-    # Fall back to global secret
+    if identity:
+        raise RuntimeError("identity-specific webhook secret is not configured")
+
+    # Only identity-less webhook traffic uses the global secret.
     secret = getattr(config, "SUPERBOT_WEBHOOK_SECRET", "") or os.environ.get(
         "SUPERBOT_WEBHOOK_SECRET", "")
     if not secret:
@@ -128,6 +134,20 @@ def sign_body(timestamp_ms, nonce: str, body: str, identity: Optional[str] = Non
     """HMAC-SHA256 over ``{timestamp_ms}.{nonce}.{body}`` (hex)."""
     message = f"{int(timestamp_ms)}.{nonce}.{body}".encode()
     return hmac.new(_secret_bytes(identity), message, hashlib.sha256).hexdigest()
+
+
+def preflight_control_secrets(identities) -> tuple:
+    """Require a protected, distinct secret for every control identity."""
+    resolved = []
+    try:
+        for identity in dict.fromkeys(identities):
+            secret = _secret_bytes(identity)
+            if any(hmac.compare_digest(secret, previous) for previous in resolved):
+                return False, "control identity secrets must be distinct"
+            resolved.append(secret)
+    except RuntimeError as exc:
+        return False, str(exc)
+    return True, "ok"
 
 
 def gate_key() -> str:
@@ -212,7 +232,8 @@ def verify_request(timestamp_ms, nonce: str, body: str, signature: str,
                    *, now_ms: Optional[int] = None,
                    store: Optional[NonceStore] = None,
                    check_freshness: bool = True,
-                   identity: Optional[str] = None):
+                   identity: Optional[str] = None,
+                   secret: Optional[str] = None):
     """Receiver-side verification. Returns (ok: bool, reason: str).
 
     Checks, in order: presence of signed fields, integer timestamp,
@@ -224,6 +245,7 @@ def verify_request(timestamp_ms, nonce: str, body: str, signature: str,
     drain time to verify HMAC integrity without rejecting stale-but-valid commands).
 
     J10: When identity is provided, verifies against that identity's secret.
+    The optional secret is an explicit caller-provided key, never logged.
     """
     if timestamp_ms is None or not body or not nonce or not signature:
         return False, "missing signed fields"
@@ -235,8 +257,14 @@ def verify_request(timestamp_ms, nonce: str, body: str, signature: str,
     if check_freshness and abs(now_ms - ts) > SIGNATURE_WINDOW_MS:
         return False, f"timestamp outside {SIGNATURE_WINDOW_MS}ms window"
     try:
-        expected = sign_body(ts, nonce, body, identity)
+        if secret is None:
+            expected = sign_body(ts, nonce, body, identity)
+        else:
+            message = f"{ts}.{nonce}.{body}".encode()
+            expected = hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
     except RuntimeError:
+        if identity:
+            return False, "identity webhook secret not configured"
         return False, "no webhook secret configured"
     if not hmac.compare_digest(expected, signature):
         return False, "signature mismatch"

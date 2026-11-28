@@ -33,6 +33,11 @@ def control_db(tmp_path):
 def _secret(monkeypatch):
     monkeypatch.setattr(config, "SUPERBOT_WEBHOOK_SECRET", "n4-test-secret",
                         raising=False)
+    for identity in ("operator", "n8n", "ubuntu:opencode:kalshi_deepbot",
+                     "agent-a", "agent-b", "mallory"):
+        suffix = n8n_webhook_auth._identity_suffix(identity)
+        monkeypatch.setenv(f"SUPERBOT_WEBHOOK_SECRET_{suffix}",
+                           f"n4-test-secret-{suffix}")
 
 
 @pytest.fixture(autouse=True)
@@ -43,15 +48,14 @@ def _reset_control_state():
 
 
 def _signed_row(db, command="pause_entries", agent_id="operator",
-                payload=None, nonce=None, ts_offset_ms=0,
-                secret="n4-test-secret"):
+                payload=None, nonce=None, ts_offset_ms=0):
     ts = int(time.time() * 1000) + ts_offset_ms
     if nonce is None:
         import uuid
         nonce = uuid.uuid4().hex
     body = json.dumps({"command": command, **(payload or {})},
                       separators=(",", ":"), ensure_ascii=False)
-    sig = n8n_webhook_auth.sign_body(ts, nonce, body)
+    sig = n8n_webhook_auth.sign_body(ts, nonce, body, identity=agent_id)
     row_id = db.enqueue_control_command(command, agent_id, nonce, ts, body, sig)
     return row_id, ts, nonce, body
 
@@ -210,13 +214,61 @@ def test_resume_after_risk_halt_refused_without_confirmation(control_db):
     results = control.drain_and_apply(control_db, risk_halted=True)
     assert results[0]["status"] == "rejected"
 
-    # a different identity confirms: applied (risk halt itself stays;
-    # that needs HALT_AUTO_RESUME or a VPS-side --resume)
+
+def test_resume_claimed_confirmer_requires_independent_signature(control_db):
+    control.STATE.pause_entries = True
     _signed_row(control_db, "resume_entries", agent_id="operator",
-                payload={"confirm_by": "agent-b"})
+                payload={"confirm_by": "ubuntu:opencode:kalshi_deepbot"})
     results = control.drain_and_apply(control_db, risk_halted=True)
+    assert results[0]["status"] == "rejected"
+    assert "independent" in results[0]["reason"]
+    assert control.STATE.pause_entries is True
+
+
+def test_resume_global_key_cannot_spoof_identity(control_db, monkeypatch):
+    control.STATE.pause_entries = True
+    monkeypatch.delenv("SUPERBOT_WEBHOOK_SECRET_OPERATOR")
+    ts = int(time.time() * 1000)
+    nonce = "global-spoof"
+    body = json.dumps({"command": "pause_entries"}, separators=(",", ":"))
+    sig = n8n_webhook_auth.sign_body(ts, nonce, body)
+    control_db.enqueue_control_command(
+        "pause_entries", "operator", nonce, ts, body, sig)
+    results = control.drain_and_apply(control_db, risk_halted=True)
+    assert results[0]["status"] == "rejected"
+    assert "identity" in results[0]["reason"]
+    assert control.STATE.pause_entries is True
+
+
+def test_resume_two_valid_identities_succeed(control_db):
+    control.STATE.pause_entries = True
+    confirmer = "ubuntu:opencode:kalshi_deepbot"
+    _, _, nonce, _ = _signed_row(
+        control_db, "resume_entries", agent_id="operator",
+        payload={"confirm_by": confirmer})
+    _signed_row(control_db, "resume_entries", agent_id=confirmer,
+                payload={"confirm_for": nonce})
+    results = control.drain_and_apply(control_db, risk_halted=True)
+    assert len(results) == 1
     assert results[0]["status"] == "applied"
+    assert results[0]["result"]["confirmed_by"] == confirmer
     assert control.STATE.pause_entries is False
+    statuses = [r[0] for r in control_db._get_conn().execute(
+        "SELECT status FROM control_inbox ORDER BY id")]
+    assert statuses == ["applied", "applied"]
+
+
+def test_resume_unallowlisted_confirmer_rejected(control_db):
+    control.STATE.pause_entries = True
+    _, _, nonce, _ = _signed_row(
+        control_db, "resume_entries", agent_id="operator",
+        payload={"confirm_by": "mallory"})
+    _signed_row(control_db, "resume_entries", agent_id="mallory",
+                payload={"confirm_for": nonce})
+    results = control.drain_and_apply(control_db, risk_halted=True)
+    assert results[0]["status"] == "rejected"
+    assert "allowlisted" in results[0]["reason"]
+    assert control.STATE.pause_entries is True
 
 
 def test_resume_without_risk_halt_applies(control_db):
@@ -228,6 +280,49 @@ def test_resume_without_risk_halt_applies(control_db):
 
 
 # ── request_status / request_report acks ───────────────────────────────
+
+@pytest.mark.parametrize("first_source,second_source", [
+    ("kalshi_trader", "poly_us_trader"),
+    ("poly_us_trader", "kalshi_trader"),
+])
+def test_reduced_caps_reconcile_in_independent_drainer(
+        tmp_path, monkeypatch, first_source, second_source):
+    monkeypatch.setattr(config, "PER_TRADE_PCT", 0.08)
+    path = str(tmp_path / "shared-control.db")
+    first_db = LocalDB(db_path=path)
+    _signed_row(first_db, "reduce_exposure_caps",
+                payload={"per_trade_pct": 0.05})
+    results = control.drain_and_apply(
+        first_db, risk_halted=False, source=first_source)
+    assert results[0]["status"] == "applied"
+    assert first_db.get_control_state("exposure_caps") == {
+        "per_trade_pct": 0.05}
+
+    monkeypatch.setattr(config, "PER_TRADE_PCT", 0.08)
+    second_db = LocalDB(db_path=path)
+    assert control.drain_and_apply(
+        second_db, risk_halted=False, source=second_source) == []
+    assert config.PER_TRADE_PCT == 0.05
+
+
+@pytest.mark.parametrize("bad_value", [
+    0, -0.1, float("nan"), float("inf"), "0.05", None, True,
+])
+def test_invalid_persisted_cap_pauses_entries(
+        control_db, bad_value):
+    control.STATE.pause_entries = False
+    control_db.set_control_state("exposure_caps", {"per_trade_pct": bad_value})
+    assert control.drain_and_apply(control_db, risk_halted=False) == []
+    assert control.STATE.pause_entries is True
+
+
+@pytest.mark.parametrize("bad_state", [[], "", 0, ["unexpected"]])
+def test_non_object_persisted_caps_pause_entries(control_db, bad_state):
+    control.STATE.pause_entries = False
+    control_db.set_control_state("exposure_caps", bad_state)
+    assert control.drain_and_apply(control_db, risk_halted=False) == []
+    assert control.STATE.pause_entries is True
+
 
 def test_request_status_and_report_emit_events(control_db, monkeypatch):
     captured = []
@@ -262,7 +357,7 @@ def test_send_command_stdin_roundtrip(monkeypatch, tmp_path, capsys):
     body = json.dumps({"command": "pause_entries", "agent_id": "n8n",
                        "reason": "manual"},
                       separators=(",", ":"), ensure_ascii=False)
-    sig = n8n_webhook_auth.sign_body(ts, nonce, body)
+    sig = n8n_webhook_auth.sign_body(ts, nonce, body, identity="n8n")
     verify_out = json.dumps({
         "body": json.loads(body),
         "headers": {"x-superbot-timestamp": str(ts),
@@ -272,11 +367,46 @@ def test_send_command_stdin_roundtrip(monkeypatch, tmp_path, capsys):
     assert mod.main(["--stdin"]) == 0
     rows = db.get_pending_control_commands()
     assert len(rows) == 1 and rows[0]["command"] == "pause_entries"
+    assert rows[0]["payload_json"] == body
 
     # replay through the same path: enqueued once (UNIQUE nonce)
     monkeypatch.setattr("sys.stdin", __import__("io").StringIO(verify_out))
     assert mod.main(["--stdin"]) == 2
     assert len(db.get_pending_control_commands()) == 1
+
+    results = control.drain_and_apply(db, risk_halted=False)
+    assert len(results) == 1 and results[0]["status"] == "applied"
+    assert control.STATE.pause_entries is True
+
+
+def test_send_command_nested_payload_applies_after_verification(
+        monkeypatch, tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "send_command_nested", REPO / "scripts" / "send_command.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    db = LocalDB(db_path=str(tmp_path / "stdin-nested.db"))
+    monkeypatch.setattr(mod, "get_local_db", lambda: db)
+    monkeypatch.setattr(config, "PER_TRADE_PCT", 0.08)
+
+    ts = int(time.time() * 1000)
+    nonce = "nested-payload"
+    body = json.dumps({"command": "reduce_exposure_caps", "agent_id": "n8n",
+                       "payload": {"per_trade_pct": 0.05}},
+                      separators=(",", ":"), ensure_ascii=False)
+    sig = n8n_webhook_auth.sign_body(ts, nonce, body, identity="n8n")
+    verify_out = json.dumps({
+        "body": json.loads(body),
+        "headers": {"x-superbot-timestamp": str(ts),
+                    "x-superbot-nonce": nonce,
+                    "x-superbot-signature": sig}})
+    monkeypatch.setattr("sys.stdin", __import__("io").StringIO(verify_out))
+    assert mod.main(["--stdin"]) == 0
+    assert db.get_pending_control_commands()[0]["payload_json"] == body
+    results = control.drain_and_apply(db, risk_halted=False)
+    assert results[0]["status"] == "applied"
+    assert config.PER_TRADE_PCT == 0.05
 
 
 def test_send_command_stdin_unsigned_refused(monkeypatch, tmp_path, capsys):

@@ -9,11 +9,16 @@ Covers:
 - scripts/job_bridge.py runs an allowlisted argv and refuses unknown routes.
 """
 
+import io
 import json
 import sys
+import time
+import subprocess
 from pathlib import Path
 
+import config
 import n8n_client
+import n8n_webhook_auth
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import job_bridge  # noqa: E402  (scripts are not an installed package)
@@ -130,3 +135,151 @@ def test_job_bridge_allowlist_only():
     assert set(job_bridge.ROUTES) == {"command", "coordinate", "backtest", "collect"}
     for argv, _stdin in job_bridge.ROUTES.values():
         assert all(isinstance(a, str) for a in argv)  # argv list, never a shell string
+        assert (job_bridge.BASE_DIR / argv[0]).is_file()
+
+
+class _BridgeRequest:
+    def __init__(self, route, body, headers):
+        self.path = "/" + route
+        self.headers = {"Host": f"{job_bridge.HOST}:{job_bridge.PORT}",
+                        "Content-Length": str(len(body)), **headers}
+        self.rfile = io.BytesIO(body)
+        self.response = None
+
+    def _json(self, code, payload):
+        self.response = code, payload
+
+
+def _post_bridge(route, body, headers=None):
+    request = _BridgeRequest(route, body, headers or {})
+    job_bridge._Handler.do_POST(request)
+    return request.response
+
+
+def test_job_bridge_outer_hmac_is_fresh_and_replay_protected(
+        monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "SUPERBOT_WEBHOOK_SECRET", "bridge-test")
+    monkeypatch.setenv("SUPERBOT_WEBHOOK_SECRET", "bridge-test")
+    monkeypatch.setenv("SUPERBOT_NONCE_STORE_FILE",
+                       str(tmp_path / "bridge-nonces.json"))
+    import n8n_coordination
+    monkeypatch.setattr(job_bridge, "_NONCE_STORE",
+                        n8n_coordination._NonceStore(), raising=False)
+    monkeypatch.delenv("SUPERBOT_JOB_BRIDGE_HMAC_SECRET", raising=False)
+    body = b'{"limit":50}'
+    ts = str(int(time.time() * 1000))
+    nonce = "ab" * 16
+    sig = n8n_webhook_auth.sign_body(ts, nonce, body.decode())
+    headers = {"X-Superbot-Timestamp": ts, "X-Superbot-Nonce": nonce,
+               "X-Superbot-Signature": sig}
+    request = _BridgeRequest("backtest", body, headers)
+    assert job_bridge._verify_hmac(request, body) is True
+    assert job_bridge._verify_hmac(request, body) is False
+
+
+def test_job_bridge_replay_store_survives_restart(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "SUPERBOT_WEBHOOK_SECRET", "bridge-test")
+    monkeypatch.setenv("SUPERBOT_WEBHOOK_SECRET", "bridge-test")
+    monkeypatch.setenv("SUPERBOT_NONCE_STORE_FILE",
+                       str(tmp_path / "bridge-nonces.json"))
+    import n8n_coordination
+    monkeypatch.setattr(job_bridge, "_NONCE_STORE",
+                        n8n_coordination._NonceStore(), raising=False)
+    body = b'{"limit":50}'
+    ts = str(int(time.time() * 1000))
+    nonce = "ef" * 16
+    sig = n8n_webhook_auth.sign_body(ts, nonce, body.decode())
+    headers = {"X-Superbot-Timestamp": ts, "X-Superbot-Nonce": nonce,
+               "X-Superbot-Signature": sig}
+    request = _BridgeRequest("backtest", body, headers)
+    assert job_bridge._verify_hmac(request, body) is True
+    monkeypatch.setattr(job_bridge, "_NONCE_STORE",
+                        n8n_coordination._NonceStore(), raising=False)
+    assert job_bridge._verify_hmac(request, body) is False
+
+
+def test_job_bridge_forbids_no_hmac_override():
+    env = dict(__import__("os").environ)
+    env["SUPERBOT_ALLOW_NO_HMAC"] = "1"
+    env["PYTHONPATH"] = str(job_bridge.BASE_DIR / "scripts")
+    proc = subprocess.run(
+        [sys.executable, "-c", "import job_bridge"], cwd=job_bridge.BASE_DIR,
+        env=env, capture_output=True, text=True, timeout=10)
+    assert proc.returncode != 0
+    assert "SUPERBOT_ALLOW_NO_HMAC" in proc.stderr
+
+
+def test_gate_failure_does_not_consume_outer_nonce(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "SUPERBOT_WEBHOOK_SECRET", "bridge-test")
+    monkeypatch.setattr(config, "SUPERBOT_GATE_KEY", "expected-gate")
+    monkeypatch.setattr(config, "SUPERBOT_REQUIRE_GATE_KEY", True)
+    monkeypatch.setenv("SUPERBOT_WEBHOOK_SECRET", "bridge-test")
+    monkeypatch.setenv("SUPERBOT_NONCE_STORE_FILE",
+                       str(tmp_path / "bridge-nonces.json"))
+    import n8n_coordination
+    monkeypatch.setattr(job_bridge, "_NONCE_STORE",
+                        n8n_coordination._NonceStore(), raising=False)
+    monkeypatch.setattr(job_bridge, "run_route",
+                        lambda *a, **k: {"ok": True, "result": {}})
+    body = b'{"limit":50}'
+    ts = str(int(time.time() * 1000))
+    nonce = "ba" * 16
+    sig = n8n_webhook_auth.sign_body(ts, nonce, body.decode())
+    headers = {"X-Superbot-Timestamp": ts, "X-Superbot-Nonce": nonce,
+               "X-Superbot-Signature": sig, "X-Superbot-Gate-Key": "wrong"}
+    code, _result = _post_bridge("backtest", body, headers)
+    assert code == 403
+    headers["X-Superbot-Gate-Key"] = "expected-gate"
+    code, result = _post_bridge("backtest", body, headers)
+    assert code == 200
+    assert result["ok"] is True
+
+
+def test_backtest_and_collect_retain_outer_hmac(monkeypatch):
+    monkeypatch.setattr(job_bridge, "run_route",
+                        lambda *a, **k: {"ok": True, "result": {}})
+    for route in ("backtest", "collect"):
+        code, result = _post_bridge(route, b"{}")
+        assert code == 401
+        assert result["reason"] == "invalid HMAC"
+
+
+def test_command_and_coordinate_use_signed_inner_envelopes(
+        monkeypatch):
+    monkeypatch.setattr(config, "SUPERBOT_WEBHOOK_SECRET", "bridge-test")
+    monkeypatch.setenv("SUPERBOT_WEBHOOK_SECRET", "bridge-test")
+    monkeypatch.setenv("SUPERBOT_WEBHOOK_SECRET_OPERATOR", "operator-test")
+
+    def stub_child(route, body, timeout=None):
+        payload = json.loads(body)
+        low = {k.lower(): v for k, v in payload["headers"].items()}
+        raw = json.dumps(payload["body"], separators=(",", ":"))
+        identity = "operator" if route == "command" else None
+        ok, reason = n8n_webhook_auth.verify_request(
+            low["x-superbot-timestamp"], low["x-superbot-nonce"], raw,
+            low["x-superbot-signature"], identity=identity)
+        return {"ok": ok, "exit": 0 if ok else 2, "result": {"ok": ok}}
+
+    monkeypatch.setattr(job_bridge, "run_route", stub_child)
+    for index, route in enumerate(("command", "coordinate")):
+        command = {"command": "pause_entries", "agent_id": "operator"}
+        message = {"to_agent": "*", "type": "status", "body": "test"}
+        inner = command if route == "command" else message
+        raw = json.dumps(inner, separators=(",", ":"))
+        ts = str(int(time.time() * 1000))
+        nonce = f"{index + 1:02x}" * 16
+        identity = "operator" if route == "command" else None
+        sig = n8n_webhook_auth.sign_body(ts, nonce, raw, identity=identity)
+        headers = {"x-superbot-timestamp": ts, "x-superbot-nonce": nonce,
+                   "x-superbot-signature": sig}
+        envelope = json.dumps({"body": inner, "headers": headers}).encode()
+        code, result = _post_bridge(route, envelope)
+        assert code == 200, result
+        assert result["ok"] is True
+
+        bad = json.loads(envelope)
+        bad["headers"]["x-superbot-signature"] = "0" * 64
+        code, result = _post_bridge(route, json.dumps(bad).encode())
+        assert code == 200
+        assert result["ok"] is False
+        assert result["exit"] == 2

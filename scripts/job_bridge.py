@@ -20,7 +20,6 @@ import os
 import subprocess
 import sys
 import hmac
-import hashlib
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -38,45 +37,45 @@ READ_TIMEOUT = float(os.environ.get("SUPERBOT_JOB_BRIDGE_READ_TIMEOUT", "10.0"))
 # J7: Per-route cooldown (seconds) to prevent repeated triggers
 ROUTE_COOLDOWN_SECONDS = float(os.environ.get("SUPERBOT_JOB_BRIDGE_COOLDOWN", "60.0"))
 
-# J7: Require HMAC on ALL routes except /healthz
-REQUIRE_HMAC = {"command", "coordinate", "backtest", "collect"}
+# Unsigned jobs use outer HMAC; signed children verify their inner envelopes.
+REQUIRE_HMAC = {"backtest", "collect"}
 # J7: Routes that also require the gate key (X-Superbot-Gate-Key header)
 REQUIRE_GATE_KEY = {"backtest", "collect"}
 
 # Import config to get SUPERBOT_GATE_KEY
 import config
+import n8n_coordination
+import n8n_webhook_auth
+
+if os.environ.get("SUPERBOT_ALLOW_NO_HMAC") == "1":
+    raise RuntimeError("SUPERBOT_ALLOW_NO_HMAC=1 is forbidden")
+
+_NONCE_STORE = n8n_coordination._NonceStore()
 
 
 def _verify_hmac(request: BaseHTTPRequestHandler, body: bytes) -> bool:
     secret = os.environ.get("SUPERBOT_WEBHOOK_SECRET") or os.environ.get(
-        "SUPERBOT_JOB_BRIDGE_HMAC_SECRET")
+        "SUPERBOT_JOB_BRIDGE_HMAC_SECRET") or getattr(
+            config, "SUPERBOT_WEBHOOK_SECRET", "")
     if not secret:
-        # No secret configured: reject in production, allow only if explicitly dev
-        if os.environ.get("SUPERBOT_ALLOW_NO_HMAC") == "1":
-            log.warning("HMAC verification disabled (SUPERBOT_ALLOW_NO_HMAC=1)")
-            return True
         log.error("HMAC secret not configured - rejecting request")
         return False
     ts = request.headers.get("X-Superbot-Timestamp")
     nonce = request.headers.get("X-Superbot-Nonce")
     sig = request.headers.get("X-Superbot-Signature")
-    if not (ts and nonce and sig):
-        return False
     try:
-        expected = hmac.new(
-            secret.encode(),
-            f"{int(ts)}.{nonce}.{body.decode()}".encode(),
-            hashlib.sha256
-        ).hexdigest()
-    except Exception:
+        raw = body.decode()
+    except UnicodeDecodeError:
         return False
-    return hmac.compare_digest(expected, sig)
+    ok, _reason = n8n_webhook_auth.verify_request(
+        ts, nonce, raw, sig, store=_NONCE_STORE, secret=secret)
+    return ok
 
 
 # route -> (argv, wants_stdin)
 ROUTES = {
     "command": (["scripts/send_command.py", "--stdin"], True),
-    "coordinate": (["scripts/n8n_coordination.py"], True),
+    "coordinate": (["n8n_coordination.py"], True),
     "backtest": (["backtest.py", "--quick", "--limit", "50", "--top", "10",
                   "--jobs", "2"], False),
     "collect": (["legacy/data_collector.py", "--series", "KXBTC15M", "KXETH15M",
@@ -141,7 +140,6 @@ class _Handler(BaseHTTPRequestHandler):
         if route not in ROUTES:
             return self._json(404, {"ok": False, "reason": "unknown route"})
         
-        # J7: Require HMAC on all routes except healthz
         needs_hmac = route in REQUIRE_HMAC
         # J7: Require gate key on backtest/collect routes
         needs_gate_key = route in REQUIRE_GATE_KEY
@@ -152,9 +150,7 @@ class _Handler(BaseHTTPRequestHandler):
         # J7: Cap request body size using configurable limit
         length = min(length, MAX_BODY_SIZE)
         body = self.rfile.read(length)
-        if needs_hmac and not _verify_hmac(self, body):
-            return self._json(401, {"ok": False, "reason": "invalid HMAC"})
-        # J7: Verify gate key if required
+        # J7: Verify gate key before marking a valid HMAC nonce.
         if needs_gate_key:
             gate_key = self.headers.get("X-Superbot-Gate-Key", "")
             expected_gate_key = getattr(config, "SUPERBOT_GATE_KEY", "")
@@ -166,6 +162,8 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 if not hmac.compare_digest(gate_key, expected_gate_key):
                     return self._json(403, {"ok": False, "reason": "invalid gate key"})
+        if needs_hmac and not _verify_hmac(self, body):
+            return self._json(401, {"ok": False, "reason": "invalid HMAC"})
         try:
             return self._json(200, run_route(route, body))
         except subprocess.TimeoutExpired:

@@ -32,6 +32,7 @@ def control_db(tmp_path):
 def _secret(monkeypatch):
     monkeypatch.setattr(config, "SUPERBOT_WEBHOOK_SECRET", "h1-test-secret",
                         raising=False)
+    monkeypatch.setenv("SUPERBOT_WEBHOOK_SECRET_OPERATOR", "h1-test-secret")
 
 
 @pytest.fixture(autouse=True)
@@ -57,7 +58,7 @@ def _signed_row(db, command="pause_entries", agent_id="operator",
         nonce = uuid.uuid4().hex
     body = json.dumps({"command": command, **(payload or {})},
                       separators=(",", ":"), ensure_ascii=False)
-    sig = n8n_webhook_auth.sign_body(ts, nonce, body)
+    sig = n8n_webhook_auth.sign_body(ts, nonce, body, identity=agent_id)
     row_id = db.enqueue_control_command(command, agent_id, nonce, ts, body, sig)
     return row_id, ts, nonce, body
 

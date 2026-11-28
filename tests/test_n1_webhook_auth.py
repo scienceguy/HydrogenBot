@@ -15,6 +15,8 @@ No live n8n: every server is a local HTTPServer fake. Never --live.
 
 import io
 import json
+import multiprocessing
+import os
 import subprocess
 import sys
 import threading
@@ -39,6 +41,9 @@ from n8n_webhook_auth import NonceStore, sign_body, verify_request
 def _secret(monkeypatch, value="test-secret"):
     monkeypatch.setattr(config, "SUPERBOT_WEBHOOK_SECRET", value)
     monkeypatch.delenv("SUPERBOT_WEBHOOK_SECRET_FILE", raising=False)
+    for suffix in ("OPERATOR", "N8N", "CODING_AGENT"):
+        monkeypatch.setenv(f"SUPERBOT_WEBHOOK_SECRET_{suffix}",
+                           f"{value}-{suffix}")
     # B3: clear the nonce store so tests don't hit replay protection
     try:
         import n8n_coordination
@@ -123,6 +128,29 @@ def test_static_key_empty_when_unconfigured(monkeypatch):
     assert n8n_webhook_auth.static_key() == ""
     with pytest.raises(RuntimeError):
         sign_body("12345", "ab12", '{"a":1}')
+
+
+def test_control_identity_preflight_accepts_distinct_secrets(monkeypatch):
+    _secret(monkeypatch)
+    ok, reason = n8n_webhook_auth.preflight_control_secrets(
+        ("operator", "n8n", "ubuntu:opencode:kalshi_deepbot"))
+    assert ok is True
+    assert reason == "ok"
+
+
+def test_control_identity_preflight_rejects_duplicate_secrets(
+        monkeypatch, caplog, capsys):
+    _secret(monkeypatch)
+    canary = "duplicate-identity-canary"
+    monkeypatch.setenv("SUPERBOT_WEBHOOK_SECRET_OPERATOR", canary)
+    monkeypatch.setenv("SUPERBOT_WEBHOOK_SECRET_N8N", canary)
+    ok, reason = n8n_webhook_auth.preflight_control_secrets(
+        ("operator", "n8n", "ubuntu:opencode:kalshi_deepbot"))
+    assert ok is False
+    assert "distinct" in reason
+    assert canary not in reason + caplog.text
+    captured = capsys.readouterr()
+    assert canary not in captured.out + captured.err
 
 
 # ── sender → receiver HTTP round-trip ────────────────────────────────────
@@ -300,6 +328,9 @@ class _FakeN8n:
 def test_installer_rest_idempotent_no_db(monkeypatch, capsys):
     monkeypatch.delenv("SUPABASE_URL", raising=False)
     monkeypatch.delenv("SUPABASE_SERVICE_KEY", raising=False)
+    for suffix in ("OPERATOR", "N8N", "CODING_AGENT"):
+        monkeypatch.setenv(f"SUPERBOT_WEBHOOK_SECRET_{suffix}",
+                           f"identity-{suffix}")
     fake = _FakeN8n()
     try:
         url = f"http://127.0.0.1:{fake.port}"
@@ -320,16 +351,16 @@ def test_installer_rest_idempotent_no_db(monkeypatch, capsys):
 
     st = fake.state
     names = sorted(w["name"] for w in st["workflows"].values())
-    # All SuperBot workflows installed via REST API (no DB injection).
+    # All HydrogenBot workflows installed via REST API (no DB injection).
     # The settlement processor is skipped without Supabase creds.
     expected_names = [
-        "SuperBot Agent Dispatch", "SuperBot Backtest", "SuperBot Breaker Alert",
-        "SuperBot Control", "SuperBot Coordinate", "SuperBot Critical Alert",
-        "SuperBot Daily Digest", "SuperBot Daily Report", "SuperBot Data Collect",
-        "SuperBot Heartbeat Watchdog Kalshi", "SuperBot Heartbeat Watchdog Polymarket",
-        "SuperBot Monitor", "SuperBot Nightly Backtest Forecast",
-        "SuperBot Position Watchdog", "SuperBot Reconcile", "SuperBot Retrain ML",
-        "SuperBot Sync Lag Alert", "SuperBot Trade",
+        "HydrogenBot Agent Dispatch", "HydrogenBot Backtest", "HydrogenBot Breaker Alert",
+        "HydrogenBot Control", "HydrogenBot Coordinate", "HydrogenBot Critical Alert",
+        "HydrogenBot Daily Digest", "HydrogenBot Daily Report", "HydrogenBot Data Collect",
+        "HydrogenBot Heartbeat Watchdog Kalshi", "HydrogenBot Heartbeat Watchdog Polymarket",
+        "HydrogenBot Monitor", "HydrogenBot Nightly Backtest Forecast",
+        "HydrogenBot Position Watchdog", "HydrogenBot Reconcile", "HydrogenBot Retrain ML",
+        "HydrogenBot Sync Lag Alert", "HydrogenBot Trade",
     ]
     assert names == expected_names
     # settlement processor skipped without Supabase creds
@@ -348,13 +379,13 @@ def test_installer_rest_idempotent_no_db(monkeypatch, capsys):
         w["name"] for w in st["workflows"].values()
         if any(n["type"] == "n8n-nodes-base.webhook" for n in w["nodes"]))
     assert hooked == [
-        "SuperBot Agent Dispatch", "SuperBot Backtest", "SuperBot Breaker Alert",
-        "SuperBot Control", "SuperBot Coordinate", "SuperBot Critical Alert",
-        "SuperBot Data Collect", "SuperBot Monitor", "SuperBot Trade",
+        "HydrogenBot Agent Dispatch", "HydrogenBot Backtest", "HydrogenBot Breaker Alert",
+        "HydrogenBot Control", "HydrogenBot Coordinate", "HydrogenBot Critical Alert",
+        "HydrogenBot Data Collect", "HydrogenBot Monitor", "HydrogenBot Trade",
     ]
 
     # coordination workflow verifies the HMAC in a Code node before side effects
-    coord = next(w for w in st["workflows"].values() if w["name"] == "SuperBot Coordinate")
+    coord = next(w for w in st["workflows"].values() if w["name"] == "HydrogenBot Coordinate")
     code_nodes = [n for n in coord["nodes"] if n["type"] == "n8n-nodes-base.code"]
     assert code_nodes and "createHmac" in code_nodes[0]["parameters"]["jsCode"]
 
@@ -369,6 +400,27 @@ def test_installer_refuses_without_secret(monkeypatch, capsys):
     monkeypatch.setattr(inject_n8n_workflows, "load_api_key", lambda: "test-key")
     assert inject_n8n_workflows.main() == 1
     assert "SUPERBOT_WEBHOOK_SECRET" in capsys.readouterr().out
+
+
+def test_installer_refuses_duplicate_identity_secrets(monkeypatch, capsys):
+    canary = "installer-duplicate-canary"
+    for suffix in ("OPERATOR", "N8N", "CODING_AGENT"):
+        monkeypatch.setenv(f"SUPERBOT_WEBHOOK_SECRET_{suffix}", canary)
+    fake = _FakeN8n()
+    try:
+        url = f"http://127.0.0.1:{fake.port}"
+        monkeypatch.setattr(
+            inject_n8n_workflows, "N8nClient",
+            lambda api_key: n8n_client.N8nClient(base_url=url, api_key=api_key))
+        monkeypatch.setattr(inject_n8n_workflows, "load_api_key", lambda: "test-key")
+        monkeypatch.setattr(
+            inject_n8n_workflows.n8n_webhook_auth, "static_key", lambda: "gate")
+        monkeypatch.setattr(inject_n8n_workflows, "n8n_health_check", lambda: True)
+        rc = inject_n8n_workflows.main()
+    finally:
+        fake.stop()
+    assert rc == 1
+    assert canary not in capsys.readouterr().out
 
 
 # ── coordination receiver ────────────────────────────────────────────────
@@ -414,13 +466,145 @@ def test_coordination_accepts_signed(monkeypatch, capsys):
     assert rc == 0
     assert len(called) == 1
     assert "logstream" in " ".join(called[0][0])
-    assert "refused" not in capsys.readouterr().out
+    result = json.loads(capsys.readouterr().out)
+    assert result["success"] is True
+    assert result["event_written"] is True
 
 
-def test_coordination_escape_hatch(monkeypatch, capsys):
+def _signed_coordination_payload(nonce="cd" * 16):
+    ts = str(int(time.time() * 1000))
+    msg = {"to_agent": "*", "type": "status", "body": "replay test"}
+    body = json.dumps(msg, separators=(",", ":"), ensure_ascii=False)
+    return {"body": msg, "headers": {
+        "x-superbot-timestamp": ts, "x-superbot-nonce": nonce,
+        "x-superbot-signature": sign_body(ts, nonce, body)}}
+
+
+def _coordination_store(monkeypatch, tmp_path):
+    monkeypatch.setenv("SUPERBOT_NONCE_STORE_FILE",
+                       str(tmp_path / "coordination-nonces.json"))
+    store = n8n_coordination._NonceStore()
+    monkeypatch.setattr(n8n_coordination, "_NONCE_STORE", store)
+    return store
+
+
+def _nonce_process_worker(path, nonce, barrier, queue):
+    os.environ["SUPERBOT_NONCE_STORE_FILE"] = path
+    store = n8n_coordination._NonceStore()
+    barrier.wait()
+    queue.put(store.check_and_mark(nonce))
+
+
+def test_coordination_bad_signature_does_not_consume_nonce(
+        monkeypatch, tmp_path):
+    _secret(monkeypatch)
+    _coordination_store(monkeypatch, tmp_path)
+    payload = _signed_coordination_payload()
+    good_sig = payload["headers"]["x-superbot-signature"]
+    payload["headers"]["x-superbot-signature"] = "0" * 64
+    assert n8n_coordination._verify_payload(payload)[0] is False
+    payload["headers"]["x-superbot-signature"] = good_sig
+    assert n8n_coordination._verify_payload(payload) == (True, "ok")
+
+
+def test_coordination_replay_rejected_by_new_store(monkeypatch, tmp_path):
+    _secret(monkeypatch)
+    _coordination_store(monkeypatch, tmp_path)
+    payload = _signed_coordination_payload()
+    assert n8n_coordination._verify_payload(payload) == (True, "ok")
+    monkeypatch.setattr(n8n_coordination, "_NONCE_STORE",
+                        n8n_coordination._NonceStore())
+    assert n8n_coordination._verify_payload(payload)[0] is False
+
+
+def test_coordination_nonce_save_failure_fails_closed(monkeypatch, tmp_path):
+    _secret(monkeypatch)
+    store = _coordination_store(monkeypatch, tmp_path)
+    monkeypatch.setattr(store, "_save", lambda: False)
+    assert n8n_coordination._verify_payload(
+        _signed_coordination_payload())[0] is False
+
+
+def test_coordination_nonce_save_is_atomic_and_synced(
+        monkeypatch, tmp_path):
+    store = _coordination_store(monkeypatch, tmp_path)
+    replacements = []
+    syncs = []
+    real_replace = os.replace
+    real_fsync = os.fsync
+
+    def record_replace(src, dst):
+        replacements.append((src, dst))
+        return real_replace(src, dst)
+
+    def record_fsync(fd):
+        syncs.append(fd)
+        return real_fsync(fd)
+
+    monkeypatch.setattr(os, "replace", record_replace)
+    monkeypatch.setattr(os, "fsync", record_fsync)
+    assert store.check_and_mark("ab" * 16) is True
+    assert len(syncs) >= 2  # nonce file and parent directory
+    assert len(replacements) == 1
+    assert Path(replacements[0][1]) == store._path
+    assert json.loads(store._path.read_text())["ab" * 16]
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_coordination_nonce_is_exactly_once_across_processes(tmp_path):
+    ctx = multiprocessing.get_context("spawn")
+    workers = 8
+    barrier = ctx.Barrier(workers)
+    queue = ctx.Queue()
+    nonce = "ef" * 16
+    path = str(tmp_path / "shared-nonces.json")
+    processes = [ctx.Process(
+        target=_nonce_process_worker, args=(path, nonce, barrier, queue))
+        for _ in range(workers)]
+    for process in processes:
+        process.start()
+    for process in processes:
+        process.join(timeout=15)
+    try:
+        assert all(not process.is_alive() for process in processes)
+        results = [queue.get(timeout=2) for _ in processes]
+    finally:
+        for process in processes:
+            if process.is_alive():
+                process.terminate()
+                process.join(timeout=2)
+    assert results.count(True) == 1
+    assert results.count(False) == workers - 1
+
+
+def test_coordination_nonce_read_failure_fails_closed(monkeypatch, tmp_path):
+    _secret(monkeypatch)
+    path = tmp_path / "broken-nonces.json"
+    path.write_text("{not-json")
+    monkeypatch.setenv("SUPERBOT_NONCE_STORE_FILE", str(path))
+    monkeypatch.setattr(n8n_coordination, "_NONCE_STORE",
+                        n8n_coordination._NonceStore())
+    assert n8n_coordination._verify_payload(
+        _signed_coordination_payload())[0] is False
+
+
+def test_coordination_nan_nonce_timestamp_fails_closed(monkeypatch, tmp_path):
+    _secret(monkeypatch)
+    payload = _signed_coordination_payload()
+    nonce = payload["headers"]["x-superbot-nonce"]
+    path = tmp_path / "nan-nonces.json"
+    path.write_text('{"' + nonce + '": NaN}')
+    monkeypatch.setenv("SUPERBOT_NONCE_STORE_FILE", str(path))
+    monkeypatch.setattr(n8n_coordination, "_NONCE_STORE",
+                        n8n_coordination._NonceStore())
+    assert n8n_coordination._verify_payload(payload)[0] is False
+
+
+def test_coordination_rejects_legacy_insecure_override(monkeypatch, capsys):
     monkeypatch.setenv("INSECURE_COORDINATION_UNVERIFIED", "1")
     _secret(monkeypatch)
     msg = {"type": "status", "body": "hello"}
     rc, called = _run_handler(monkeypatch, {"body": msg})
-    assert rc == 0
-    assert len(called) == 1
+    assert rc == 1
+    assert called == []
+    assert json.loads(capsys.readouterr().out)["success"] is False

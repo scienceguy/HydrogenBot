@@ -1,5 +1,5 @@
 {
-  "name": "SuperBot Reconcile",
+  "name": "HydrogenBot Reconcile",
   "nodes": [
     {
       "id": "node_cron",

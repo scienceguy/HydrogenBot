@@ -1,5 +1,5 @@
 {
-  "name": "SuperBot Daily Report",
+  "name": "HydrogenBot Daily Report",
   "nodes": [
     {
       "id": "node_cron",
