@@ -58,14 +58,14 @@ def init_worker(markets):
 
 
 def _valid_quote(quote) -> bool:
-    """Accept only finite, non-bool numeric quotes in the venue's 1-100 range."""
+    """Accept only finite, non-bool numeric quotes in the venue's 1-99 range."""
     bid, ask = quote
     if isinstance(bid, bool) or isinstance(ask, bool):
         return False
     if not isinstance(bid, Number) or not isinstance(ask, Number):
         return False
     try:
-        return math.isfinite(bid) and math.isfinite(ask) and 0 < bid < ask <= 100
+        return math.isfinite(bid) and math.isfinite(ask) and 1 <= bid < ask <= 99
     except (TypeError, ValueError):
         return False
 
@@ -101,9 +101,10 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
 
     Entry uses the first real quote inside the configured window. A present
     minute_quotes mapping is the only valid entry source; top-level summary
-    prices never fill gaps in it. Quotes must be finite, non-bool numbers in
-    venue range. Maker entries need a valid trade-through after entry and no
-    later than minutes_in. Missing or post-expiry evidence means no trade.
+    prices never fill gaps in it. Entry minutes cannot exceed minutes_in.
+    Quotes must be finite, non-bool numbers with 1 <= bid < ask <= 99. Maker
+    entries need a valid trade-through after entry and no later than
+    minutes_in. Missing or post-expiry evidence means no trade.
     """
     ticker = market.get("ticker", "")
     ct = _parse_api_time(market.get("close_time", ""))
@@ -124,7 +125,7 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
     quotes = market.get("minute_quotes")
     eligible_minutes = sorted(
         m for m in (quotes or {})
-        if params.ENTRY_WINDOW_START_MIN <= m <= params.ENTRY_WINDOW_END_MIN
+        if params.ENTRY_WINDOW_START_MIN <= m <= min(params.ENTRY_WINDOW_END_MIN, minutes_in)
     )
     entry_minute_key = eligible_minutes[0] if eligible_minutes else None
     entry_price_proxy = None
@@ -138,7 +139,8 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
         if not _valid_quote((bid_at_entry, ask_at_entry)):
             return None
         # Compute OLS momentum slope (c/min) over prior quotes up to entry_minute_key
-        hist_pts = [(m, (quotes[m][0] or 0)) for m in sorted_mins if m <= entry_minute_key and quotes[m][0] is not None]
+        hist_pts = [(m, quotes[m][0]) for m in sorted_mins
+                    if m <= entry_minute_key and _valid_quote(quotes[m])]
         if len(hist_pts) < 2:
             return None
         xm = sum(x for x, _ in hist_pts) / len(hist_pts)
@@ -210,10 +212,10 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
         return None
 
     ep = entry_price_proxy
-    if ep is None or ep <= 0:
+    if ep is None or not 1 <= ep <= 99:
         return None
 
-    ep = max(1, min(99, int(ep)))
+    ep = int(ep)
 
     # Band check: entry price must be within the configured band
     if not (params.ENTRY_BAND_MIN <= ep <= params.ENTRY_BAND_MAX):
@@ -298,7 +300,11 @@ def _default_settlement_yes_won(market):
     if exp_val is None or exp_val == "" or floor_strike is None or floor_strike == "":
         return None
     try:
-        return float(exp_val) >= float(floor_strike)
+        expiration = float(exp_val)
+        strike = float(floor_strike)
+        if not math.isfinite(expiration) or not math.isfinite(strike):
+            return None
+        return expiration >= strike
     except (ValueError, TypeError):
         return None
 

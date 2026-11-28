@@ -7,6 +7,7 @@ from backtest_engine import (
     run_backtest,
     parameter_grid,
     _default_settlement_yes_won,
+    _valid_quote,
 )
 
 
@@ -146,6 +147,12 @@ class TestDefaultSettlement:
     def test_returns_none_on_missing_values(self):
         assert _default_settlement_yes_won({"expiration_value": None, "floor_strike": 1.0}) is None
         assert _default_settlement_yes_won({"expiration_value": 1.0, "floor_strike": None}) is None
+
+    @pytest.mark.parametrize("field", ["expiration_value", "floor_strike"])
+    @pytest.mark.parametrize("value", [float("nan"), float("inf")])
+    def test_non_finite_settlement_inputs_return_none(self, field, value):
+        market = {"expiration_value": 1.0, "floor_strike": 1.0, field: value}
+        assert _default_settlement_yes_won(market) is None
 
 
 class TestMinuteQuotes:
@@ -292,6 +299,34 @@ class TestEntryEvidence:
             STRATEGY_MODE="final_taker", ENTRY_BAND_MIN=95, ENTRY_BAND_MAX=99,
         )
         assert simulate_trade(m, params, balance=100.0) is None
+
+    @pytest.mark.parametrize("mode", ["early_maker", "final_taker", "momentum_maker"])
+    def test_entry_after_market_lifetime_means_no_trade(self, mode):
+        m = self._market({5: (25, 27), 6: (30, 31), 11: (95, 97), 12: (94, 95)})
+        close = datetime.fromisoformat(m["close_time"])
+        m["open_time"] = (close - timedelta(minutes=10)).isoformat()
+        params = self._params(mode, start=11.0, end=12.0)
+        assert simulate_trade(
+            m, params, balance=100.0,
+            settlement_yes_won=lambda mk: mk["result"] == "yes",
+        ) is None
+
+    def test_momentum_history_discards_invalid_quote_points(self):
+        m = self._market({5: (0, 0), 6: (30, 31), 7: (29, 30)})
+        params = self._params("momentum_maker", start=6.0, end=11.0, band_min=15)
+        assert simulate_trade(
+            m, params, balance=100.0,
+            settlement_yes_won=lambda mk: mk["result"] == "yes",
+        ) is None
+
+    @pytest.mark.parametrize("quote,expected", [
+        ((0.5, 1), False),
+        ((99, 100), False),
+        ((1, 2), True),
+        ((98, 99), True),
+    ])
+    def test_exact_venue_quote_boundaries(self, quote, expected):
+        assert _valid_quote(quote) is expected
 
     def test_reversed_percentage_caps_use_the_smaller_cap(self):
         m = _make_market(mid_cents=95, yes_won=True)
