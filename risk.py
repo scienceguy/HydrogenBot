@@ -6,6 +6,7 @@ Pulls from kalshi_15m_bot (70% cash floor, 30% exposure ceiling, 8% per trade,
 take, position tracking).
 """
 import logging
+import math
 import re
 import time
 from dataclasses import dataclass, field
@@ -262,8 +263,9 @@ class RiskManager:
                 return True, self.state.halt_reason
         return False, "ok"
 
-    def kelly_size(self, win_prob: float, entry_price_cents: int, 
-                   total_balance: float, aggressive_fill: bool = True) -> float:
+    def kelly_size(self, win_prob: float, entry_price_cents: int,
+                   total_balance: float, aggressive_fill: bool = True,
+                   series: str | None = None) -> float:
         """Calculate fractional Kelly bet size in dollars.
         
         Kelly fraction = (p * b - q) / b where:
@@ -295,11 +297,11 @@ class RiskManager:
         # Apply fractional Kelly multiplier
         kelly_fraction *= config.KELLY_FRACTION
         
-        # Must have positive edge after fees
-        # Net EV per contract = p * profit - q * loss - fee
-        # For MAKER mode (aggressive_fill=False), fee = 0
-        fee_rate = fees.FEE_RATE if aggressive_fill else 0.0
-        fee_per_contract = fee_rate * (entry_price_cents / 100.0) * (profit_cents / 100.0)
+        # Net EV is dollars per contract; MIN_EV_EDGE_PCT=0.05 means 5c.
+        price_dollars = entry_price_cents / 100.0
+        fee_per_contract = (fees.taker_fee_dollars(1.0, price_dollars, series=series)
+                            if aggressive_fill else
+                            fees.maker_fee_dollars(1.0, price_dollars, series=series))
         net_ev = p * (profit_cents / 100.0) - q * (loss_cents / 100.0) - fee_per_contract
         
         # Use small epsilon for floating-point comparison (net_ev can be 0.009999... vs 0.01)
@@ -325,9 +327,15 @@ class RiskManager:
             ask = market.no_ask
             depth = market.no_liquidity or 0
         
-        if bid is None or ask is None:
+        if (isinstance(bid, bool) or isinstance(ask, bool)
+                or not isinstance(bid, (int, float))
+                or not isinstance(ask, (int, float))):
             return False, f"no {side} book (bid={bid}, ask={ask})"
-        
+        if not (math.isfinite(bid) and math.isfinite(ask)):
+            return False, f"invalid {side} book (bid={bid}, ask={ask})"
+        if not (1 <= bid <= 99 and 1 <= ask <= 99 and bid < ask):
+            return False, f"invalid {side} book (bid={bid}, ask={ask})"
+
         spread = ask - bid
         if spread > config.MAX_SPREAD_CENTS:
             return False, f"spread {spread}c > max {config.MAX_SPREAD_CENTS}c"
@@ -451,14 +459,14 @@ class RiskManager:
                           mark_to_market_exposure: float = None,
                           ticker: str = None,
                           win_prob: float = None,
-                          entry_price_cents: int = None) -> float:
+                          entry_price_cents: int = None,
+                          aggressive_fill: bool | None = None) -> float:
         """
         Maximum we can spend on one trade right now.
         Returns 0.0 if no trades should be placed.
 
-        paper=True uses the dry-run knobs (see config.PAPER_*): a paper run
-        must be able to buy one 75-95c favourite contract or it never trades
-        and never compounds.
+        paper=True uses the same cash, exposure, and per-trade caps as live.
+        Experimental guard bypasses are controlled separately.
 
         If mark_to_market_exposure is provided, it's used for the exposure
         ceiling check (more accurate than cost-basis). The cost-basis exposure
@@ -481,11 +489,10 @@ class RiskManager:
         if portfolio <= 0:
             return 0.0
 
-        floor_pct = config.PAPER_CASH_FLOOR_PCT if paper else config.CASH_FLOOR_PCT
-        min_cash = config.PAPER_MIN_CASH_ABSOLUTE if paper else config.MIN_CASH_ABSOLUTE
-        ceiling_pct = (config.PAPER_EXPOSURE_CEILING_PCT if paper
-                       else config.EXPOSURE_CEILING_PCT)
-        per_trade_pct = config.PAPER_PER_TRADE_PCT if paper else config.PER_TRADE_PCT
+        floor_pct = config.CASH_FLOOR_PCT
+        min_cash = config.MIN_CASH_ABSOLUTE
+        ceiling_pct = config.EXPOSURE_CEILING_PCT
+        per_trade_pct = config.PER_TRADE_PCT
 
         # Exposure room under ceiling — use mark-to-market if available for
         # accuracy. When mtm is unavailable (None), skip the ceiling instead of
@@ -520,8 +527,10 @@ class RiskManager:
 
         # Kelly sizing with min EV edge (Pillar B)
         if ticker and win_prob is not None and entry_price_cents is not None:
-            kelly_dollars = self.kelly_size(  # reviewed: pass aggressive_fill for MAKER/TAKER fee difference
-                win_prob, entry_price_cents, portfolio, aggressive_fill=config.AGGRESSIVE_FILL
+            taker = config.AGGRESSIVE_FILL if aggressive_fill is None else aggressive_fill
+            kelly_dollars = self.kelly_size(
+                win_prob, entry_price_cents, portfolio, aggressive_fill=taker,
+                series=fees.series_from_ticker(ticker),
             )
             per_trade_cap = min(per_trade_cap, kelly_dollars)
 
@@ -540,7 +549,8 @@ class RiskManager:
               win_prob: float = None,
               entry_price_cents: int = None,
               market=None,
-              side: str = "") -> Tuple[bool, str]:
+              side: str = "",
+              aggressive_fill: bool | None = None) -> Tuple[bool, str]:
         """Final pre-order check. Returns (allowed, reason)."""
         # Paper-only guard bypass (PAPER_GUARDS_ENABLED=false); the live path
         # still enforces the halt, cooldown and per-market loss limit.
@@ -579,7 +589,8 @@ class RiskManager:
         max_trade = self.max_trade_dollars(
             cash, exposure, resting_orders_value, paper=paper, 
             mark_to_market_exposure=mtm_exp,
-            ticker=ticker, win_prob=win_prob, entry_price_cents=entry_price_cents
+            ticker=ticker, win_prob=win_prob, entry_price_cents=entry_price_cents,
+            aggressive_fill=aggressive_fill,
         )
 
         if trade_cost > max_trade:
@@ -595,7 +606,7 @@ class RiskManager:
         if not paper and (cash + exposure) < 10.0:
             min_cash = 0.00
         else:
-            min_cash = config.PAPER_MIN_CASH_ABSOLUTE if paper else config.MIN_CASH_ABSOLUTE
+            min_cash = config.MIN_CASH_ABSOLUTE
         # reviewed: enforce minimum cash buffer after trade cost
         if cash - trade_cost < min_cash - 1e-6:
             return False, f"cash floor: ${cash:.2f} - ${trade_cost:.2f} < ${min_cash:.2f}"

@@ -68,7 +68,7 @@ from market_finder import MarketInfo  # noqa: E402
 
 # Match `trader.py --dry`: the dry run sets DRY_RUN=True at runtime (the repo
 # .env ships DRY_RUN=false for live). Guards stay on (PAPER_GUARDS_ENABLED)
-# with the paper knobs (per-trade 15%, drawdown halt 90%).
+# with the live per-trade cap and the experimental drawdown halt setting.
 config.DRY_RUN = True
 
 log = logging.getLogger("dryrun_sim")
@@ -417,11 +417,12 @@ def simulate(tickers, days_n, start_balance):
 
         # Final pre-order risk gate (halt, cooldown, market loss, liquidity,
         # cash floor) — the same call the trader makes before placing.
+        is_taker = sig_pick.aggressive_fill
         ok, why = s.rm.check(
-            s.cash, exposure, contracts * entry_price / 100.0, t,
+            s.cash, exposure, sig_pick.dollar_risk, t,
             total_value=eq, resting_orders_value=0.0, paper=True,
             win_prob=sig_pick.win_prob, entry_price_cents=entry_price,
-            market=mkt, side=sig_pick.side,
+            market=mkt, side=sig_pick.side, aggressive_fill=is_taker,
         )
         if not ok:
             continue
@@ -432,7 +433,7 @@ def simulate(tickers, days_n, start_balance):
         # A taker order instead crosses the ask at placement: it fills now if
         # there is depth behind the quote (AGGRESSIVE_FILL pays the taker fee).
         fill_side = sig_pick.side
-        scan = [minute] if config.AGGRESSIVE_FILL else range(minute, 15)
+        scan = [minute] if is_taker else range(minute, 15)
         for m2 in scan:
             q2 = meta["book"].get(m2)
             if q2 is None:
@@ -445,8 +446,7 @@ def simulate(tickers, days_n, start_balance):
                 depth = q2["yes_vol"]
             # maker: the ask must reach our bid. taker: our entry already IS
             # the ask, so only the depth decides whether the fill happens.
-            crossed = side_ask <= entry_price if not config.AGGRESSIVE_FILL \
-                else entry_price >= side_ask
+            crossed = side_ask <= entry_price if not is_taker else entry_price >= side_ask
             if side_ask and crossed and depth > 0:
                 n = floor_contracts(min(contracts, depth))
                 if n <= 0:
@@ -455,14 +455,14 @@ def simulate(tickers, days_n, start_balance):
                 # taker fill would overstate P&L exactly like the old
                 # fabricated-fill bug did.
                 cost = fees.buy_cash_out(n, entry_price / 100.0,
-                                         taker=config.AGGRESSIVE_FILL)
+                                         taker=is_taker, series=meta["series"])
                 if cost <= 0:
                     break
                 s.cash -= cost
                 s.positions.append({
                     "ticker": t, "side": sig_pick.side,
                     "entry_price": entry_price, "contracts": n,
-                    "cost": cost, "filled_minute": minute,
+                    "cost": cost, "filled_minute": m2,
                 })
                 s.fills += 1
                 break
@@ -481,7 +481,7 @@ def summarize(s, days_n):
                if growth_day > 1 else float("inf"))
     # Two-phase projection: compound at the measured per-trade EV and
     # trades/day, but cap every trade at MAX_TRADE_DOLLARS once the bankroll
-    # is large enough that 15% of cash exceeds the venue's modelled cap.
+    # is large enough that the live per-trade share exceeds the modelled cap.
     cap_days = None
     if n and per_day > 0:
         avg_cost = sum(x["cost"] for x in s.trades) / n
@@ -489,7 +489,7 @@ def summarize(s, days_n):
         ev_per_dollar = avg_pnl / avg_cost if avg_cost else 0.0
         b, d = s.start_balance, 0
         while b < 3_250_000 and d < 36500:
-            trade_d = min(b * config.PAPER_PER_TRADE_PCT, config.MAX_TRADE_DOLLARS)
+            trade_d = min(b * config.PER_TRADE_PCT, config.MAX_TRADE_DOLLARS)
             b += per_day * trade_d * ev_per_dollar
             d += 1
         cap_days = d if b >= 3_250_000 else None
