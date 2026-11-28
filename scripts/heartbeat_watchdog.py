@@ -4,8 +4,8 @@ scripts/heartbeat_watchdog.py — N3 heartbeat watchdog per trader.
 
 Scheduled by the superbot-heartbeat-watchdog workflows (every 5 min).
 Reads the trader's last reported_state heartbeat from the local bot_state
-and alerts when it is stale. The local DB being unreadable is NOT an alert
-(the sync lag workflow covers that); it yields a skipped verdict instead.
+and alerts when it is stale. The local DB being unreadable yields a skipped
+verdict instead of a heartbeat-staleness alert.
 """
 
 import argparse
@@ -40,7 +40,7 @@ def check(trader: str, max_age_s: float, now: datetime | None = None,
         except Exception:
             get_bot_state = None
     if get_bot_state is None:
-        return {"alert": False, "skipped": "supabase unavailable", "trader": trader}
+        return {"alert": False, "skipped": "local SQLite unavailable", "trader": trader}
     try:
         payload = get_bot_state(key)
     except Exception as e:

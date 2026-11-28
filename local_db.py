@@ -1,29 +1,16 @@
 #!/usr/bin/env python3
-"""
-local_db.py — Local SQLite database for Kalshi SuperBot.
-
-Provides a local-first database layer that mirrors Supabase tables:
-- signals
-- orders
-- bot_state
-- backtest_runs
+"""Local SQLite persistence for Kalshi SuperBot.
 
 All writes go to local SQLite immediately (fast, reliable, offline-capable).
-A background sync thread pushes changes to Supabase periodically.
+The deprecated auto_sync constructor argument is accepted for compatibility but
+ignored; no remote client or background synchronization is started.
 
 Usage:
     from local_db import LocalDB
     db = LocalDB()
-    
-    # Write (immediate, local)
     db.insert_signal(signal_data)
     db.set_bot_state("session_pnl", 123.45)
-    
-    # Read (local)
     state = db.get_bot_state("session_pnl")
-    
-    # Sync to Supabase (manual or auto via background thread)
-    db.sync_to_supabase()
 """
 
 import hashlib
@@ -42,14 +29,6 @@ from typing import Optional, Dict, Any, List
 from pathlib import Path
 
 import config
-
-# Try to import supabase client for sync
-try:
-    from supabase_client import get_supabase, is_enabled as supabase_is_enabled
-    SUPABASE_AVAILABLE = True
-except ImportError:
-    SUPABASE_AVAILABLE = False
-    supabase_is_enabled = lambda: False
 
 log = logging.getLogger(__name__)
 
@@ -126,33 +105,10 @@ def get_db_path() -> Path:
 
 DB_PATH = get_db_path()
 
-# Sync interval (seconds) — configurable via env
-SYNC_INTERVAL = float(config.LOCAL_DB_SYNC_INTERVAL)
-
-# Sync circuit breaker — stops hammering a dead Supabase. D2 hardening.
-SYNC_BREAKER_MAX_FAILURES = int(config.LOCAL_DB_SYNC_BREAKER_MAX_FAILURES)
-SYNC_BREAKER_COOLDOWN_SECONDS = float(config.LOCAL_DB_SYNC_BREAKER_COOLDOWN_SECONDS)
-SYNC_MAX_ROW_ATTEMPTS = int(config.LOCAL_DB_SYNC_MAX_ROW_ATTEMPTS)
-# D4: online-backup retention + nightly cadence for the local mirror DBs.
+# D4: online-backup retention + nightly cadence for the local DBs.
 BACKUP_KEEP = 7          # most recent backups to keep per DB
 NIGHTLY_INTERVAL_S = 20 * 3600
 _PRUNE_EVERY_S = 3600    # min seconds between hourly retention prunes
-
-# Columns the remote Supabase `signals` / `pnl_ledger` tables actually have.
-# The local tables also carry D1/D3 bookkeeping columns (venue, mode,
-# origin_host, schema_version, sync_attempts, last_error, next_attempt_at);
-# posting those made every upsert fail, and the attempt cap then quarantined
-# and DELETEd the local audit/P&L row.
-_REMOTE_SIGNAL_COLS = frozenset((
-    "ts", "type", "ticker", "side", "price_cents", "contracts", "edge",
-    "model_prob", "reason", "executed", "blocked_reason", "outcome_won",
-    "outcome_pnl", "settled_at",
-))
-_REMOTE_PNL_LEDGER_COLS = frozenset((
-    "idempotency_key", "market_ticker", "realized_pnl_dollars", "fee_dollars",
-    "applied_at", "source",
-))
-
 
 def default_backup_dir() -> str:
     """Where nightly online backups live (SUPERBOT_DATA_DIR/backups/sqlite)."""
@@ -160,11 +116,9 @@ def default_backup_dir() -> str:
 
 
 class LocalDB:
-    """Local SQLite database with background Supabase sync."""
+    """Local SQLite database; no credentials or remote services required."""
 
-    # Tables the sync thread mirrors to Supabase. PolyLocalDB overrides this
-    # with its own table set (D2).
-    # pnl_ledger before signals for idempotency (settlement PnL before signal state)
+    # Legacy name retained for local schema/table iteration compatibility.
     SYNC_TABLES = ("bot_state", "pnl_ledger", "signals", "orders", "backtest_runs")
 
     # D4: source tag for critical integrity events (N3 catalog).
@@ -176,24 +130,8 @@ class LocalDB:
         self.backup_dir = backup_dir
         self._local = threading.local()
         self._lock = threading.RLock()
-        self._sync_thread = None
-        self._stop_sync = threading.Event()
-        self._auto_sync = auto_sync and supabase_is_enabled()
-        # D2: sync circuit breaker state + metrics
-        self._sync_breaker_open_until = 0.0
-        self._sync_breaker_failures = 0
-        self._sync_metrics = {
-            "sync_success_count": 0,
-            "sync_failure_count": 0,
-            "last_sync_ts": 0.0,
-            "breaker_opens": 0,
-            "breaker_state": "closed",
-        }
-        # M2: sync thread backoff on persistent failures
-        self._sync_consecutive_failures = 0
-        self._sync_backoff_seconds = 0.0
-        self._sync_max_backoff_seconds = float(config.LOCAL_DB_SYNC_MAX_BACKOFF_SECONDS)
-        
+        # compatibility: auto_sync is ignored; SQLite is always local-only.
+
         try:
             self._init_db()
             self._startup_integrity()
@@ -206,8 +144,6 @@ class LocalDB:
                                      "error": str(e)})
                 self._local = threading.local()
                 self._init_db()
-                if self._auto_sync:
-                    self._start_sync_thread()
                 return
             self._emit_critical("db.integrity_failed",
                                 {"status": "recreated", "db": self.db_path,
@@ -230,9 +166,6 @@ class LocalDB:
                 log.warning("Could not rename corrupt DB: %s", re)
             self._local = threading.local()
             self._init_db()
-
-        if self._auto_sync:
-            self._start_sync_thread()
 
     def _get_conn(self) -> sqlite3.Connection:
         """Get or create a dedicated connection per thread for true isolation."""
@@ -960,7 +893,7 @@ class LocalDB:
                 return 0.0
 
     def get_unsynced_pnl_rows(self) -> list:
-        """Get unsynced pnl_ledger rows for cloud sync."""
+        """Get unsynced pnl_ledger rows with the legacy synced flag clear."""
         conn = self._get_conn()
         with self._lock:
             try:
@@ -976,7 +909,7 @@ class LocalDB:
     get_unsynced_pnl_ledger = get_unsynced_pnl_rows
 
     def get_unsynced_bot_state(self) -> list:
-        """Get unsynced bot_state rows for cloud sync."""
+        """Get unsynced bot_state rows with the legacy synced flag clear."""
         conn = self._get_conn()
         with self._lock:
             try:
@@ -989,7 +922,7 @@ class LocalDB:
                 return []
 
     def get_unsynced_signals(self) -> list:
-        """Get unsynced signals rows for cloud sync."""
+        """Get unsynced signals rows with the legacy synced flag clear."""
         conn = self._get_conn()
         with self._lock:
             try:
@@ -1002,7 +935,7 @@ class LocalDB:
                 return []
 
     def get_unsynced_orders(self) -> list:
-        """Get unsynced orders rows for cloud sync."""
+        """Get unsynced orders rows with the legacy synced flag clear."""
         conn = self._get_conn()
         with self._lock:
             try:
@@ -1043,7 +976,7 @@ class LocalDB:
         return None
 
     def mark_pnl_synced(self, idempotency_key: str) -> bool:
-        """Mark a pnl_ledger row as synced to Supabase."""
+        """Set the legacy synced flag on a local pnl_ledger row."""
         conn = self._get_conn()
         with self._lock:
             try:
@@ -1060,8 +993,7 @@ class LocalDB:
     def delete_pnl_ledger_entry(self, idempotency_key: str) -> bool:
         """Delete a pnl_ledger entry by idempotency key.
         
-        Used when Supabase sync fails after local insert — we need to remove
-        the local record so it can be retried on the next cycle.
+        Used to remove a duplicate local record before retrying a workflow.
         """
         conn = self._get_conn()
         with self._lock:
@@ -1351,80 +1283,6 @@ class LocalDB:
                 log.warning("insert_backtest_run error: %s", e)
                 return False
 
-    # ── Supabase sync ───────────────────────────────────────────────────────────
-
-    # -- circuit breaker ----------------------------------------------------------
-
-    def _sync_breaker_closed(self) -> bool:
-        """Return True if the sync circuit breaker is closed (sync allowed)."""
-        now = time.time()
-        if self._sync_breaker_open_until > 0 and now < self._sync_breaker_open_until:
-            return False
-        if self._sync_breaker_open_until > 0:
-            # Half-open probe: allow one attempt
-            self._sync_breaker_open_until = 0.0
-            self._sync_breaker_failures = 0
-            self._sync_metrics["breaker_state"] = "half-open"
-        return True
-
-    def _sync_breaker_success(self) -> None:
-        """Record a successful sync; reset breaker."""
-        self._sync_breaker_failures = 0
-        self._sync_breaker_open_until = 0.0
-        self._sync_metrics["breaker_state"] = "closed"
-
-    def _sync_breaker_failure(self) -> None:
-        """Record a failed sync; open breaker if max failures reached."""
-        self._sync_breaker_failures += 1
-        self._sync_metrics["sync_failure_count"] += 1
-        if self._sync_breaker_failures >= SYNC_BREAKER_MAX_FAILURES:
-            self._sync_breaker_open_until = time.time() + SYNC_BREAKER_COOLDOWN_SECONDS
-            self._sync_metrics["breaker_opens"] += 1
-            self._sync_metrics["breaker_state"] = "open"
-            log.warning(
-                "Supabase sync circuit breaker OPEN after %d failures — cooldown %ds",
-                self._sync_breaker_failures, int(SYNC_BREAKER_COOLDOWN_SECONDS),
-            )
-
-    def _record_sync_failure(self, table: str, pk_col: str, pk_val, attempts: int,
-                             wait: int, row_dict: Dict[str, Any], error: str) -> None:
-        """D3: persist one sync failure. Past the attempt cap the row is copied
-        to sync_quarantine (durable poison record) and marked synced = -1 so it
-        stops being retried.
-
-        It is NOT deleted: the local table is the system of record for realized
-        P&L and the trade audit, and losing it is worse than a sticky row.
-        """
-        conn = self._get_conn()
-        with self._lock:
-            try:
-                if attempts >= SYNC_MAX_ROW_ATTEMPTS:
-                    conn.execute(
-                        "INSERT OR REPLACE INTO sync_quarantine "
-                        "(table_name, pk, row_json, attempts, last_error) "
-                        "VALUES (?, ?, ?, ?, ?)",
-                        (table, str(pk_val), json.dumps(row_dict, default=str),
-                         attempts, error[:500]))
-                    # -1, not a DELETE: synced = 0 stops retrying it, and the
-                    # row stays for audit / manual re-sync.
-                    conn.execute(
-                        f"UPDATE {table} SET synced = -1, sync_attempts = ?, "
-                        f"last_error = ?, next_attempt_at = NULL "
-                        f"WHERE {pk_col} = ?",
-                        (attempts, error[:500], pk_val))
-                    log.warning("quarantined poison %s row %s after %d attempts "
-                                "(kept locally, synced = -1)",
-                                table, pk_val, attempts)
-                else:
-                    conn.execute(
-                        f"UPDATE {table} SET sync_attempts = ?, last_error = ?, "
-                        f"next_attempt_at = datetime('now', ?) WHERE {pk_col} = ?",
-                        (attempts, error[:500], f"+{int(wait)} seconds", pk_val))
-                conn.commit()
-            except Exception as qe:
-                log.warning("_record_sync_failure(%s, %s) failed: %s",
-                            table, pk_val, qe)
-
     # ─── D4: online backups + integrity ────────────────────────────────────
     def integrity_check(self, *, read_only: bool = True) -> tuple[bool, str]:
         """PRAGMA integrity_check on a dedicated connection.
@@ -1648,228 +1506,6 @@ class LocalDB:
         except OSError:
             pass
         return out
-
-    def _sync_table(self, table: str, supabase_client) -> int:
-        """Sync unsynced rows from local table to Supabase. Returns count synced.
-
-        D2 hardening:
-        - Circuit breaker: skips sync entirely if breaker is open.
-        - Per-row retry with exponential backoff: tracks attempts per
-          (table, pk) and skips rows that need backoff this cycle.
-        - Dead letters: rows exceeding SYNC_MAX_ROW_ATTEMPTS are skipped
-          forever (in-memory) so they don't block sync of other rows.
-        """
-        if not self._sync_breaker_closed():
-            self._sync_metrics["breaker_state"] = "open"
-            return 0
-
-        # Validate table name against whitelist to prevent SQL injection
-        if table not in self.SYNC_TABLES:
-            log.warning("Sync rejected: table %r not in SYNC_TABLES whitelist", table)
-            return 0
-
-        conn = self._get_conn()
-        # Use appropriate timestamp column for ordering
-        order_col = "updated_at" if table == "bot_state" else "created_at"
-        with self._lock:
-            rows = conn.execute(
-                f"SELECT * FROM {table} WHERE synced = 0 "
-                f"AND (next_attempt_at IS NULL OR next_attempt_at <= datetime('now')) "
-                f"ORDER BY {order_col} LIMIT 100"
-            ).fetchall()
-
-        if not rows:
-            return 0
-
-        synced_count = 0
-        table_failures = 0
-        for row in rows:
-            row_dict = dict(row)
-            row_dict.pop("synced", None)
-            row_dict.pop("created_at", None)
-            row_dict.pop("updated_at", None)
-
-            # Get primary key for update
-            if table == "bot_state":
-                pk_col = "key"
-                pk_val = row_dict[pk_col]
-            elif table == "pnl_ledger":
-                pk_col = "idempotency_key"
-                pk_val = row_dict[pk_col]
-            else:
-                pk_col = "id"
-                pk_val = row_dict["id"]
-                if not table.startswith("poly_"):
-                    row_dict.pop("id")
-
-            # D3: persisted retry/backoff/quarantine. Attempts survive
-            # restarts; a row that keeps failing is moved to
-            # sync_quarantine instead of dead-lettering in memory (which a
-            # restart would lose).
-            attempts = int(row_dict.get("sync_attempts", 0) or 0) + 1
-            wait = min(2 ** attempts, 3600)
-
-            try:
-                # Map local column names to Supabase column names
-                if table == "signals":
-                    if not row_dict.get("type"):
-                        row_dict["type"] = "taker"
-                    # Whitelist to the remote schema (see _REMOTE_SIGNAL_COLS);
-                    # row_dict keeps the local-only columns for quarantine.
-                    signal_data = {k: v for k, v in row_dict.items()
-                                   if k in _REMOTE_SIGNAL_COLS}
-                    result = supabase_client.insert_signal(signal_data)
-                elif table == "orders":
-                    # Strip columns that may not exist in remote Supabase schema yet
-                    # (fill_price_cents, outcome_won, pnl_dollars, settled_at may
-                    #  need manual ALTER TABLE on remote). Local DB keeps them all.
-                    order_data = {k: v for k, v in row_dict.items()
-                                  if k in ("ts", "ticker", "side", "contracts",
-                                           "price_cents", "order_id", "status",
-                                           "fees_dollars", "cycles")}
-                    # remote orders.action is NOT NULL with no default
-                    order_data["action"] = "buy"
-                    result = supabase_client.insert_order(order_data)
-                elif table == "bot_state":
-                    key = row_dict.pop("key")
-                    raw_val = row_dict.pop("value_json")
-                    try:
-                        value = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
-                    except Exception as je:
-                        log.warning("Corrupt bot_state value_json for %s (%s) — syncing raw string", key, je)
-                        value = str(raw_val)
-                    result = supabase_client.set_bot_state(key, value)
-                elif table == "pnl_ledger":
-                    ledger_data = {k: v for k, v in row_dict.items()
-                                   if k in _REMOTE_PNL_LEDGER_COLS}
-                    result = supabase_client.insert_pnl_ledger(ledger_data)
-                elif table == "backtest_runs":
-                    raw_params = row_dict.pop("params_json")
-                    try:
-                        params = json.loads(raw_params) if isinstance(raw_params, str) else raw_params
-                    except Exception as je:
-                        log.warning("Corrupt params_json in backtest_runs: %s", je)
-                        params = {"raw": str(raw_params)}
-                    metrics = {k: v for k, v in row_dict.items() if k != "ts"}
-                    result = supabase_client.insert_backtest_run(params, metrics)
-                elif table.startswith("poly_"):
-                    # D2: poly tables mirror to same-named remote tables.
-                    result = supabase_client.upsert_table(table, row_dict)
-                else:
-                    continue
-
-                if result:
-                    with self._lock:
-                        conn.execute(
-                            f"UPDATE {table} SET synced = 1, sync_attempts = 0, "
-                            f"last_error = NULL, next_attempt_at = NULL "
-                            f"WHERE {pk_col} = ?", (pk_val,)
-                        )
-                        conn.commit()
-                    synced_count += 1
-                    self._sync_metrics["sync_success_count"] += 1
-                else:
-                    # Sync returned False — record the attempt (may quarantine)
-                    self._record_sync_failure(table, pk_col, pk_val,
-                                              attempts, wait, row_dict,
-                                              "upsert returned False")
-                    table_failures += 1
-                    log.warning("Failed to sync %s row %s to Supabase", table, pk_val)
-            except Exception as e:
-                self._record_sync_failure(table, pk_col, pk_val,
-                                          attempts, wait, row_dict, str(e))
-                table_failures += 1
-                log.warning("Error syncing %s row %s: %s", table, pk_val, e)
-
-        # Circuit breaker: if any rows failed in this batch, count it as a
-        # partial failure. If ALL rows failed, trip the breaker.
-        if table_failures > 0 and synced_count == 0 and len(rows) > 0:
-            self._sync_breaker_failure()
-        elif synced_count > 0:
-            self._sync_breaker_success()
-
-        self._sync_metrics["last_sync_ts"] = time.time()
-        return synced_count
-
-    def sync_to_supabase(self, supabase_client=None) -> Dict[str, int]:
-        """Push all unsynced local changes to Supabase. Returns counts per table.
-
-        If ``supabase_client`` is not provided, it is fetched via
-        ``get_supabase()``. The parameter exists for testing with a fake
-        client.
-
-        Conflict policy: local rows for trades are authoritative (remote is
-        a mirror, keyed by order_id / signal_id / pnl idempotency_key /
-        poly row id, merged via on_conflict upserts). Remote config tables
-        are read-only to the traders."""
-        if not supabase_is_enabled():
-            return {t: 0 for t in self.SYNC_TABLES}
-
-        # Circuit breaker check: if open, skip entire sync cycle
-        if not self._sync_breaker_closed():
-            self._sync_metrics["breaker_state"] = "open"
-            return {t: 0 for t in self.SYNC_TABLES}
-
-        if supabase_client is None:
-            try:
-                supabase_client = get_supabase()
-            except Exception as e:
-                log.warning("Could not get Supabase client for sync: %s", e)
-                self._sync_breaker_failure()
-                return {t: 0 for t in self.SYNC_TABLES}
-
-        results = {}
-        # Sync tables with compatible schemas
-        # bot_state uses per-row upsert and is critical for PnL — sync it FIRST
-        # so session_pnl isn't stalled behind large tables.
-        for table in self.SYNC_TABLES:
-            count = self._sync_table(table, supabase_client)
-            results[table] = count
-            if count > 0:
-                log.info("Synced %d rows from %s to Supabase", count, table)
-
-        return results
-
-    def get_sync_health(self) -> Dict[str, Any]:
-        """Return sync health metrics and circuit breaker state."""
-        now = time.time()
-        breaker_open = self._sync_breaker_open_until > 0 and now < self._sync_breaker_open_until
-        return {
-            **dict(self._sync_metrics),
-            "breaker_open": breaker_open,
-            "breaker_open_until": self._sync_breaker_open_until,
-            "breaker_failures": self._sync_breaker_failures,
-            "quarantined_rows": self.quarantine_count(),
-            "supabase_enabled": supabase_is_enabled(),
-            "auto_sync": self._auto_sync,
-        }
-
-    def get_sync_lag_stats(self) -> Dict[str, Any]:
-        """N3: mirror lag for the sync.lag event — unsynced row count and the
-        age (seconds) of the oldest unsynced row across the mirrored tables.
-        """
-        tables = self.SYNC_TABLES
-        total = 0
-        oldest = 0.0
-        conn = self._get_conn()
-        with self._lock:
-            for table in tables:
-                try:
-                    row = conn.execute(
-                        f"SELECT COUNT(*), "
-                        f"COALESCE(MAX((julianday('now') - julianday(created_at)) * 86400.0), 0.0) "
-                        f"FROM {table} WHERE synced = 0"
-                    ).fetchone()
-                    total += int(row[0] or 0)
-                    oldest = max(oldest, float(row[1] or 0.0))
-                except Exception as e:
-                    log.debug("get_sync_lag_stats(%s): %s", table, e)
-        return {
-            "unsynced_count": total,
-            "oldest_unsynced_age_s": oldest,
-            "last_success_ts": self._sync_metrics.get("last_sync_ts", 0.0),
-            "quarantined": self.quarantine_count(),
-        }
 
     def quarantine_count(self) -> int:
         """D3: rows moved to sync_quarantine (poison rows that failed N times)."""
@@ -2382,49 +2018,8 @@ class LocalDB:
                         "max_ms": round(vals[-1], 2)})
         return out
 
-    def _sync_loop(self):
-        """Background sync loop with exponential backoff on persistent failures (M2)."""
-        while not self._stop_sync.is_set():
-            # Use backoff if we have consecutive failures, otherwise normal interval
-            wait_time = self._sync_backoff_seconds if self._sync_backoff_seconds > 0 else SYNC_INTERVAL
-            self._stop_sync.wait(wait_time)
-            if not self._stop_sync.is_set():
-                try:
-                    self.sync_to_supabase()
-                    # Success: reset backoff
-                    if self._sync_consecutive_failures > 0:
-                        log.info("Supabase sync recovered after %d failures", self._sync_consecutive_failures)
-                    self._sync_consecutive_failures = 0
-                    self._sync_backoff_seconds = 0.0
-                except Exception as e:
-                    self._sync_consecutive_failures += 1
-                    # Exponential backoff: double each failure, capped at max
-                    self._sync_backoff_seconds = min(
-                        SYNC_INTERVAL * (2 ** (self._sync_consecutive_failures - 1)),
-                        self._sync_max_backoff_seconds
-                    )
-                    log.warning("Background sync error (failure %d/%d, next retry in %.0fs): %s",
-                                self._sync_consecutive_failures, int(self._sync_max_backoff_seconds / SYNC_INTERVAL) + 1,
-                                self._sync_backoff_seconds, e)
-
-    def _start_sync_thread(self):
-        """Start background sync thread."""
-        if self._sync_thread is None or not self._sync_thread.is_alive():
-            self._stop_sync.clear()
-            self._sync_thread = threading.Thread(target=self._sync_loop, daemon=True)
-            self._sync_thread.start()
-            log.info("Background Supabase sync started (interval: %ds)", SYNC_INTERVAL)
-
-    def stop_sync(self):
-        """Stop background sync thread."""
-        self._stop_sync.set()
-        if self._sync_thread and self._sync_thread.is_alive():
-            self._sync_thread.join(timeout=5)
-            log.info("Background Supabase sync stopped")
-
     def close(self):
-        """Close database connection and stop sync."""
-        self.stop_sync()
+        """Close the thread-local database connection."""
         if hasattr(self, "_local") and hasattr(self._local, "conn") and self._local.conn:
             try:
                 self._local.conn.close()
@@ -2468,8 +2063,8 @@ class PolyLocalDB(LocalDB):
     """D2: Polymarket US local-first system of record.
 
     The JSON snapshot (poly_us_state.json) and JSONL ledgers remain the
-    crash-recovery export; this DB is the queryable record and the Supabase
-    sync source. Same WAL/backup properties as the kalshi LocalDB.
+    crash-recovery export; this DB is the queryable record. Same WAL/backup
+    properties as the kalshi LocalDB.
     """
 
     SYNC_TABLES = ("poly_orders", "poly_positions", "poly_fills",
@@ -3069,7 +2664,7 @@ class PolyLocalDB(LocalDB):
             return False
 
 class LocalDBAPI:
-    """SupabaseClient-compatible API using local database."""
+    """Legacy database API backed only by local SQLite."""
     
     def __init__(self):
         self.db = get_local_db()
@@ -3109,17 +2704,12 @@ class LocalDBAPI:
         """Always True for local DB — no external credentials needed."""
         return True
     
-    def sync_now(self) -> Dict[str, int]:
-        """Manually trigger sync to Supabase."""
-        return self.db.sync_to_supabase()
-
-
 # Global LocalDB API instance (lazy)
 _local_db_api: Optional[LocalDBAPI] = None
 
 
 def get_local_db_api() -> LocalDBAPI:
-    """Get or create the global LocalDBAPI instance (SupabaseClient-compatible)."""
+    """Get or create the global local SQLite API instance."""
     global _local_db_api
     if _local_db_api is None:
         _local_db_api = LocalDBAPI()

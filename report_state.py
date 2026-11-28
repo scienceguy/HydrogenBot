@@ -3,7 +3,7 @@
 One classification per cycle per trader: trading / idle-no-signal / halted /
 cooldown / degraded / stopped. Emitted to the superbot-monitor n8n webhook and
 bot_state ONLY on state change, plus a heartbeat (default 15 min) so a quiet bot
-is still visible. Every emit is best-effort: a broken webhook or Supabase write
+is still visible. Every emit is best-effort: a broken webhook or SQLite write
 can never crash or slow the trading cycle.
 """
 from __future__ import annotations
@@ -35,11 +35,7 @@ def _get_n8n():
 
 
 def _get_state_db():
-    """D1: heartbeat state goes to the local DB; the sync thread mirrors it.
-
-    Writing remote Supabase inline put a synchronous HTTP call in the trading
-    cycle; the local write keeps the same key the sync path upserts by.
-    """
+    """Heartbeat state goes directly to the local SQLite bot_state table."""
     global _state_db
     if _state_db is None:
         try:
