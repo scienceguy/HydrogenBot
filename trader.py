@@ -2455,6 +2455,49 @@ def _run_kalshi_resting_guard(client, state, markets) -> dict:
 
 _kalshi_guard_stop = threading.Event()
 _kalshi_guard_thread = None
+_kalshi_ws_client = None
+
+
+def _start_kalshi_ws():
+    """Start the existing Kalshi WS singleton; subscriptions happen in cycle."""
+    global _kalshi_ws_client
+    import kalshi_ws
+    if _kalshi_ws_client is None:
+        _kalshi_ws_client = kalshi_ws.get_kalshi_ws()
+    _kalshi_ws_client.start()
+    return _kalshi_ws_client
+
+
+def _stop_kalshi_ws() -> None:
+    global _kalshi_ws_client
+    if _kalshi_ws_client is not None:
+        _kalshi_ws_client.stop()
+        _kalshi_ws_client = None
+
+
+def _fresh_ws_timestamp(ticker: str, tick) -> float | None:
+    """Record a fresh tick at its source time, or reject it closed."""
+    timestamp = getattr(tick, "timestamp", None)
+    yes_bid = getattr(tick, "yes_bid", None)
+    yes_ask = getattr(tick, "yes_ask", None)
+    if not isinstance(timestamp, (int, float)) or timestamp <= 0:
+        return None
+    age = time.time() - timestamp
+    if age < 0 or age > float(getattr(config, "GATES_MAX_BOOK_AGE_SECONDS", 5.0)):
+        return None
+    if yes_bid is None or yes_ask is None:
+        return None
+    no_bid = getattr(tick, "no_bid", None)
+    kwargs = {}
+    if "observed_at" in inspect.signature(se.record_ws_bbo).parameters:
+        kwargs["observed_at"] = timestamp
+    accepted = se.record_ws_bbo(
+        ticker,
+        yes_bid_cents=int(round(float(yes_bid) * 100)),
+        no_bid_cents=(int(round(float(no_bid) * 100)) if no_bid is not None else None),
+        **kwargs,
+    )
+    return timestamp if accepted is not False else None
 
 
 def start_kalshi_resting_guard_thread(client, state, markets_provider) -> threading.Thread | None:
@@ -2589,26 +2632,33 @@ def cycle(client: KalshiClient) -> None:
         state.latest_markets = markets
         state._cached_markets_ts = _now_read
 
-    # Overlay subsecond kalshi_ws BBO ticks onto cached markets (0 REST calls)
+    # Overlay only fresh, timestamped kalshi_ws BBO ticks (0 REST calls).
     try:
         import kalshi_ws
         _ws = kalshi_ws.get_kalshi_ws()
+        subscribed = getattr(state, "_kalshi_ws_subscriptions", set())
+        new_tickers = [m.ticker for m in markets if m.ticker not in subscribed]
+        if new_tickers:
+            _ws.subscribe_ticker(new_tickers)
+            subscribed.update(new_tickers)
+            state._kalshi_ws_subscriptions = subscribed
         if _ws and _ws.is_connected():
             for _m in markets:
                 _td = _ws.get_ticker(_m.ticker)
-                if _td:
-                    book_timestamps = getattr(state, "_market_book_timestamps", {})
-                    book_timestamps[_m.ticker] = _td.timestamp
-                    state._market_book_timestamps = book_timestamps
-                    if getattr(_td, "yes_bid", None):
-                        _m.yes_bid = int(_td.yes_bid)
-                    if getattr(_td, "yes_ask", None):
-                        _m.yes_ask = int(_td.yes_ask)
-                    if _m.yes_bid and _m.yes_ask:
-                        _m.no_bid = 100 - _m.yes_ask
-                        _m.no_ask = 100 - _m.yes_bid
-    except Exception:
-        pass
+                if not _td:
+                    continue
+                timestamp = _fresh_ws_timestamp(_m.ticker, _td)
+                if timestamp is None:
+                    continue
+                book_timestamps = getattr(state, "_market_book_timestamps", {})
+                book_timestamps[_m.ticker] = timestamp
+                state._market_book_timestamps = book_timestamps
+                _m.yes_bid = int(round(float(_td.yes_bid) * 100))
+                _m.yes_ask = int(round(float(_td.yes_ask) * 100))
+                _m.no_bid = 100 - _m.yes_ask
+                _m.no_ask = 100 - _m.yes_bid
+    except Exception as e:
+        log.debug("Kalshi WS overlay failed: %s", type(e).__name__)
     state.tradeable_brackets = len(markets)
     state.available_active_markets = getattr(markets, "total_available", len(markets))
     state.available_markets_count = state.available_active_markets
@@ -4031,6 +4081,7 @@ def main() -> None:
         _run_loop(args)
     finally:
         stop_kalshi_resting_guard_thread()
+        _stop_kalshi_ws()
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_UN)
             os.close(lock_fd)
@@ -4259,6 +4310,10 @@ def _run_loop(args) -> None:
         log.warning("WebSocket spot streams failed to start: %s - using REST only", type(e).__name__)
 
     client = KalshiClient()
+    try:
+        _start_kalshi_ws()
+    except Exception as e:
+        log.warning("Kalshi WS startup failed: %s", type(e).__name__)
     # B6: per-series fee models — a live start on an unknown fee_type refuses here.
     _refresh_series_fee_models(client, live=not config.DRY_RUN)
     state.last_series_fee_refresh = time.time()
@@ -4460,6 +4515,7 @@ def _run_loop(args) -> None:
         # no-trade cycle.
         cycle(client)
         stop_kalshi_resting_guard_thread()
+        _stop_kalshi_ws()
         client.close()
         return
 
@@ -4660,7 +4716,8 @@ def _run_loop(args) -> None:
     except Exception as e:
         log.warning("Could not stop local DB sync on shutdown: %s", e)
 
-    # Release the HTTP session's sockets on clean shutdown.
+    # Release market-data and HTTP resources on clean shutdown.
+    _stop_kalshi_ws()
     try:
         client.close()
     except Exception:
