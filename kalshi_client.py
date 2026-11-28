@@ -127,13 +127,11 @@ class KalshiClient:
         self._verifying = True
         try:
             self.get_markets(limit=1)
-        except Exception as e:
+        except Exception:
             self._verifying = False
             raise RuntimeError(
-                f"Kalshi key verification failed: key_id={self.key_id} does not "
-                f"match the loaded private key, or the key is invalid. "
-                f"Original error: {e}"
-            )
+                "Kalshi key verification failed; check the configured key and private key"
+            ) from None
         self._verifying = False
         self._verified = True
 
@@ -186,8 +184,8 @@ class KalshiClient:
                 raise ValueError(
                     "KALSHI_PRIVATE_KEY is set but could not be parsed as a valid "
                     "RSA private key. Check the key format and ensure it begins with "
-                    "'-----BEGIN RSA PRIVATE KEY-----'. Original error: %s" % e
-                )
+                    "'-----BEGIN RSA PRIVATE KEY-----'."
+                ) from None
 
         raise RuntimeError(
             "No private key found. Set KALSHI_KEY_FILE or KALSHI_PRIVATE_KEY in env."
@@ -282,10 +280,10 @@ class KalshiClient:
                 if method.upper() == "GET" and isinstance(e, (requests.ConnectionError, requests.Timeout)) and _attempt < 4:  # reviewed: read-only GET may safely retry a connection blip; writes never do
                     wait = min(0.5 * (2 ** _attempt), 2.0)
                     log.warning("GET %s %s failed (%s) — retrying in %.1fs (attempt %d/5)",
-                                method, path, e, wait, _attempt + 1)
+                                method, path, type(e).__name__, wait, _attempt + 1)
                     time.sleep(wait)
                     continue
-                log.warning("HTTP error %s %s: %s", method, path, e)
+                log.warning("HTTP error %s %s: %s", method, path, type(e).__name__)
                 raise
             # reviewed: accept all 2xx HTTP status codes (specifically 201 Created on order placement)
             if 200 <= resp.status_code < 300:
@@ -312,10 +310,10 @@ class KalshiClient:
                 log.warning("404 %s %s — resource not found", method, path)
                 raise KalshiAPIError(f"404 {method} {path}: resource not found")
             elif resp.status_code == 409:
-                log.warning("409 conflict %s %s: %s", method, path, resp.text[:200])
+                log.warning("409 conflict %s %s", method, path)
                 # B5: a 409 on an order POST is a duplicate client_order_id —
                 # a dedicated error lets callers treat it as "already placed".
-                raise KalshiDuplicateOrderError(f"409 {method} {path}: {resp.text[:200]}")  # reviewed: duplicate submission is idempotent, not a failure to halt on
+                raise KalshiDuplicateOrderError(f"409 {method} {path}: conflict")  # reviewed: duplicate submission is idempotent, not a failure to halt on
             elif method.upper() == "GET" and resp.status_code in (502, 503, 504) and _attempt < 4:  # reviewed: transient gateway errors on read-only GETs retry with capped backoff; POSTs still fail fast so a landed order is never re-submitted blind
                 wait = min(0.5 * (2 ** _attempt), 2.0)
                 log.warning("GET %s %s returned %d — retrying in %.1fs (attempt %d/5)",
@@ -323,13 +321,14 @@ class KalshiClient:
                 time.sleep(wait)
                 continue
             elif resp.status_code in (401, 403):  # reviewed: 401/403 mean the key cannot trade; a dedicated type stops the loop instead of substring false positives (B8)
-                log.error("HTTP %s %s %s — %s", resp.status_code, method, path, resp.text[:300])
+                log.error("HTTP %s %s %s", resp.status_code, method, path)
                 # B8: a dedicated type so resilience.is_auth_error() classifies
                 # by isinstance/status_code, never by numeric substrings.
-                raise KalshiAuthError(f"{resp.status_code} {method} {path}: {resp.text[:200]}")  # reviewed: 401/403 mean the key cannot trade; a precise type stops the loop instead of substring false positives on ids
+                raise KalshiAuthError(f"{resp.status_code} {method} {path}: authentication failed")  # reviewed: 401/403 mean the key cannot trade; a precise type stops the loop instead of substring false positives on ids
             else:
-                log.error("HTTP %s %s %s — %s", resp.status_code, method, path, resp.text[:300])
-                resp.raise_for_status()
+                log.error("HTTP %s %s %s", resp.status_code, method, path)
+                raise KalshiAPIError(
+                    f"{resp.status_code} {method} {path}: request failed")
 
         raise KalshiAPIError(f"429 rate limit exceeded after 5 retries on {method} {path}")
 
@@ -354,9 +353,7 @@ class KalshiClient:
         # reviewed: warn on implausibly large raw cents balance indicating unit mismatch
         if cents > 1_000_000_000:
             log.warning(
-                "Balance raw value %s seems mislabeled (converted to $%.2f) — "
-                "verify KALSHI balance units (cents vs dollars)",
-                cents, dollars,
+                "Balance raw value seems mislabeled; verify KALSHI balance units"
             )
         return dollars
 
@@ -407,6 +404,9 @@ class KalshiClient:
         Amount is specified in dollars; Kalshi's intra_exchange_instance_transfer
         endpoint requires centicents (1 dollar = 10,000 centicents).
         """
+        if config.DRY_RUN:
+            log.info("[DRY RUN] shard transfer skipped")
+            return ""
         centicents = int(round(amount_dollars * 10000))
         payload = {
             "source": "event_contract",
@@ -431,6 +431,9 @@ class KalshiClient:
 
     def auto_rebalance_shards(self, min_shard_cash: float = 1.0, target_shard: int = 2) -> bool:
         """Check shard balances and transfer available cash from shard 0 if target shard is underfunded."""
+        if config.DRY_RUN:
+            log.info("[DRY RUN] automatic shard rebalance skipped")
+            return False
         try:
             target_bal = self.get_shard_balance(target_shard)
             # reviewed: check if target shard balance is below required threshold
@@ -441,10 +444,10 @@ class KalshiClient:
                 # reviewed: ensure transfer amount meets minimum exchange centicent threshold
                 if to_transfer >= 0.01:
                     tid = self.transfer_shard(0, target_shard, to_transfer)
-                    log.info("Auto-rebalanced $%.2f from shard 0 to shard %d (transfer_id=%s)", to_transfer, target_shard, tid)
+                    log.info("Auto-rebalanced shard 0 to shard %d", target_shard)
                     return True
         except Exception as e:
-            log.warning("Auto-rebalance shards error: %s", e)
+            log.warning("Auto-rebalance shards error: %s", type(e).__name__)
         return False
 
     def get_target_balance_allocation(self) -> dict:
@@ -453,6 +456,9 @@ class KalshiClient:
 
     def set_target_balance_allocation(self, crypto_percent: int = 100) -> dict:
         """Set automatic balance allocation across exchange shards (e.g. 100% on crypto shard 2)."""
+        if config.DRY_RUN:
+            log.info("[DRY RUN] target balance allocation skipped")
+            return {"dry_run": True}
         payload = {
             "allocations": [
                 {"exchange_index": 2, "percent": crypto_percent}
@@ -698,7 +704,8 @@ class KalshiClient:
 
     def place_order(self, ticker: str, side: str, contracts: int,
                     price_cents: int, client_order_id: str,
-                    order_type: str = "limit", post_only: bool | None = None) -> dict:
+                    order_type: str = "limit", post_only: bool | None = None,
+                    time_in_force: str | None = None) -> dict:
         """
         Place a limit order via Kalshi v2 API.
         side: "yes" or "no"
@@ -724,6 +731,9 @@ class KalshiClient:
             api_side = "ask"
             price_dollars = self.no_price_to_api_price(price_cents)
 
+        if post_only and time_in_force not in (None, "good_till_canceled"):
+            raise ValueError("post_only orders require good_till_canceled")
+        is_maker = bool(post_only) if post_only is not None else not config.AGGRESSIVE_FILL
         payload = {
             "ticker":                      ticker,
             "client_order_id":             client_order_id,
@@ -732,10 +742,10 @@ class KalshiClient:
             "count_fp":                    f"{contracts:.2f}",
             "price":                       price_dollars,
             "price_dollars":               price_dollars,
-            "time_in_force":               (getattr(config, "ORDER_TIME_IN_FORCE", "immediate_or_cancel") if config.AGGRESSIVE_FILL else "good_till_canceled"),
+            "time_in_force":               (time_in_force or ("good_till_canceled" if is_maker else getattr(config, "ORDER_TIME_IN_FORCE", "immediate_or_cancel"))),
             "self_trade_prevention_type":  "taker_at_cross",
             # reviewed: taker aggressive fill crosses the book (post_only=False), maker rests (post_only=True)
-            "post_only":                   (bool(post_only) if post_only is not None else (not config.AGGRESSIVE_FILL)),
+            "post_only":                   is_maker,
         }
         _add_exchange_index(payload, ticker)
 

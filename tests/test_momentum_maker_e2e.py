@@ -99,7 +99,7 @@ class TestMomentumMakerE2E(unittest.TestCase):
         fees.clear_series_fees()
 
     def test_preset_env_file_exists_and_has_required_keys(self):
-        preset = ROOT / ".env.momentum_maker"
+        preset = ROOT / "examples" / "momentum_maker.env"
         self.assertTrue(preset.exists())
         text = preset.read_text()
         for key in (
@@ -204,7 +204,7 @@ class TestMomentumMakerE2E(unittest.TestCase):
         mkt = _make_market(ticker=ticker, yes_bid=94, yes_ask=96, minutes_left=0.8, strike=90000.0)
 
         # Spot drops from 90150 -> 90050 (eats 100/150 = 66.7% > 50% cushion)
-        with patch.object(gates, "spot_for", return_value=90050.0):
+        with patch("crossvenue_edge.get_spot_with_age", return_value=(90050.0, 0.1)):
             res = trader._run_kalshi_resting_guard(mock_client, state, [mkt])
 
         self.assertEqual(res["checked"], 1)
@@ -395,7 +395,7 @@ class TestMomentumMakerE2E(unittest.TestCase):
         }
         st.resting_tickers.add(ticker)
         mkt = _make_market(ticker=ticker, yes_bid=94, yes_ask=96, minutes_left=0.8, strike=90000.0)
-        with patch.object(gates, "spot_for", return_value=90050.0):
+        with patch("crossvenue_edge.get_spot_with_age", return_value=(90050.0, 0.1)):
             res = trader._run_kalshi_resting_guard(mock_client, st, [mkt])
         self.assertEqual(len(res["cancelled"]), 1)
         wid = trader._window_id(trader.datetime.now(trader.timezone.utc))
@@ -508,6 +508,8 @@ class TestMomentumMakerE2E(unittest.TestCase):
             mock_pm.get_events.return_value = [{
                 "markets": [{
                     "slug": "cpceth-updown-15m-2026-11-27",
+                    "active": True,
+                    "closed": False,
                     "assetPriceTerms": {
                         "asset": {"symbol": "ETH"},
                         "strike": {"value": 3000.0},
@@ -515,6 +517,10 @@ class TestMomentumMakerE2E(unittest.TestCase):
                     },
                 }]
             }]
+            mock_pm.get_market_book.return_value = {"marketData": {
+                "bestBid": {"value": "0.93", "quantity": "10"},
+                "bestAsk": {"value": "0.95", "quantity": "10"},
+            }}
             mock_pm.place_maker_order.return_value = {"order_id": "poly-1"}
             trader._poly_client = mock_pm
 
