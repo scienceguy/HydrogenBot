@@ -16,6 +16,7 @@ import os
 import stat
 import time
 from pathlib import Path
+from urllib.parse import quote, urlencode
 
 from polymarket_us import PolymarketUS
 from config import POLYMARKET_KEY_ID, POLYMARKET_SECRET_KEY
@@ -520,12 +521,25 @@ def get_open_orders() -> list:
         raise PolymarketAPIError(
             f"Open orders failed: {type(e).__name__}") from None
 
+def get_order_by_id(order_id: str) -> dict:
+    """Fetch the authoritative order resource, never an open-list absence."""
+    _enforce_rate_limit(lane="orders")
+    client = _get_authenticated_client()
+    try:
+        return client.get(
+            f"/v1/order/{quote(str(order_id), safe='')}", authenticated=True)
+    except Exception as e:
+        raise PolymarketAPIError(
+            f"Order lookup failed: {type(e).__name__}") from None
+
+
 def find_order_by_client_order_id(client_order_id: str) -> dict | None:
-    """Find a durable intent in open orders or paginated order history."""
+    """Find a durable client ID, then fetch its specific order resource."""
     for order in get_open_orders():
-        if client_order_id in (
-                order.get("clientOrderId"), order.get("client_order_id")):
-            return order
+        if (client_order_id in (
+                order.get("clientOrderId"), order.get("client_order_id"))
+                and order.get("id")):
+            return get_order_by_id(order["id"])
     client = _get_authenticated_client()
     try:
         for offset in range(0, 100000, 100):
@@ -535,14 +549,47 @@ def find_order_by_client_order_id(client_order_id: str) -> dict | None:
             })
             orders = resp.get("orders", []) or []
             for order in orders:
-                if client_order_id in (
-                        order.get("clientOrderId"), order.get("client_order_id")):
-                    return order
+                if (client_order_id in (
+                        order.get("clientOrderId"), order.get("client_order_id"))
+                        and order.get("id")):
+                    return get_order_by_id(order["id"])
             if len(orders) < 100:
                 break
     except Exception as e:
         raise PolymarketAPIError(
             f"Order history failed: {type(e).__name__}") from None
+    return None
+
+
+def find_fill_by_client_order_id(client_order_id: str, market_slug: str) -> dict | None:
+    """Return only trade evidence linked to the durable client order ID."""
+    client = _get_authenticated_client()
+    cursor = ""
+    try:
+        for _ in range(100):
+            _enforce_rate_limit(lane="orders")
+            params = {
+                "types": "ACTIVITY_TYPE_TRADE", "marketSlug": market_slug,
+            }
+            if cursor:
+                params["cursor"] = cursor
+            resp = client.get(
+                f"/v1/portfolio/activities?{urlencode(params)}",
+                authenticated=True)
+            for activity in resp.get("activities", []) or []:
+                if activity.get("type") != "ACTIVITY_TYPE_TRADE":
+                    continue
+                trade = activity.get("trade") or {}
+                if client_order_id in (
+                        trade.get("clientOrderId"),
+                        trade.get("client_order_id")):
+                    return trade
+            cursor = resp.get("nextCursor") or ""
+            if resp.get("eof") or not cursor:
+                break
+    except Exception as e:
+        raise PolymarketAPIError(
+            f"Fill history failed: {type(e).__name__}") from None
     return None
 
 

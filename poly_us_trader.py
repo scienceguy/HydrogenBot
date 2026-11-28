@@ -53,7 +53,7 @@ import box_arbitrage  # T15-30: cross-venue box arbitrage detection
 import config
 import report_state  # B19 operator visibility hook
 from resilience import systemd_notify
-from local_db import get_local_db  # D1: local DB is source of truth for settlements
+from local_db import get_local_db, get_shared_exposure_db
 from local_db import PolyLocalDB, get_poly_db  # D2: poly local DB + legacy importer
 from emit import emit_event  # N3: local durable outbox
 
@@ -398,12 +398,16 @@ def _poly_asset(slug: str, symbol: str = "") -> str:
 
 
 def _correlated_db(db) -> bool:
-    return callable(getattr(db, "upsert_venue_snapshot", None))
+    required = (
+        "upsert_venue_snapshot", "record_order_intent",
+        "confirm_order_intent", "release_correlated_reservation",
+        "reconcile_correlated_reservations",
+    )
+    return all(callable(getattr(db, name, None)) for name in required)
 
 
 def _shared_exposure_db():
-    path = os.environ.get("SUPERBOT_SHARED_EXPOSURE_DB_PATH") or None
-    return get_local_db(path)
+    return get_shared_exposure_db()
 
 
 def exposure_by_asset(state: dict) -> dict:
@@ -1199,7 +1203,7 @@ class PolyUSPaperTrader:
 
     def _publish_exposure_snapshot(self, db, asset: str) -> bool:
         if not _correlated_db(db):
-            return True
+            return False
         try:
             exposures = {}
             for position in self.state.get("positions") or []:
@@ -1208,8 +1212,18 @@ class PolyUSPaperTrader:
                     exposures[key] = exposures.get(key, 0.0) + float(
                         position.get("mtm_value", position.get("cost", 0.0)) or 0.0)
             if self.live_mode:
+                mode = "live"
+                pending = db.reconcile_correlated_reservations(mode)
+                if pending is None:
+                    return False
+                pending_ids = {
+                    p.get("order_id") for p in pending
+                    if p.get("venue") == "polymarket_us"
+                    and p.get("mode") == mode
+                }
                 for order in self.state.get("resting_orders") or []:
-                    if order.get("state") != "resting":
+                    if (order.get("state") != "resting"
+                            or order.get("client_order_id") in pending_ids):
                         continue
                     key = order.get("symbol") or _poly_asset(order.get("slug", ""))
                     if key:
@@ -2329,6 +2343,9 @@ class PolyUSPaperTrader:
         if self.state.get("ruin_halted"):
             log.info("Ruin halt active — refusing new entries (manual --reset required)")
             return False
+        if getattr(self, "_startup_ambiguous", False):
+            log.warning("Unresolved startup order intent - refusing new entries")
+            return False
         # N4: signed pause_entries command from n8n — no new entries.
         try:
             import control
@@ -2482,22 +2499,24 @@ class PolyUSPaperTrader:
 
             asset = _poly_asset(slug, opp.get("symbol", ""))
             db = _shared_exposure_db()
-            if _correlated_db(db):
-                mode = "live" if self.live_mode else "dry"
-                if not asset:
-                    log.warning("Unknown Poly asset for %s - no order", slug)
-                    return False
-                pending = db.reconcile_correlated_reservations(mode)
-                if pending is None:
-                    log.warning("Reservation lookup failed for %s - no order", slug)
-                    return False
-                if any(p.get("ticker") == slug and p.get("mode") == mode
-                       for p in pending):
-                    log.info("Matching ambiguous Poly intent blocks %s", slug)
-                    return False
-                if not self._publish_exposure_snapshot(db, asset):
-                    log.warning("Exposure snapshot failed for %s - no order", slug)
-                    return False
+            if not _correlated_db(db):
+                log.warning("Shared exposure API unavailable for %s - no order", slug)
+                return False
+            mode = "live" if self.live_mode else "dry"
+            if not asset:
+                log.warning("Unknown Poly asset for %s - no order", slug)
+                return False
+            pending = db.reconcile_correlated_reservations(mode)
+            if pending is None:
+                log.warning("Reservation lookup failed for %s - no order", slug)
+                return False
+            if any(p.get("ticker") == slug and p.get("mode") == mode
+                   for p in pending):
+                log.info("Matching ambiguous Poly intent blocks %s", slug)
+                return False
+            if not self._publish_exposure_snapshot(db, asset):
+                log.warning("Exposure snapshot failed for %s - no order", slug)
+                return False
 
             poly_bal = sizing.VenueBalance(
                 venue="polymarket_us",
@@ -2668,17 +2687,12 @@ class PolyUSPaperTrader:
                 venue="polymarket_us",
                 mode=mode,
             )
-            if _correlated_db(db):
-                intent_kwargs.update(
-                    asset=asset,
-                    correlated_cap_pct=float(getattr(
-                        config, "POLY_CORRELATED_EXPOSURE_PCT", 0.20)),
-                )
-                recorded = db.record_order_intent(**intent_kwargs)
-            elif self.live_mode:
-                recorded = db.record_order_intent(**intent_kwargs)
-            else:
-                recorded = True
+            intent_kwargs.update(
+                asset=asset,
+                correlated_cap_pct=float(getattr(
+                    config, "POLY_CORRELATED_EXPOSURE_PCT", 0.20)),
+            )
+            recorded = db.record_order_intent(**intent_kwargs)
         except Exception as e:
             log.warning("Order intent DB failed; no order for %s: %s",
                         slug, type(e).__name__)
@@ -3655,33 +3669,81 @@ def _wait_for_resume(trader, interval: float) -> bool:
 
 
 def _reconcile_pending_poly_intent(trader, db, pending: dict) -> bool:
-    """Recover an accepted ambiguous order without ever retrying create."""
+    """Recover linked venue evidence without retrying create or mutating early."""
     mode = "live" if trader.live_mode else "dry"
     if pending.get("mode") != mode:
         return False
     intent_id = pending.get("order_id", "")
+    slug = pending.get("ticker", "")
+    side = pending.get("side", "")
+    contracts = int(float(pending.get("contracts", 0) or 0))
+    if contracts <= 0:
+        return False
     try:
         order = polymarket_us_client.find_order_by_client_order_id(intent_id)
-        held = None if order else trader._held_position_qty(
-            pending.get("ticker", ""))
+        if order is None:
+            fill = polymarket_us_client.find_fill_by_client_order_id(
+                intent_id, slug)
+            if fill and fill.get("orderId"):
+                fill_qty = float(
+                    fill.get("qtyDecimal", fill.get("qty", 0)) or 0)
+                held = trader._held_position_qty(slug)
+                if (0 < fill_qty <= contracts and held is not None
+                        and held >= fill_qty):
+                    order = {
+                        "id": fill["orderId"], "clientOrderId": intent_id,
+                        "state": "ORDER_STATE_PARTIALLY_FILLED",
+                        "filledQty": fill_qty,
+                    }
     except Exception as e:
         log.warning("Pending Poly order lookup failed: %s", type(e).__name__)
         return False
-    contracts = int(float(pending.get("contracts", 0) or 0))
-    filled = bool(order and (
-        order.get("state") == "ORDER_STATE_FILLED"
-        or float(order.get("filledQty", 0) or 0) >= contracts > 0))
-    if not order and held is not None and held >= contracts > 0:
-        filled = True
-        order = {"id": intent_id}
-    if not order or not order.get("id"):
+    if not order or not order.get("id") or intent_id not in (
+            order.get("clientOrderId"), order.get("client_order_id")):
         return False
+    filled_qty = int(float(order.get("filledQty", 0) or 0))
 
+    state = str(order.get("state", ""))
+    if state not in {
+            "ORDER_STATE_PENDING_NEW", "ORDER_STATE_NEW", "ORDER_STATE_OPEN",
+            "ORDER_STATE_PENDING_REPLACE", "ORDER_STATE_PENDING_CANCEL",
+            "ORDER_STATE_PENDING_RISK", "ORDER_STATE_PARTIALLY_FILLED",
+            "ORDER_STATE_FILLED", "ORDER_STATE_CANCELLED",
+            "ORDER_STATE_CANCELED", "ORDER_STATE_REJECTED",
+            "ORDER_STATE_EXPIRED", "ORDER_STATE_FAILED"}:
+        return False
+    terminal = state in {
+        "ORDER_STATE_CANCELLED", "ORDER_STATE_CANCELED",
+        "ORDER_STATE_REJECTED", "ORDER_STATE_EXPIRED", "ORDER_STATE_FAILED",
+    }
+    if state == "ORDER_STATE_FILLED":
+        filled_qty = contracts
+    filled_qty = min(contracts, max(0, filled_qty))
     venue_order_id = order["id"]
-    venue_status = "filled" if filled else "resting"
-    db.confirm_order_intent_by_ticker(
-        pending.get("ticker", ""), pending.get("side", ""),
-        venue_order_id=venue_order_id, venue_status=venue_status)
+    terminal_status = {
+        "ORDER_STATE_CANCELLED": "cancelled",
+        "ORDER_STATE_CANCELED": "cancelled",
+        "ORDER_STATE_REJECTED": "rejected",
+        "ORDER_STATE_EXPIRED": "expired",
+        "ORDER_STATE_FAILED": "failed",
+    }.get(state, "cancelled")
+    if terminal and filled_qty == 0:
+        return db.release_correlated_reservation(
+            intent_id, venue_status=terminal_status) is True
+
+    price = float(pending.get("price_cents", 0)) / 100.0
+    fill_cost = round(filled_qty * price, 4)
+    reserved_cost = float(pending.get("dollar_risk", 0.0) or 0.0)
+    remaining_qty = 0 if terminal else contracts - filled_qty
+    if terminal and filled_qty < contracts:
+        venue_status = f"partial_fill_{terminal_status}"
+    else:
+        venue_status = "resting" if remaining_qty else "filled"
+    if db.confirm_order_intent(
+            intent_id, venue_order_id=venue_order_id,
+            venue_status=venue_status) is not True:
+        log.warning("Pending Poly confirmation failed for %s", intent_id)
+        return False
     with trader._guard_lock:
         positions = trader.state.setdefault("positions", [])
         resting = trader.state.setdefault("resting_orders", [])
@@ -3689,37 +3751,64 @@ def _reconcile_pending_poly_intent(trader, db, pending: dict) -> bool:
                or o.get("client_order_id") == intent_id
                for o in positions + resting):
             return True
-        cost = float(pending.get("dollar_risk", 0.0) or 0.0)
-        trader.state["cash"] = round(trader.state["cash"] - cost, 4)
+        cash_cost = reserved_cost if remaining_qty else fill_cost
+        trader.state["cash"] = round(trader.state["cash"] - cash_cost, 4)
         trader.state["window_spent"] = round(
-            float(trader.state.get("window_spent", 0.0) or 0.0) + cost, 4)
+            float(trader.state.get("window_spent", 0.0) or 0.0) + cash_cost, 4)
         record = {
             "order_id": venue_order_id,
             "client_order_id": intent_id,
-            "slug": pending.get("ticker", ""),
+            "slug": slug,
             "question": pending.get("question", ""),
-            "side": pending.get("side", ""),
-            "price": float(pending.get("price_cents", 0)) / 100.0,
-            "qty": contracts,
-            "cost": cost,
+            "side": side,
+            "price": price,
             "fee": 0.0,
-            "symbol": _poly_asset(pending.get("ticker", "")),
+            "symbol": _poly_asset(slug),
             "placed_at": datetime.now(timezone.utc).isoformat(),
             "window_ts": trader.state.get("current_window_ts"),
         }
-        if filled:
-            record["opened_at"] = record["placed_at"]
-            record["paper_fill_model"] = "maker"
-            positions.append(record)
+        if filled_qty:
+            position = dict(record, qty=filled_qty, cost=fill_cost,
+                            opened_at=record["placed_at"],
+                            paper_fill_model="maker")
+            positions.append(position)
             trader.state["trades_count"] = int(
                 trader.state.get("trades_count", 0) or 0) + 1
-        else:
-            record["state"] = "resting"
-            resting.append(record)
+        if remaining_qty:
+            resting.append(dict(
+                record, qty=remaining_qty,
+                cost=round(reserved_cost - fill_cost, 4), state="resting"))
     trader._save_state(trader.state)
+    asset = _poly_asset(slug)
+    if asset:
+        trader._publish_exposure_snapshot(db, asset)
     log.info("Recovered ambiguous Poly order %s without a duplicate create",
              venue_order_id)
     return True
+
+
+def _reconcile_startup_poly_intents(trader, db) -> bool:
+    trader._startup_ambiguous = True
+    if not _correlated_db(db) or not callable(
+            getattr(db, "get_pending_sends", None)):
+        return False
+    mode = "live" if trader.live_mode else "dry"
+    try:
+        if db.reconcile_correlated_reservations(mode) is None:
+            return False
+        pending = db.get_pending_sends()
+        resolved = True
+        for item in pending:
+            if (item.get("venue") != "polymarket_us"
+                    or item.get("mode") != mode):
+                continue
+            if not _reconcile_pending_poly_intent(trader, db, item):
+                resolved = False
+    except Exception as e:
+        log.warning("Startup Poly reconciliation failed: %s", type(e).__name__)
+        return False
+    trader._startup_ambiguous = not resolved
+    return resolved
 
 
 def _prewarm_order_session(live_mode: bool) -> None:
@@ -3791,22 +3880,12 @@ def main():
     trader = PolyUSPaperTrader(initial_cash=init_cash,
                                reset=args.reset is not None, live_mode=args.live)
 
-    # J3: ambiguous Poly intents remain pending until the venue proves the
-    # durable client order ID. Never retry create or cancel on missing data.
+    # J3: unresolved startup evidence blocks every new entry, not just one slug.
     try:
         db = _shared_exposure_db()
-        pending = db.get_pending_sends()
-        if pending:
-            log.warning("J3: Found %d pending order intents at startup — reconciling", len(pending))
-            for p in pending:
-                if p.get("venue") != "polymarket_us":
-                    continue
-                try:
-                    _reconcile_pending_poly_intent(trader, db, p)
-                except Exception as e:
-                    log.warning("J3: Failed to reconcile %s: %s",
-                                p.get("order_id"), type(e).__name__)
+        _reconcile_startup_poly_intents(trader, db)
     except Exception as e:
+        trader._startup_ambiguous = True
         log.warning("J3: reconcile pending_send failed: %s", type(e).__name__)
 
     # H1: resume a signed pause_entries persisted before the restart, so the

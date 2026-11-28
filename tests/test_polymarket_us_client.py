@@ -419,6 +419,10 @@ def test_create_and_reconcile_use_client_order_id(monkeypatch):
     mock_client.orders.list.return_value = {
         "orders": [{"id": "VENUE-1", "clientOrderId": "INTENT-1"}],
     }
+    mock_client.get.return_value = {
+        "id": "VENUE-1", "clientOrderId": "INTENT-1",
+        "state": "ORDER_STATE_NEW",
+    }
     monkeypatch.setattr(polymarket_us_client, "_get_authenticated_client",
                         lambda: mock_client)
     monkeypatch.setattr(polymarket_us_client.config, "DRY_RUN", False)
@@ -444,6 +448,10 @@ def test_client_order_lookup_paginates_history(monkeypatch):
         {"orders": [{"id": "FILLED-1", "clientOrderId": "INTENT-1",
                      "state": "ORDER_STATE_FILLED"}]},
     ]
+    mock_client.get.return_value = {
+        "id": "FILLED-1", "clientOrderId": "INTENT-1",
+        "state": "ORDER_STATE_FILLED",
+    }
     monkeypatch.setattr(polymarket_us_client, "_get_authenticated_client",
                         lambda: mock_client)
 
@@ -454,6 +462,48 @@ def test_client_order_lookup_paginates_history(monkeypatch):
     history_calls = mock_client.orders.list.call_args_list[1:]
     assert history_calls[0].args[0]["offset"] == 0
     assert history_calls[1].args[0]["offset"] == 100
+
+
+def test_client_order_lookup_refetches_specific_order(monkeypatch):
+    mock_client = MagicMock()
+    mock_client.orders.list.return_value = {
+        "orders": [{"id": "VENUE-1", "clientOrderId": "INTENT-1"}],
+    }
+    mock_client.get.return_value = {
+        "id": "VENUE-1", "clientOrderId": "INTENT-1",
+        "state": "ORDER_STATE_CANCELED", "filledQty": 0,
+    }
+    monkeypatch.setattr(polymarket_us_client, "_get_authenticated_client",
+                        lambda: mock_client)
+
+    found = polymarket_us_client.find_order_by_client_order_id("INTENT-1")
+
+    assert found["state"] == "ORDER_STATE_CANCELED"
+    mock_client.get.assert_called_once_with(
+        "/v1/order/VENUE-1", authenticated=True)
+
+
+def test_linked_fill_lookup_uses_portfolio_activities(monkeypatch):
+    mock_client = MagicMock()
+    mock_client.get.return_value = {
+        "activities": [
+            {"type": "ACTIVITY_TYPE_TRADE", "trade": {
+                "orderId": "OTHER", "clientOrderId": "OTHER-INTENT"}},
+            {"type": "ACTIVITY_TYPE_TRADE", "trade": {
+                "orderId": "VENUE-FILL", "clientOrderId": "INTENT-1",
+                "marketSlug": "slug", "qtyDecimal": "1.0"}},
+        ],
+        "eof": True,
+    }
+    monkeypatch.setattr(polymarket_us_client, "_get_authenticated_client",
+                        lambda: mock_client)
+    assert hasattr(polymarket_us_client, "find_fill_by_client_order_id")
+
+    fill = polymarket_us_client.find_fill_by_client_order_id("INTENT-1", "slug")
+
+    assert fill["orderId"] == "VENUE-FILL"
+    assert mock_client.get.call_args.args[0].startswith(
+        "/v1/portfolio/activities?")
 
 
 def test_health_check(monkeypatch):
