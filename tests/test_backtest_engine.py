@@ -96,7 +96,7 @@ class TestRunBacktest:
         markets = []
         for i in range(5):
             open_t = f"2026-01-01T10:{i:02d}:00Z"
-            close_t = f"2026-01-01T10:{i+1:02d}:00Z"
+            close_t = f"2026-01-01T10:{i+15:02d}:00Z"
             market = {
                 "ticker": f"TEST{i}",
                 "close_time": close_t,
@@ -257,7 +257,10 @@ class TestEntryEvidence:
         ) is None
 
     @pytest.mark.parametrize("mode", ["early_maker", "momentum_maker"])
-    @pytest.mark.parametrize("later_quote", [(0, 0), (29, 29), (31, 29)])
+    @pytest.mark.parametrize("later_quote", [
+        (0, 0), (29, 29), (31, 29), (True, 1),
+        (1, 101), (95, float("inf")),
+    ])
     def test_invalid_later_quote_is_not_fill_evidence(self, mode, later_quote):
         m = self._market({5: (25, 27), 6: (30, 31), 7: later_quote})
         params = self._params(mode, start=6.0, end=11.0, band_min=15)
@@ -265,6 +268,30 @@ class TestEntryEvidence:
             m, params, balance=100.0,
             settlement_yes_won=lambda mk: mk["result"] == "yes",
         ) is None
+
+    @pytest.mark.parametrize("mode", ["early_maker", "momentum_maker"])
+    def test_post_expiry_crossing_is_not_fill_evidence(self, mode):
+        m = self._market({5: (25, 27), 6: (30, 31), 16: (29, 30)})
+        params = self._params(mode, start=6.0, end=11.0, band_min=15)
+        assert simulate_trade(
+            m, params, balance=100.0,
+            settlement_yes_won=lambda mk: mk["result"] == "yes",
+        ) is None
+
+    @pytest.mark.parametrize("quote", [
+        (True, 97),
+        (95, float("inf")),
+        (101, 102),
+        (-1, 97),
+        (95, float("nan")),
+    ])
+    def test_non_finite_or_out_of_range_entry_quote_means_no_trade(self, quote):
+        m = _make_market(mid_cents=95, yes_won=True)
+        m["minute_quotes"] = {14: quote}
+        params = StratParams(
+            STRATEGY_MODE="final_taker", ENTRY_BAND_MIN=95, ENTRY_BAND_MAX=99,
+        )
+        assert simulate_trade(m, params, balance=100.0) is None
 
     def test_reversed_percentage_caps_use_the_smaller_cap(self):
         m = _make_market(mid_cents=95, yes_won=True)

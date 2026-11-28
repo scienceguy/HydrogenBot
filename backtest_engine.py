@@ -11,8 +11,10 @@ Usage:
 import itertools
 import json
 import logging
+import math
 import os
 from dataclasses import dataclass
+from numbers import Number
 from datetime import datetime
 from multiprocessing import Pool
 from fees import buy_cash_out, sell_cash_in
@@ -56,13 +58,23 @@ def init_worker(markets):
 
 
 def _valid_quote(quote) -> bool:
+    """Accept only finite, non-bool numeric quotes in the venue's 1-100 range."""
     bid, ask = quote
-    return bid is not None and ask is not None and 0 < bid < ask
+    if isinstance(bid, bool) or isinstance(ask, bool):
+        return False
+    if not isinstance(bid, Number) or not isinstance(ask, Number):
+        return False
+    try:
+        return math.isfinite(bid) and math.isfinite(ask) and 0 < bid < ask <= 100
+    except (TypeError, ValueError):
+        return False
 
 
-def _maker_filled(quotes, entry_minute_key, entry_price, side_bullish) -> bool:
-    """Return whether a later valid quote trades through a resting maker price."""
-    for minute in sorted(m for m in quotes if m > entry_minute_key):
+def _maker_filled(quotes, entry_minute_key, entry_price, side_bullish,
+                  minutes_in) -> bool:
+    """Require a valid trade-through after entry and before market expiry."""
+    later_minutes = (m for m in quotes if entry_minute_key < m <= minutes_in)
+    for minute in sorted(later_minutes):
         bid, ask = quotes[minute]
         if not _valid_quote((bid, ask)):
             continue
@@ -89,8 +101,9 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
 
     Entry uses the first real quote inside the configured window. A present
     minute_quotes mapping is the only valid entry source; top-level summary
-    prices never fill gaps in it. Maker entries also need a later valid quote
-    that trades through the resting price. Missing evidence means no trade.
+    prices never fill gaps in it. Quotes must be finite, non-bool numbers in
+    venue range. Maker entries need a valid trade-through after entry and no
+    later than minutes_in. Missing or post-expiry evidence means no trade.
     """
     ticker = market.get("ticker", "")
     ct = _parse_api_time(market.get("close_time", ""))
@@ -149,7 +162,7 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
             return None
 
         # A resting order is evidence only when a later valid quote trades through it.
-        if not _maker_filled(quotes, entry_minute_key, ep, side_bullish):
+        if not _maker_filled(quotes, entry_minute_key, ep, side_bullish, minutes_in):
             return None
         entry_price_proxy = ep
     elif params.STRATEGY_MODE == "final_taker":
@@ -186,7 +199,7 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
         if not _valid_quote((yb, ya)):
             return None
         entry_price_proxy = (yb + ya) // 2
-        if not _maker_filled(quotes, entry_minute_key, entry_price_proxy, True):
+        if not _maker_filled(quotes, entry_minute_key, entry_price_proxy, True, minutes_in):
             return None
 
     if settlement_yes_won is None:
@@ -242,6 +255,8 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
             for minute in sorted(quotes):
                 if minute <= entry_minute_key:
                     continue  # only the entry minute and later
+                if minute > minutes_in:
+                    break  # post-expiry quotes cannot prove a stop or fill
                 bid, ask = quotes[minute]
                 if not _valid_quote((bid, ask)):
                     continue
