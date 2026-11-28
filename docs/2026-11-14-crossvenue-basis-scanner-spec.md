@@ -143,7 +143,7 @@ def tick(now):
 
 ### 3.5 Non-blocking integration
 
-- **Best form: separate process** (`basis_scanner.py`, launched by `continuous_loop.sh` alongside the trader, or under termux-job-scheduler). It shares *nothing* with the order path — no locks, no shared memory, no socket.
+- **Best form: separate process** (`basis_scanner.py`, launched by an operator-managed supervisor alongside the trader, or under termux-job-scheduler). It shares *nothing* with the order path - no locks, no shared memory, no socket.
 - If threaded into `trader.py` instead: run in a daemon thread with `CYCLE_TIMEOUT_SECONDS`-style budget, hard-bounded join of ≤2s, all exceptions swallowed into `log.warning`, and **never** touching `state`, risk limits, or order placement. It may only write `data/basis/YYYYMMDD.jsonl`.
 - Per-tick network budget: 2 calls/asset/venue-pair (≤6 total) + ≤2 hourly-ladder calls; hard wall-clock cap 5s per tick; `timeout=3` on every HTTP call; on any 429/5xx → cooldown ×4 (60s), keep last-good quotes flagged `stale`, never raise into the trader.
 - Supervisor must not treat scanner death as trader death (it isn't). Scanner exits nonzero → supervisor restarts it, logs, continues.
@@ -197,4 +197,4 @@ Hourly ladders get the same 15s cadence (CDF cache invalidates per tick; event p
 
 1. Is the 15M updown pair *intended* as the primary match (it has `indexSymbol: BRTI` — near-zero settlement basis), with hourly ladders as the wide-deviation hunt? Or hourly-first?
 2. What is the accepted `basis_buffer_c` for BRTI-vs-BRTI (likely 1–2c) once measured vs Binance-family?
-3. Who owns the scanner process — `continuous_loop.sh`, termux-job-scheduler (cf. job 7001), or systemd/proot?
+3. Who owns the scanner process - an operator-managed supervisor, termux-job-scheduler (cf. job 7001), or systemd/proot?

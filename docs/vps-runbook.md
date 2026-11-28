@@ -27,7 +27,6 @@ is actually installed — reinstall the unit after editing (see below).
 | `superbot-dry.service` (deploy/ ref) | `trader.py --dry --interval 15` | `ubuntu` | `/opt/superbot-releases/current` | `local_data/`, `/home/ubuntu/.mempalace`, `/home/ubuntu/.config/mempalace`, `-/opt/superbot/.lock_kalshi` | `network-online.target`, `n8n.service` | `on-failure`, burst 5 / 300s |
 | `superbot.service` (deploy/ ref) | `trader.py --live --interval 15` | `ubuntu` | `/opt/superbot-releases/current` | same as dry twin | `network-online.target`, `n8n.service` | `on-failure`, burst 5 / 300s |
 | `n8n.service` | `n8n start` | `ubuntu` | `/home/ubuntu` | `~/.n8n` (its own DB) | `network.target` | `always` |
-| `poly15m-paper.service`, `poly5m-collector.service` | legacy collectors | `ubuntu` | `/opt/superbot` | repo tree | `network-online.target` | `always` |
 | `superbot-jobs.timer` → `superbot-jobs.service` | `scripts/scheduled_jobs.py` (digest, watchdogs, sync lag) | `ubuntu` | `/opt/superbot` | `local_data/` | `network-online.target` | `oneshot`, ticks 1/min |
 | `superbot-job-bridge.service` | `scripts/job_bridge.py` (loopback only) | `ubuntu` | `/opt/superbot` | `local_data/` | `network-online.target` | `on-failure`, burst 5 / 300s |
 | `superbot-creds-guard.timer` → `superbot-creds-guard.service` | `scripts/n8n_creds_guard.sh` | `ubuntu` | `/opt/superbot` | `local_data/` | `network-online.target`, `n8n.service` | `oneshot`, every 15 min |

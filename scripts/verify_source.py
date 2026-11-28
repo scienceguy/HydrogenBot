@@ -158,7 +158,7 @@ def main():
     if args.docs_only:
         paths = _tracked("*.md")
     elif args.all:
-        # Code only. Docs legitimately quote CJK as examples (HANDOFF.md documents
+        # Code only. Docs legitimately quote CJK as examples (historical handoffs document
         # this gate's own failure class verbatim), so scanning them here would make
         # the enforcing gate permanently red. Use --docs-only --prose for prose.
         paths = _tracked("*.py")
