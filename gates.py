@@ -585,9 +585,9 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
             metrics["sigma_atr_v1"] = sigma_v1
             metrics["sigma_atr_v2"] = sigma_v2
             metrics["sigma_source"] = "atr_v2" if config.GATES_SIGMA_FROM_ATR_V2 else "atr_v1"
-            if sigma is None:  # reviewed: no ATR and no spot means no derivable vol; the fixed model vol keeps gate 3 dimensionally sane instead of failing open (B11)
-                sigma = 0.003 if spot else None
-                metrics["sigma_source"] = "fixed_fallback"
+            if sigma is None:  # reviewed: missing real volatility fails closed
+                metrics["sigma_source"] = "unavailable"
+                block_reasons.append("gate3: insufficient volatility data (fail closed)")
         if minutes <= config.GATES_HIGH_GAMMA_MINUTES:
             metrics["high_gamma_zone"] = True
             if config.GATES_DENY_HIGH_GAMMA:
@@ -745,7 +745,9 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
         if isinstance(ob_ts, (int, float)) and ob_ts > 0:  # reviewed: ensure real timestamp value
             age = time.time() - ob_ts
             metrics["book_age_seconds"] = age
-            if age > config.GATES_MAX_BOOK_AGE_SECONDS:  # reviewed: compare age against configured max
+            if age < 0:
+                block_reasons.append(f"gate5: book age {age:.1f}s < 0 (future timestamp)")
+            elif age > config.GATES_MAX_BOOK_AGE_SECONDS:  # reviewed: compare age against configured max
                 block_reasons.append(
                     f"gate5: book age {age:.1f}s > max {config.GATES_MAX_BOOK_AGE_SECONDS:.1f}s"
                 )
