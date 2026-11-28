@@ -1,5 +1,5 @@
 {
-  "name": "SuperBot Nightly Backtest Forecast",
+  "name": "HydrogenBot Nightly Backtest Forecast",
   "nodes": [
     {
       "id": "node_cron",

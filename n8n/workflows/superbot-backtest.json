@@ -1,9 +1,9 @@
 {
-  "name": "SuperBot Backtest",
+  "name": "HydrogenBot Backtest",
   "nodes": [
     {
       "id": "node_webhook",
-      "name": "SuperBot Backtest",
+      "name": "HydrogenBot Backtest",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
       "position": [
@@ -46,12 +46,24 @@
             {
               "name": "Content-Type",
               "value": "application/json"
+            },
+            {
+              "name": "X-Superbot-Timestamp",
+              "value": "={{ $json.headers['x-superbot-timestamp'] }}"
+            },
+            {
+              "name": "X-Superbot-Nonce",
+              "value": "={{ $json.headers['x-superbot-nonce'] }}"
+            },
+            {
+              "name": "X-Superbot-Signature",
+              "value": "={{ $json.headers['x-superbot-signature'] }}"
             }
           ]
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($json) }}",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
         "options": {
           "timeout": 900000
         }
@@ -75,7 +87,7 @@
     }
   ],
   "connections": {
-    "SuperBot Backtest": {
+    "HydrogenBot Backtest": {
       "main": [
         [
           {

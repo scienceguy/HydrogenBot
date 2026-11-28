@@ -1,5 +1,5 @@
 {
-  "name": "SuperBot Sync Lag Alert",
+  "name": "HydrogenBot Sync Lag Alert",
   "nodes": [
     {
       "id": "node_cron",

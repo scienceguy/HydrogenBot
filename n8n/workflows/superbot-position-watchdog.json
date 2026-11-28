@@ -1,5 +1,5 @@
 {
-  "name": "SuperBot Position Watchdog",
+  "name": "HydrogenBot Position Watchdog",
   "nodes": [
     {
       "id": "node_cron",

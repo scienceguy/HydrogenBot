@@ -1,5 +1,5 @@
 {
-  "name": "SuperBot Agent Dispatch",
+  "name": "HydrogenBot Agent Dispatch",
   "nodes": [
     {
       "id": "node_webhook",

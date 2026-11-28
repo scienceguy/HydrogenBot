@@ -1,9 +1,9 @@
 {
-  "name": "SuperBot Monitor",
+  "name": "HydrogenBot Monitor",
   "nodes": [
     {
       "id": "node_webhook",
-      "name": "SuperBot Monitor",
+      "name": "HydrogenBot Monitor",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
       "position": [
@@ -46,7 +46,7 @@
     }
   ],
   "connections": {
-    "SuperBot Monitor": {
+    "HydrogenBot Monitor": {
       "main": [
         [
           {
