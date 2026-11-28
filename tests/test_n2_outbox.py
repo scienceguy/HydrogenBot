@@ -158,6 +158,24 @@ def test_critical_delivery_succeeds_when_n8n_responds(monkeypatch, tmp_path):
     assert stats.get("sent:critical") == 1
 
 
+def test_legacy_sync_lag_row_remains_drainable(monkeypatch, tmp_path):
+    """Removing the producer must not strand rows already in the outbox."""
+    ok = _serve(_OkHandler)
+    _OkHandler.hits = []
+    db = _db(tmp_path)
+    db.insert_outbox_event(
+        "sync.lag", '{"unsynced_count": 5}', "telemetry", "kalshi", "dry",
+        "evt-legacy-sync-lag", webhook_path="superbot-monitor")
+    row = db.get_pending_outbox_events(limit=1, lane="telemetry")[0]
+    _patch_base_url(monkeypatch, ok)
+    try:
+        _deliver_outbox_row(db, row)
+    finally:
+        ok.shutdown()
+    assert _OkHandler.hits == ["/webhook/superbot-monitor"]
+    assert db.get_pending_outbox_events(limit=10, lane="telemetry") == []
+
+
 # ── restart replays undelivered critical events exactly once ─────────────
 
 def test_restart_replays_undelivered_critical_exactly_once(monkeypatch, tmp_path):
