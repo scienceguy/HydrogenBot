@@ -55,6 +55,24 @@ def init_worker(markets):
     _cached_markets = markets
 
 
+def _valid_quote(quote) -> bool:
+    bid, ask = quote
+    return bid is not None and ask is not None and 0 < bid < ask
+
+
+def _maker_filled(quotes, entry_minute_key, entry_price, side_bullish) -> bool:
+    """Return whether a later valid quote trades through a resting maker price."""
+    for minute in sorted(m for m in quotes if m > entry_minute_key):
+        bid, ask = quotes[minute]
+        if not _valid_quote((bid, ask)):
+            continue
+        if side_bullish and ask <= entry_price:
+            return True
+        if not side_bullish and 100 - bid <= entry_price:
+            return True
+    return False
+
+
 def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
     """
     Simulate one market through the favorite-maker signal engine.
@@ -69,10 +87,10 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
 
     Returns a result dict or None if no signal.
 
-    ⚠️  LOOKAHEAD BIAS WARNING: the entry price proxy is the bid/ask mid at the
-    entry minute (or the ask, for final_taker). Markets with no quote for that
-    minute are skipped — the engine never invents an entry price, because a
-    synthetic fill price makes every downstream number a fiction.
+    Entry uses the first real quote inside the configured window. A present
+    minute_quotes mapping is the only valid entry source; top-level summary
+    prices never fill gaps in it. Maker entries also need a later valid quote
+    that trades through the resting price. Missing evidence means no trade.
     """
     ticker = market.get("ticker", "")
     ct = _parse_api_time(market.get("close_time", ""))
@@ -91,16 +109,20 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
     yb, ya, nb, na, yq, nq = _parse_market_prices(market)
 
     quotes = market.get("minute_quotes")
+    eligible_minutes = sorted(
+        m for m in (quotes or {})
+        if params.ENTRY_WINDOW_START_MIN <= m <= params.ENTRY_WINDOW_END_MIN
+    )
+    entry_minute_key = eligible_minutes[0] if eligible_minutes else None
     entry_price_proxy = None
     side_bullish = True
 
     if params.STRATEGY_MODE == "momentum_maker":
-        if not quotes:
+        if not quotes or entry_minute_key is None:
             return None
         sorted_mins = sorted(quotes.keys())
-        entry_minute_key = min(sorted_mins, key=lambda m: abs(m - params.ENTRY_WINDOW_START_MIN))
         bid_at_entry, ask_at_entry = quotes[entry_minute_key]
-        if not bid_at_entry or not ask_at_entry or bid_at_entry >= ask_at_entry:
+        if not _valid_quote((bid_at_entry, ask_at_entry)):
             return None
         # Compute OLS momentum slope (c/min) over prior quotes up to entry_minute_key
         hist_pts = [(m, (quotes[m][0] or 0)) for m in sorted_mins if m <= entry_minute_key and quotes[m][0] is not None]
@@ -126,25 +148,21 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
         else:
             return None
 
-        # Realistic maker fill: requires a subsequent quote with ask <= ep (YES) or (100-bid) <= ep (NO)
-        later_mins = [m for m in sorted_mins if m > entry_minute_key]
-        if later_mins:
-            filled = any(
-                (quotes[m][1] is not None and quotes[m][1] <= ep) if side_bullish
-                else (quotes[m][0] is not None and (100 - quotes[m][0]) <= ep)
-                for m in later_mins
-            )
-            if not filled:
-                return None
+        # A resting order is evidence only when a later valid quote trades through it.
+        if not _maker_filled(quotes, entry_minute_key, ep, side_bullish):
+            return None
         entry_price_proxy = ep
     elif params.STRATEGY_MODE == "final_taker":
         # Final-minute taker: enter at the ASK price at the start of the
         # entry window (14-15 min). Taker pays the ask, holds to BRTI settle.
         if quotes:
-            entry_minute_key = min(quotes, key=lambda m: abs(m - params.ENTRY_WINDOW_START_MIN))
+            if entry_minute_key is None:
+                return None
             bid_at_entry, ask_at_entry = quotes[entry_minute_key]
-            yes_ask_entry = ask_at_entry or ya
-            no_ask_entry = 100 - bid_at_entry if bid_at_entry else na
+            if not _valid_quote((bid_at_entry, ask_at_entry)):
+                return None
+            yes_ask_entry = ask_at_entry
+            no_ask_entry = 100 - bid_at_entry
         else:
             yes_ask_entry = ya
             no_ask_entry = na
@@ -161,16 +179,14 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
         else:
             return None
     else:
-        # Early maker: enter at mid near the entry window
-        if quotes:
-            minute = min(quotes, key=lambda m: abs(m - params.ENTRY_WINDOW_START_MIN))
-            yb, ya = quotes[minute]
-        if yb and ya:
-            mid_proxy = (yb + ya) // 2
-            entry_price_proxy = mid_proxy
-        else:
-            # No quote for this minute: skip the market. A made-up entry price
-            # (previously a fixed 45c) would turn a data gap into a fake result.
+        # Early maker also needs a later trade-through; a mid is not a fill.
+        if not quotes or entry_minute_key is None:
+            return None
+        yb, ya = quotes[entry_minute_key]
+        if not _valid_quote((yb, ya)):
+            return None
+        entry_price_proxy = (yb + ya) // 2
+        if not _maker_filled(quotes, entry_minute_key, entry_price_proxy, True):
             return None
 
     if settlement_yes_won is None:
@@ -223,12 +239,13 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
         stopped = False
         if quotes and params.EXIT_STOP_LOSS_CENTS > 0:
             limit = ep - params.EXIT_STOP_LOSS_CENTS
-            entry_minute_key = min(quotes, key=lambda m: abs(m - params.ENTRY_WINDOW_START_MIN))
             for minute in sorted(quotes):
                 if minute <= entry_minute_key:
                     continue  # only the entry minute and later
                 bid, ask = quotes[minute]
-                exit_bid = bid if side_bullish else (100 - ask if ask else None)
+                if not _valid_quote((bid, ask)):
+                    continue
+                exit_bid = bid if side_bullish else 100 - ask
                 if exit_bid and exit_bid <= limit:
                     exit_price_dollars = exit_bid / 100.0
                     stopped = True
@@ -289,12 +306,6 @@ def run_backtest(params, markets, starting_balance=10.0, settlement_yes_won=None
     for m in sorted_markets:
         result = simulate_trade(m, params, balance, settlement_yes_won)
         if not result:
-            continue
-        # Tolerance: fractional contracts make dollar_risk land exactly on the
-        # cap, and binary float error would otherwise reject a valid trade.
-        if result["dollar_risk"] > balance * params.PER_TRADE_PCT + 1e-9:
-            continue
-        if result["dollar_risk"] > params.MAX_TRADE_DOLLARS + 1e-9:
             continue
         balance -= result["buy_cost"]
         balance += result["sell_revenue"]
@@ -438,10 +449,6 @@ def replay_backtest(params, markets, settlement_yes_won=None):
     for m in sorted_markets:
         result = simulate_trade(m, params, balance, settlement_yes_won)
         if not result:
-            continue
-        if result["dollar_risk"] > balance * params.PER_TRADE_PCT + 1e-9:
-            continue
-        if result["dollar_risk"] > params.MAX_TRADE_DOLLARS + 1e-9:
             continue
         balance -= result["buy_cost"]
         balance += result["sell_revenue"]
