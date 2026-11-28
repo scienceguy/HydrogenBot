@@ -605,6 +605,7 @@ def execute_cross_venue_box(
         client_order_id=k_coid,
         order_type="limit",
         post_only=True,
+        time_in_force="good_till_canceled",
     )
     if not k_resp:
         return {"executed": False, "reason": "kalshi_leg_failed"}

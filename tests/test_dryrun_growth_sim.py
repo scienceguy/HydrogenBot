@@ -47,9 +47,14 @@ def _production_no_buys():
     # TestNoOnlyStrategy in test_signals.py).
     saved_no_only = config.NO_ONLY
     config.NO_ONLY = False
+    # Isolate replay fills from momentum history. Spot, model, edge, and risk
+    # gates remain active under the mandatory momentum-off safety contract.
+    saved_momentum = config.MAKER_MOMENTUM_ENABLED
+    config.MAKER_MOMENTUM_ENABLED = False
     yield
     config.ALLOW_NO_BUYS = saved
     config.NO_ONLY = saved_no_only
+    config.MAKER_MOMENTUM_ENABLED = saved_momentum
 
 
 _TICKERS = iter(range(1, 10_000))
@@ -94,11 +99,10 @@ def _q(bid, ask, vol=2000, spot=0.0, sigma=0.0):
 
 
 def _fav_book():
-    # Ask 99c (p=1.0 favourite): the Kelly cap inside risk.check does not bind
-    # below the 15% paper per-trade budget, so the risk gate passes and the
-    # test isolates the fill rule. The maker bid rests at 98c.
-    book = {m: _q(98, 99) for m in range(1, 15)}
-    book[14] = _q(97, 98)                        # ask comes down to us
+    # The maker bid rests at 94c: high enough for the entry band, low enough
+    # for the modelled probability to clear the unchanged 5c net-EV floor.
+    book = {m: _q(94, 95, spot=104.0, sigma=0.003) for m in range(1, 15)}
+    book[14] = _q(93, 94, spot=104.0, sigma=0.003)  # ask comes down to us
     return book
 
 
@@ -127,7 +131,7 @@ def test_simulate_books_loss_when_settlement_goes_against():
 
 
 def test_simulate_no_fill_when_ask_never_reaches_our_price():
-    book = {m: _q(98, 99) for m in range(1, 15)}
+    book = {m: _q(94, 95, spot=104.0, sigma=0.003) for m in range(1, 15)}
     meta = _meta(book, yes_won=True)
     tickers = {meta["ticker"]: meta}
     s = MOD.simulate(tickers, days_n=1, start_balance=35.0)
@@ -136,7 +140,7 @@ def test_simulate_no_fill_when_ask_never_reaches_our_price():
 
 
 def test_simulate_no_fill_when_volume_is_zero():
-    book = {m: _q(95, 95, vol=0) for m in range(1, 15)}
+    book = {m: _q(94, 95, vol=0, spot=102.0, sigma=0.003) for m in range(1, 15)}
     meta = _meta(book, yes_won=True)
     tickers = {meta["ticker"]: meta}
     s = MOD.simulate(tickers, days_n=1, start_balance=35.0)
@@ -148,8 +152,8 @@ def test_simulate_no_side_uses_the_no_ask_not_the_yes_ask():
     # (complement of the YES bid), so it fills only when the YES bid RISES to
     # 100 - entry. Checking the YES ask instead filled NO orders on books
     # where nothing had crossed into them.
-    book = {m: _q(1, 2) for m in range(1, 15)}   # NO favourite: NO ask 99c
-    book[14] = _q(2, 2)                          # YES bid 1 -> 2: NO ask 99 -> 98
+    book = {m: _q(5, 6, spot=96.0, sigma=0.003) for m in range(1, 15)}  # NO ask 95c
+    book[14] = _q(6, 7, spot=96.0, sigma=0.003)  # NO ask 94c; two-sided book
     meta = _meta(book, yes_won=False)
     tickers = {meta["ticker"]: meta}
     s = MOD.simulate(tickers, days_n=1, start_balance=35.0)
@@ -160,9 +164,9 @@ def test_simulate_no_side_uses_the_no_ask_not_the_yes_ask():
 
 
 def test_simulate_no_side_does_not_fill_on_a_low_yes_ask():
-    # YES ask 2c is NOT the NO ask: without the YES bid rising, a NO bid at
-    # 98c has no counterparty and must not fill (the old wrong check filled it).
-    book = {m: _q(1, 2) for m in range(1, 15)}
+    # YES ask 6c is NOT the NO ask: without the YES bid rising, a NO bid at
+    # 94c has no counterparty and must not fill (the old wrong check filled it).
+    book = {m: _q(5, 6, spot=96.0, sigma=0.003) for m in range(1, 15)}
     meta = _meta(book, yes_won=False)
     tickers = {meta["ticker"]: meta}
     s = MOD.simulate(tickers, days_n=1, start_balance=35.0)
@@ -252,16 +256,15 @@ def test_recorded_feed_pins_gates_and_restores_them():
         gates.spot_for, gates.sigma_per_min = saved
 
 
-def _taker_meta(spot=102.0, sigma=0.003):
-    # A market that LAGS the model: YES ask 95c while spot sits 2% above
-    # strike, so the GBM gate reads ~97c of true probability against a 95c
-    # ask — the only regime where the taker edge is positive. Deep
-    # counterparty NO bids stand behind the ask.
-    book = {m: _q(94, 95, spot=spot, sigma=sigma) for m in range(1, 15)}
+def _taker_meta(spot=104.0, sigma=0.003):
+    # YES ask 93c plus the 1c buffer leaves room for the unchanged 5c
+    # net-EV floor. At 96c even certainty cannot satisfy that floor.
+    book = {m: _q(92, 93, spot=spot, sigma=sigma) for m in range(1, 15)}
     return _meta(book, yes_won=True)
 
 
 def test_taker_replay_fills_at_the_ask_and_pays_the_taker_fee(monkeypatch):
+    monkeypatch.setattr(config, "ENTRY_BAND_MIN", 93)
     saved = config.AGGRESSIVE_FILL
     try:
         config.AGGRESSIVE_FILL = True
@@ -273,10 +276,10 @@ def test_taker_replay_fills_at_the_ask_and_pays_the_taker_fee(monkeypatch):
     assert s.fills == 1
     tr = s.trades[0]
     assert tr["side"] == "yes"
-    # crosses at the ask plus the aggressive buffer (ask 95c, buffer 1c)
-    assert tr["entry_price"] == 96
-    # taker pays the fee: cost is above the raw 96c x contracts.
-    assert tr["cost"] > 0.96 * tr["contracts"]
+    # crosses at the ask plus the aggressive buffer (ask 93c, buffer 1c)
+    assert tr["entry_price"] == 94
+    # taker pays the fee: cost is above the raw 94c x contracts.
+    assert tr["cost"] > 0.94 * tr["contracts"]
 
 
 def test_taker_replay_does_not_fill_without_depth(monkeypatch):

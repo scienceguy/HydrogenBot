@@ -149,15 +149,15 @@ def taker_fee_cents(contracts: float, price_dollars: float, multiplier: float = 
 
 
 def buy_cash_out(contracts: float, price_dollars: float, multiplier: float = 1.0,
-                 taker: bool = True) -> float:
+                 taker: bool = True, series: str | None = None) -> float:
     """Exact cash leaving the balance for a buy, per the rounding rules.
 
-    Kalshi charges the fee to the taker only, and settlement is not a trade.
-    A maker limit order therefore pays no fee: pass taker=False for our own
-    posted orders and for settlement payouts.
+    Pass taker=False for posted orders and settlement payouts. Maker-fee
+    series still charge their fill fee; standard series remain fee-free.
     """
     cost = contracts * price_dollars
-    fee = taker_fee_dollars(contracts, price_dollars, multiplier) if taker else 0.0
+    fee = (taker_fee_dollars(contracts, price_dollars, multiplier, series=series)
+           if taker else maker_fee_dollars(contracts, price_dollars, series=series))
     return math.ceil((cost + fee) * 100 - 1e-9) / 100.0
 
 

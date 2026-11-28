@@ -329,7 +329,8 @@ def breakeven_q(p: float, fee: float = 0.0) -> float:
     return p + fee
 
 
-def entry_fee(p: float, series: str | None = None) -> float:
+def entry_fee(p: float, series: str | None = None,
+              aggressive_fill: bool | None = None) -> float:
     """Per-contract entry fee per the Kalshi schedule via fees.py.
 
     Maker limit orders on standard series pay nothing; on maker-fee series
@@ -339,13 +340,11 @@ def entry_fee(p: float, series: str | None = None) -> float:
     """
     if not 0.0 < p < 1.0:
         return 0.0
-    # S7 fix: check series fee type for maker-fee series
-    if series:  # reviewed: series param is optional; when provided we check if it's a maker-fee series
-        info = fees.series_fee_info(series)
-        if info and fees.series_has_maker_fees(info.get("fee_type")):  # reviewed: maker-fee series charge maker fill fee; standard series pay taker fee on exit
-            return fees.maker_fee_dollars(1.0, p, series)
-    # reviewed: charge taker fee when GATES_FEE_TAKER or AGGRESSIVE_FILL is active
-    return fees.taker_fee_dollars(1.0, p) if (config.GATES_FEE_TAKER or getattr(config, "AGGRESSIVE_FILL", False)) else 0.0
+    taker = ((config.GATES_FEE_TAKER or getattr(config, "AGGRESSIVE_FILL", False))
+             if aggressive_fill is None else aggressive_fill)
+    if taker:
+        return fees.taker_fee_dollars(1.0, p, series=series)
+    return fees.maker_fee_dollars(1.0, p, series=series) if series else 0.0
 
 
 # Public API with legacy signature (for backward compatibility with tests and callers)
@@ -463,7 +462,8 @@ def _write_log(rec: dict) -> None:
 
 def evaluate_entry(market, spot_state=None, orderbook=None, *,
                    side: str | None = None,
-                   entry_price_cents: float | None = None) -> GateResult:
+                   entry_price_cents: float | None = None,
+                   aggressive_fill: bool | None = None) -> GateResult:
     """Score one candidate against all enabled gates.
 
     ``spot_state`` may carry already-fetched ``spot`` / ``atr_1m`` /
@@ -716,7 +716,7 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
         else:
             # S7 fix: pass series to entry_fee for maker-fee series detection
             series = fees.series_from_ticker(metrics["ticker"]) if metrics["ticker"] else None
-            fee = entry_fee(p, series)
+            fee = entry_fee(p, series, aggressive_fill=aggressive_fill)
             ev = net_ev(q, p, fee)
             be = breakeven_q(p, fee)
             metrics["fee"] = fee
@@ -731,7 +731,7 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
     # ── Gate 5: Book age gate ─────────────────────────────────────────────
     # Reject entries when the venue orderbook is stale. A stale book means
     # the prices we're scoring against may have moved.
-    if config.GATES_BOOK_AGE_ENABLED and orderbook is not None:  # reviewed: T15-12 gate 5 entry — fail closed on stale book
+    if config.GATES_BOOK_AGE_ENABLED:  # reviewed: missing or stale books fail closed
         ob_ts = None
         # Support multiple orderbook formats: Kalshi OrderbookSnapshot, Polymarket OrderBook,
         # BookView ConsolidatedBook, or raw dict with 'timestamp'/'updated_at'

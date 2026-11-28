@@ -92,8 +92,9 @@ class SizingInputs:
     # Resting orders value
     resting_orders_value: float = 0.0
     
-    # Paper mode
+    # Paper mode and per-signal execution style
     paper: bool = False
+    aggressive_fill: bool | None = None
 
 
 @dataclass
@@ -117,14 +118,14 @@ class SizingResult:
 
 
 def _paper_constraints() -> SizingConstraints:
-    """Constraints for paper/dry-run mode."""
+    """Paper sizing uses the same financial constraints as live sizing."""
     return SizingConstraints(
         kelly_fraction=config.KELLY_FRACTION,
         min_ev_edge_cents=config.MIN_EV_EDGE_PCT * 100,
-        cash_floor_pct=config.PAPER_CASH_FLOOR_PCT,
-        min_cash_absolute=config.PAPER_MIN_CASH_ABSOLUTE,
-        exposure_ceiling_pct=config.PAPER_EXPOSURE_CEILING_PCT,
-        per_trade_pct=config.PAPER_PER_TRADE_PCT,
+        cash_floor_pct=config.CASH_FLOOR_PCT,
+        min_cash_absolute=config.MIN_CASH_ABSOLUTE,
+        exposure_ceiling_pct=config.EXPOSURE_CEILING_PCT,
+        per_trade_pct=config.PER_TRADE_PCT,
         depth_cap_fraction=0.10,
         impact_coefficient=0.001,
         max_trade_dollars=config.MAX_TRADE_DOLLARS,
@@ -210,10 +211,10 @@ def calculate_net_ev(win_prob: float, entry_price_cents: int,
     loss = p_dollars
     q = 1.0 - win_prob
     
-    # Fee
-    fee_rate = fees.FEE_RATE if aggressive_fill else 0.0
-    fee = fee_rate * p_dollars * profit
-    
+    # Net EV is dollars per contract; MIN_EV_EDGE_PCT=0.05 means 5c.
+    fee = (fees.taker_fee_dollars(1.0, p_dollars, series=series)
+           if aggressive_fill else fees.maker_fee_dollars(1.0, p_dollars, series=series))
+
     net_ev = win_prob * profit - q * loss - fee
     return net_ev
 
@@ -292,10 +293,11 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
             warnings=["Zero or negative portfolio value"]
         )
     
-    # Calculate net EV and check minimum edge
+    # Calculate net EV with this signal's execution style, not a global mode.
+    taker = config.AGGRESSIVE_FILL if inputs.aggressive_fill is None else inputs.aggressive_fill
     net_ev = calculate_net_ev(
         inputs.win_prob, inputs.entry_price_cents,
-        aggressive_fill=config.AGGRESSIVE_FILL, series=inputs.series
+        aggressive_fill=taker, series=inputs.series
     )
     
     entry_price_dollars = inputs.entry_price_cents / 100.0
@@ -318,7 +320,7 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
     # 1. Kelly sizing on LOWER edge bound
     kelly_fraction = calculate_kelly_fraction(
         inputs.win_prob, inputs.entry_price_cents,
-        aggressive_fill=config.AGGRESSIVE_FILL
+        aggressive_fill=taker
     )
     kelly_fraction *= constraints.kelly_fraction  # Apply fractional Kelly ceiling
     kelly_dollars = kelly_fraction * portfolio

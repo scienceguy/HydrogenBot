@@ -207,18 +207,22 @@ def model_probability_from_market(market, model_type: str = "gbm",
 
     base_prob = mid / 100.0
 
-    # In the final minute, use locked_share model regardless of model_type
-    # because the 60-second BRTI average locks in second by second
-    if seconds_into_final_minute > 0:
+    # Locked share adjusts independent models only; raw mid has no
+    # independent input and must not manufacture circular edge.
+    if seconds_into_final_minute > 0 and model_type not in ("gbm", "raw_mid"):
         return locked_share_probability(
             base_prob * 100.0, seconds_into_final_minute)
 
     if model_type == "gbm":
         if spot_price is not None and strike is not None and minutes_left > 0:
-            return gbm_probability_yes_wins(
+            independent = gbm_probability_yes_wins(
                 spot_price, strike, minutes_left, volatility,
                 index_bias_bps=index_bias_bps,
                 index_dispersion=index_dispersion)
+            if seconds_into_final_minute > 0:
+                return locked_share_probability(
+                    independent * 100.0, seconds_into_final_minute)
+            return independent
         # If spot or strike is unavailable, return base_prob (market mid) so no phantom edge is minted
         log.warning("gbm missing spot/strike for %s (spot=%s, strike=%s) — returning raw mid probability",
                     getattr(market, "ticker", "?"), spot_price, strike)

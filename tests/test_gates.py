@@ -2,6 +2,7 @@
 
 import pytest
 import math
+import time
 from contextlib import contextmanager
 from unittest.mock import Mock, patch
 from dataclasses import dataclass
@@ -73,7 +74,7 @@ class TestGatesEvaluateEntry:
                             with patch('gates.spot_for', return_value=96000.0):  # Spot well above strike -> high prob
                                 market = MockMarket(strike=95000.0, minutes_left=5.0)
                                 # Required move = 0 (spot already past strike for YES), Expected = 223, Ratio = 0 < 5.0 → allow
-                                result = gates.evaluate_entry(market, side="yes", entry_price_cents=77)
+                                result = gates.evaluate_entry(market, orderbook={"timestamp": time.time()}, side="yes", entry_price_cents=77)
                                 assert result.allowed is True
 
     def test_gate2_ev_blocks_when_net_ev_below_min(self):
@@ -116,7 +117,7 @@ class TestGatesEvaluateEntry:
                         with patch('gates.atr_1m', return_value=100.0):
                             with patch('gates.spot_for', return_value=96000.0):  # Spot above strike -> high prob
                                 market = MockMarket(strike=95000.0, minutes_left=1.5)
-                                result = gates.evaluate_entry(market, side="yes", entry_price_cents=77)
+                                result = gates.evaluate_entry(market, orderbook={"timestamp": time.time()}, side="yes", entry_price_cents=77)
                                 assert result.allowed is True
                                 assert result.metrics.get("high_gamma_zone") is True
                                 # Not blocked by high gamma because DENY_HIGH_GAMMA=False
@@ -157,7 +158,7 @@ class TestGatesEvaluateEntry:
                                 market = MockMarket(strike=95000.0, minutes_left=5.0)
                                 # For YES side: required_move = max(0, strike - spot) = 0 (already past strike)
                                 # Ratio = 0/223 = 0 < 1.0 → should allow
-                                result = gates.evaluate_entry(market, side="yes", entry_price_cents=77)
+                                result = gates.evaluate_entry(market, orderbook={"timestamp": time.time()}, side="yes", entry_price_cents=77)
                                 assert result.allowed is True
 
     def test_no_side_uses_spot_above_strike(self):
