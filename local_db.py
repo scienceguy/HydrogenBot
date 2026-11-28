@@ -1843,6 +1843,10 @@ class LocalDB:
         if mode not in ("dry", "live"):
             return None
         try:
+            from sizing import VenueExposureSnapshot
+        except (ImportError, AttributeError):
+            return None
+        try:
             now = float(now)
             max_age = float(max_snapshot_age_seconds)
         except (TypeError, ValueError):
@@ -1872,11 +1876,12 @@ class LocalDB:
                 return None
             if cash < 0 or exposure < 0 or not 0 <= now - source_ts <= max_age:
                 return None
-            snapshots[venue] = {
-                "venue": venue, "mode": row[1], "cash": cash,
-                "exposure": exposure, "exposures": exposures,
-                "source_ts": source_ts, "written_at": written_at,
-            }
+            try:
+                snapshots[venue] = VenueExposureSnapshot(
+                    venue=venue, mode=row[1], source_ts=source_ts,
+                    cash=cash, exposure=exposure, exposures=exposures)
+            except (TypeError, ValueError):
+                return None
         if set(snapshots) != set(self.SHARED_EXPOSURE_VENUES):
             return None
         return snapshots
@@ -1926,40 +1931,35 @@ class LocalDB:
                             or not math.isfinite(dollars) or dollars <= 0):
                         conn.rollback()
                         return False
-                    if any(asset not in snapshot["exposures"]
+                    if any(asset not in snapshot.exposures
                            for snapshot in snapshots.values()):
                         conn.rollback()
                         return False
-                    combined_equity = sum(
-                        snapshot["cash"] + snapshot["exposure"]
-                        for snapshot in snapshots.values())
-                    used = sum(snapshot["exposures"][asset]
-                               for snapshot in snapshots.values())
-                    pending = conn.execute("""
-                        SELECT COALESCE(SUM(dollars), 0)
+                    from sizing import ExposureReservation, shared_exposure_cap_dollars
+                    reservation_rows = conn.execute("""
+                        SELECT venue, status, dollars, confirmed_at
                         FROM correlated_reservations
-                        WHERE mode = ? AND asset = ? AND status = 'pending'
-                    """, (mode, asset)).fetchone()[0]
-                    used += float(pending)
-                    confirmed = conn.execute("""
-                        SELECT venue, dollars, confirmed_at
-                        FROM correlated_reservations
-                        WHERE mode = ? AND asset = ? AND status = 'confirmed'
+                        WHERE mode = ? AND asset = ? AND status IN ('pending', 'confirmed')
                     """, (mode, asset)).fetchall()
-                    for row_venue, row_dollars, confirmed_at in confirmed:
-                        if confirmed_at is None:
+                    reservations = []
+                    for row_venue, status, row_dollars, confirmed_at in reservation_rows:
+                        if status == "confirmed" and confirmed_at is None:
                             conn.rollback()
                             return False
-                        confirmed_at = float(confirmed_at)
-                        if not math.isfinite(confirmed_at):
-                            conn.rollback()
-                            return False
-                        if confirmed_at > snapshots[row_venue]["source_ts"]:
-                            used += float(row_dollars)
-                    cap = combined_equity * cap_pct
-                    if (not math.isfinite(combined_equity) or not math.isfinite(cap)
-                            or not math.isfinite(used) or used < 0
-                            or used + dollars > cap + 1e-9):
+                        if confirmed_at is not None:
+                            confirmed_at = float(confirmed_at)
+                            if not math.isfinite(confirmed_at):
+                                conn.rollback()
+                                return False
+                        reservations.append(ExposureReservation(
+                            venue=row_venue, mode=mode, asset=asset,
+                            dollars=float(row_dollars), status=status,
+                            confirmed_at=confirmed_at))
+                    allowed = float(shared_exposure_cap_dollars(
+                        asset, dollars, snapshots, reservations=reservations,
+                        mode=mode, correlated_cap_pct=cap_pct, now=float(now),
+                        max_snapshot_age_seconds=max_snapshot_age_seconds))
+                    if not math.isfinite(allowed) or allowed != dollars:
                         conn.rollback()
                         return False
                 conn.execute(
@@ -2036,16 +2036,18 @@ class LocalDB:
 
     def confirm_order_intent_by_ticker(self, ticker: str, side: str,
                                        venue_order_id: str = "",
-                                       venue_status: str = "filled") -> bool:
-        """Confirm the oldest pending intent for ticker and side."""
+                                       venue_status: str = "filled", *,
+                                       venue: str, mode: str) -> bool:
+        """Confirm the oldest pending intent only in this venue and mode."""
         conn = self._get_conn()
         with self._lock:
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 row = conn.execute(
                     "SELECT order_id FROM pending_send WHERE status = 'pending' "
-                    "AND ticker = ? AND side = ? ORDER BY id ASC LIMIT 1",
-                    (ticker, side)).fetchone()
+                    "AND ticker = ? AND side = ? AND venue = ? AND mode = ? "
+                    "ORDER BY id ASC LIMIT 1",
+                    (ticker, side, venue, mode)).fetchone()
                 if row is None:
                     conn.rollback()
                     return False
@@ -2388,6 +2390,18 @@ def get_local_db(db_path: str | None = None) -> LocalDB:
     if path_str not in _local_dbs:
         _local_dbs[path_str] = LocalDB(db_path=path_str)
     return _local_dbs[path_str]
+
+
+_shared_exposure_dbs: dict[str, LocalDB] = {}
+
+
+def get_shared_exposure_db(db_path: str | None = None) -> LocalDB:
+    """Return the one cross-venue reservation DB, separate from trader state."""
+    path_str = str(db_path or os.environ.get("SUPERBOT_SHARED_EXPOSURE_DB_PATH")
+                   or DB_DIR / "superbot_shared_exposure.db")
+    if path_str not in _shared_exposure_dbs:
+        _shared_exposure_dbs[path_str] = LocalDB(db_path=path_str)
+    return _shared_exposure_dbs[path_str]
 
 
 def get_poly_db_path(mode: str = "dry") -> Path:
