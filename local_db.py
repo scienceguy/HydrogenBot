@@ -24,6 +24,7 @@ import threading
 import time
 import fcntl
 import logging
+import math
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List
 from pathlib import Path
@@ -123,6 +124,7 @@ class LocalDB:
 
     # D4: source tag for critical integrity events (N3 catalog).
     EVENT_SOURCE = "kalshi_trader"
+    SHARED_EXPOSURE_VENUES = ("kalshi", "polymarket_us")
 
     def __init__(self, db_path: str | None = None, auto_sync: bool = True,
                  backup_dir: str | None = None):
@@ -445,6 +447,37 @@ class LocalDB:
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_pending_send_status ON pending_send(status, created_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_pending_send_order_id ON pending_send(order_id)")
+
+            # Shared cross-venue exposure snapshots and durable reservations.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS venue_exposure_snapshots (
+                    venue TEXT NOT NULL,
+                    mode TEXT NOT NULL CHECK(mode IN ('dry', 'live')),
+                    cash REAL NOT NULL,
+                    exposure REAL NOT NULL,
+                    asset_exposure_json TEXT NOT NULL,
+                    source_ts REAL NOT NULL,
+                    written_at REAL NOT NULL,
+                    PRIMARY KEY (venue, mode)
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS correlated_reservations (
+                    order_id TEXT PRIMARY KEY,
+                    venue TEXT NOT NULL,
+                    mode TEXT NOT NULL CHECK(mode IN ('dry', 'live')),
+                    asset TEXT NOT NULL,
+                    dollars REAL NOT NULL CHECK(dollars > 0),
+                    status TEXT NOT NULL CHECK(status IN ('pending', 'confirmed', 'released')),
+                    created_at REAL NOT NULL,
+                    confirmed_at REAL,
+                    released_at REAL
+                )
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_correlated_mode_asset_status
+                ON correlated_reservations(mode, asset, status)
+            """)
 
             # H8: latency measurement — per-stage timing for event-driven wake
             conn.execute("""
@@ -1733,71 +1766,393 @@ class LocalDB:
             log.warning("record_spot_tick error: %s", e)
             return False
 
-    # H9: write-ahead order intent
-    def record_order_intent(self, order_id: str, ticker: str, side: str,
-                            price_cents: int, contracts: float, dollar_risk: float,
-                            venue: str, mode: str) -> bool:
-        """Record intent to place an order BEFORE the REST call.
-        Returns False on conflict (duplicate order_id)."""
-        import sqlite3
+    # Shared cross-venue exposure snapshots and reservations.
+    @staticmethod
+    def _canonical_asset(asset) -> Optional[str]:
+        if not isinstance(asset, str):
+            return None
+        asset = asset.strip()
+        if not asset or not asset.isalnum() or asset != asset.upper():
+            return None
+        return asset
+
+    @classmethod
+    def _clean_exposures(cls, exposures) -> Optional[Dict[str, float]]:
+        if not isinstance(exposures, dict):
+            return None
+        clean = {}
+        for asset, value in exposures.items():
+            asset = cls._canonical_asset(asset)
+            if asset is None:
+                return None
+            try:
+                value = float(value)
+            except (TypeError, ValueError):
+                return None
+            if not math.isfinite(value) or value < 0:
+                return None
+            clean[asset] = value
+        return clean
+
+    def upsert_venue_snapshot(self, *, venue: str, mode: str, cash: float,
+                              exposure: float, exposures: dict, source_ts: float,
+                              written_at: float = None) -> bool:
+        """Publish one venue snapshot; older source data never wins."""
+        if venue not in self.SHARED_EXPOSURE_VENUES or mode not in ("dry", "live"):
+            return False
+        exposures = self._clean_exposures(exposures)
+        if exposures is None:
+            return False
+        try:
+            cash = float(cash)
+            exposure = float(exposure)
+            source_ts = float(source_ts)
+            written_at = time.time() if written_at is None else float(written_at)
+        except (TypeError, ValueError):
+            return False
+        values = (cash, exposure, source_ts, written_at)
+        if any(not math.isfinite(value) for value in values):
+            return False
+        if cash < 0 or exposure < 0 or source_ts <= 0 or written_at <= 0:
+            return False
         conn = self._get_conn()
         with self._lock:
             try:
+                cur = conn.execute("""
+                    INSERT INTO venue_exposure_snapshots
+                    (venue, mode, cash, exposure, asset_exposure_json,
+                     source_ts, written_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(venue, mode) DO UPDATE SET
+                        cash = excluded.cash,
+                        exposure = excluded.exposure,
+                        asset_exposure_json = excluded.asset_exposure_json,
+                        source_ts = excluded.source_ts,
+                        written_at = excluded.written_at
+                    WHERE excluded.source_ts >= venue_exposure_snapshots.source_ts
+                """, (venue, mode, cash, exposure, json.dumps(exposures, sort_keys=True),
+                      source_ts, written_at))
+                conn.commit()
+                return cur.rowcount > 0
+            except Exception:
+                conn.rollback()
+                return False
+
+    def _fresh_snapshots(self, conn, mode: str, now: float,
+                         max_snapshot_age_seconds: float) -> Optional[Dict[str, dict]]:
+        if mode not in ("dry", "live"):
+            return None
+        try:
+            now = float(now)
+            max_age = float(max_snapshot_age_seconds)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(now) or not math.isfinite(max_age) or max_age < 0:
+            return None
+        rows = conn.execute("""
+            SELECT venue, mode, cash, exposure, asset_exposure_json,
+                   source_ts, written_at
+            FROM venue_exposure_snapshots WHERE mode = ?
+        """, (mode,)).fetchall()
+        snapshots = {}
+        for row in rows:
+            venue = row[0]
+            if venue not in self.SHARED_EXPOSURE_VENUES:
+                return None
+            try:
+                exposures = self._clean_exposures(json.loads(row[4]))
+                cash = float(row[2])
+                exposure = float(row[3])
+                source_ts = float(row[5])
+                written_at = float(row[6])
+            except (TypeError, ValueError, json.JSONDecodeError):
+                return None
+            if exposures is None or any(not math.isfinite(v) for v in
+                                        (cash, exposure, source_ts, written_at)):
+                return None
+            if cash < 0 or exposure < 0 or not 0 <= now - source_ts <= max_age:
+                return None
+            snapshots[venue] = {
+                "venue": venue, "mode": row[1], "cash": cash,
+                "exposure": exposure, "exposures": exposures,
+                "source_ts": source_ts, "written_at": written_at,
+            }
+        if set(snapshots) != set(self.SHARED_EXPOSURE_VENUES):
+            return None
+        return snapshots
+
+    def load_fresh_snapshots(self, mode: str, *, now: float = None,
+                             max_snapshot_age_seconds: float = 5.0) -> Optional[Dict[str, dict]]:
+        """Return both fresh venue snapshots for one mode, or None."""
+        now = time.time() if now is None else now
+        try:
+            with self._lock:
+                return self._fresh_snapshots(
+                    self._get_conn(), mode, now, max_snapshot_age_seconds)
+        except Exception:
+            return None
+
+    # H9: write-ahead order intent
+    def record_order_intent(self, order_id: str, ticker: str, side: str,
+                            price_cents: int, contracts: float, dollar_risk: float,
+                            venue: str, mode: str, *, asset: str = None,
+                            correlated_cap_pct: float = None, now: float = None,
+                            max_snapshot_age_seconds: float = 5.0) -> bool:
+        """Persist intent before ordering, optionally under a shared asset cap.
+
+        Correlated calls atomically write pending_send and its reservation.
+        False always means the caller must not submit the order.
+        """
+        asset = self._canonical_asset(asset) if asset is not None else None
+        if asset is None and correlated_cap_pct is not None:
+            return False
+        if asset is not None and correlated_cap_pct is None:
+            return False
+        conn = self._get_conn()
+        with self._lock:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                if asset is not None:
+                    if venue not in self.SHARED_EXPOSURE_VENUES:
+                        conn.rollback()
+                        return False
+                    now = time.time() if now is None else now
+                    snapshots = self._fresh_snapshots(
+                        conn, mode, now, max_snapshot_age_seconds)
+                    cap_pct = float(correlated_cap_pct)
+                    dollars = float(dollar_risk)
+                    if (snapshots is None or not math.isfinite(cap_pct)
+                            or not 0 <= cap_pct <= 1
+                            or not math.isfinite(dollars) or dollars <= 0):
+                        conn.rollback()
+                        return False
+                    if any(asset not in snapshot["exposures"]
+                           for snapshot in snapshots.values()):
+                        conn.rollback()
+                        return False
+                    combined_equity = sum(
+                        snapshot["cash"] + snapshot["exposure"]
+                        for snapshot in snapshots.values())
+                    used = sum(snapshot["exposures"][asset]
+                               for snapshot in snapshots.values())
+                    pending = conn.execute("""
+                        SELECT COALESCE(SUM(dollars), 0)
+                        FROM correlated_reservations
+                        WHERE mode = ? AND asset = ? AND status = 'pending'
+                    """, (mode, asset)).fetchone()[0]
+                    used += float(pending)
+                    confirmed = conn.execute("""
+                        SELECT venue, dollars, confirmed_at
+                        FROM correlated_reservations
+                        WHERE mode = ? AND asset = ? AND status = 'confirmed'
+                    """, (mode, asset)).fetchall()
+                    for row_venue, row_dollars, confirmed_at in confirmed:
+                        if confirmed_at is None:
+                            conn.rollback()
+                            return False
+                        confirmed_at = float(confirmed_at)
+                        if not math.isfinite(confirmed_at):
+                            conn.rollback()
+                            return False
+                        if confirmed_at > snapshots[row_venue]["source_ts"]:
+                            used += float(row_dollars)
+                    cap = combined_equity * cap_pct
+                    if (not math.isfinite(combined_equity) or not math.isfinite(cap)
+                            or not math.isfinite(used) or used < 0
+                            or used + dollars > cap + 1e-9):
+                        conn.rollback()
+                        return False
                 conn.execute(
                     "INSERT INTO pending_send "
                     "(order_id, ticker, side, price_cents, contracts, dollar_risk, venue, mode) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (order_id, ticker, side, price_cents, contracts, dollar_risk, venue, mode))
+                if asset is not None:
+                    conn.execute(
+                        "INSERT INTO correlated_reservations "
+                        "(order_id, venue, mode, asset, dollars, status, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, 'pending', ?)",
+                        (order_id, venue, mode, asset, dollars, float(now)))
                 conn.commit()
                 return True
             except sqlite3.IntegrityError:
-                # UNIQUE constraint on order_id — another process/thread already recorded this intent
+                conn.rollback()
                 log.warning("record_order_intent(%s): duplicate intent_id (collision)", order_id)
                 return False
             except Exception as e:
+                conn.rollback()
                 log.warning("record_order_intent(%s) error: %s", order_id, e)
+                return False
+
+    @staticmethod
+    def _confirm_intent_conn(conn, order_id: str, venue_order_id: str,
+                             venue_status: str, confirmed_at: float) -> bool:
+        reservation = conn.execute(
+            "SELECT status FROM correlated_reservations WHERE order_id = ?",
+            (order_id,)).fetchone()
+        if reservation is not None and reservation[0] != "pending":
+            return False
+        confirmed_text = datetime.fromtimestamp(confirmed_at, timezone.utc).isoformat()
+        cur = conn.execute(
+            "UPDATE pending_send SET status = 'confirmed', confirmed_at = ?, "
+            "venue_order_id = ?, venue_status = ? "
+            "WHERE order_id = ? AND status = 'pending'",
+            (confirmed_text, venue_order_id, venue_status, order_id))
+        if cur.rowcount != 1:
+            return False
+        if reservation is not None:
+            cur = conn.execute(
+                "UPDATE correlated_reservations SET status = 'confirmed', "
+                "confirmed_at = ? WHERE order_id = ? AND status = 'pending'",
+                (confirmed_at, order_id))
+            if cur.rowcount != 1:
+                return False
+        return True
+
+    def confirm_order_intent(self, order_id: str, *, venue_order_id: str = "",
+                             venue_status: str = "filled",
+                             confirmed_at: float = None) -> bool:
+        """Explicitly confirm an intent and its correlated reservation."""
+        try:
+            confirmed_at = time.time() if confirmed_at is None else float(confirmed_at)
+            if not math.isfinite(confirmed_at) or confirmed_at <= 0:
+                return False
+        except (TypeError, ValueError):
+            return False
+        conn = self._get_conn()
+        with self._lock:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                ok = self._confirm_intent_conn(
+                    conn, order_id, venue_order_id, venue_status, confirmed_at)
+                if not ok:
+                    conn.rollback()
+                    return False
+                conn.commit()
+                return True
+            except Exception:
+                conn.rollback()
                 return False
 
     def confirm_order_intent_by_ticker(self, ticker: str, side: str,
                                        venue_order_id: str = "",
                                        venue_status: str = "filled") -> bool:
-        """H9: confirm the oldest pending intent for ticker+side. The order loop
-        allows only one resting entry per ticker, so this is unambiguous."""
+        """Confirm the oldest pending intent for ticker and side."""
         conn = self._get_conn()
         with self._lock:
             try:
-                cur = conn.execute(
-                    "UPDATE pending_send SET status = 'confirmed', "
-                    "confirmed_at = datetime('now'), venue_order_id = ?, "
-                    "venue_status = ? WHERE id = ("
-                    " SELECT id FROM pending_send WHERE status = 'pending'"
-                    " AND ticker = ? AND side = ? ORDER BY id ASC LIMIT 1)",
-                    (venue_order_id, venue_status, ticker, side))
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT order_id FROM pending_send WHERE status = 'pending' "
+                    "AND ticker = ? AND side = ? ORDER BY id ASC LIMIT 1",
+                    (ticker, side)).fetchone()
+                if row is None:
+                    conn.rollback()
+                    return False
+                ok = self._confirm_intent_conn(
+                    conn, row[0], venue_order_id, venue_status, time.time())
+                if not ok:
+                    conn.rollback()
+                    return False
                 conn.commit()
-                if cur.rowcount == 0:
-                    log.warning("confirm_order_intent_by_ticker(%s,%s): no pending intent matched",
-                                ticker, side)
-                return cur.rowcount > 0
+                return True
             except Exception as e:
+                conn.rollback()
                 log.warning("confirm_order_intent_by_ticker(%s,%s) error: %s",
                             ticker, side, e)
                 return False
 
-    def cancel_order_intent(self, order_id: str, venue_status: str = "cancelled") -> bool:
-        """Mark an order intent as cancelled (no fill)."""
+    @staticmethod
+    def _release_intent_conn(conn, order_id: str, venue_status: str,
+                             released_at: float, require_reservation: bool) -> bool:
+        reservation = conn.execute(
+            "SELECT status FROM correlated_reservations WHERE order_id = ?",
+            (order_id,)).fetchone()
+        if reservation is None:
+            if require_reservation:
+                return False
+        elif reservation[0] != "pending":
+            return False
+        else:
+            cur = conn.execute(
+                "UPDATE correlated_reservations SET status = 'released', "
+                "released_at = ? WHERE order_id = ? AND status = 'pending'",
+                (released_at, order_id))
+            if cur.rowcount != 1:
+                return False
+        released_text = datetime.fromtimestamp(released_at, timezone.utc).isoformat()
+        cur = conn.execute(
+            "UPDATE pending_send SET status = 'cancelled', confirmed_at = ?, "
+            "venue_status = ? WHERE order_id = ? AND status = 'pending'",
+            (released_text, venue_status, order_id))
+        if reservation is not None and cur.rowcount != 1:
+            return False
+        return True
+
+    def release_correlated_reservation(self, order_id: str, *,
+                                       venue_status: str = "rejected",
+                                       released_at: float = None) -> bool:
+        """Release a pending reservation only on explicit rejection."""
+        try:
+            released_at = time.time() if released_at is None else float(released_at)
+            if not math.isfinite(released_at) or released_at <= 0:
+                return False
+        except (TypeError, ValueError):
+            return False
         conn = self._get_conn()
         with self._lock:
             try:
-                conn.execute(
-                    "UPDATE pending_send SET status = 'cancelled', "
-                    "confirmed_at = datetime('now'), venue_status = ? "
-                    "WHERE order_id = ?",
-                    (venue_status, order_id))
+                conn.execute("BEGIN IMMEDIATE")
+                ok = self._release_intent_conn(
+                    conn, order_id, venue_status, released_at, True)
+                if not ok:
+                    conn.rollback()
+                    return False
+                conn.commit()
+                return True
+            except Exception:
+                conn.rollback()
+                return False
+
+    def cancel_order_intent(self, order_id: str, venue_status: str = "cancelled") -> bool:
+        """Cancel an intent and release any linked correlated reservation."""
+        conn = self._get_conn()
+        with self._lock:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                ok = self._release_intent_conn(
+                    conn, order_id, venue_status, time.time(), False)
+                if not ok:
+                    conn.rollback()
+                    return False
                 conn.commit()
                 return True
             except Exception as e:
+                conn.rollback()
                 log.warning("cancel_order_intent(%s) error: %s", order_id, e)
                 return False
+
+    def reconcile_correlated_reservations(self, mode: str = None) -> Optional[List[dict]]:
+        """Read pending reservations without age-pruning or resolving ambiguity."""
+        if mode is not None and mode not in ("dry", "live"):
+            return None
+        try:
+            with self._lock:
+                where = "AND r.mode = ?" if mode is not None else ""
+                params = (mode,) if mode is not None else ()
+                rows = self._get_conn().execute(f"""
+                    SELECT r.order_id, r.venue, r.mode, r.asset, r.dollars,
+                           r.status, r.created_at, p.ticker, p.side, p.status
+                    FROM correlated_reservations r
+                    LEFT JOIN pending_send p ON p.order_id = r.order_id
+                    WHERE r.status = 'pending' {where}
+                    ORDER BY r.created_at, r.order_id
+                """, params).fetchall()
+            keys = ("order_id", "venue", "mode", "asset", "dollars", "status",
+                    "created_at", "ticker", "side", "intent_status")
+            return [dict(zip(keys, row)) for row in rows]
+        except Exception:
+            return None
 
     def get_pending_sends(self, limit: int = 100) -> List[Dict[str, Any]]:
         """Get pending order intents for reconciliation."""
@@ -1904,11 +2259,10 @@ class LocalDB:
         created_at), terminal pending_send rows ('confirmed', 'cancelled',
         'failed') older than pending_keep_days, delivered bus_inbox rows older
         than inbox_keep_days, and terminal control_inbox/event_outbox rows
-        (applied/rejected/sent/dead) older than inbox_keep_days. A 'pending'
-        intent older than stale_pending_hours is marked 'failed' rather than
-        deleted: a 15-minute market has long settled, so the intent is dead,
-        but the audit trail stays. 'pending' rows are never deleted — they are
-        live intents.
+        (applied/rejected/sent/dead) older than inbox_keep_days. Pending intents
+        are never deleted or failed by age: venue acceptance may be ambiguous,
+        so only an explicit resolution may change their state. The legacy
+        stale_pending_hours argument is accepted but ignored.
 
         J8: alert_history rows older than alert_keep_days (default 28 days)
         are also deleted. sync_quarantine rows (poison rows) older than
@@ -1958,13 +2312,7 @@ class LocalDB:
                     "WHERE quarantined_at < datetime('now', ?)",
                     (f"-{int(quarantine_keep_days)} days",))
                 quarantine_deleted = cur.rowcount
-                cur = conn.execute(
-                    "UPDATE pending_send SET status = 'failed', "
-                    "venue_status = 'abandoned_stale', "
-                    "confirmed_at = datetime('now') "
-                    "WHERE status = 'pending' AND created_at < datetime('now', ?)",
-                    (f"-{int(stale_pending_hours)} hours",))
-                pending_abandoned = cur.rowcount
+                pending_abandoned = 0
                 # T13-12: spot ticks are telemetry — pruned with the hourly
                 # retention pass (ts is unix seconds).
                 cur = conn.execute(
