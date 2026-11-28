@@ -76,9 +76,8 @@ def trader(tmp_path):
 
 
 OPERATIONAL_KEYS = {
-    "venue", "mode", "epoch", "equity", "open_positions",
-    "positions_summary", "halt", "breaker", "last_cycle_ts",
-    "cycles_completed", "git_commit", "config_hash",
+    "venue", "mode", "epoch", "open_positions", "halt", "breaker",
+    "last_cycle_ts", "cycles_completed", "git_commit", "config_hash",
 }
 NARRATIVE_KEYS = {"self_narrative", "interests", "recent_thoughts",
                   "recent_urls", "exploration_depth", "last_topic"}
@@ -99,7 +98,7 @@ def test_session_start_resumes_hint_and_posts_online(trader):
     payload = statuses[0][1]
     assert payload["venue"] == "poly"
     assert payload["mode"] == "dry"
-    assert isinstance(payload["equity"], float)
+    assert "equity" not in payload
     assert payload["git_commit"] == poly_us_trader._MP_GIT_COMMIT
     assert payload["config_hash"] == poly_us_trader._MP_CONFIG_HASH
     # The hint is advisory only — local state is untouched (DB wins).
@@ -132,8 +131,8 @@ def test_checkpoint_payload_is_operational_only(trader):
     assert not (set(payload) & NARRATIVE_KEYS)
     assert set(payload["halt"]) <= {"ruin", "venue_recon", "daily_loss",
                                     "a1_breaker"}
-    for summary in payload["positions_summary"]:
-        assert set(summary) <= {"slug", "side", "qty", "cost"}
+    assert "positions_summary" not in payload
+    assert "equity" not in payload
 
 
 def test_breaker_trip_files_exactly_one_drawer(trader, monkeypatch):
@@ -141,7 +140,6 @@ def test_breaker_trip_files_exactly_one_drawer(trader, monkeypatch):
     market = {"slug": "m1", "question": "q", "outcomePrices": ["0.95", "0.05"]}
     monkeypatch.setattr(trader, "scan_markets", lambda: [market])
     monkeypatch.setattr("poly_us_trader.emit_event", lambda *a, **k: None)
-    monkeypatch.setattr("poly_us_trader.emit_sync_lag", lambda *a, **k: None)
     monkeypatch.setattr(poly_us_trader, "_poly_state_reporter", MagicMock())
     monkeypatch.setitem(sys.modules, "control",
                         types.SimpleNamespace(drain_and_apply=lambda *a, **k: None))
@@ -161,7 +159,8 @@ def test_breaker_trip_files_exactly_one_drawer(trader, monkeypatch):
     assert "reason: calibration" in content  # halt category
     assert "reason=brier above threshold" in content  # A1 detail
     assert meta["event"] == "risk_halt"
-    assert "equity:" in content and "mode: dry" in content
+    assert "equity:" not in content and "mode: dry" in content
+    assert "cost:" not in content
 
     trader.cycle()  # still halted -> no second drawer
     assert len(trader._fake_bridge.drawers) == 1
