@@ -396,8 +396,11 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
     entry_price_dollars = inputs.entry_price_cents / 100.0
     edge_cents = net_ev * 100.0
     
-    if net_ev < config.MIN_EV_EDGE_PCT - 1e-10:
-        warnings.append(f"Net EV ${net_ev:.4f} < min edge ${config.MIN_EV_EDGE_PCT:.4f}")
+    if net_ev < config.MIN_EV_EDGE_PCT - 1e-10 or inputs.depth_at_price <= 0:
+        if net_ev < config.MIN_EV_EDGE_PCT - 1e-10:
+            warnings.append(f"Net EV ${net_ev:.4f} < min edge ${config.MIN_EV_EDGE_PCT:.4f}")
+        if inputs.depth_at_price <= 0:
+            warnings.append("No executable depth at entry price")
         return SizingResult(
             size_dollars=0.0, size_contracts=0, kelly_dollars=0.0,
             depth_cap_dollars=0.0, impact_adjusted_dollars=0.0,
@@ -405,7 +408,7 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
             exposure_room_dollars=0.0, per_trade_cap_dollars=0.0,
             min_ev_edge_cents=constraints.min_ev_edge_cents,
             win_prob_used=inputs.win_prob, edge_cents=edge_cents,
-            constraints_binding=["min_ev_edge"],
+            constraints_binding=["depth" if inputs.depth_at_price <= 0 else "min_ev_edge"],
             venue_balances_used=venue_balances_used,
             warnings=warnings
         )
@@ -501,14 +504,17 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
         if size_dollars <= cap + 1e-10:  # Allow tiny FP differences
             binding.append(name)
     
-    # Convert to contracts (floor to integer)
-    if inputs.entry_price_cents > 0:
-        size_contracts = int(size_dollars / entry_price_dollars)
-    else:
-        size_contracts = 0
-    
-    # Recalculate actual dollar size from integer contracts
-    actual_size_dollars = size_contracts * entry_price_dollars
+    # Convert with fee-inclusive cash, then undo any cent-rounding overflow.
+    fee_per_contract = (fees.taker_fee_dollars(1.0, entry_price_dollars, series=inputs.series)
+                        if taker else fees.maker_fee_dollars(1.0, entry_price_dollars, series=inputs.series))
+    effective_price = entry_price_dollars + fee_per_contract
+    size_contracts = int(size_dollars / effective_price) if effective_price > 0 else 0
+    actual_size_dollars = fees.buy_cash_out(
+        size_contracts, entry_price_dollars, taker=taker, series=inputs.series)
+    while size_contracts > 0 and actual_size_dollars > size_dollars + 1e-9:
+        size_contracts -= 1
+        actual_size_dollars = fees.buy_cash_out(
+            size_contracts, entry_price_dollars, taker=taker, series=inputs.series)
     
     return SizingResult(
         size_dollars=actual_size_dollars,

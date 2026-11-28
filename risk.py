@@ -305,6 +305,8 @@ class RiskManager:
 
     def check_liquidity(self, market, side: str) -> Tuple[bool, str]:
         """Check orderbook spread and depth for liquidity protection."""
+        if side not in ("yes", "no"):
+            return False, f"invalid side={side!r}"
         if side == "yes":
             bid = market.yes_bid
             ask = market.yes_ask

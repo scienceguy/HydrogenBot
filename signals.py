@@ -335,6 +335,9 @@ class BidHistory:
     def compute_momentum(self, ticker: str, now: float, lookback_min: float = 2.0) -> float:
         """Slope of the YES bid in cents/minute over the lookback window (0.0 when insufficient data)."""
         h = self.get_history(ticker)
+        # reviewed: stale or future BBO history cannot drive a subsecond entry
+        if not h or not math.isfinite(h[-1][0]) or h[-1][0] > now or now - h[-1][0] > 1.0:
+            return 0.0
         # reviewed: need at least 2 points for a slope
         if len(h) < 2:
             return 0.0
@@ -403,14 +406,35 @@ def _force_save_bid_hist() -> None:
 
 
 def record_ws_bbo(ticker: str, yes_bid_cents: int, no_bid_cents: int | None = None,
-                  bid_hist: Optional[BidHistory] = None) -> None:
-    """Push a real-time WebSocket BBO tick into BidHistory for sub-cycle momentum."""
+                  bid_hist: Optional[BidHistory] = None,
+                  observed_at: float | None = None) -> bool:
+    """Record a fresh, valid WebSocket BBO tick; return whether it was used."""
     now = time.time()
+    observed = now if observed_at is None else observed_at
+    if isinstance(observed, bool):
+        return False
+    try:
+        observed = float(observed)
+    except (TypeError, ValueError):
+        return False
+    if not math.isfinite(observed) or observed > now or now - observed > 1.0:
+        return False
+    prices = (yes_bid_cents, no_bid_cents)
+    if all(price is None for price in prices):
+        return False
+    for price in prices:
+        if price is None:
+            continue
+        if isinstance(price, bool) or not isinstance(price, (int, float)):
+            return False
+        if not math.isfinite(price) or not 1 <= price <= 99:
+            return False
     bh = bid_hist or _default_bid_hist
     if yes_bid_cents is not None:
-        bh.track_bid(ticker, int(yes_bid_cents), now)
+        bh.track_bid(ticker, int(yes_bid_cents), observed)
     if no_bid_cents is not None:
-        bh.track_bid(f"{ticker}:no", int(no_bid_cents), now)
+        bh.track_bid(f"{ticker}:no", int(no_bid_cents), observed)
+    return True
 
 
 def _compute_momentum(ticker: str, now: float, lookback_min: float = 2.0) -> float:
