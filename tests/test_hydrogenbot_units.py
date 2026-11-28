@@ -1,0 +1,146 @@
+import configparser
+import shlex
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+DEPLOY = REPO / "deploy"
+CODE = "/opt/HydrogenBot"
+STATE = "/var/lib/hydrogenbot"
+PALACE = "/var/lib/superbot/mempalace"
+UNITS = {
+    "hydrogenbot-kalshi-dry.service": (
+        "trader.py", "/etc/hydrogenbot/kalshi.env"),
+    "hydrogenbot-poly-us-dry.service": (
+        "poly_us_trader.py", "/etc/hydrogenbot/poly-us.env"),
+}
+
+
+def _raw(unit):
+    path = DEPLOY / unit
+    assert path.is_file(), f"missing unit: {path}"
+    return path.read_text()
+
+
+def _active(unit):
+    return "\n".join(
+        line for line in _raw(unit).splitlines()
+        if not line.lstrip().startswith("#"))
+
+
+def _service(unit):
+    parser = configparser.ConfigParser(strict=False, interpolation=None)
+    parser.read_string(_raw(unit))
+    return parser["Service"]
+
+
+def _environment(unit):
+    result = {}
+    for line in _active(unit).splitlines():
+        line = line.strip()
+        if line.startswith("Environment="):
+            for item in shlex.split(line.split("=", 1)[1]):
+                key, separator, value = item.partition("=")
+                assert separator, f"invalid Environment item: {item}"
+                result[key] = value
+    return result
+
+
+@pytest.mark.parametrize("unit", UNITS)
+def test_dedicated_code_and_writable_state(unit):
+    script, _ = UNITS[unit]
+    service = _service(unit)
+    argv = shlex.split(service["ExecStart"])
+    assert service.get("WorkingDirectory") == CODE
+    assert argv[:2] == [f"{CODE}/.venv/bin/python", f"{CODE}/{script}"]
+    assert _environment(unit).get("SUPERBOT_DATA_DIR") == STATE
+    writable = service.get("ReadWritePaths", "").split()
+    assert STATE in writable
+    assert PALACE in writable
+    assert all(
+        not path.lstrip("-").startswith("/opt/superbot")
+        for path in writable)
+    assert all(
+        not path.lstrip("-").startswith("/var/lib/superbot")
+        or path.lstrip("-") == PALACE
+        for path in writable)
+
+
+@pytest.mark.parametrize("unit", UNITS)
+def test_execstart_is_explicitly_dry(unit):
+    argv = shlex.split(_service(unit)["ExecStart"])
+    assert "--dry" in argv
+    assert "--live" not in argv
+    assert "DRY_RUN=false" not in _active(unit)
+    assert _environment(unit).get("DRY_RUN") == "true"
+
+
+@pytest.mark.parametrize("unit", UNITS)
+def test_credentials_are_external_and_never_inline(unit):
+    _, credential_file = UNITS[unit]
+    service = _service(unit)
+    assert service.get("EnvironmentFile") == f"-{credential_file}"
+    active = _active(unit)
+    for name in (
+        "KALSHI_KEY_ID", "KALSHI_PRIVATE_KEY",
+        "POLYMARKET_KEY_ID", "POLYMARKET_SECRET_KEY",
+    ):
+        assert f"Environment={name}=" not in active
+    assert not (DEPLOY / credential_file.rsplit("/", 1)[1]).exists()
+
+
+@pytest.mark.parametrize("unit", UNITS)
+def test_no_superbot_state_or_control_plane_sharing(unit):
+    active = _active(unit).lower()
+    for forbidden in (
+        "/opt/superbot",
+        "/home/ubuntu/.kalshi-bot", "%h/.kalshi-bot",
+        "/home/ubuntu/.mempalace", "/home/ubuntu/.config/mempalace",
+        "n8n", "superbot-job-bridge", "superbot-bus-inbox",
+        "job_bridge", "job-bridge", "agent_bus", "agent-bus",
+        "127.0.0.1:5678", "127.0.0.1:18711",
+    ):
+        assert forbidden not in active
+
+
+def test_no_hydrogenbot_live_unit_is_shipped():
+    assert sorted(path.name for path in DEPLOY.glob("hydrogenbot*.service")) \
+        == sorted(UNITS)
+    for unit in UNITS:
+        environment = _environment(unit)
+        assert environment.get("KALSHI_CONFIRM_LIVE") == "false"
+        assert environment.get("POLY_CONFIRM_LIVE") == "false"
+
+
+def test_only_isolated_dry_units_are_shipped():
+    assert sorted(path.name for path in DEPLOY.glob("*.service")) == sorted(UNITS)
+
+
+@pytest.mark.parametrize("unit", UNITS)
+def test_private_runtime_and_core_dumps_disabled(unit):
+    service = _service(unit)
+    environment = _environment(unit)
+    assert service.get("UMask") == "0007"
+    assert service.get("LimitCORE") == "0"
+    assert service.get("ProtectSystem") == "strict"
+    assert service.get("PrivateTmp") == "true"
+    assert environment.get("TMPDIR", "").startswith(f"{STATE}/")
+    assert environment.get("DRY_LOG_FILE", "").startswith(f"{STATE}/")
+    assert environment.get("MEMPALACE_DIR") == PALACE
+    assert environment.get("MEMPALACE_PALACE_PATH") == PALACE
+    assert environment.get("MEMPALACE_EXPECTED_DIR") == PALACE
+
+
+def test_databases_and_runtime_subdirectories_are_isolated():
+    kalshi = _environment("hydrogenbot-kalshi-dry.service")
+    poly = _environment("hydrogenbot-poly-us-dry.service")
+    assert kalshi["KALSHI_MODE"] == "momentum_maker"
+    assert kalshi["SUPERBOT_LOCAL_DB_PATH"] != poly["SUPERBOT_LOCAL_DB_PATH"]
+    assert kalshi["SUPERBOT_SHARED_EXPOSURE_DB_PATH"] == \
+        poly["SUPERBOT_SHARED_EXPOSURE_DB_PATH"]
+    assert kalshi["TMPDIR"] != poly["TMPDIR"]
+    assert kalshi["DRY_LOG_FILE"] != poly["DRY_LOG_FILE"]
+    for environment in (kalshi, poly):
+        assert environment["TMPDIR"].startswith(f"{STATE}/tmp/")
+        assert environment["DRY_LOG_FILE"].startswith(f"{STATE}/logs/")
