@@ -4,7 +4,9 @@ Tests for polymarket_us_client.py — read-only Polymarket US client.
 All tests mock the polymarket_us SDK; no real network or auth is required.
 """
 
+import inspect
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -74,6 +76,40 @@ def test_creds_from_env(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("mode,accepted", [
+    (0o600, True),
+    (0o640, False),
+    (0o644, False),
+])
+def test_bw_mirror_requires_owner_only_permissions(
+        monkeypatch, tmp_path, caplog, mode, accepted):
+    key_file = tmp_path / "polymarket_api_key.json"
+    secret_file = tmp_path / "polymarket_secret_key.json"
+    key_canary = "fake-key-canary"
+    secret_canary = "fake-secret-canary"
+    _write_mirror_key(key_file, key_canary)
+    _write_mirror_secret(secret_file, secret_canary)
+    key_file.chmod(mode)
+    secret_file.chmod(mode)
+    monkeypatch.setenv("BW_DIR", str(tmp_path))
+    monkeypatch.delenv("POLYMARKET_KEY_ID", raising=False)
+    monkeypatch.delenv("POLYMARKET_SECRET_KEY", raising=False)
+    monkeypatch.setattr(polymarket_us_client, "POLYMARKET_KEY_ID", "")
+    monkeypatch.setattr(polymarket_us_client, "POLYMARKET_SECRET_KEY", "")
+
+    with caplog.at_level(logging.WARNING):
+        key = polymarket_us_client._load_key_id()
+        secret = polymarket_us_client._load_secret_key()
+
+    assert (key == key_canary) is accepted
+    assert (secret == secret_canary) is accepted
+    if not accepted:
+        assert key == ""
+        assert secret == ""
+    assert key_canary not in caplog.text
+    assert secret_canary not in caplog.text
+
+
 def test_creds_from_bw_mirror(monkeypatch, tmp_path):
     """When env vars are empty, creds are loaded from BW mirror files."""
     # Create temporary mirror files with fake but valid-looking values
@@ -86,6 +122,8 @@ def test_creds_from_bw_mirror(monkeypatch, tmp_path):
 
     _write_mirror_key(key_file, fake_key)
     _write_mirror_secret(secret_file, fake_secret)
+    key_file.chmod(0o600)
+    secret_file.chmod(0o600)
 
     # Temporarily redirect BW_DIR to our temp directory
     monkeypatch.setenv("BW_DIR", str(tmp_path))
@@ -302,6 +340,7 @@ def test_public_market_call_without_creds(monkeypatch, tmp_path):
 
 def test_cancel_order_auto_resolves_slug(monkeypatch):
     """cancel_order() auto-resolves marketSlug from open orders when slug is omitted."""
+    monkeypatch.setattr(polymarket_us_client.config, "DRY_RUN", False)
     monkeypatch.setenv("POLYMARKET_KEY_ID", "dummy-key-id")
     monkeypatch.setenv("POLYMARKET_SECRET_KEY", "dummy-secret-key")
 
@@ -319,6 +358,7 @@ def test_cancel_order_auto_resolves_slug(monkeypatch):
 
 def test_place_maker_order_preview_and_create(monkeypatch):
     """place_maker_order() previews then creates with participateDontInitiate."""
+    monkeypatch.setattr(polymarket_us_client.config, "DRY_RUN", False)
     monkeypatch.setenv("POLYMARKET_KEY_ID", "dummy-key-id")
     monkeypatch.setenv("POLYMARKET_SECRET_KEY", "dummy-secret-key")
 
@@ -331,6 +371,89 @@ def test_place_maker_order_preview_and_create(monkeypatch):
     assert resp == {"id": "ORD-999"}
     assert mock_client.orders.preview.called
     assert mock_client.orders.create.called
+
+
+@pytest.mark.parametrize("method_name", [
+    "get_portfolio_positions",
+    "get_account_balances",
+    "get_open_orders",
+])
+def test_authenticated_read_exceptions_are_sanitized(
+        monkeypatch, method_name):
+    sensitive = "fake-auth-detail-and-balance-12345.67"
+    mock_client = MagicMock()
+    mock_client.get.side_effect = RuntimeError(sensitive)
+    mock_client.orders.list.side_effect = RuntimeError(sensitive)
+    monkeypatch.setattr(polymarket_us_client, "_get_authenticated_client",
+                        lambda: mock_client)
+
+    with pytest.raises(polymarket_us_client.PolymarketAPIError) as exc:
+        getattr(polymarket_us_client, method_name)()
+
+    assert sensitive not in str(exc.value)
+    assert "RuntimeError" in str(exc.value)
+    assert exc.value.__suppress_context__ is True
+
+
+def test_create_timeout_is_ambiguous_and_sanitized(monkeypatch):
+    sensitive = "fake-timeout-auth-and-balance-12345.67"
+    mock_client = MagicMock()
+    mock_client.orders.create.side_effect = TimeoutError(sensitive)
+    monkeypatch.setattr(polymarket_us_client, "_get_authenticated_client",
+                        lambda: mock_client)
+    monkeypatch.setattr(polymarket_us_client.config, "DRY_RUN", False)
+
+    assert hasattr(polymarket_us_client, "PolymarketOrderAmbiguous")
+    with pytest.raises(polymarket_us_client.PolymarketOrderAmbiguous) as exc:
+        polymarket_us_client.place_maker_order(
+            "slug", "yes", 0.50, 1, preview=False)
+
+    assert sensitive not in str(exc.value)
+    assert "TimeoutError" in str(exc.value)
+    assert exc.value.__suppress_context__ is True
+
+
+def test_create_and_reconcile_use_client_order_id(monkeypatch):
+    mock_client = MagicMock()
+    mock_client.orders.create.return_value = {"id": "VENUE-1"}
+    mock_client.orders.list.return_value = {
+        "orders": [{"id": "VENUE-1", "clientOrderId": "INTENT-1"}],
+    }
+    monkeypatch.setattr(polymarket_us_client, "_get_authenticated_client",
+                        lambda: mock_client)
+    monkeypatch.setattr(polymarket_us_client.config, "DRY_RUN", False)
+    signature = inspect.signature(polymarket_us_client.place_maker_order)
+    assert "client_order_id" in signature.parameters
+    assert hasattr(polymarket_us_client, "find_order_by_client_order_id")
+
+    response = polymarket_us_client.place_maker_order(
+        "slug", "yes", 0.50, 1, preview=False,
+        client_order_id="INTENT-1")
+    found = polymarket_us_client.find_order_by_client_order_id("INTENT-1")
+
+    assert response == {"id": "VENUE-1"}
+    assert mock_client.orders.create.call_args.args[0]["clientOrderId"] == "INTENT-1"
+    assert found["id"] == "VENUE-1"
+
+
+def test_client_order_lookup_paginates_history(monkeypatch):
+    mock_client = MagicMock()
+    mock_client.orders.list.side_effect = [
+        {"orders": []},
+        {"orders": [{"id": f"OLD-{i}"} for i in range(100)]},
+        {"orders": [{"id": "FILLED-1", "clientOrderId": "INTENT-1",
+                     "state": "ORDER_STATE_FILLED"}]},
+    ]
+    monkeypatch.setattr(polymarket_us_client, "_get_authenticated_client",
+                        lambda: mock_client)
+
+    found = polymarket_us_client.find_order_by_client_order_id("INTENT-1")
+
+    assert found["state"] == "ORDER_STATE_FILLED"
+    assert mock_client.orders.list.call_count == 3
+    history_calls = mock_client.orders.list.call_args_list[1:]
+    assert history_calls[0].args[0]["offset"] == 0
+    assert history_calls[1].args[0]["offset"] == 100
 
 
 def test_health_check(monkeypatch):
@@ -372,6 +495,7 @@ def test_poly_price_no_is_complement():
 
 def test_place_maker_order_no_side_sends_complement(monkeypatch):
     """place_maker_order() sends 1-price for NO side (long-side price.value rule)."""
+    monkeypatch.setattr(polymarket_us_client.config, "DRY_RUN", False)
     monkeypatch.setenv("POLYMARKET_KEY_ID", "dummy-key-id")
     monkeypatch.setenv("POLYMARKET_SECRET_KEY", "dummy-secret-key")
 
@@ -464,7 +588,7 @@ def test_get_open_orders_raises_on_failure(monkeypatch):
     mock_client.orders.list.side_effect = RuntimeError("timeout")
     monkeypatch.setattr(polymarket_us_client, "_get_authenticated_client", lambda: mock_client)
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(polymarket_us_client.PolymarketAPIError):
         polymarket_us_client.get_open_orders()
 
 
@@ -475,3 +599,67 @@ def test_get_open_orders_returns_empty_only_when_venue_is_empty(monkeypatch):
     monkeypatch.setattr(polymarket_us_client, "_get_authenticated_client", lambda: mock_client)
 
     assert polymarket_us_client.get_open_orders() == []
+
+
+@pytest.mark.parametrize("method_name,args,expected", [
+    ("place_maker_order", ("dry-slug", "yes", 0.50, 1), None),
+    ("cancel_order", ("dry-order", "dry-slug"), False),
+    ("close_position", ("dry-slug",), False),
+])
+def test_dry_run_blocks_order_writes_before_client_access(
+        monkeypatch, method_name, args, expected):
+    monkeypatch.setattr(polymarket_us_client.config, "DRY_RUN", True)
+    auth = MagicMock(return_value=MagicMock())
+    monkeypatch.setattr(polymarket_us_client, "_get_authenticated_client", auth)
+
+    method = getattr(polymarket_us_client, method_name)
+    assert method(*args) is expected
+    auth.assert_not_called()
+
+
+@pytest.mark.parametrize("method_name,args,kwargs", [
+    ("get_market_book", ("secret-slug",), {}),
+    ("get_market_settlement", ("secret-slug",), {}),
+    ("get_events", (), {}),
+    ("get_event_by_slug", ("secret-slug",), {}),
+    ("search_events", ("secret-query",), {}),
+    ("prewarm", (), {}),
+    ("health_check", (), {}),
+    ("preview_order", ("secret-slug", "yes", 0.50, 1), {}),
+    ("place_maker_order", ("secret-slug", "yes", 0.50, 1),
+     {"preview": False}),
+    ("cancel_order", ("secret-order", "secret-slug"), {}),
+    ("close_position", ("secret-slug",), {}),
+])
+def test_sdk_exception_logs_exclude_exception_payload(
+        monkeypatch, caplog, method_name, args, kwargs):
+    sensitive = "fake-auth-detail-and-balance-12345.67"
+    mock_client = MagicMock()
+    operations = (
+        mock_client.get,
+        mock_client.markets.bbo,
+        mock_client.markets.book,
+        mock_client.markets.settlement,
+        mock_client.events.list,
+        mock_client.events.retrieve_by_slug,
+        mock_client.search.query,
+        mock_client.orders.preview,
+        mock_client.orders.create,
+        mock_client.orders.cancel,
+        mock_client.orders.close_position,
+    )
+    for operation in operations:
+        operation.side_effect = RuntimeError(sensitive)
+    monkeypatch.setattr(polymarket_us_client, "_get_client",
+                        lambda: mock_client)
+    monkeypatch.setattr(polymarket_us_client, "_get_unauth_client",
+                        lambda: mock_client)
+    monkeypatch.setattr(polymarket_us_client, "_get_authenticated_client",
+                        lambda: mock_client)
+    monkeypatch.setattr(polymarket_us_client.config, "DRY_RUN", False)
+
+    with caplog.at_level(logging.DEBUG, logger="polymarket_us_client"):
+        getattr(polymarket_us_client, method_name)(*args, **kwargs)
+
+    assert sensitive not in caplog.text
+    assert "RuntimeError" in caplog.text

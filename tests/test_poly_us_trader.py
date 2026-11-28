@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 from datetime import datetime, timezone, timedelta
 
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -49,7 +50,7 @@ class TestNoOnly:
 
     def _opp(self, side, slug):
         return {"slug": slug, "question": "Q", "side": side,
-                "price": 0.95, "ref_prob": 0.98}
+                "price": 0.95, "ref_prob": 0.98, "depth_at_price": 1000.0}
 
     def test_refuses_yes_entry(self, temp_trader, monkeypatch):
         monkeypatch.setattr(config, "NO_ONLY", True)
@@ -63,7 +64,7 @@ class TestNoOnly:
     def test_allows_no_entry(self, temp_trader, monkeypatch):
         monkeypatch.setattr(config, "NO_ONLY", True)
         temp_trader.preview_order = MagicMock(return_value=True)
-        book = {"bbo": {"yes_bid": "0.04", "yes_ask": "0.06"}}
+        book = {"bbo": {"yes_bid": "0.10", "yes_ask": "0.12"}}
         with patch("poly_us_trader.polymarket_us_client.get_market_book",
                    return_value=book):
             assert temp_trader.execute_paper_trade(self._opp("no", "no-no")) is True
@@ -153,14 +154,84 @@ def test_execute_paper_trade_updates_bankroll(temp_trader):
         "side": "yes",
         "price": 0.95,
         "ref_prob": 0.98,   # model prob high enough to clear fee+margin at fill price
+        "depth_at_price": 1000.0,
     }
     temp_trader.preview_order = MagicMock(return_value=True)
-    book = {"bbo": {"yes_bid": "0.94", "yes_ask": "0.96"}}
+    book = {"bbo": {"yes_bid": "0.89", "yes_ask": "0.90"}}
     with patch("poly_us_trader.polymarket_us_client.get_market_book", return_value=book):
         temp_trader.execute_paper_trade(opp)
     assert len(temp_trader.state["positions"]) == 1
     assert temp_trader.state["cash"] < 35.0
     assert temp_trader.state["trades_count"] == 1
+
+
+@pytest.mark.parametrize("global_aggressive", [True, False])
+@pytest.mark.parametrize("poly_taker", [True, False])
+def test_poly_execution_fee_ignores_kalshi_aggressive_flag(
+        monkeypatch, global_aggressive, poly_taker):
+    import poly_us_trader as put
+
+    monkeypatch.setattr(config, "AGGRESSIVE_FILL", global_aggressive)
+    assert hasattr(put, "_execution_fee_cents")
+
+    actual = put._execution_fee_cents(0.91, poly_taker=poly_taker)
+    expected = _taker_fee(1.0, 0.91) * 100.0 if poly_taker else 0.0
+
+    assert actual == expected
+
+
+@pytest.mark.parametrize("depth", [None, 0.0, 1.0])
+def test_paper_fill_requires_executable_depth(temp_trader, depth):
+    opp = {
+        "slug": f"depth-{depth}", "question": "Q", "side": "yes",
+        "price": 0.89, "ref_prob": 0.98,
+    }
+    if depth is not None:
+        opp["depth_at_price"] = depth
+    temp_trader.preview_order = MagicMock(return_value=True)
+    book = {"bbo": {"yes_bid": "0.89", "yes_ask": "0.90"}}
+
+    with patch("poly_us_trader.polymarket_us_client.get_market_book",
+               return_value=book):
+        assert temp_trader.execute_paper_trade(opp) is False
+
+    assert temp_trader.state["positions"] == []
+
+
+@pytest.mark.parametrize("live_mode,paper_model,global_aggressive,expected", [
+    (False, "taker", False, True),
+    (False, "maker", True, False),
+    (True, "taker", True, False),
+])
+def test_poly_sizing_receives_actual_execution_mode(
+        temp_trader, monkeypatch, live_mode, paper_model,
+        global_aggressive, expected):
+    import poly_us_trader as put
+
+    temp_trader.live_mode = live_mode
+    temp_trader.paper_fill_model = paper_model
+    temp_trader.state["cash"] = 35.0
+    temp_trader.state["window_budget"] = 1.05
+    temp_trader.preview_order = MagicMock(return_value=True)
+    monkeypatch.setattr(config, "AGGRESSIVE_FILL", global_aggressive)
+    calculate = MagicMock(wraps=put.sizing.calculate_sizing)
+    monkeypatch.setattr(put.sizing, "calculate_sizing", calculate)
+    db = MagicMock()
+    db.record_order_intent.return_value = True
+    monkeypatch.setattr(put, "get_local_db", lambda path=None: db)
+    monkeypatch.setattr(put.polymarket_us_client, "place_maker_order",
+                        lambda *args, **kwargs: {"id": "MODE-1"})
+    opp = {"slug": "actual-mode", "question": "Q", "side": "yes",
+           "price": 0.89, "ref_prob": 0.98, "depth_at_price": 1000.0,
+           "symbol": "BTC"}
+    book = {"bbo": {"yes_bid": "0.89", "yes_ask": "0.91"}}
+
+    with patch("poly_us_trader.polymarket_us_client.get_market_book",
+               return_value=book):
+        assert temp_trader.execute_paper_trade(opp) is True
+
+    inputs = calculate.call_args.args[0]
+    assert inputs.aggressive_fill is expected
 
 
 def test_compute_tier_size():
@@ -493,18 +564,18 @@ def test_window_budget_blocks_overtrade_in_same_window(temp_trader):
     temp_trader.state["window_spent"] = 0.0
 
     opp1 = {"slug": "opp1", "question": "Q1", "side": "yes", "price": 0.95,
-            "ref_prob": 0.98}
+            "ref_prob": 0.98, "depth_at_price": 1000.0}
     temp_trader.preview_order = MagicMock(return_value=True)
-    book = {"bbo": {"yes_bid": "0.94", "yes_ask": "0.96"}}
+    book = {"bbo": {"yes_bid": "0.89", "yes_ask": "0.90"}}
     with patch("poly_us_trader.polymarket_us_client.get_market_book", return_value=book):
-        # First trade: 1 contract @ 0.95 = $0.95 -> fits in $1.05 budget
+        # One policy-valid fill at 0.91 plus fee fits the $1.05 budget.
         ok1 = temp_trader.execute_paper_trade(opp1)
     assert ok1 is True
-    assert temp_trader.state["window_spent"] == round(0.97 + _taker_fee(1, 0.97), 4)
+    assert temp_trader.state["window_spent"] == round(0.91 + _taker_fee(1, 0.91), 4)
 
-    # Second trade in the same window: remaining budget is $1.05 - $0.97 = $0.08 < $0.90 -> BLOCKED!
+    # Second trade: remaining budget is below one contract -> BLOCKED.
     opp2 = {"slug": "opp2", "question": "Q2", "side": "yes", "price": 0.95,
-            "ref_prob": 0.98}
+            "ref_prob": 0.98, "depth_at_price": 1000.0}
     with patch("poly_us_trader.polymarket_us_client.get_market_book", return_value=book):
         ok2 = temp_trader.execute_paper_trade(opp2)
     assert ok2 is False
@@ -630,7 +701,7 @@ def test_live_mode_places_real_order(temp_trader):
     temp_trader.preview_order = MagicMock(return_value=True)
 
     opp = {"slug": "test-live-slug", "question": "Live Q", "side": "no", "price": 0.99,
-           "ref_prob": 0.98}
+           "ref_prob": 0.98, "depth_at_price": 1000.0}
     # NO side: maker price = NO bid + tick = (1 - YES ask) + tick.
     # YES bid=0.90, YES ask=0.93 → NO bid=0.07, NO maker = 0.08, capped at NO ask - tick = 0.09 → 0.08
     book = {"bbo": {"yes_bid": "0.90", "yes_ask": "0.93"}}
@@ -652,6 +723,245 @@ def test_live_mode_places_real_order(temp_trader):
 
 # ── R3: live resting-order reconcile + confirm gate ──────────────────────────
 
+def test_preview_rejection_releases_reservation(temp_trader, monkeypatch):
+    import poly_us_trader as put
+
+    temp_trader.state["cash"] = 35.0
+    temp_trader.state["window_budget"] = 1.05
+    temp_trader.preview_order = MagicMock(return_value=False)
+    db = MagicMock()
+    db.reconcile_correlated_reservations.return_value = []
+    db.upsert_venue_snapshot.return_value = True
+    db.record_order_intent.return_value = True
+    monkeypatch.setattr(put, "get_local_db", lambda path=None: db)
+    opp = {"slug": "preview-reject", "question": "Q", "side": "yes",
+           "price": 0.89, "ref_prob": 0.98, "depth_at_price": 1000.0,
+           "symbol": "BTC"}
+    book = {"bbo": {"yes_bid": "0.89", "yes_ask": "0.90"}}
+
+    with patch("poly_us_trader.polymarket_us_client.get_market_book",
+               return_value=book):
+        assert temp_trader.execute_paper_trade(opp) is False
+
+    intent_id = db.record_order_intent.call_args.kwargs["order_id"]
+    db.release_correlated_reservation.assert_called_once_with(
+        intent_id, venue_status="preview_rejected")
+    assert temp_trader.state["positions"] == []
+
+
+def test_dry_order_reserves_confirms_and_publishes_fresh_snapshot(
+        temp_trader, monkeypatch):
+    import poly_us_trader as put
+
+    temp_trader.state["cash"] = 35.0
+    temp_trader.state["window_budget"] = 1.05
+    temp_trader.preview_order = MagicMock(return_value=True)
+    db = MagicMock()
+    db.reconcile_correlated_reservations.return_value = []
+    db.upsert_venue_snapshot.return_value = True
+    db.record_order_intent.return_value = True
+    db.confirm_order_intent.return_value = True
+    monkeypatch.setattr(put, "get_local_db", lambda path=None: db)
+    opp = {"slug": "dry-reserved", "question": "Q", "side": "yes",
+           "price": 0.89, "ref_prob": 0.98, "depth_at_price": 1000.0,
+           "symbol": "BTC"}
+    book = {"bbo": {"yes_bid": "0.89", "yes_ask": "0.90"}}
+
+    with patch("poly_us_trader.polymarket_us_client.get_market_book",
+               return_value=book):
+        assert temp_trader.execute_paper_trade(opp) is True
+
+    intent = db.record_order_intent.call_args.kwargs
+    assert intent["asset"] == "BTC"
+    assert intent["venue"] == "polymarket_us"
+    assert intent["mode"] == "dry"
+    assert intent["correlated_cap_pct"] == pytest.approx(0.20)
+    assert db.confirm_order_intent.call_args.args[0] == intent["order_id"]
+    assert db.upsert_venue_snapshot.call_count >= 2
+    final_snapshot = db.upsert_venue_snapshot.call_args_list[-1].kwargs
+    assert final_snapshot["mode"] == "dry"
+    assert final_snapshot["exposures"]["BTC"] > 0.0
+
+
+@pytest.mark.parametrize("live_mode", [False, True])
+def test_db_failure_places_no_order_and_sanitizes_error(
+        temp_trader, monkeypatch, caplog, live_mode):
+    import poly_us_trader as put
+
+    temp_trader.live_mode = live_mode
+    temp_trader.state["cash"] = 35.0
+    temp_trader.state["window_budget"] = 1.05
+    temp_trader.state["window_spent"] = 0.0
+    temp_trader.preview_order = MagicMock(return_value=True)
+    db = MagicMock()
+    db.reconcile_correlated_reservations.return_value = []
+    db.upsert_venue_snapshot.return_value = True
+    db.record_order_intent.side_effect = RuntimeError(
+        "fake-db-auth-and-balance-12345.67")
+    monkeypatch.setattr(put, "get_local_db", lambda path=None: db)
+    place = MagicMock(return_value={"id": "MUST-NOT-EXIST"})
+    monkeypatch.setattr(put.polymarket_us_client, "place_maker_order", place)
+    opp = {"slug": "db-down", "question": "Q", "side": "yes",
+           "price": 0.89, "ref_prob": 0.98, "depth_at_price": 1000.0,
+           "symbol": "BTC"}
+    book = {"bbo": {"yes_bid": "0.89", "yes_ask": "0.90"}}
+
+    with patch("poly_us_trader.polymarket_us_client.get_market_book",
+               return_value=book), caplog.at_level(logging.WARNING):
+        assert temp_trader.execute_paper_trade(opp) is False
+
+    place.assert_not_called()
+    temp_trader.preview_order.assert_not_called()
+    assert "12345.67" not in caplog.text
+    assert temp_trader.state.get("resting_orders", []) == []
+
+
+def test_create_timeout_stays_pending_then_recovers_without_duplicate_create(
+        temp_trader, monkeypatch):
+    import poly_us_trader as put
+
+    temp_trader.live_mode = True
+    temp_trader.state["cash"] = 35.0
+    temp_trader.state["window_budget"] = 1.05
+    temp_trader.state["window_spent"] = 0.0
+    temp_trader.preview_order = MagicMock(return_value=True)
+    db = MagicMock()
+    db.record_order_intent.return_value = True
+    monkeypatch.setattr(put, "get_local_db", lambda path=None: db)
+    place = MagicMock(side_effect=put.polymarket_us_client.PolymarketOrderAmbiguous(
+        "TimeoutError"))
+    monkeypatch.setattr(put.polymarket_us_client, "place_maker_order", place)
+    opp = {"slug": "timeout-accepted", "question": "Q", "side": "yes",
+           "price": 0.92, "ref_prob": 0.98, "depth_at_price": 1000.0,
+           "symbol": "BTC"}
+    book = {"bbo": {"yes_bid": "0.90", "yes_ask": "0.93"}}
+
+    with patch("poly_us_trader.polymarket_us_client.get_market_book",
+               return_value=book):
+        assert temp_trader.execute_paper_trade(opp) is False
+
+    intent_id = db.record_order_intent.call_args.kwargs["order_id"]
+    assert place.call_args.kwargs["client_order_id"] == intent_id
+    db.cancel_order_intent.assert_not_called()
+    assert temp_trader.state.get("resting_orders", []) == []
+
+    db.reconcile_correlated_reservations.return_value = [{
+        "order_id": intent_id, "ticker": "timeout-accepted", "mode": "live",
+    }]
+    with patch("poly_us_trader.polymarket_us_client.get_market_book",
+               return_value=book):
+        assert temp_trader.execute_paper_trade(opp) is False
+    assert place.call_count == 1
+
+    place.reset_mock()
+    monkeypatch.setattr(
+        put.polymarket_us_client, "find_order_by_client_order_id",
+        lambda client_id: {"id": "VENUE-ACCEPTED", "clientOrderId": client_id,
+                           "marketSlug": "timeout-accepted"})
+    pending = {
+        "order_id": intent_id, "ticker": "timeout-accepted", "side": "yes",
+        "price_cents": 91, "contracts": 1, "dollar_risk": 0.91,
+        "mode": "live",
+    }
+    assert hasattr(put, "_reconcile_pending_poly_intent")
+
+    assert put._reconcile_pending_poly_intent(temp_trader, db, pending) is True
+
+    db.confirm_order_intent_by_ticker.assert_called_once()
+    db.cancel_order_intent.assert_not_called()
+    place.assert_not_called()
+    assert temp_trader.state["cash"] == pytest.approx(34.09)
+    assert temp_trader.state["resting_orders"][0]["order_id"] == "VENUE-ACCEPTED"
+    assert temp_trader.state["resting_orders"][0]["client_order_id"] == intent_id
+
+
+def test_unresolved_timeout_intent_remains_pending(
+        temp_trader, monkeypatch):
+    import poly_us_trader as put
+
+    temp_trader.live_mode = True
+    temp_trader.state["cash"] = 35.0
+    db = MagicMock()
+    monkeypatch.setattr(
+        put.polymarket_us_client, "find_order_by_client_order_id",
+        lambda client_id: None)
+    pending = {
+        "order_id": "INTENT-MISSING", "ticker": "missing", "side": "yes",
+        "price_cents": 91, "contracts": 1, "dollar_risk": 0.91,
+        "mode": "live",
+    }
+    assert hasattr(put, "_reconcile_pending_poly_intent")
+
+    assert put._reconcile_pending_poly_intent(temp_trader, db, pending) is False
+
+    db.cancel_order_intent.assert_not_called()
+    assert temp_trader.state["cash"] == 35.0
+    assert temp_trader.state.get("resting_orders", []) == []
+
+
+def test_pending_recovery_rejects_cross_mode_without_venue_lookup(
+        temp_trader, monkeypatch):
+    import poly_us_trader as put
+
+    temp_trader.live_mode = True
+    find = MagicMock()
+    monkeypatch.setattr(
+        put.polymarket_us_client, "find_order_by_client_order_id", find)
+    pending = {"order_id": "DRY-INTENT", "mode": "dry"}
+
+    assert put._reconcile_pending_poly_intent(
+        temp_trader, MagicMock(), pending) is False
+    find.assert_not_called()
+
+
+def test_pending_filled_order_recovers_position_not_resting_order(
+        temp_trader, monkeypatch):
+    import poly_us_trader as put
+
+    temp_trader.live_mode = True
+    temp_trader.state["cash"] = 35.0
+    db = MagicMock()
+    monkeypatch.setattr(
+        put.polymarket_us_client, "find_order_by_client_order_id",
+        lambda client_id: {"id": "FILLED-1", "clientOrderId": client_id,
+                           "state": "ORDER_STATE_FILLED"})
+    pending = {
+        "order_id": "INTENT-FILLED", "ticker": "filled", "side": "yes",
+        "price_cents": 91, "contracts": 1, "dollar_risk": 0.91,
+        "mode": "live", "created_at": "2020-01-01T00:00:00Z",
+    }
+
+    assert put._reconcile_pending_poly_intent(temp_trader, db, pending) is True
+
+    assert temp_trader.state["positions"][0]["order_id"] == "FILLED-1"
+    assert temp_trader.state.get("resting_orders", []) == []
+    assert temp_trader.state["cash"] == pytest.approx(34.09)
+    db.cancel_order_intent.assert_not_called()
+
+
+def test_pending_position_evidence_recovers_without_open_order(
+        temp_trader, monkeypatch):
+    import poly_us_trader as put
+
+    temp_trader.live_mode = True
+    temp_trader.state["cash"] = 35.0
+    db = MagicMock()
+    monkeypatch.setattr(
+        put.polymarket_us_client, "find_order_by_client_order_id",
+        lambda client_id: None)
+    monkeypatch.setattr(temp_trader, "_held_position_qty", lambda slug: 1.0)
+    pending = {
+        "order_id": "INTENT-HELD", "ticker": "held", "side": "yes",
+        "price_cents": 91, "contracts": 1, "dollar_risk": 0.91,
+        "mode": "live",
+    }
+
+    assert put._reconcile_pending_poly_intent(temp_trader, db, pending) is True
+
+    assert temp_trader.state["positions"][0]["slug"] == "held"
+    assert temp_trader.state.get("resting_orders", []) == []
+
+
 def test_live_resting_order_cancelled_after_ttl_releases_cash(temp_trader):
     """An order that never fills is cancelled after the TTL and the reservation
     is released; cash and positions end unchanged."""
@@ -661,8 +971,8 @@ def test_live_resting_order_cancelled_after_ttl_releases_cash(temp_trader):
     temp_trader.state["window_spent"] = 0.0
     temp_trader.preview_order = MagicMock(return_value=True)
     opp = {"slug": "ttl-test", "question": "Q", "side": "yes", "price": 0.95,
-           "ref_prob": 0.98}
-    book = {"bbo": {"yes_bid": "0.94", "yes_ask": "0.96"}}
+           "ref_prob": 0.98, "depth_at_price": 1000.0}
+    book = {"bbo": {"yes_bid": "0.89", "yes_ask": "0.91"}}
     with patch("poly_us_trader.polymarket_us_client.get_market_book", return_value=book), \
          patch("polymarket_us_client.place_maker_order", return_value={"id": "OID-TTL-1"}):
         assert temp_trader.execute_paper_trade(opp) is True
@@ -681,7 +991,7 @@ def test_live_resting_order_cancelled_after_ttl_releases_cash(temp_trader):
     assert mock_cancel.called
     assert temp_trader.state["cash"] == pytest.approx(35.0)
     assert temp_trader.state["positions"] == []
-    assert temp_trader.state["resting_orders"] == []
+    assert temp_trader.state.get("resting_orders", []) == []
 
 
 def test_live_partial_fill_books_filled_qty_only(temp_trader):
@@ -693,7 +1003,7 @@ def test_live_partial_fill_books_filled_qty_only(temp_trader):
     temp_trader.state["window_spent"] = 0.0
     temp_trader.preview_order = MagicMock(return_value=True)
     opp = {"slug": "partial-fill-1", "question": "Q", "side": "no", "price": 0.95,
-           "ref_prob": 0.98}
+           "ref_prob": 0.98, "depth_at_price": 1000.0}
     # NO side: maker price = (1 - YES ask) + tick. YES bid=0.90, YES ask=0.93
     # → NO maker = 0.08 (capped at NO ask - tick = 0.09).
     book = {"bbo": {"yes_bid": "0.90", "yes_ask": "0.93"}}
@@ -709,9 +1019,79 @@ def test_live_partial_fill_books_filled_qty_only(temp_trader):
     pos = [p for p in temp_trader.state["positions"] if p["order_id"] == "OID-PART-1"]
     assert pos and pos[0]["qty"] == 1
     assert temp_trader.state["cash"] == pytest.approx(100.0 - pos[0]["cost"])
-    assert temp_trader.state["resting_orders"] == []
+    assert temp_trader.state.get("resting_orders", []) == []
     # Unfilled part of the reservation was released back into available cash.
     assert temp_trader.state["cash"] == round(100.0 - reserved + (reserved - pos[0]["cost"]), 4)
+
+
+@pytest.mark.parametrize("mode_argv", [[], ["--dry"]])
+def test_main_status_is_explicitly_dry_by_default(
+        tmp_path, monkeypatch, mode_argv):
+    import poly_us_trader as put
+
+    monkeypatch.setattr(put, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(put.logging, "basicConfig", lambda **kwargs: None)
+    monkeypatch.setattr(put, "_read_state_for_status", lambda *args: {})
+    monkeypatch.setattr(put, "_print_status", lambda *args: None)
+    monkeypatch.setattr(config, "DRY_RUN", False)
+    monkeypatch.setattr(sys, "argv",
+                        ["poly_us_trader.py", *mode_argv, "--status"])
+
+    put.main()
+
+    assert config.DRY_RUN is True
+
+
+def test_main_rejects_ambiguous_live_and_dry_flags(tmp_path, monkeypatch):
+    import poly_us_trader as put
+
+    monkeypatch.setattr(put, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(put.logging, "basicConfig", lambda **kwargs: None)
+    monkeypatch.setattr(sys, "argv",
+                        ["poly_us_trader.py", "--live", "--dry"])
+
+    with pytest.raises(SystemExit) as exc:
+        put.main()
+
+    assert exc.value.code == 2
+
+
+def test_preview_cache_includes_order_economics(temp_trader, monkeypatch):
+    preview = MagicMock(return_value={"order": {}})
+    monkeypatch.setattr("polymarket_us_client.preview_order", preview)
+
+    assert temp_trader.preview_order("slug", "yes", 0.90, 1)
+    assert temp_trader.preview_order("slug", "yes", 0.90, 1)
+    assert preview.call_count == 1
+    assert temp_trader.preview_order("slug", "yes", 0.91, 1)
+    assert temp_trader.preview_order("slug", "yes", 0.91, 2)
+    assert temp_trader.preview_order(
+        "slug", "yes", 0.91, 2, "2026-01-01T00:00:00Z")
+    assert preview.call_count == 4
+
+
+def test_live_preview_never_uses_dry_cache(temp_trader, monkeypatch):
+    preview = MagicMock(return_value={"order": {}})
+    monkeypatch.setattr("polymarket_us_client.preview_order", preview)
+    temp_trader.live_mode = True
+
+    assert temp_trader.preview_order("slug", "yes", 0.90, 1)
+    assert temp_trader.preview_order("slug", "yes", 0.90, 1)
+
+    assert preview.call_count == 2
+
+
+@pytest.mark.parametrize("live_mode,expected_calls", [(False, 0), (True, 1)])
+def test_prewarm_only_runs_for_live_mode(monkeypatch, live_mode, expected_calls):
+    import poly_us_trader as put
+
+    prewarm = MagicMock()
+    monkeypatch.setattr(put.polymarket_us_client, "prewarm", prewarm)
+    assert hasattr(put, "_prewarm_order_session")
+
+    put._prewarm_order_session(live_mode)
+
+    assert prewarm.call_count == expected_calls
 
 
 def test_main_refuses_live_without_confirm_env(monkeypatch):
@@ -725,6 +1105,124 @@ def test_main_refuses_live_without_confirm_env(monkeypatch):
     assert exc.value.code != 0
 
 
+def test_reset_log_redacts_bankroll(temp_trader, caplog):
+    with caplog.at_level(logging.INFO, logger="poly_us_trader"):
+        temp_trader.reset_state(12345.67)
+
+    assert "12345.67" not in caplog.text
+
+
+def test_reconcile_log_redacts_account_balances(
+        temp_trader, monkeypatch, caplog):
+    temp_trader.live_mode = True
+    temp_trader.state["cash"] = 35.0
+    monkeypatch.setattr(
+        "polymarket_us_client.get_account_balances",
+        lambda: {"balances": [{"currency": "USD",
+                               "currentBalance": "12345.67"}]})
+    monkeypatch.setattr(
+        "polymarket_us_client.get_portfolio_positions",
+        lambda: {"positions": []})
+    emit = MagicMock()
+    monkeypatch.setattr("poly_us_trader.emit_event", emit)
+
+    with caplog.at_level(logging.INFO, logger="poly_us_trader"):
+        assert temp_trader.reconcile_venue_state() is False
+
+    assert "12345.67" not in caplog.text
+    assert "cash_gap_dollars" not in repr(emit.call_args_list)
+
+
+def test_mempalace_payloads_redact_absolute_balances(
+        temp_trader, monkeypatch, caplog):
+    bridge = MagicMock()
+    monkeypatch.setattr("poly_us_trader._mp_bridge", lambda: bridge)
+    monkeypatch.setattr("poly_us_trader._mp_resume_hint", lambda: {
+        "cycles_completed": 1,
+        "equity": 12345.67,
+        "last_cycle_ts": "now",
+    })
+    temp_trader.state["cash"] = 12345.67
+    temp_trader.state["positions"] = [{
+        "slug": "canary", "side": "no", "qty": 1, "cost": 23456.78,
+    }]
+
+    with caplog.at_level(logging.INFO, logger="poly_us_trader"):
+        checkpoint = temp_trader._mp_checkpoint_payload()
+        temp_trader._mp_halt_drawer("canary-test")
+        temp_trader.on_mempalace_session_start()
+
+    shared = json.dumps(checkpoint) + repr(bridge.method_calls) + caplog.text
+    assert "12345.67" not in shared
+    assert "23456.78" not in shared
+    assert "equity" not in checkpoint
+    assert "cost" not in shared
+
+
+def test_day0_snapshot_keeps_balance_local_not_shared(
+        tmp_path, monkeypatch, caplog):
+    import local_db
+    import mempalace_bridge
+    import poly_us_trader as put
+
+    class FakeDB:
+        def get_day0_balance(self, venue):
+            return None
+
+        def record_day0_balance(self, venue, balance, source):
+            self.recorded = (venue, balance, source)
+
+    db = FakeDB()
+    bridge = MagicMock()
+    monkeypatch.setattr(local_db, "get_local_db", lambda path=None: db)
+    monkeypatch.setattr(put, "_get_trader_state",
+                        lambda: {"cash": 12345.67})
+    monkeypatch.setattr(mempalace_bridge, "get_default_bridge",
+                        lambda identity: bridge)
+    monkeypatch.setattr(sys, "argv", ["poly_us_trader.py", "--dry"])
+
+    with caplog.at_level(logging.INFO, logger="poly_us_trader"):
+        put._record_day0_snapshot()
+
+    assert db.recorded[1] == 12345.67
+    assert "12345.67" not in caplog.text
+    bridge.kg_add.assert_not_called()
+
+
+def test_cycle_log_and_report_redact_absolute_balances(
+        temp_trader, monkeypatch, caplog):
+    reporter = MagicMock()
+    monkeypatch.setattr("poly_us_trader._poly_state_reporter", reporter)
+    monkeypatch.setattr("poly_us_trader._mp_bridge", lambda: None)
+    monkeypatch.setattr(temp_trader, "scan_markets", lambda: [])
+    temp_trader.state["cash"] = 12345.67
+    temp_trader.state["positions"] = []
+
+    with caplog.at_level(logging.INFO, logger="poly_us_trader"):
+        temp_trader.cycle()
+
+    assert "12345.67" not in caplog.text
+    assert "equity" not in reporter.report.call_args.kwargs
+
+
+def test_status_output_redacts_account_balances(capsys):
+    from poly_us_trader import _print_status
+
+    _print_status({
+        "start_balance": 12345.67,
+        "cash": 12345.67,
+        "positions": [],
+        "realized_pnl": 12345.67,
+        "unrealized_pnl": 0.0,
+        "total_pnl": 12345.67,
+        "peak_equity": 12345.67,
+        "max_drawdown": 0.0,
+        "milestones_reached": [12345.67],
+    }, 12345.67)
+
+    assert "12345.67" not in capsys.readouterr().out
+
+
 def test_live_reconcile_bails_when_open_orders_fail(temp_trader):
     """A failed open-order listing must not look like 'every order cancelled':
     the resting order and its reserved cash stay untouched."""
@@ -734,8 +1232,8 @@ def test_live_reconcile_bails_when_open_orders_fail(temp_trader):
     temp_trader.state["window_spent"] = 0.0
     temp_trader.preview_order = MagicMock(return_value=True)
     opp = {"slug": "venue-down-1", "question": "Q", "side": "yes", "price": 0.95,
-           "ref_prob": 0.98}
-    book = {"bbo": {"yes_bid": "0.94", "yes_ask": "0.96"}}
+           "ref_prob": 0.98, "depth_at_price": 1000.0}
+    book = {"bbo": {"yes_bid": "0.89", "yes_ask": "0.91"}}
     with patch("poly_us_trader.polymarket_us_client.get_market_book", return_value=book), \
          patch("polymarket_us_client.place_maker_order", return_value={"id": "OID-DOWN-1"}):
         assert temp_trader.execute_paper_trade(opp) is True
@@ -930,23 +1428,23 @@ def test_cycle_does_not_rotate_windowEnd_market(temp_trader):
 
 
 def test_buy_fill_records_best_ask(temp_trader):
-    """A buy at displayed 0.95 with best ask 0.96 records a 0.97 fill (R5 + A2 slippage)."""
+    """A best-ask 0.90 buy records a policy-valid 0.91 fill with slippage."""
     temp_trader.state["cash"] = 35.0
     temp_trader.state["window_budget"] = 1.05
     temp_trader.state["window_spent"] = 0.0
-    opp = {"slug": "ask-market", "question": "Q", "side": "yes", "price": 0.95,
-           "source": "crossvenue", "ref_prob": 0.98}
+    opp = {"slug": "ask-market", "question": "Q", "side": "yes", "price": 0.89,
+           "source": "crossvenue", "ref_prob": 0.98, "depth_at_price": 1000.0}
     temp_trader.preview_order = MagicMock(return_value=True)
-    book = {"bbo": {"yes_bid": "0.94", "yes_ask": "0.96"}}
+    book = {"bbo": {"yes_bid": "0.89", "yes_ask": "0.90"}}
     with patch("poly_us_trader.polymarket_us_client.get_market_book", return_value=book):
         ok = temp_trader.execute_paper_trade(opp)
     assert ok is True
     pos = temp_trader.state["positions"][0]
-    # fill_price = best ask (0.96) + 1 slippage tick (0.01) = 0.97
-    assert pos["fill_price"] == 0.97
+    # fill_price = best ask (0.90) + 1 slippage tick (0.01) = 0.91.
+    assert pos["fill_price"] == 0.91
     # Cost is the stake plus the venue taker fee C*p*(1-p)*rate.
-    assert pos["cost"] == round(0.97 + _taker_fee(1, 0.97), 4)
-    assert temp_trader.state["cash"] == round(35.0 - 0.97 - _taker_fee(1, 0.97), 4)
+    assert pos["cost"] == round(0.91 + _taker_fee(1, 0.91), 4)
+    assert temp_trader.state["cash"] == round(35.0 - 0.91 - _taker_fee(1, 0.91), 4)
     # L6: ledger writes are deferred to the writer thread; flush before reading.
     temp_trader.flush_ledger()
     ledger = temp_trader.ledger_file.read_text()
@@ -1000,7 +1498,7 @@ def test_a2_fill_price_includes_slippage_ticks(temp_trader):
     temp_trader.state["window_budget"] = 1.05
     temp_trader.state["window_spent"] = 0.0
     opp = {"slug": "slippage-ticks", "question": "Q", "side": "yes", "price": 0.92,
-           "ref_prob": 0.99}   # high ref_prob clears hurdle even at ask+slippage
+           "ref_prob": 0.99, "depth_at_price": 1000.0}
     temp_trader.preview_order = MagicMock(return_value=True)
     book = {"bbo": {"yes_bid": "0.90", "yes_ask": "0.93"}}
     with patch("poly_us_trader.polymarket_us_client.get_market_book", return_value=book):
@@ -1348,7 +1846,7 @@ def test_a3_two_cycles_one_order_per_slug(temp_trader):
     book = {"bbo": {"yes_bid": "0.90", "yes_ask": "0.93"}}
 
     opp = {"slug": "same-slug", "question": "Q", "side": "yes", "price": 0.92,
-           "ref_prob": 0.98}
+           "ref_prob": 0.98, "depth_at_price": 1000.0}
     with patch("poly_us_trader.polymarket_us_client.get_market_book", return_value=book), \
          patch("polymarket_us_client.place_maker_order",
                side_effect=[{"id": "ORDER1"}, {"id": "ORDER2"}]) as mock_place:
@@ -1418,7 +1916,7 @@ def test_a3_maker_paper_fill_only_on_trade_through(temp_trader):
     book = {"bbo": {"yes_bid": "0.90", "yes_ask": "0.93"}}
 
     opp = {"slug": "maker-paper", "question": "Q", "side": "yes", "price": 0.92,
-           "ref_prob": 0.98}
+           "ref_prob": 0.98, "depth_at_price": 1000.0}
     with patch("poly_us_trader.polymarket_us_client.get_market_book", return_value=book):
         ok = temp_trader.execute_paper_trade(opp)
     assert ok is True
@@ -1485,9 +1983,10 @@ def test_a5_asset_cap_rejects_btc_when_cap_exceeded(temp_trader):
     # cap = 25% of $46.00 = $11.50. New trade ~$0.97 → $11.97 > $11.50 → reject.
     temp_trader.state["positions"] = [_make_btc_position(i) for i in range(11)]
 
-    book = {"bbo": {"yes_bid": "0.94", "yes_ask": "0.96"}}
+    book = {"bbo": {"yes_bid": "0.89", "yes_ask": "0.90"}}
     opp = {"slug": "btc-new", "question": "New BTC", "side": "yes", "price": 0.95,
-           "ref_prob": 0.98, "symbol": "BTC", "end_date": "2026-01-01T00:00:00Z"}
+           "ref_prob": 0.98, "symbol": "BTC", "end_date": "2026-01-01T00:00:00Z",
+           "depth_at_price": 1000.0}
     with patch("poly_us_trader.polymarket_us_client.get_market_book", return_value=book):
         ok = temp_trader.execute_paper_trade(opp)
 
@@ -1503,9 +2002,10 @@ def test_a5_eth_accepted_when_btc_at_cap(temp_trader):
     temp_trader.preview_order = MagicMock(return_value=True)
     temp_trader.state["positions"] = [_make_btc_position(i) for i in range(11)]
 
-    book = {"bbo": {"yes_bid": "0.94", "yes_ask": "0.96"}}
+    book = {"bbo": {"yes_bid": "0.89", "yes_ask": "0.90"}}
     opp = {"slug": "eth-new", "question": "New ETH", "side": "yes", "price": 0.95,
-           "ref_prob": 0.98, "symbol": "ETH", "end_date": "2026-01-02T00:00:00Z"}
+           "ref_prob": 0.98, "symbol": "ETH", "end_date": "2026-01-02T00:00:00Z",
+           "depth_at_price": 1000.0}
     with patch("poly_us_trader.polymarket_us_client.get_market_book", return_value=book):
         ok = temp_trader.execute_paper_trade(opp)
 
@@ -1521,9 +2021,10 @@ def test_a5_resting_order_counts_toward_asset_cap(temp_trader):
     temp_trader.preview_order = MagicMock(return_value=True)
     temp_trader.state["positions"] = [_make_btc_position(i) for i in range(11)]
 
-    book = {"bbo": {"yes_bid": "0.94", "yes_ask": "0.96"}}
+    book = {"bbo": {"yes_bid": "0.89", "yes_ask": "0.90"}}
     opp = {"slug": "btc-resting", "question": "BTC resting", "side": "yes", "price": 0.95,
-           "ref_prob": 0.98, "symbol": "BTC", "end_date": "2026-01-01T00:00:00Z"}
+           "ref_prob": 0.98, "symbol": "BTC", "end_date": "2026-01-01T00:00:00Z",
+           "depth_at_price": 1000.0}
     with patch("poly_us_trader.polymarket_us_client.get_market_book", return_value=book):
         ok = temp_trader.execute_paper_trade(opp)
 
@@ -1905,7 +2406,8 @@ def test_live_trades_count_increments_on_fill_not_placement(temp_trader):
     temp_trader.state["window_budget"] = 5.0
     temp_trader.state["window_spent"] = 0.0
     temp_trader.preview_order = MagicMock(return_value=True)
-    opp = {"slug": "tc-fill-1", "question": "Q", "side": "no", "price": 0.95, "ref_prob": 0.98}
+    opp = {"slug": "tc-fill-1", "question": "Q", "side": "no", "price": 0.95,
+           "ref_prob": 0.98, "depth_at_price": 1000.0}
     book = {"bbo": {"yes_bid": "0.90", "yes_ask": "0.93"}}
     with patch("poly_us_trader.polymarket_us_client.get_market_book", return_value=book), \
          patch("polymarket_us_client.place_maker_order", return_value={"id": "OID-TC-1"}):
@@ -2029,3 +2531,127 @@ def test_own_side_prob_maps_to_the_side_we_bought():
     assert _own_side_prob(0.95, "no") == pytest.approx(0.05)
     assert _own_side_prob(0.0, "yes") == 0.0
     assert _own_side_prob(0.0, "no") == pytest.approx(1.0)
+
+
+def _patch_live_constructor(monkeypatch, put, tmp_path, balances):
+    monkeypatch.setattr(put, "STATE_FILE", tmp_path / "live-state.json")
+    monkeypatch.setattr(put, "LEDGER_FILE", tmp_path / "live-ledger.jsonl")
+    monkeypatch.setattr(put, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(put.polymarket_us_client, "_get_client",
+                        lambda: MagicMock())
+    monkeypatch.setattr(put.polymarket_us_client, "_get_authenticated_client",
+                        lambda: MagicMock())
+    monkeypatch.setattr(put.polymarket_us_client, "health_check", lambda: True)
+    monkeypatch.setattr(put.polymarket_us_client, "get_account_balances", balances)
+    monkeypatch.setattr(put.polymarket_us_client, "get_portfolio_positions",
+                        lambda: {"positions": []})
+    monkeypatch.setattr(put.PolyUSPaperTrader, "_poly_db", lambda self: None)
+
+
+def test_fresh_live_seeds_balance_and_sizes_with_live_reservations(
+        tmp_path, monkeypatch):
+    import poly_us_trader as put
+
+    _patch_live_constructor(monkeypatch, put, tmp_path, lambda: {
+        "balances": [{"currency": "USD", "currentBalance": "80.0"}]})
+    calculate = MagicMock(wraps=put.sizing.calculate_sizing)
+    monkeypatch.setattr(put.sizing, "calculate_sizing", calculate)
+    db = MagicMock()
+    db.record_order_intent.return_value = True
+    monkeypatch.setattr(put, "get_local_db", lambda path=None: db)
+
+    trader = put.PolyUSPaperTrader(
+        initial_cash=35.0, reset=False, live_mode=True)
+
+    assert trader.state["cash"] == 80.0
+    trader.state["window_budget"] = 3.0
+    trader.state["resting_orders"] = [{
+        "slug": "reserved", "state": "resting", "cost": 1.0,
+    }]
+    trader.preview_order = MagicMock(return_value=True)
+    opp = {"slug": "live-sized", "question": "Q", "side": "yes",
+           "price": 0.92, "ref_prob": 0.98, "depth_at_price": 1000.0,
+           "symbol": "BTC"}
+    book = {"bbo": {"yes_bid": "0.90", "yes_ask": "0.93"}}
+    with patch("poly_us_trader.polymarket_us_client.get_market_book",
+               return_value=book), patch(
+                   "polymarket_us_client.place_maker_order",
+                   return_value={"id": "LIVE-SIZED"}):
+        assert trader.execute_paper_trade(opp) is True
+
+    inputs = calculate.call_args.args[0]
+    assert inputs.paper is False
+    assert inputs.polymarket_balance.cash == 80.0
+    assert inputs.resting_orders_value == 1.0
+    final_snapshot = db.upsert_venue_snapshot.call_args_list[-1].kwargs
+    assert final_snapshot["venue"] == "polymarket_us"
+    assert final_snapshot["mode"] == "live"
+    assert final_snapshot["exposures"]["BTC"] > 1.0
+
+
+def test_live_unreadable_balance_fails_closed_without_sensitive_log(
+        tmp_path, monkeypatch, caplog):
+    import poly_us_trader as put
+
+    def unavailable():
+        raise RuntimeError("fake-balance-canary-12345.67")
+
+    _patch_live_constructor(monkeypatch, put, tmp_path, unavailable)
+    calculate = MagicMock()
+    monkeypatch.setattr(put.sizing, "calculate_sizing", calculate)
+
+    with caplog.at_level(logging.WARNING):
+        trader = put.PolyUSPaperTrader(
+            initial_cash=35.0, reset=False, live_mode=True)
+
+    assert trader.state["cash"] == 0.0
+    assert trader.state["venue_recon_halted"] is True
+    assert "12345.67" not in caplog.text
+    trader.preview_order = MagicMock(return_value=True)
+    assert trader.execute_paper_trade({
+        "slug": "blocked", "question": "Q", "side": "yes",
+        "price": 0.90, "ref_prob": 0.98, "depth_at_price": 1000.0,
+    }) is False
+    calculate.assert_not_called()
+    trader.preview_order.assert_not_called()
+
+
+def test_paper_state_survives_reconstruction_with_different_initial_cash(
+        tmp_path, monkeypatch):
+    import poly_us_trader as put
+
+    monkeypatch.setattr(put, "STATE_FILE", tmp_path / "state.json")
+    monkeypatch.setattr(put, "LEDGER_FILE", tmp_path / "ledger.jsonl")
+    monkeypatch.setattr(put, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(
+        put.polymarket_us_client, "_get_client", lambda: MagicMock())
+    monkeypatch.setattr(
+        put.polymarket_us_client, "_get_authenticated_client",
+        lambda: MagicMock())
+    monkeypatch.setattr(
+        put.polymarket_us_client, "health_check", lambda: True)
+    monkeypatch.setattr(
+        put.PolyUSPaperTrader, "_poly_db", lambda self: None)
+
+    first = put.PolyUSPaperTrader(
+        initial_cash=35.0, reset=False, live_mode=False)
+    position = {
+        "slug": "btc-up-down",
+        "side": "no",
+        "qty": 3,
+        "price": 0.90,
+        "cost": 2.70,
+        "paper_fill_model": "taker",
+    }
+    first.state["cash"] = 32.30
+    first.state["positions"] = [position]
+    first._save_state(first.state)
+    assert first.flush_ledger()
+
+    restarted = put.PolyUSPaperTrader(
+        initial_cash=999.0, reset=False, live_mode=False)
+
+    assert restarted.state["start_balance"] == 35.0
+    assert restarted.state["cash"] == pytest.approx(32.30)
+    assert restarted.state["positions"] == [position]
+    assert restarted.flush_ledger()
