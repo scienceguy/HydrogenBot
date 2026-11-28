@@ -364,6 +364,66 @@ def test_explicit_rejection_releases_but_ambiguous_failure_stays_pending(monkeyp
     db.release_correlated_reservation.assert_not_called()
 
 
+def test_ws_overlay_records_actual_timestamp_in_cents_and_subscribes(monkeypatch):
+    market = _market(yes_ask=96)
+    sig = _signal(market)
+    state, client = _cycle_harness(monkeypatch, market, sig)
+    state._cached_markets_ts = 1000.0
+    state.latest_markets = [market]
+    state._market_book_timestamps = {}
+    monkeypatch.setattr(trader.time, "time", lambda: 1000.0)
+    monkeypatch.setattr(config, "GATES_MAX_BOOK_AGE_SECONDS", 5.0)
+    tick = MagicMock(
+        yes_bid=0.94, yes_ask=0.96, no_bid=0.04, no_ask=0.06,
+        timestamp=999.0)
+    ws = MagicMock()
+    ws.is_connected.return_value = True
+    ws.get_ticker.return_value = tick
+    monkeypatch.setattr("kalshi_ws.get_kalshi_ws", lambda: ws)
+    calls = []
+
+    def record(ticker, yes_bid_cents, no_bid_cents=None, observed_at=None):
+        calls.append((ticker, yes_bid_cents, no_bid_cents, observed_at))
+        return True
+
+    monkeypatch.setattr(trader.se, "record_ws_bbo", record)
+    trader.cycle(client)
+    assert calls == [(market.ticker, 94, 4, 999.0)]
+    ws.subscribe_ticker.assert_called_once_with([market.ticker])
+    assert state._market_book_timestamps[market.ticker] == 999.0
+
+
+def test_stale_ws_tick_is_not_overlaid_or_recorded(monkeypatch):
+    market = _market(yes_ask=96)
+    sig = _signal(market)
+    state, client = _cycle_harness(monkeypatch, market, sig)
+    market.yes_bid = 85
+    state._cached_markets_ts = 1000.0
+    state.latest_markets = [market]
+    state._market_book_timestamps = {}
+    monkeypatch.setattr(trader.time, "time", lambda: 1000.0)
+    tick = MagicMock(yes_bid=0.94, yes_ask=0.96, no_bid=0.04, timestamp=1.0)
+    ws = MagicMock()
+    ws.is_connected.return_value = True
+    ws.get_ticker.return_value = tick
+    monkeypatch.setattr("kalshi_ws.get_kalshi_ws", lambda: ws)
+    record = MagicMock(return_value=True)
+    monkeypatch.setattr(trader.se, "record_ws_bbo", record)
+    trader.cycle(client)
+    record.assert_not_called()
+    assert market.yes_bid == 85
+    assert market.ticker not in state._market_book_timestamps
+
+
+def test_kalshi_ws_lifecycle_helpers_start_and_stop(monkeypatch):
+    ws = MagicMock()
+    monkeypatch.setattr("kalshi_ws.get_kalshi_ws", lambda: ws)
+    assert trader._start_kalshi_ws() is ws
+    ws.start.assert_called_once_with()
+    trader._stop_kalshi_ws()
+    ws.stop.assert_called_once_with()
+
+
 def test_gate_path_passes_real_spot_and_book_timestamps(monkeypatch):
     market = _market(yes_ask=96)
     sig = _signal(market)
