@@ -9,7 +9,7 @@ Features:
 - Stability check / bid history tracking (doubles EV per backtests)
 - Confidence scoring
 - Fee-aware P&L calculation (kalshi_live_bot fees.py)
-- Supabase integration for all signals, orders, bot state
+- SQLite integration for all signals, orders, bot state
 - LLM evaluation with 4-layer fallback from free model providers
 - Resilience / cycle supervisor with auto client rebuild
 - Stop loss and profit take scanning
@@ -92,6 +92,7 @@ from n8n_client import get_client as get_n8n_client, n8n_health_check  # noqa: E
 from kalshi_client import KalshiClient, CRYPTO_EXCHANGE_INDEX  # noqa: E402
 from market_finder import find_active_markets, _parse_api_time, _dollars_to_cents, _parse_market_prices, _settle_yes_cents  # noqa: E402
 from risk import RiskManager  # noqa: E402
+import risk as risk_policy  # noqa: E402
 from signals import floor_contracts  # noqa: E402
 import signals as se  # noqa: E402
 import sizing  # noqa: E402
@@ -99,15 +100,15 @@ import box_arbitrage  # noqa: E402  — T15-30: cross-venue box arbitrage detect
 import resting_guard  # noqa: E402  — J6/A1: resting-order protection + latency baseline
 from resilience import CycleSupervisor, systemd_notify  # noqa: E402
 from llm_eval import should_block_trade, record_outcome as _llm_record_outcome, calibration_beats_chance as _llm_calibration_beats_chance  # noqa: E402
-from emit import emit_event, emit_sync_lag  # noqa: E402
+from emit import emit_event  # noqa: E402
 from pnl_reconcile import maybe_reconcile_session_pnl, reconcile_due  # noqa: E402
 import control  # noqa: E402  — N4 signed control inbox (pause/resume/caps)
 import agent_identity  # noqa: E402  — M3: canonical agent identities
 import paper_mode  # noqa: E402
 import gates  # noqa: E402
 import report_state  # noqa: E402  — B19 operator visibility hook
-import supabase_client  # noqa: E402  — is_enabled()/validate_at_startup() only; no inline writes (D1)
 import binance_feed  # noqa: E402  — WebSocket spot streams (start_ws_streams)
+import crossvenue_edge  # noqa: E402  - cache-only spot and real feed age for the resting guard
 # mempalace_bridge's dependency (mempalace.logstream) mutates sys.path,
 # removing the repo dir. Save/restore so later imports (e.g. poly_us_trader
 # in test subprocesses) still find local modules.
@@ -166,17 +167,6 @@ def _configure_logging():
     )
 
 log = logging.getLogger("trader")
-
-# Raw Supabase client for direct reads (e.g., reconciliation)
-_raw_supabase = None
-
-def get_raw_supabase_client():
-    """Get the raw Supabase client for direct Supabase reads (e.g., reconciliation)."""
-    global _raw_supabase
-    if _raw_supabase is None:
-        from supabase_client import get_supabase
-        _raw_supabase = get_supabase()
-    return _raw_supabase
 
 # ═════════════════════════════════════════════════════════════════════
 # BOT STATE
@@ -245,6 +235,79 @@ def tradable_balance_limit(cash: float, exposure: float) -> float:
         return portfolio_equity * 0.60
     return cash * config.TOTAL_CASH_TRADABLE_PCT
 
+def _canonical_asset(ticker: str) -> str | None:
+    asset = risk_policy.market_asset(ticker)
+    known = getattr(risk_policy, "_KNOWN_ASSETS", set())
+    return asset if asset in known else None
+
+
+def _publish_kalshi_snapshot(cash: float, exposure: float, ticker: str) -> bool:
+    """Publish the local Kalshi snapshot before correlated sizing."""
+    db = get_local_db()
+    publish = getattr(db, "upsert_venue_snapshot", None)
+    if not callable(publish):
+        return True
+    exposures = {}
+    for position_ticker, position in state.positions.items():
+        asset = _canonical_asset(position_ticker)
+        if asset:
+            exposures[asset] = exposures.get(asset, 0.0) + float(
+                state.position_risk.get(position_ticker, 0.0))
+    for meta in state.resting_value.values():
+        if not isinstance(meta, dict):
+            continue
+        resting_asset = _canonical_asset(meta.get("ticker", ""))
+        if resting_asset:
+            exposures[resting_asset] = exposures.get(resting_asset, 0.0) + float(
+                meta.get("dollars", 0.0))
+    asset = _canonical_asset(ticker)
+    if asset is None:
+        return False
+    exposures.setdefault(asset, 0.0)
+    result = publish(
+        venue="kalshi",
+        mode="dry" if config.DRY_RUN else "live",
+        cash=cash,
+        exposure=exposure,
+        exposures=exposures,
+        source_ts=time.time(),
+    )
+    return result is not False and result is not None
+
+
+def _record_entry_intent(coid: str, sig) -> bool:
+    """Atomically reserve correlated exposure before an order is sent."""
+    asset = _canonical_asset(sig.market.ticker)
+    if asset is None:
+        return False
+    db = get_local_db()
+    kwargs = {
+        "asset": asset,
+        "correlated_cap_pct": getattr(config, "CORRELATED_EXPOSURE_PCT", 0.20),
+    }
+    result = db.record_order_intent(
+        order_id=coid,
+        ticker=sig.market.ticker,
+        side=sig.side,
+        price_cents=sig.entry_price,
+        contracts=sig.contracts,
+        dollar_risk=sig.dollar_risk,
+        venue="kalshi",
+        mode="live" if not config.DRY_RUN else "dry",
+        **kwargs,
+    )
+    return result is not False and result is not None
+
+
+def _release_reservation(coid: str, reason: str) -> None:
+    try:
+        release = getattr(get_local_db(), "release_correlated_reservation", None)
+        if callable(release):
+            release(coid, venue_status=reason)
+    except Exception as e:
+        log.warning("Could not release order reservation: %s", type(e).__name__)
+
+
 class BotState:
     """Encapsulates all mutable bot state."""
 
@@ -306,6 +369,9 @@ class BotState:
     def _pre_trade_check(self, sig, market, cash, exposure, total_value, client) -> bool:
         """Pre-trade risk checks (LLM evaluation moved to cycle() as pre-entry filter)."""
         ticker = market.ticker
+        if not _publish_kalshi_snapshot(cash, exposure, ticker):
+            log.info("Shared exposure snapshot unavailable for %s", ticker)
+            return False
 
         # Per-window budget gate — subtract resting (unfilled) orders so the
         # window cap can't be bypassed by multiple resting orders that each
@@ -349,19 +415,13 @@ class BotState:
         if reserved_cash:
             remaining_after = cash - sig.dollar_risk
             if remaining_after < reserved_cash - 1e-3:
-                log.info(
-                    "RESERVE BLOCK %s — keep $%.2f reserved (need $%.2f, would have $%.2f)",
-                    ticker, reserved_cash, sig.dollar_risk, remaining_after,
-                )
+                log.info("RESERVE BLOCK %s - cash reserve would be breached", ticker)
                 return False
 
         # Check resting orders
         pending = sum(v["dollars"] for v in self.resting_value.values())
         if pending + sig.dollar_risk > cash + 1e-9:
-            log.info(
-                "CASH BLOCK %s — new $%.2f + resting $%.2f > available cash $%.2f",
-                ticker, sig.dollar_risk, pending, cash,
-            )
+            log.info("CASH BLOCK %s - order and reservations exceed available cash", ticker)
             return False
 
         # Per-market daily loss limit (skip if cash unknown)
@@ -372,20 +432,14 @@ class BotState:
             # reviewed: base the market daily limit on portfolio value (K10)
             loss_base = max(total_value or (cash + exposure), 1.0)  # reviewed: total_value always passed, or is redundant
             if market_daily_loss >= loss_base * config.MARKET_DAILY_LOSS_PCT:  # reviewed: K10 portfolio-value base matches risk.check
-                log.info(
-                    "MARKET DAILY LOSS BLOCK %s — daily loss $%.2f >= limit $%.2f",
-                    ticker, market_daily_loss, loss_base * config.MARKET_DAILY_LOSS_PCT,
-                )
+                log.info("MARKET DAILY LOSS BLOCK %s", ticker)
                 return False
 
         # reviewed: enforce smooth tradable balance ceiling across capital tiers
         tradable_balance = tradable_balance_limit(cash, exposure)
         deployed = exposure + pending + sig.dollar_risk
         if tradable_balance > 0 and deployed > tradable_balance + 1e-3:
-            log.info(
-                "TRADABLE BLOCK %s — deployed $%.2f would exceed %.2f",
-                ticker, deployed, tradable_balance,
-            )
+            log.info("TRADABLE BLOCK %s - deployed exposure would exceed cap", ticker)
             return False
 
         # T15-40: Apply sizing policy from sizing.py (Kelly + depth + impact + correlated caps)
@@ -407,6 +461,9 @@ class BotState:
                 total=cash + exposure,
                 timestamp=time.time()
             )
+            sizing_style = {}
+            if "aggressive_fill" in inspect.signature(sizing.SizingInputs).parameters:
+                sizing_style["aggressive_fill"] = _aggressive_fill_for(sig)
             sizing_inputs = sizing.SizingInputs(
                 kalshi_balance=kalshi_bal,
                 polymarket_balance=None,
@@ -418,7 +475,8 @@ class BotState:
                 depth_at_price=depth_at_price,
                 current_exposure_by_asset=current_exposure_by_asset,
                 resting_orders_value=sum(v["dollars"] for v in self.resting_value.values()),
-                paper=config.DRY_RUN
+                paper=config.DRY_RUN,
+                **sizing_style,
             )
             sizing_result = sizing.calculate_sizing(sizing_inputs)
             
@@ -434,8 +492,11 @@ class BotState:
                     ", ".join(sizing_result.constraints_binding)
                 )
         except Exception as e:
-            log.warning("Sizing module error for %s: %s", ticker, e)
+            log.warning("Sizing module error for %s: %s", ticker, type(e).__name__)
 
+        risk_style = {}
+        if "aggressive_fill" in inspect.signature(self.risk.check).parameters:
+            risk_style["aggressive_fill"] = _aggressive_fill_for(sig)
         allowed, reason = self.risk.check(
             cash, exposure, sig.dollar_risk, ticker, total_value,
             resting_orders_value=sum(v["dollars"] for v in self.resting_value.values()),
@@ -444,6 +505,7 @@ class BotState:
             win_prob=getattr(sig, "win_prob", 0.5),
             entry_price_cents=sig.entry_price,
             market=market,
+            **risk_style,
         )
         if not allowed:
             log.info("RISK BLOCK %s — %s", ticker, reason)
@@ -459,7 +521,7 @@ class BotState:
                     if o and o.get("client_order_id") == coid:  # reviewed: adopt only a venue order with this intent's deterministic id, never a heuristic match (B5)
                         return o
         except Exception as e:
-            log.warning("Duplicate-order lookup failed for %s: %s", coid, e)
+            log.warning("Duplicate-order lookup failed for %s: %s", coid, type(e).__name__)
         return None
 
     def _place_order(self, client, sig, coid) -> dict | None:
@@ -475,14 +537,19 @@ class BotState:
         """
         for attempt in (0, 1):
             try:
-                return client.place_order(
+                response = client.place_order(
                     ticker=sig.market.ticker, side=sig.side,
                     contracts=sig.contracts, price_cents=sig.entry_price,
                     client_order_id=coid, order_type="limit",
                     post_only=(False if getattr(sig, "force_taker", False) else None),
+                    time_in_force=("immediate_or_cancel"
+                                   if getattr(sig, "force_taker", False) else None),
                 )
+                if response is None:
+                    _release_reservation(coid, "rejected")
+                return response
             except Exception as e:
-                log.error("Order failed %s (attempt %d): %s", sig.market.ticker, attempt, e)
+                log.error("Order failed %s (attempt %d): %s", sig.market.ticker, attempt, type(e).__name__)
                 # Surface the failure to the resilience supervisor so repeated order
                 # errors (e.g. an expired key → 401) trigger backoff/rebuild instead
                 # of the bot silently trading zero orders forever. Auth errors are
@@ -490,8 +557,7 @@ class BotState:
                 self.resilience.mark_failure(e)
                 if self.resilience.is_auth_error():  # reviewed: auth errors are re-raised to stop the loop; they never retry (B5)
                     emit_event("kalshi_trader", "auth.failure",
-                               {"context": "order_placement",
-                                "error": str(e)[:200]},
+                               {"context": "order_placement"},
                                key=f"auth.failure:{int(time.time() // 60)}")
                     raise
                 existing = self._adopt_duplicate_order(client, coid)
@@ -545,7 +611,7 @@ class BotState:
                    key=f"order.filled:{oid}:{filled}")
         self.window["used"] += filled_risk
         self.trades_placed += 1
-        # Record locally first, then to Supabase
+        # Record locally first, then to SQLite
         order_payload = {
             "ts": datetime.now(timezone.utc).isoformat(),
             "ticker": ticker,
@@ -625,6 +691,17 @@ def _place_poly_order(sig) -> None:
     # reviewed: skip concurrent order when polymarket execution is disabled in config
     if not getattr(config, "POLYMARKET_ENABLED", False):
         return
+    if getattr(sig, "force_taker", False):
+        log.info("Poly mirror skipped: forced-taker signal is maker-only on Poly")
+        return
+    try:
+        contracts_value = float(sig.contracts)
+    except (TypeError, ValueError):
+        return
+    if contracts_value < 1 or not contracts_value.is_integer():
+        log.info("Poly mirror skipped: unsupported fractional contract size")
+        return
+    contracts = int(contracts_value)
     global _poly_client
     # Lazy import so the bot starts without Polymarket credentials present; this
     # avoids importing polymarket_us on every cycle.
@@ -661,6 +738,9 @@ def _place_poly_order(sig) -> None:
     k_strike = float(getattr(sig.market, "strike", 0) or 0)
     k_close = getattr(sig.market, "close_time", None)
     k_exp_ts = k_close.timestamp() if k_close is not None else None
+    if k_strike <= 0 or k_exp_ts is None:
+        log.info("Poly mirror skipped: incomplete Kalshi market identity for %s", ticker)
+        return
 
     matched_slug = None
     try:
@@ -670,47 +750,78 @@ def _place_poly_order(sig) -> None:
         for ev in events:
             for m in (ev.get("markets") or []):
                 slug = m.get("slug", "")
-                if not slug:
+                if not slug or m.get("active") is not True or m.get("closed", False):
                     continue
                 apt = m.get("assetPriceTerms") or {}
                 m_sym = ((apt.get("asset") or {}).get("symbol") or "").upper()
-                if not m_sym:
-                    if asset.upper() not in slug.upper():
-                        continue
-                    m_sym = asset.upper()
                 if m_sym != asset.upper():
                     continue
-                # Match expiry within 120s when both timestamps are available
                 exp_str = apt.get("windowEnd") or m.get("endDate")
-                if k_exp_ts is not None and exp_str:
-                    try:
-                        m_exp_ts = datetime.fromisoformat(str(exp_str).replace("Z", "+00:00")).timestamp()
-                        if abs(m_exp_ts - k_exp_ts) > 120.0:
-                            continue
-                    except Exception:
-                        pass
-                # Match strike within 0.1% when both strikes are available
+                if not exp_str:
+                    continue
+                try:
+                    m_exp_ts = datetime.fromisoformat(
+                        str(exp_str).replace("Z", "+00:00")).timestamp()
+                except (TypeError, ValueError):
+                    continue
+                if abs(m_exp_ts - k_exp_ts) > 120.0:
+                    continue
                 s_raw = apt.get("strike") or apt.get("priceToBeat")
                 if isinstance(s_raw, dict):
                     s_raw = s_raw.get("value")
-                m_strike = float(s_raw) if s_raw is not None else 0.0
-                if k_strike > 0 and m_strike > 0:
-                    if abs(m_strike - k_strike) > 0.001 * k_strike:
-                        continue
+                try:
+                    m_strike = float(s_raw)
+                except (TypeError, ValueError):
+                    continue
+                if m_strike <= 0 or abs(m_strike - k_strike) > 0.001 * k_strike:
+                    continue
                 matched_slug = slug
                 break
             if matched_slug:
                 break
     except Exception as e:
-        log.warning("Polymarket market resolution failed for %s (%s): %s", ticker, asset, e)
+        log.warning("Polymarket market resolution failed for %s (%s): %s", ticker, asset, type(e).__name__)
         return
 
     if not matched_slug:
         log.debug("No matching Polymarket US market found for %s (%s)", ticker, asset)
         return
 
+    book = _poly_client.get_market_book(matched_slug) or {}
+    market_data = book.get("marketData") or {}
+    legacy = book.get("bbo") or {}
+    bid_raw = market_data.get("bestBid") or legacy.get("yes_bid")
+    ask_raw = market_data.get("bestAsk") or legacy.get("yes_ask")
+
+    def _value(raw):
+        if isinstance(raw, dict):
+            raw = raw.get("value")
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            return None
+
+    def _size(raw, legacy_key):
+        if isinstance(raw, dict):
+            raw = raw.get("quantity", raw.get("size"))
+        else:
+            raw = legacy.get(legacy_key)
+        return _value(raw)
+
+    yes_bid = _value(bid_raw)
+    yes_ask = _value(ask_raw)
+    bid_size = _size(bid_raw, "yes_bid_size")
+    ask_size = _size(ask_raw, "yes_ask_size")
+    if (yes_bid is None or yes_ask is None or yes_bid <= 0 or yes_ask <= yes_bid
+            or not bid_size or not ask_size or bid_size <= 0 or ask_size <= 0):
+        log.info("Poly mirror skipped: missing BBO or depth for %s", matched_slug)
+        return
+
     price_dollars = round(max(0.01, min(0.99, sig.entry_price / 100.0)), 2)
-    contracts = max(1, int(sig.contracts))
+    if ((sig.side == "yes" and price_dollars >= yes_ask)
+            or (sig.side == "no" and price_dollars >= 1.0 - yes_bid)):
+        log.info("Poly mirror skipped: maker price would cross %s", matched_slug)
+        return
     if config.DRY_RUN:
         log.info("[DRY RUN] POLY MIRROR %s %s %dx @ $%.2f (from %s)",
                  matched_slug, sig.side, contracts, price_dollars, ticker)
@@ -752,10 +863,7 @@ def _touch_window(now: datetime, cash: float, exposure: float = 0.0):
                 else cash * config.WINDOW_TRADE_PCT
             )
             state.window["reserved_cash"] = 0.0 if (cash + exposure) < 10.0 else max(0.0, cash * config.CASH_RESERVED_PCT)
-            log.info(
-                "Window budget refreshed — cash grew to $%.2f, budget=$%.2f reserved=$%.2f",
-                cash, state.window["budget"], state.window["reserved_cash"],
-            )
+            log.info("Window budget refreshed after paper equity increased")
         return
 
     # Check if previous 15-minute window placed a trade
@@ -792,8 +900,8 @@ def _touch_window(now: datetime, cash: float, exposure: float = 0.0):
     state.window["entered"] = set()
     state.window["trades_placed_in_window"] = 0
     log.info(
-        "New 15m window — start_cash=$%.2f window_budget=$%.2f reserved=$%.2f consecutive_no_tradeable_cycles=%d",
-        cash, state.window["budget"], state.window["reserved_cash"], state.consecutive_no_tradeable_cycles,
+        "New 15m window - consecutive_no_tradeable_cycles=%d",
+        state.consecutive_no_tradeable_cycles,
     )
 
 # ═════════════════════════════════════════════════════════════════════
@@ -849,7 +957,7 @@ def _pos_cost_basis(p):
 
 def _order_initial_count(o):
     """Initial (original) contract count from an order record (new + legacy)."""
-    for k in ("initial_count_fp", "count", "quantity"):
+    for k in ("initial_count_fp", "initial_count", "count", "quantity"):
         v = o.get(k)
         if v in (None, "", 0, "0", "0.00"):  # reviewed: a blank/zero field is not a count; fall through to the next shape or 0
             continue
@@ -861,7 +969,7 @@ def _order_initial_count(o):
 
 def _order_remaining_count(o):
     """Unfilled contract count: remaining_count_fp when present, else initial - fill."""
-    v = o.get("remaining_count_fp")
+    v = o.get("remaining_count_fp", o.get("remaining_count"))
     if v not in (None, "", 0, "0", "0.00"):  # reviewed: venue-reported remaining wins; never subtract the fill from it again
         try:
             return max(0.0, float(float(v)))
@@ -900,6 +1008,30 @@ def _order_price_dollars(o):
         return float(pc) / 100.0
     except (TypeError, ValueError):
         return 0.0
+
+def _resting_order_metadata(state, order):
+    """Merge a venue order with its entry metadata instead of replacing it."""
+    oid = order.get("order_id") or order.get("id")
+    remaining = _order_remaining_count(order)
+    price = _order_price_dollars(order)
+    if not oid or remaining <= 0 or price <= 0:
+        return None
+    existing = state.resting_value.get(oid, {})
+    side = (order.get("outcome_side") or order.get("side") or "").lower()
+    if side == "bid":
+        side = "yes"
+    elif side == "ask":
+        side = "no"
+    merged = {
+        **existing,
+        "dollars": remaining * price,
+        "ticker": order.get("ticker") or existing.get("ticker", ""),
+        "price": price,
+    }
+    if side in ("yes", "no"):
+        merged.setdefault("side", side)
+    return merged
+
 
 def _order_fill_count(resp):
     """Filled contract count from an order response (new + legacy)."""
@@ -1033,10 +1165,10 @@ def _load_settlement_queue() -> list:
                           e, corrupt_name)
                 return []
             except Exception as e:
-                log.error("Failed to load settlement queue: %s — starting fresh", e)
+                log.error("Failed to load settlement queue: %s - starting fresh", type(e).__name__)
                 return []
     except Exception as e:
-        log.error("Failed to acquire settlement queue lock: %s — starting fresh", e)
+        log.error("Failed to acquire settlement queue lock: %s - starting fresh", type(e).__name__)
         return []
 
 def _save_settlement_queue(queue: list):
@@ -1060,7 +1192,7 @@ def _save_settlement_queue(queue: list):
                 json.dump(queue, f)
             os.replace(tmp_file, SETTLEMENT_QUEUE_FILE)
     except Exception as e:
-        log.error("Failed to save settlement queue: %s — QUEUE NOT PERSISTED", e)
+        log.error("Failed to save settlement queue: %s - QUEUE NOT PERSISTED", type(e).__name__)
         raise
 
 def _enqueue_settlement(payload: dict):
@@ -1121,6 +1253,68 @@ def _enqueue_settlement(payload: dict):
 
     _save_settlement_queue(queue)
 
+def _paper_resting_orders(state) -> list:
+    """Build local order records for unfilled paper makers only."""
+    orders = []
+    for oid, meta in state.resting_value.items():
+        if not isinstance(meta, dict) or not meta.get("paper_maker"):
+            continue
+        created_ts = float(meta.get("created_ts") or time.time())
+        meta.setdefault("created_ts", created_ts)
+        price = float(meta.get("price") or 0.0)
+        contracts = float(meta.get("contracts") or 0.0)
+        orders.append({
+            "order_id": oid,
+            "ticker": meta.get("ticker", ""),
+            "outcome_side": meta.get("side", ""),
+            "initial_count_fp": f"{contracts:.2f}",
+            "remaining_count_fp": f"{contracts:.2f}",
+            "yes_price_dollars": (f"{price:.4f}" if meta.get("side") == "yes" else None),
+            "no_price_dollars": (f"{price:.4f}" if meta.get("side") == "no" else None),
+            "created_time": datetime.fromtimestamp(created_ts, timezone.utc).isoformat(),
+        })
+    return orders
+
+
+def _reconcile_dry_maker_fills(client, state, markets, orders) -> list:
+    """Fill prior paper makers on real trade-through, never on placement."""
+    market_by_ticker = {market.ticker: market for market in markets}
+    remaining_orders = []
+    for order in orders:
+        oid = order.get("order_id")
+        meta = state.resting_value.get(oid, {})
+        market = market_by_ticker.get(order.get("ticker", ""))
+        if market is None:
+            remaining_orders.append(order)
+            continue
+        entry_price = int(round(float(meta.get("price") or 0.0) * 100))
+        contracts = float(meta.get("contracts") or 0.0)
+        fill_count = _dry_run_fill_count(
+            market, meta.get("side", ""), entry_price, contracts)
+        if fill_count < 0.01:
+            remaining_orders.append(order)
+            continue
+        signal = se.TradeSignal(
+            direction=meta.get("side", "").upper(),
+            side=meta.get("side", ""),
+            entry_price=entry_price,
+            contracts=contracts,
+            dollar_risk=float(meta.get("dollars") or 0.0),
+            reason="paper maker trade-through",
+            market=market,
+        )
+        entry_taker = bool(meta.get("entry_taker", False))
+        fees_dollars = _entry_fee_dollars(
+            fill_count, entry_price, entry_taker, series=market.series)
+        state._record_filled_order(
+            client, signal, oid, fill_count, "executed", fees_dollars,
+            state.cycles, entry_taker=entry_taker)
+        state.orders_today += 1
+        state.last_order_time = time.time()
+        client.invalidate_markets(series_ticker=market.series)
+    return remaining_orders
+
+
 def _dry_run_fill_count(market, side: str, entry_price_cents: int,
                         contracts: float) -> float:
     """How many contracts a resting dry-run order would actually get.
@@ -1150,6 +1344,16 @@ def _dry_run_fill_count(market, side: str, entry_price_cents: int,
         return 0.0
     return floor_contracts(min(contracts, float(depth)))
 
+def _buy_cash_out(contracts: float, price: float, *, entry_taker: bool,
+                  series: str | None = None) -> float:
+    """Use production fee math with series when the integrated API supports it."""
+    multiplier = fees.taker_multiplier(series) if series else 1.0
+    kwargs = {"multiplier": multiplier, "taker": entry_taker}
+    if series is not None and "series" in inspect.signature(fees.buy_cash_out).parameters:
+        kwargs["series"] = series
+    return fees.buy_cash_out(contracts, price, **kwargs)
+
+
 def _entry_fee_dollars(contracts: float, entry_price_cents: float,
                        entry_taker: bool, series: str | None = None) -> float:
     """Fee paid to enter, in dollars.
@@ -1168,8 +1372,8 @@ def _entry_fee_dollars(contracts: float, entry_price_cents: float,
         return fees.maker_fee_dollars(contracts, entry_price_cents / 100.0,
                                       series=series)
     price = entry_price_cents / 100.0
-    mult = fees.taker_multiplier(series) if series else 1.0
-    return fees.buy_cash_out(contracts, price, multiplier=mult, taker=True) - contracts * price
+    return (_buy_cash_out(contracts, price, entry_taker=True, series=series)
+            - contracts * price)
 
 def _settle_pnl(contracts: float, entry_price_cents: float,
                 exit_price_dollars: float, entry_taker: bool,
@@ -1188,9 +1392,9 @@ def _settle_pnl(contracts: float, entry_price_cents: float,
     live does — previously the paper path booked zero entry fee even while
     taking, which flattered the curve by roughly the whole per-trade edge.
     """
-    mult = fees.taker_multiplier(series) if series else 1.0
-    buy_cost = fees.buy_cash_out(contracts, entry_price_cents / 100.0,
-                                 multiplier=mult, taker=entry_taker)
+    buy_cost = _buy_cash_out(
+        contracts, entry_price_cents / 100.0,
+        entry_taker=entry_taker, series=series)
     sell_revenue = fees.sell_cash_in(contracts, exit_price_dollars, taker=False)
     entry_fee = _entry_fee_dollars(contracts, entry_price_cents, entry_taker,
                                    series=series)
@@ -1240,7 +1444,7 @@ def _replay_settlement_queue(client=None):
 
     Order of operations (matching _book_exit):
       1. Apply to local pnl_ledger via idempotency key (prevents double-count on restart)
-      2. Write to Supabase
+      2. Write to SQLite
       3. Fire n8n webhook
       4. Remove from queue (only if steps 1-3 succeed)
     This ensures a crash after step 1 leaves PnL recorded locally; the
@@ -1388,10 +1592,10 @@ def _replay_settlement_queue(client=None):
                         paper_mode.add_pnl(pnl_to_add, pnl_type="settlement", reason="settlement replay")
 
                     # Step 2: persist the credit locally; the sync thread
-                    # mirrors bot_state to Supabase (D1: no inline remote writes)
+                    # mirrors bot_state to SQLite (D1: no inline remote writes)
                     # M4 FIX: only credit PnL to state.session_pnl AFTER local DB write succeeds
                     try:
-                        # reviewed: D1 local bot_state write replaces the inline Supabase call
+                        # reviewed: D1 local bot_state write replaces the inline SQLite call
                         if get_local_db().set_bot_state_batch({"session_pnl": new_session_pnl}):
                             st.session_pnl = new_session_pnl
                             log.debug("Replayed settlement PnL $%.2f persisted to local bot_state", new_session_pnl)
@@ -1490,8 +1694,9 @@ def _exit_pnl_math(filled: float, entry_cents: float, exit_cents: int,
     exit_price = exit_cents / 100.0
     exit_taker = bool(config.PAPER_TAKER_EXIT_FEE) if is_paper else True
     mult = fees.taker_multiplier(series) if series else 1.0
-    buy_cost = fees.buy_cash_out(filled, entry_cents / 100.0,
-                                 multiplier=mult, taker=entry_taker)
+    buy_cost = _buy_cash_out(
+        filled, entry_cents / 100.0,
+        entry_taker=entry_taker, series=series)
     sell_revenue = fees.sell_cash_in(filled, exit_price,
                                      multiplier=mult, taker=exit_taker)
     # Report the effective fees (what the cent-grid cost actually contains),
@@ -1607,7 +1812,7 @@ def _book_exit(client, ticker: str, pos: dict, exit_cents: int, filled: float, r
         state.risk.update_daily_pnl(pnl_to_add)
 
         # Persist session_pnl to the local DB; the sync thread mirrors it to
-        # Supabase (D1: no inline remote writes).
+        # SQLite (D1: no inline remote writes).
         try:
             get_local_db().set_bot_state("session_pnl", str(new_session_pnl))
         except Exception:
@@ -2042,6 +2247,47 @@ def _find_active_markets_with_fallback(client, series):
 
 _state_reporter: report_state.StateReporter | None = None
 
+def _entry_gate_inputs(market) -> tuple:
+    """Return real spot and book timestamps captured from market feeds."""
+    asset = gates.asset_for(market)
+    spot, age = (None, None)
+    if asset:
+        spot, age = crossvenue_edge.get_spot_with_age(asset)
+    now = time.time()
+    spot_state = {
+        "spot": spot,
+        "timestamp": now - age if age is not None else None,
+        "spot_age_seconds": age,
+    }
+    book_ts = getattr(state, "_market_book_timestamps", {}).get(market.ticker)
+    return spot_state, {"timestamp": book_ts}
+
+
+def _aggressive_fill_for(sig) -> bool:
+    return bool(getattr(
+        sig, "aggressive_fill",
+        config.AGGRESSIVE_FILL or getattr(sig, "force_taker", False)))
+
+
+def _evaluate_signal_gate(sig):
+    spot_state, orderbook = _entry_gate_inputs(sig.market)
+    kwargs = {
+        "side": sig.side,
+        "entry_price_cents": sig.entry_price,
+    }
+    if "aggressive_fill" in inspect.signature(gates.evaluate_entry).parameters:
+        kwargs["aggressive_fill"] = _aggressive_fill_for(sig)
+    return gates.evaluate_entry(sig.market, spot_state, orderbook, **kwargs)
+
+
+def _cycle_checkpoint_payload(state) -> dict:
+    """Build a continuity checkpoint without absolute financial values."""
+    return {
+        "cycles_completed": state.cycles,
+        "last_activity": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 def _report_cycle_state(cash, positions, risk_state):
     """B19: classify this cycle and emit the operator state report.
 
@@ -2075,7 +2321,7 @@ def _report_cycle_state(cash, positions, risk_state):
         elif _prev_halted != _halted_now:
             emit_event("kalshi_trader",
                        "risk.halt" if _halted_now else "risk.resume",
-                       {"halt_reason": risk_state.get("halt_reason") or ""},
+                       {"halt_category": "risk_halt" if _halted_now else ""},
                        key=f"{'risk.halt' if _halted_now else 'risk.resume'}:{int(time.time() // 86400)}")
             state._last_halted_seen = _halted_now
         if degraded:
@@ -2083,10 +2329,6 @@ def _report_cycle_state(cash, positions, risk_state):
                        {"degraded_sources": list(degraded),
                         "cycle_outcome": state.cycle_outcome},
                        key="cycle.degraded")
-        try:
-            emit_sync_lag("kalshi_trader", **get_local_db().get_sync_lag_stats())
-        except Exception:
-            pass
         try:
             get_local_db().maybe_nightly_maintenance()  # D4: nightly backup+integrity
         except Exception:
@@ -2100,7 +2342,7 @@ def _report_cycle_state(cash, positions, risk_state):
         _state_reporter.report(new_state,
                                cycle=state.cycles,
                                cycle_outcome=state.cycle_outcome,
-                               risk_halt_reason=risk_state.get("halt_reason") or "",
+                               risk_halt_reason="risk_halt" if _halted_now else "",
                                degraded_sources=degraded,
                                outbox_depth=_metrics.get("outbox_depth"),
                                oldest_undelivered_age_s=_metrics.get("oldest_undelivered_age_s"),
@@ -2156,7 +2398,9 @@ def _run_kalshi_resting_guard(client, state, markets) -> dict:
             oid = order.get("order_id")
             ticker = order.get("slug", "")
             client.cancel_order(oid, market_ticker=ticker)
+            meta = state.resting_value.get(oid, {})
             state.resting_value.pop(oid, None)
+            _release_reservation(meta.get("client_order_id", oid), reason)
             if ticker:
                 state.resting_tickers.discard(ticker)
                 _ak = (ticker, order.get("side", ""), _window_id(datetime.now(timezone.utc)))
@@ -2178,14 +2422,25 @@ def _run_kalshi_resting_guard(client, state, markets) -> dict:
             ya = (mkt.yes_ask / 100.0) if mkt.yes_ask else None
             return (yb, ya)
 
+        def _feed_age():
+            ages = []
+            for order in _list_orders():
+                symbol = order.get("symbol")
+                if not symbol:
+                    continue
+                _, age = crossvenue_edge.get_spot_with_age(symbol)
+                if age is not None:
+                    ages.append(age)
+            return max(ages) if ages else None
+
         guard = RestingGuard(
             lock=guard_lock,
             list_orders=_list_orders,
             cancel_one=_cancel_one,
-            spot_for=gates.spot_for,
+            spot_for=lambda symbol: crossvenue_edge.get_spot_with_age(symbol)[0],
             bbo_for=_bbo_for,
-            feed_age=lambda: 0.0,
-            halt_active=lambda: kill_switch.is_killed() if hasattr(kill_switch, "is_killed") else False,
+            feed_age=_feed_age,
+            halt_active=lambda: bool(state.risk.state.halted or control.STATE.pause_entries),
             tick=0.01,
             spot_move_fraction=getattr(config, "KALSHI_GUARD_SPOT_MOVE_FRACTION", 0.5),
             bbo_ticks=getattr(config, "KALSHI_GUARD_BBO_TICKS", 5),
@@ -2193,13 +2448,56 @@ def _run_kalshi_resting_guard(client, state, markets) -> dict:
         )
         return guard.evaluate()
     except Exception as e:
-        log.warning("Kalshi resting guard failed (non-fatal): %s", e)
-        return {"checked": 0, "cancelled": [], "error": str(e)}
+        log.warning("Kalshi resting guard failed (non-fatal): %s", type(e).__name__)
+        return {"checked": 0, "cancelled": [], "error": type(e).__name__}
 
 
 
 _kalshi_guard_stop = threading.Event()
 _kalshi_guard_thread = None
+_kalshi_ws_client = None
+
+
+def _start_kalshi_ws():
+    """Start the existing Kalshi WS singleton; subscriptions happen in cycle."""
+    global _kalshi_ws_client
+    import kalshi_ws
+    if _kalshi_ws_client is None:
+        _kalshi_ws_client = kalshi_ws.get_kalshi_ws()
+    _kalshi_ws_client.start()
+    return _kalshi_ws_client
+
+
+def _stop_kalshi_ws() -> None:
+    global _kalshi_ws_client
+    if _kalshi_ws_client is not None:
+        _kalshi_ws_client.stop()
+        _kalshi_ws_client = None
+
+
+def _fresh_ws_timestamp(ticker: str, tick) -> float | None:
+    """Record a fresh tick at its source time, or reject it closed."""
+    timestamp = getattr(tick, "timestamp", None)
+    yes_bid = getattr(tick, "yes_bid", None)
+    yes_ask = getattr(tick, "yes_ask", None)
+    if not isinstance(timestamp, (int, float)) or timestamp <= 0:
+        return None
+    age = time.time() - timestamp
+    if age < 0 or age > float(getattr(config, "GATES_MAX_BOOK_AGE_SECONDS", 5.0)):
+        return None
+    if yes_bid is None or yes_ask is None:
+        return None
+    no_bid = getattr(tick, "no_bid", None)
+    kwargs = {}
+    if "observed_at" in inspect.signature(se.record_ws_bbo).parameters:
+        kwargs["observed_at"] = timestamp
+    accepted = se.record_ws_bbo(
+        ticker,
+        yes_bid_cents=int(round(float(yes_bid) * 100)),
+        no_bid_cents=(int(round(float(no_bid) * 100)) if no_bid is not None else None),
+        **kwargs,
+    )
+    return timestamp if accepted is not False else None
 
 
 def start_kalshi_resting_guard_thread(client, state, markets_provider) -> threading.Thread | None:
@@ -2289,10 +2587,12 @@ def cycle(client: KalshiClient) -> None:
                 state._cached_cash = cash
                 state._cached_cash_ts = _now_read
         except Exception as e:
-            log.warning("Balance fetch failed: %s — treating cash as unknown", e)
+            log.warning("Balance fetch failed: %s - treating cash as unknown", type(e).__name__)
             cash = None
 
-    if (
+    if config.DRY_RUN:
+        positions = []
+    elif (
         getattr(state, "_cached_positions_ts", 0.0) > 0
         and (_now_read - state._cached_positions_ts) < _read_ttl
         and getattr(state, "_cached_positions", None) is not None
@@ -2305,7 +2605,7 @@ def cycle(client: KalshiClient) -> None:
                 state._cached_positions = positions
                 state._cached_positions_ts = _now_read
         except Exception as e:
-            log.warning("Positions fetch failed: %s — treating positions as unknown", e)
+            log.warning("Positions fetch failed: %s - treating positions as unknown", type(e).__name__)
             positions = None
 
     # Fetch active markets for mark-to-market exposure computation.
@@ -2317,8 +2617,8 @@ def cycle(client: KalshiClient) -> None:
     # reviewed: bootstrap on major cryptos under $10 threshold
     if config.BOOTSTRAP_MAJOR_ONLY and cash is not None and cash < config.BOOTSTRAP_THRESHOLD_DOLLARS:
         bootstrap_series = config.TARGET_SERIES_MAJOR
-        log.info("Micro-balance bootstrap active (cash=$%.2f < $%.2f) — targeting major crypto %s with fractional contracts",
-                 cash, config.BOOTSTRAP_THRESHOLD_DOLLARS, config.TARGET_SERIES_MAJOR)
+        log.info("Micro-balance bootstrap active - targeting major crypto %s",
+                 config.TARGET_SERIES_MAJOR)
     else:
         bootstrap_series = config.TARGET_SERIES
     if (
@@ -2332,23 +2632,33 @@ def cycle(client: KalshiClient) -> None:
         state.latest_markets = markets
         state._cached_markets_ts = _now_read
 
-    # Overlay subsecond kalshi_ws BBO ticks onto cached markets (0 REST calls)
+    # Overlay only fresh, timestamped kalshi_ws BBO ticks (0 REST calls).
     try:
         import kalshi_ws
         _ws = kalshi_ws.get_kalshi_ws()
+        subscribed = getattr(state, "_kalshi_ws_subscriptions", set())
+        new_tickers = [m.ticker for m in markets if m.ticker not in subscribed]
+        if new_tickers:
+            _ws.subscribe_ticker(new_tickers)
+            subscribed.update(new_tickers)
+            state._kalshi_ws_subscriptions = subscribed
         if _ws and _ws.is_connected():
             for _m in markets:
                 _td = _ws.get_ticker(_m.ticker)
-                if _td:
-                    if getattr(_td, "yes_bid", None):
-                        _m.yes_bid = int(_td.yes_bid)
-                    if getattr(_td, "yes_ask", None):
-                        _m.yes_ask = int(_td.yes_ask)
-                    if _m.yes_bid and _m.yes_ask:
-                        _m.no_bid = 100 - _m.yes_ask
-                        _m.no_ask = 100 - _m.yes_bid
-    except Exception:
-        pass
+                if not _td:
+                    continue
+                timestamp = _fresh_ws_timestamp(_m.ticker, _td)
+                if timestamp is None:
+                    continue
+                book_timestamps = getattr(state, "_market_book_timestamps", {})
+                book_timestamps[_m.ticker] = timestamp
+                state._market_book_timestamps = book_timestamps
+                _m.yes_bid = int(round(float(_td.yes_bid) * 100))
+                _m.yes_ask = int(round(float(_td.yes_ask) * 100))
+                _m.no_bid = 100 - _m.yes_ask
+                _m.no_ask = 100 - _m.yes_bid
+    except Exception as e:
+        log.debug("Kalshi WS overlay failed: %s", type(e).__name__)
     state.tradeable_brackets = len(markets)
     state.available_active_markets = getattr(markets, "total_available", len(markets))
     state.available_markets_count = state.available_active_markets
@@ -2441,7 +2751,9 @@ def cycle(client: KalshiClient) -> None:
     # capital indefinitely. Live only — a dry run has no exchange orders, and
     # the empty list would wipe the paper reservations every cycle.
     if config.DRY_RUN:
-        resting_orders = []
+        resting_orders = _paper_resting_orders(state)
+        resting_orders = _reconcile_dry_maker_fills(
+            client, state, markets, resting_orders)
     elif (
         getattr(state, "_cached_orders_ts", 0.0) > 0
         and (_now_read - state._cached_orders_ts) < _read_ttl
@@ -2528,7 +2840,9 @@ def cycle(client: KalshiClient) -> None:
                         _save_settlement_queue(queue)
                         log.info("✓ Partial fill booked: %s %s %s contracts @ %sc (from resting order %s)",
                                  ticker, side, filled, entry_price_cents, oid)
-            state.resting_value[oid] = {"dollars": remaining * price_dollars, "ticker": ticker}
+            metadata = _resting_order_metadata(state, o)
+            if metadata is not None:
+                state.resting_value[oid] = metadata
             if ticker:
                 state.resting_tickers.add(ticker)
 
@@ -2542,7 +2856,10 @@ def cycle(client: KalshiClient) -> None:
                                    {"ticker": ticker, "order_id": oid,
                                     "reason": "stale_ttl"},
                                    key=f"order.cancelled:{oid}")
+                        meta = state.resting_value.get(oid, {})
                         state.resting_value.pop(oid, None)
+                        _release_reservation(
+                            meta.get("client_order_id", oid), "stale_ttl")
                         if ticker:
                             state.resting_tickers.discard(ticker)
                             _pos_s = state.positions.get(ticker)
@@ -2565,13 +2882,14 @@ def cycle(client: KalshiClient) -> None:
                 if info and info.get("ticker"):
                     state.resting_tickers.discard(info["ticker"])
     except Exception as e:
-        log.warning("Could not reconcile resting orders: %s", e)
+        log.warning("Could not reconcile resting orders: %s", type(e).__name__)
 
+    state.live_resting_orders = [
+        order for order in state.live_resting_orders
+        if (order.get("order_id") or order.get("id")) in live_ids
+    ]
     if getattr(config, "KALSHI_RESTING_GUARD_ENABLED", True) and not config.DRY_RUN:
         _run_kalshi_resting_guard(client, state, markets)
-        emit_event("kalshi_trader", "reconcile.mismatch",
-                   {"context": "resting_orders_fetch", "error": str(e)[:200]},
-                   key=f"reconcile.mismatch:{int(time.time() // 3600)}")
 
     # Record any position that appeared on the exchange but is not in local
     # state — e.g. a resting limit order that filled since the last cycle.
@@ -2619,8 +2937,8 @@ def cycle(client: KalshiClient) -> None:
                 exposure = _pos_cost_basis(p)
                 new_entry_price = int(round(exposure * 100 / exch_contracts)) if exch_contracts else existing.get("entry_price", 0)
                 log.info(
-                    "Top-up %s: exchange contracts %d > stored %d (exposure $%.2f)",
-                    tk, exch_contracts, existing.get("contracts", 0), exposure
+                    "Top-up %s: exchange contracts %d > stored %d",
+                    tk, exch_contracts, existing.get("contracts", 0)
                 )
                 prev_risk = state.position_risk.get(tk, 0.0)
                 existing["contracts"] = exch_contracts
@@ -2687,7 +3005,7 @@ def cycle(client: KalshiClient) -> None:
         # looks "settled" the moment it is opened. Only clear it once the market
         # has a real settlement value, otherwise the paper trade is dropped
         # before it can book P&L.
-        if state.positions.get(t, {}).get("paper"):
+        if config.DRY_RUN or state.positions.get(t, {}).get("paper"):
             try:
                 if _settle_yes_cents(client.get_market(t)) is None:
                     continue
@@ -2896,10 +3214,10 @@ def cycle(client: KalshiClient) -> None:
                 # Don't pop position - will be retried on next cycle
                 continue
 
-            # Write PnL to Supabase, then update local state.
-            # Credit session_pnl even if Supabase fails — the local ledger
+            # Write PnL to SQLite, then update local state.
+            # Credit session_pnl even if SQLite fails - the local ledger
             # already has the idempotency key, so replays won't double-count.
-            # Supabase failure just means the value isn't synced yet; it will
+            # SQLite failure just means the value isn't synced yet; it will
             # be reconciled on the next cycle or restart.
             # applied=True → new, credit PnL. applied=False → duplicate, skip.
             # applied=None → ledger write failed, PnL NOT credited, retry later.
@@ -2911,7 +3229,7 @@ def cycle(client: KalshiClient) -> None:
                 state.risk.update_daily_pnl(pnl_to_add)
 
                 # Persist session_pnl to the local DB; the sync thread mirrors
-                # it to Supabase (D1: no inline remote writes).
+                # it to SQLite (D1: no inline remote writes).
                 try:
                     get_local_db().set_bot_state("session_pnl", str(new_session_pnl))
                 except Exception:
@@ -2921,7 +3239,7 @@ def cycle(client: KalshiClient) -> None:
             series = t.split("-")[0] if "-" in t else t
             client.invalidate_markets(series_ticker=series)
             # Fire n8n webhook — if this fails, queue replay handles it.
-            # Runs regardless of Supabase write success/failure so settlement
+            # Runs regardless of SQLite write success/failure so settlement
             # P&L always routes through n8n.
             try:
                 n8n_client = get_n8n_client()
@@ -3085,28 +3403,23 @@ def cycle(client: KalshiClient) -> None:
     state.unrealized_pnl = unrealized_pnl
     state.total_pnl = total_pnl
 
+    state.risk.summary(
+        cash if cash_available else 0.0,
+        mark_to_market_exposure,
+        total_balance=total_account_cash,
+    )
     log.info(
-        "%s | Realized P&L=$%+.2f | Unrealized P&L=$%+.2f | Total P&L=$%+.2f | window $%.2f/%.2f | available_markets=%d tradable_brackets=%d | trades=%d no_trade_cycles=%d | cycles=%d",
-        state.risk.summary(cash if cash_available else 0.0, mark_to_market_exposure, total_balance=total_account_cash),
-        state.realized_pnl,
-        state.unrealized_pnl,
-        state.total_pnl,
-        state.window["used"], state.window["budget"],
+        "available_markets=%d tradable_brackets=%d | trades=%d no_trade_cycles=%d | cycles=%d",
         state.available_active_markets, state.tradeable_brackets,
         state.trades_placed, state.consecutive_no_trade_cycles, state.cycles,
     )
     if config.DRY_RUN and cash_available:
         start = paper_mode.start_balance()
-        pnl_val = paper_mode.pnl()
-        # Use paper_cash for dry-run P&L display (includes MTM)
-        display_cash = paper_cash if 'paper_cash' in locals() else cash
+        display_cash = paper_cash if "paper_cash" in locals() else cash
         pct = (display_cash - start) / start * 100 if start else 0.0
-        log.info(
-            "📈 paper: start=$%.2f pnl=$%+.2f open=$%.2f cash=$%.2f (%+.1f%%)",
-            start, pnl_val, cost_exposure, display_cash, pct,
-        )
+        log.info("paper pnl_pct=%+.1f%%", pct)
 
-    # Record bot state to Supabase only when something changed (avoid unnecessary writes)
+    # Record bot state to SQLite only when something changed (avoid unnecessary writes)
     last_logged = getattr(state, "_last_logged_state", None)
     # Persist risk halt/cooldown fields so a time-bounded block survives restart (B3)
     risk_state = state.risk.state_dict()
@@ -3145,7 +3458,7 @@ def cycle(client: KalshiClient) -> None:
     # reviewed: only write when state actually changed (ignoring timestamp)
     if compare_state != last_compare:
         try:
-            # reviewed: D1 local snapshot replaces the inline Supabase write
+            # reviewed: D1 local snapshot replaces the inline SQLite write
             if get_local_db().set_bot_state_batch(current_state):
                 state._last_logged_state = current_state
         except Exception:
@@ -3164,25 +3477,25 @@ def cycle(client: KalshiClient) -> None:
         log.info("Pause entries active — no new entries")
         return
 
-    min_cash_req = config.PAPER_MIN_CASH_ABSOLUTE if config.DRY_RUN else config.MIN_CASH_ABSOLUTE
+    min_cash_req = config.MIN_CASH_ABSOLUTE
     # reviewed: check minimum cash floor dynamically from config
     if cash_available and cash < min_cash_req:
-        log.warning("Cash $%.2f below minimum $%.2f", cash, min_cash_req)
+        log.warning("Cash below configured minimum")
         return
 
+    resting_tickers = {
+        meta.get("ticker") for meta in state.resting_value.values()
+        if meta.get("ticker")
+    }
     if config.DRY_RUN:
-        # Dry-run mode: count local paper positions only (mode-isolated from live).
-        # A dry-run and live instance can run concurrently with different position counts.
-        open_count = len(state.positions)
+        position_tickers = set(state.positions)
     else:
-        # Live mode: count exchange positions from API.
-        # positions is None on a fetch failure; the designed "skip order placement"
-        # fallback below must stay reachable.
-        open_count = sum(
-            1 for p in (positions or [])
+        position_tickers = {
+            p.get("ticker", "") for p in (positions or [])
             if "15M" in p.get("ticker", "").upper()
             and (_pos_yes(p) or _pos_no(p))
-        )
+        }
+    open_count = len(position_tickers | resting_tickers)
     if open_count >= config.MAX_OPEN_POSITIONS:
         log.info("Position limit (%d/%d)", open_count, config.MAX_OPEN_POSITIONS)
         return
@@ -3197,7 +3510,7 @@ def cycle(client: KalshiClient) -> None:
     )
     # reviewed: protect cash floor if effective cash is available but max trade is negligible
     if cash_available and max_trade < 0.01:
-        log.info("Max trade $%.2f too small — protecting cash floor", max_trade)
+        log.info("Max trade too small - protecting cash floor")
         return
 
     if not markets:
@@ -3305,7 +3618,7 @@ def cycle(client: KalshiClient) -> None:
                         config.LLM_EVAL_MIN_PROBABILITY,
                         layer,
                     )
-                    # Record blocked signal to Supabase
+                    # Record blocked signal to SQLite
                     try:
                         get_local_db().insert_signal({
                             "ts": datetime.now(timezone.utc).isoformat(),
@@ -3342,10 +3655,7 @@ def cycle(client: KalshiClient) -> None:
     if config.AGGRESSIVE_FILL or getattr(config, "MAKER_GATES_ENABLED", True):
         gates.prefetch({a for sig in signals if (a := gates.asset_for(sig.market))})
         signals = [sig for sig in signals
-                   if gates.evaluate_entry(  # reviewed: test_p9_dry_run_fill_increments_trades_placed_once mocks evaluate_entry for MAKER path
-                       sig.market, None, None,
-                       side=sig.side, entry_price_cents=sig.entry_price,
-                   ).allowed]  # reviewed: TAKER-only gate evaluation; MAKER bypassed above
+                   if _evaluate_signal_gate(sig).allowed]  # reviewed: real spot/book age reaches the gate
 
     # ML fair-value override: re-score signals through the ML model.
     # If ML fair value disagrees with venue-implied fair on direction, or if
@@ -3423,20 +3733,13 @@ def cycle(client: KalshiClient) -> None:
         # an order without crash protection is an orphaned live order.
         _order_t0 = time.time()
         try:
-            get_local_db().record_order_intent(
-                order_id=coid,
-                ticker=sig.market.ticker,
-                side=sig.side,
-                price_cents=sig.entry_price,
-                contracts=sig.contracts,
-                dollar_risk=sig.dollar_risk,
-                venue="kalshi",
-                mode="live" if not config.DRY_RUN else "dry",
-            )
+            reserved = _record_entry_intent(coid, sig)
         except Exception as e:
-            log.error("record_order_intent FAILED for %s — BLOCKING order placement "
-                      "(no crash protection): %s", coid, e)
-            continue  # skip this signal; do not place order without intent record
+            log.error("record_order_intent FAILED for %s: %s", coid, type(e).__name__)
+            continue
+        if not reserved:
+            log.info("Order reservation rejected for %s", coid)
+            continue
 
         resp = state._place_order(client, sig, coid)
         if resp is None:
@@ -3485,9 +3788,14 @@ def cycle(client: KalshiClient) -> None:
             # cash here double-counts the reservation and shrinks max_trade.
             _series = fees.series_from_ticker(sig.market.ticker)
             _asset = _series[2:-3] if _series.startswith("KX") and _series.endswith("15M") else (_series[2:] if _series.startswith("KX") else _series)
-            _entry_spot = gates.spot_for(_asset)
+            _entry_spot = crossvenue_edge.get_spot_with_age(_asset)[0]
+            if _entry_spot is None:
+                _entry_spot = gates.spot_for(_asset)
             _entry_strike = float(sig.market.strike) if getattr(sig.market, "strike", None) else None
             _above_mkt = (_entry_spot >= _entry_strike) if (_entry_spot is not None and _entry_strike is not None) else True
+            _is_taker = _aggressive_fill_for(sig)
+            _entry_ioc = bool(getattr(sig, "force_taker", False)) or (
+                _is_taker and getattr(config, "ORDER_TIME_IN_FORCE", "immediate_or_cancel") == "immediate_or_cancel")
             state.resting_value[oid] = {
                 "dollars": sig.dollar_risk,
                 "ticker": sig.market.ticker,
@@ -3497,6 +3805,14 @@ def cycle(client: KalshiClient) -> None:
                 "spot": _entry_spot,
                 "strike": _entry_strike,
                 "above_market": _above_mkt,
+                "entry_yes_bid": getattr(sig.market, "yes_bid", None),
+                "entry_yes_ask": getattr(sig.market, "yes_ask", None),
+                "contracts": sig.contracts,
+                "client_order_id": coid,
+                "paper": config.DRY_RUN,
+                "paper_maker": config.DRY_RUN and not _entry_ioc,
+                "entry_taker": _is_taker,
+                "created_ts": time.time(),
             }
             state.resting_tickers.add(sig.market.ticker)
 
@@ -3520,8 +3836,9 @@ def cycle(client: KalshiClient) -> None:
                 # Using our own side's bid size overstates or understates the
                 # fill by whatever the other queue holds.
                 market = sig.market
-                fill_count = _dry_run_fill_count(
+                fill_count = (_dry_run_fill_count(
                     market, sig.side, sig.entry_price, sig.contracts)
+                    if _is_taker else 0.0)
 
                 # K5: a placement counts against MAX_ORDERS_PER_DAY only when
                 # a fill occurs (live) or is simulated (dry-run with fill >= 0.01).
@@ -3533,7 +3850,6 @@ def cycle(client: KalshiClient) -> None:
                     # Kalshi taker fee; a resting maker order pays none on a
                     # standard series and the maker fill fee at fill time on a
                     # maker-fee series, never on cancel (B6).
-                    _is_taker = bool(config.AGGRESSIVE_FILL or getattr(sig, "force_taker", False))
                     fees_dollars = _entry_fee_dollars(
                         fill_count, sig.entry_price, _is_taker,
                         series=market.series)
@@ -3544,8 +3860,15 @@ def cycle(client: KalshiClient) -> None:
                     current_exposure += fill_count * sig.entry_price / 100.0
                 else:
                     fill_count = 0.0
-                    log.info("↳ %s order_id=%s resting (no paper fill this cycle)",
-                             sig.market.ticker, oid)
+                    if _entry_ioc:
+                        state.resting_value.pop(oid, None)
+                        state.resting_tickers.discard(sig.market.ticker)
+                        _release_reservation(coid, "ioc_unfilled")
+                        log.info("%s order_id=%s IOC unfilled; reservation released",
+                                 sig.market.ticker, oid)
+                    else:
+                        log.info("%s order_id=%s resting (no immediate paper fill)",
+                                 sig.market.ticker, oid)
 
                 client.invalidate_markets(series_ticker=sig.market.series)
             else:
@@ -3577,7 +3900,7 @@ def cycle(client: KalshiClient) -> None:
                 if confirmed_fill_count is not None and floor_contracts(confirmed_fill_count) > 0:
                     # Taker entries pay the exchange fee; makers pay none on a
                     # standard series and the maker fill fee on maker-fee ones (B6).
-                    _is_taker = bool(config.AGGRESSIVE_FILL or getattr(sig, "force_taker", False))
+                    _is_taker = _aggressive_fill_for(sig)
                     fees_dollars = _entry_fee_dollars(
                         confirmed_fill_count, sig.entry_price,
                         _is_taker, series=sig.market.series)
@@ -3601,19 +3924,21 @@ def cycle(client: KalshiClient) -> None:
                     )
                 else:
                     # reviewed: if immediate_or_cancel order didn't cross book, free cash reservation immediately
-                    is_ioc = (getattr(config, "ORDER_TIME_IN_FORCE", "") == "immediate_or_cancel"
-                              or getattr(config, "AGGRESSIVE_FILL", False))
+                    is_ioc = _entry_ioc
                     remaining = 0.0
                     # reviewed: parse remaining count from placement response to detect uncrossed IOC
                     if isinstance(resp, dict):
+                        order_resp = (resp.get("order")
+                                      if isinstance(resp.get("order"), dict) else resp)
                         try:
-                            remaining = float(resp.get("remaining_count") or resp.get("remaining_count_fp") or 0.0)
+                            remaining = float(order_resp.get("remaining_count") or order_resp.get("remaining_count_fp") or 0.0)
                         except (TypeError, ValueError):
                             remaining = 0.0
                     # reviewed: uncrossed IOC cancels immediately on exchange so release resting reservation
                     if is_ioc and remaining <= 0.0:
                         state.resting_value.pop(oid, None)
                         state.resting_tickers.discard(sig.market.ticker)
+                        _release_reservation(coid, "ioc_unfilled")
                         log.info(
                             "↳ %s order_id=%s IOC uncrossed/cancelled — cash reservation freed",
                             sig.market.ticker, oid,
@@ -3724,16 +4049,11 @@ def main() -> None:
     and holds the instance lock for the process lifetime.
     """
     args = parse_args()
-    if args.status:
-        # --status: operator visibility into the durable outbox, no trading.
+    if args.status or args.sync_status:
+        # --sync-status is a deprecated alias for local outbox status.
         import json as _json
         from n8n_client import outbox_metrics
         print(_json.dumps(outbox_metrics(), indent=2, sort_keys=True))
-        return
-    if args.sync_status:
-        # --sync-status: lag metrics for the local-first mirror.
-        import json as _json
-        print(_json.dumps(get_local_db().get_sync_lag_stats(), indent=2, sort_keys=True))
         return
     _configure_logging()
     get_state()
@@ -3760,6 +4080,8 @@ def main() -> None:
     try:
         _run_loop(args)
     finally:
+        stop_kalshi_resting_guard_thread()
+        _stop_kalshi_ws()
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_UN)
             os.close(lock_fd)
@@ -3767,6 +4089,90 @@ def main() -> None:
             # newcomer creates and locks a fresh one — two bots, two locks.
         except (OSError, FileNotFoundError):
             pass
+
+def _startup_parameters(llm_active: bool) -> dict:
+    return {
+        "version": config.__version__,
+        "mode": "dry" if config.DRY_RUN else "live",
+        "series": config.TARGET_SERIES,
+        "min_skew_cents": config.MIN_SKEW_CENTS,
+        "min_trend_cents": config.MIN_TREND_CENTS,
+        "entry_window_min": [config.ENTRY_WINDOW_START_MIN, config.ENTRY_WINDOW_END_MIN],
+        "price_band_cents": [config.MIN_YES_PRICE_CENTS, config.MAX_YES_PRICE_CENTS],
+        "maker_mode": not config.AGGRESSIVE_FILL,
+        "max_trade_dollars": config.MAX_TRADE_DOLLARS,
+        "max_positions": config.MAX_OPEN_POSITIONS,
+        "cash_floor_pct": config.CASH_FLOOR_PCT,
+        "exposure_ceiling_pct": config.EXPOSURE_CEILING_PCT,
+        "drawdown_halt_pct": config.DRAWDOWN_HALT_PCT,
+        "model_type": config.MODEL_TYPE,
+        "model_vol_dynamic": config.MODEL_VOL_DYNAMIC,
+        "model_volatility": config.MODEL_VOLATILITY,
+        "llm_eval": llm_active,
+    }
+
+
+def _startup_balance(client) -> float:
+    """Return startup equity without reading the real account in dry mode."""
+    if config.DRY_RUN:
+        return paper_mode.cash(0.0)
+    total_equity = (client.get_total_equity()
+                    if hasattr(client, "get_total_equity") else client.get_balance())
+    return max(total_equity, client.get_balance())
+
+
+def _seed_resting_orders(client, state) -> int:
+    """Seed live reservations while preserving metadata; dry state stays local."""
+    if config.DRY_RUN:
+        return 0
+    resting_orders = client.get_orders(status="resting")
+    for order in resting_orders:
+        oid = order.get("order_id") or order.get("id")
+        metadata = _resting_order_metadata(state, order)
+        if metadata is None:
+            continue
+        state.resting_value[oid] = metadata
+        ticker = metadata.get("ticker", "")
+        if ticker:
+            state.resting_tickers.add(ticker)
+    return len(state.resting_value)
+
+
+def _retain_startup_reservations() -> bool:
+    """Read startup reservations without releasing unresolved exposure."""
+    try:
+        lookup = getattr(get_local_db(), "reconcile_correlated_reservations", None)
+        if not callable(lookup):
+            return True
+        pending = lookup()
+        if pending is None:
+            log.warning("Reservation lookup unavailable; entries remain blocked")
+            return False
+        if pending:
+            log.info("Retained %d correlated reservations", len(pending))
+        return True
+    except Exception as e:
+        log.warning("Reservation lookup failed: %s", type(e).__name__)
+        return False
+
+
+def _record_day0_balance(client) -> None:
+    """Record the protected local day-0 value without exporting it."""
+    try:
+        db = get_local_db()
+        if db.get_day0_balance("kalshi") is not None:
+            return
+        if config.DRY_RUN:
+            bal = paper_mode.start_balance()
+            src = "kalshi paper bankroll"
+        else:
+            bal = (client or KalshiClient()).get_balance()
+            src = "kalshi /portfolio/balance (live)"
+        db.record_day0_balance("kalshi", float(bal), src)
+        log.info("T13-32: day-0 balance snapshot recorded locally")
+    except Exception as e:
+        log.warning("T13-32: day-0 snapshot skipped: %s", type(e).__name__)
+
 
 def _run_loop(args) -> None:
     """Run the main trading loop until SIGTERM/SIGINT or the cycle limit is hit.
@@ -3787,16 +4193,14 @@ def _run_loop(args) -> None:
     log.info("Maker mode: %s | Max trade: $%.2f | Max positions: %d",
              "ON (limit orders)" if not config.AGGRESSIVE_FILL else "OFF (taker)",
              config.MAX_TRADE_DOLLARS, config.MAX_OPEN_POSITIONS)
-    log.info("Risk: %.0f%% cash floor | %.0f%% exposure ceiling | %.0f%% per-trade | %.0f%% drawdown halt%s",
-             (config.PAPER_CASH_FLOOR_PCT if config.DRY_RUN else config.CASH_FLOOR_PCT) * 100,
-             (config.PAPER_EXPOSURE_CEILING_PCT if config.DRY_RUN else config.EXPOSURE_CEILING_PCT) * 100,
-             (config.PAPER_PER_TRADE_PCT if config.DRY_RUN else config.PER_TRADE_PCT) * 100,
+    log.info("Risk: %.0f%% cash floor | %.0f%% exposure ceiling | %.0f%% drawdown halt%s",
+             config.CASH_FLOOR_PCT * 100,
+             config.EXPOSURE_CEILING_PCT * 100,
              config.DRAWDOWN_HALT_PCT * 100,
              " (paper — dry runs fill only when the live book crosses the resting price and settle for real)" if config.DRY_RUN else "")
     llm_active = bool(config.NVIDIA_API_KEY or getattr(config, "GROQ_API_KEY", ""))
-    log.info("LLM eval: %s | Supabase: %s",
-             "enabled (Consensus Quorum)" if llm_active else "disabled",
-             "enabled" if supabase_client.is_enabled() else "disabled")
+    log.info("LLM eval: %s",
+             "enabled (Consensus Quorum)" if llm_active else "disabled")
     # reviewed: startup-only warning; fails-open only when the LLM is actually
     # wired (NVIDIA key present) and the operator left fail-open on
     # reviewed: the guard warns at startup, it never touches the order path
@@ -3804,32 +4208,12 @@ def _run_loop(args) -> None:
         log.warning("LLM veto is FAIL-OPEN: an LLM provider outage will NOT "
                     "block orders. To fail closed instead, set "
                     "LLM_EVAL_FAIL_OPEN=false and LLM_EVAL_ENFORCE=true.")
-    # Supabase is non-fatal — writes degrade gracefully when credentials are
+    # SQLite is non-fatal - writes degrade gracefully when credentials are
     # missing or the service is down. The bot trades without it (dry-run).
     log.info("=" * 58)
     # NH1: Emit single JSON line with key params at startup
     import json
-    startup_params = {
-        "version": config.__version__,
-        "mode": "dry" if config.DRY_RUN else "live",
-        "series": config.TARGET_SERIES,
-        "min_skew_cents": config.MIN_SKEW_CENTS,
-        "min_trend_cents": config.MIN_TREND_CENTS,
-        "entry_window_min": [config.ENTRY_WINDOW_START_MIN, config.ENTRY_WINDOW_END_MIN],
-        "price_band_cents": [config.MIN_YES_PRICE_CENTS, config.MAX_YES_PRICE_CENTS],
-        "maker_mode": not config.AGGRESSIVE_FILL,
-        "max_trade_dollars": config.MAX_TRADE_DOLLARS,
-        "max_positions": config.MAX_OPEN_POSITIONS,
-        "cash_floor_pct": config.PAPER_CASH_FLOOR_PCT if config.DRY_RUN else config.CASH_FLOOR_PCT,
-        "exposure_ceiling_pct": config.PAPER_EXPOSURE_CEILING_PCT if config.DRY_RUN else config.EXPOSURE_CEILING_PCT,
-        "per_trade_pct": config.PAPER_PER_TRADE_PCT if config.DRY_RUN else config.PER_TRADE_PCT,
-        "drawdown_halt_pct": config.DRAWDOWN_HALT_PCT,
-        "model_type": config.MODEL_TYPE,
-        "model_vol_dynamic": config.MODEL_VOL_DYNAMIC,
-        "model_volatility": config.MODEL_VOLATILITY,
-        "llm_eval": llm_active,
-        "supabase": supabase_client.is_enabled(),
-    }
+    startup_params = _startup_parameters(llm_active)
     print(json.dumps(startup_params, separators=(",", ":")))
 
     # Announce this session is alive on the MemPalace logstream and resume
@@ -3840,7 +4224,7 @@ def _run_loop(args) -> None:
             import local as _local_module
         _local_module.on_session_start(agent_identity.KALSHI_TRADER)
     except Exception as e:
-        log.warning("MemPalace session start failed: %s — continuing without continuity", e)
+        log.warning("MemPalace session start failed: %s - continuing without continuity", type(e).__name__)
 
     # Start the MemPalace bridge (M1): background writer + subscriber,
     # non-blocking on the trading path.
@@ -3850,7 +4234,7 @@ def _run_loop(args) -> None:
         _bridge.start()
         log.info("MemPalace bridge started (writer + subscriber threads)")
     except Exception as e:
-        log.warning("MemPalace bridge start failed: %s — MemPalace features disabled", e)
+        log.warning("MemPalace bridge start failed: %s - MemPalace features disabled", type(e).__name__)
 
     # H1: Load persisted control pause state at startup
     try:
@@ -3869,47 +4253,11 @@ def _run_loop(args) -> None:
         log.error("H1: could not read persisted pause state (%s) — pausing entries "
                   "until an operator resumes", e)
 
-    # T13-32: record the day-0 balance snapshot once (idempotent) — growth
-    # reporting reads this row, never a prose/default balance.
-    try:
-        db = get_local_db()
-        # reviewed: snapshot only when absent — first write wins, restart never overwrites day-0
-        if db.get_day0_balance("kalshi") is None:
-            bal = KalshiClient().get_balance()
-            src = ("kalshi /portfolio/balance (live)" if not config.DRY_RUN
-                   else "kalshi paper bankroll")
-            db.record_day0_balance("kalshi", float(bal), src)
-            log.info("T13-32: day-0 balance snapshot kalshi=$%.2f (%s)", float(bal), src)
-            try:
-                mempalace_bridge.get_default_bridge(
-                    agent_identity.KALSHI_TRADER).kg_add(
-                    "venue:kalshi", "day0_balance_usd", f"{float(bal):.2f} ({src})")
-            except Exception:
-                pass
-    except Exception as e:
-        log.warning("T13-32: day-0 snapshot skipped: %s", e)
+    # T13-32: day-0 stays in protected local state and never uses real cash in dry mode.
+    _record_day0_balance(None)
 
-    # H9: reconcile pending_send orders at startup
-    # shortcut: an unfilled resting order stays 'pending' until the next
-    # restart; upgrade when pending_send depth is monitored or grows.
-    try:
-        db = get_local_db()
-        pending = db.get_pending_sends()
-        # reviewed: surviving intents must be closed so they cannot double-count exposure
-        if pending:
-            log.warning("H9: Found %d pending order intents at startup — reconciling", len(pending))
-            for p in pending:
-                try:
-                    # No venue query here: an intent that survived a restart is
-                    # marked cancelled so it cannot double-count exposure. A
-                    # real fill is still recovered when live positions are
-                    # seeded from the venue later in startup.
-                    db.cancel_order_intent(p["order_id"], venue_status="reconciled_startup")
-                    log.info("H9: pending_send %s marked cancelled/unverified at startup (fills recovered from venue)", p["order_id"])
-                except Exception as e:
-                    log.warning("H9: Failed to reconcile %s: %s", p.get("order_id"), e)
-    except Exception as e:
-        log.warning("H9: reconcile_on_startup failed: %s", e)
+    # Pending reservations survive restart; only a fresh snapshot can supersede them.
+    _retain_startup_reservations()
 
     # C1: localhost push bus for peer messages. Advisory only — the
     # logstream stays the audit trail and the fallback poll.
@@ -3936,7 +4284,7 @@ def _run_loop(args) -> None:
     try:
         config.validate_credentials()
     except ValueError as e:
-        log.error("Credential validation failed: %s — refusing to start", e)
+        log.error("Credential validation failed: %s - refusing to start", type(e).__name__)
         return
     if not config.validate_dry_run(live_explicit=args.live):
         log.error("Dry-run validation failed — refusing to start")
@@ -3944,13 +4292,13 @@ def _run_loop(args) -> None:
     try:
         config.validate_bands()
     except ValueError as e:
-        log.error("Band validation failed: %s — refusing to start", e)
+        log.error("Band validation failed: %s - refusing to start", type(e).__name__)
         return
     try:
         import fees
         fees.validate_fee_rate()
     except ValueError as e:
-        log.error("Fee rate validation failed: %s — refusing to start", e)
+        log.error("Fee rate validation failed: %s - refusing to start", type(e).__name__)
         return
 
     # Start live WebSocket spot-price streams (Binance + Coinbase + RedStone)
@@ -3959,31 +4307,26 @@ def _run_loop(args) -> None:
     try:
         binance_feed.start_ws_streams(sorted(binance_feed._KNOWN_BASES))
     except Exception as e:
-        log.warning("WebSocket spot streams failed to start: %s — using REST only", e)
+        log.warning("WebSocket spot streams failed to start: %s - using REST only", type(e).__name__)
 
     client = KalshiClient()
+    try:
+        _start_kalshi_ws()
+    except Exception as e:
+        log.warning("Kalshi WS startup failed: %s", type(e).__name__)
     # B6: per-series fee models — a live start on an unknown fee_type refuses here.
     _refresh_series_fee_models(client, live=not config.DRY_RUN)
     state.last_series_fee_refresh = time.time()
     try:
-        # reviewed: on micro-accounts, read total equity (cash + open positions) so startup succeeds during in-flight settlements
-        total_equity = client.get_total_equity() if hasattr(client, "get_total_equity") else client.get_balance()
-        bal = client.get_balance()
-        startup_val = max(total_equity, bal)
-        # Validate balance units: total equity or cash should be in reasonable range (0.001 to 1M).
-        # On micro-balances with open positions, cash may be temporarily under 0.01 while equity is intact.
+        startup_val = _startup_balance(client)
         if startup_val < 0.001 or startup_val > 1_000_000:  # reviewed: ensure startup equity is within valid bounds
-            log.error(
-                "Account equity $%.4f outside expected range (0.001–1M) — "
-                "Halt startup to prevent catastrophic sizing errors.",
-                startup_val,
-            )
+            log.error("Account equity outside expected range; refusing startup")
             return
-        log.info("Connected ✓ Total Equity: $%.4f (Available Cash: $%.4f)", total_equity, bal)
-        state.risk.initialize(paper_mode.cash(0.0) if config.DRY_RUN else startup_val)
+        log.info("Kalshi startup balance validated")
+        state.risk.initialize(startup_val)
         systemd_notify("READY=1")
     except Exception as e:
-        log.error("Auth failed: %s — continuing without Kalshi connection", e)
+        log.error("Auth failed: %s - continuing without Kalshi connection", type(e).__name__)
         return  # return to main loop instead of exiting
 
     # Fail fast if n8n is unreachable — all settlement PnL routing depends on it.
@@ -4008,40 +4351,17 @@ def _run_loop(args) -> None:
         _load_ml_model(ml_path)
         log.info("ML fair-value filtering enabled (%s)", ml_path)
 
-    # D1: the startup probe lives in the sync module; trader.py holds no
-    # direct Supabase client. It disables Supabase cleanly when the service
-    # key is invalid so the bot keeps trading without it.
-    supabase_client.validate_at_startup()
-
-    # Seed resting orders from Kalshi so intra-cycle cash tracking accounts
-    # for orders already resting from a previous run.
+    # Seed live reservations; dry runs never import real portfolio state.
     try:
-        resting_orders = client.get_orders(status="resting")
-        for o in resting_orders:
-            oid = o.get("order_id") or o.get("id")
-            count = _order_remaining_count(o)
-            if not oid or not count:
-                continue
-            # New schema quotes yes/no price in dollars directly; the legacy
-            # price_cents field is read as a fallback.
-            price_dollars = _order_price_dollars(o)
-            if price_dollars <= 0:
-                continue
-            ticker = o.get("ticker", "")
-            state.resting_value[oid] = {"dollars": count * price_dollars, "ticker": ticker}
-            if ticker:
-                state.resting_tickers.add(ticker)
-        if state.resting_value:
-            log.info("Seeded %d resting orders worth $%.2f reserved cash",
-                     len(state.resting_value),
-                     sum(v["dollars"] for v in state.resting_value.values()))
+        seeded = _seed_resting_orders(client, state)
+        if seeded:
+            log.info("Seeded %d resting orders", seeded)
     except Exception as e:
-        log.error("Could not seed resting orders from Kalshi: %s", e)
-        # reviewed: M8 - halt on seeding failure to avoid trading with unknown positions; --force-seed-skip overrides
+        log.error("Could not seed resting orders from Kalshi: %s", type(e).__name__)
         if not args.force_seed_skip:
-            log.error("M8: position seeding failed — halting (use --force-seed-skip to override)")
+            log.error("M8: position seeding failed - halting")
             return
-        log.warning("M8: --force-seed-skip set — continuing without resting orders")
+        log.warning("M8: --force-seed-skip set - continuing without resting orders")
 
     # reviewed: only seed live exchange positions on live mode, never dry-run
     if not config.DRY_RUN:
@@ -4085,7 +4405,7 @@ def _run_loop(args) -> None:
                 log.info("Seeded %d existing positions from exchange",
                          len(state.positions))
         except Exception as e:
-            log.error("Could not seed positions from Kalshi: %s", e)
+            log.error("Could not seed positions from Kalshi: %s", type(e).__name__)
             # reviewed: M8 - halt on seeding failure to avoid trading with unknown positions; --force-seed-skip overrides
             if not args.force_seed_skip:
                 log.error("M8: position seeding failed — halting (use --force-seed-skip to override)")
@@ -4097,29 +4417,22 @@ def _run_loop(args) -> None:
         # reviewed: dry-run reconciles session_pnl from paper_mode bankroll, live from ledger
         if config.DRY_RUN:
             state.session_pnl = round(float(paper_mode.pnl()), 4)
-            log.info("Reconciled session_pnl from paper_mode: $%.2f", state.session_pnl)
+            log.info("Reconciled session_pnl from paper_mode")
         else:
             local_db = get_local_db()
             ledger_total = local_db.get_total_realized_pnl()
             # reviewed: check if pnl ledger has non-zero realized total as source of truth
             if ledger_total is not None and ledger_total != 0:
                 state.session_pnl = round(float(ledger_total), 4)
-                log.info("Reconciled session_pnl from pnl_ledger total (source of truth): $%.2f", state.session_pnl)
+                log.info("Reconciled session_pnl from pnl_ledger total")
             else:
                 local_pnl = local_db.get_bot_state("session_pnl")
                 # reviewed: fall back to local bot_state session_pnl when ledger total is zero
                 if local_pnl is not None:
                     state.session_pnl = float(local_pnl)
-                    log.info("Reconciled session_pnl from LOCAL DB: $%.2f", state.session_pnl)
-                # reviewed: Supabase removed 2026-11-22, is_enabled() is the single off switch so this elif is permanently False
-                elif supabase_client.is_enabled():
-                    saved_pnl = get_raw_supabase_client().get_bot_state("session_pnl")
-                    # reviewed: fall back to remote Supabase session_pnl when local state is absent
-                    if saved_pnl is not None:
-                        state.session_pnl = float(saved_pnl)
-                        log.info("Reconciled session_pnl from Supabase: $%.2f", state.session_pnl)
+                    log.info("Reconciled session_pnl from LOCAL DB")
     except Exception as e:
-        log.warning("Could not reconcile session_pnl: %s", e)
+        log.warning("Could not reconcile session_pnl: %s", type(e).__name__)
 
     # Reconcile cycles, no-trade cycles, and trades_placed so state continuously increments across restarts
     try:
@@ -4191,12 +4504,18 @@ def _run_loop(args) -> None:
     # Replay any pending settlements from the queue file
     _replay_settlement_queue(client)
 
+    if getattr(config, "KALSHI_RESTING_GUARD_ENABLED", True):
+        start_kalshi_resting_guard_thread(
+            client, state, lambda: getattr(state, "latest_markets", []) or [])
+
     if args.once:
         # B14: cycle() owns consecutive_no_trade_cycles (resets on placement,
         # counts a miss otherwise). The old post-hoc fill-based recompute is
         # deleted — it double-counted a placed-but-unfilled maker order as a
         # no-trade cycle.
         cycle(client)
+        stop_kalshi_resting_guard_thread()
+        _stop_kalshi_ws()
         client.close()
         return
 
@@ -4275,7 +4594,7 @@ def _run_loop(args) -> None:
                 state.consecutive_no_trade_cycles += 1
             cycle_count += 1
             # Issue #15: reconcile session_pnl across the local ledger, the
-            # n8n-reported orders P&L and the Supabase mirror. The throttle
+            # n8n-reported orders P&L and the SQLite mirror. The throttle
             # check happens here so cycles that are not due skip the call
             # entirely; maybe_reconcile_session_pnl re-checks defensively.
             # Never raises.
@@ -4289,18 +4608,16 @@ def _run_loop(args) -> None:
             # writer thread delivers it on the hot path's behalf.
             if cycle_count % MEM_PALACE_CHECKPOINT_EVERY == 0:
                 try:
-                    _bridge.checkpoint({
-                        "cycles_completed": state.cycles,
-                        "session_pnl": state.session_pnl,
-                        "last_activity": datetime.now(timezone.utc).isoformat(),
-                    }, correlation_id=f"checkpoint-cycle-{cycle_count}")
+                    _bridge.checkpoint(
+                        _cycle_checkpoint_payload(state),
+                        correlation_id=f"checkpoint-cycle-{cycle_count}")
                 except Exception as e:
                     log.debug("MemPalace checkpoint failed: %s", e)
             if args.cycle_limit and cycle_count >= args.cycle_limit:
                 log.info("Cycle limit %d reached — stopping", args.cycle_limit)
                 break
         except Exception as e:
-            log.exception("Unhandled cycle error: %s", e)
+            log.error("Unhandled cycle error: %s", type(e).__name__)
             delay = state.resilience.mark_failure(e)
             if state.resilience.should_rebuild_client():
                 # Don't rebuild on auth errors — a bad key won't fix itself.
@@ -4308,8 +4625,7 @@ def _run_loop(args) -> None:
                     log.error("Authentication error — not rebuilding client. "
                               "Check KALSHI_KEY_ID and private key.")
                     emit_event("kalshi_trader", "auth.failure",
-                               {"context": "cycle_error",
-                                "error": str(e)[:200]},
+                               {"context": "cycle_error"},
                                key=f"auth.failure:{int(time.time() // 60)}")
                     break
                 log.info("Rebuilding Kalshi client after %d errors",
@@ -4353,6 +4669,8 @@ def _run_loop(args) -> None:
         if elapsed > args.interval:
             log.warning("Cycle took %.1fs (> %ds interval)", elapsed, args.interval)
         time.sleep(sleep_for)
+
+    stop_kalshi_resting_guard_thread()
 
     # V2: live mode cancels every resting venue order on graceful shutdown —
     # an unmanned maker order is naked exposure once this process is gone.
@@ -4398,14 +4716,15 @@ def _run_loop(args) -> None:
     except Exception as e:
         log.warning("Could not stop local DB sync on shutdown: %s", e)
 
-    # Release the HTTP session's sockets on clean shutdown.
+    # Release market-data and HTTP resources on clean shutdown.
+    _stop_kalshi_ws()
     try:
         client.close()
     except Exception:
         pass
 
-    log.info("Done. P&L=$%.2f | Cycles=%d | Trades=%d",
-             state.session_pnl, state.cycles, state.trades_placed)
+    log.info("Done. Cycles=%d | Trades=%d",
+             state.cycles, state.trades_placed)
 
 def acquire_instance_lock(lock_path: Path) -> int:
     """Take the single-instance lock. Returns an fd that must stay open.

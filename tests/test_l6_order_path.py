@@ -30,7 +30,8 @@ def temp_trader(tmp_path):
     state_file = tmp_path / "state.json"
     ledger_file = tmp_path / "ledger.jsonl"
     with patch("poly_us_trader.STATE_FILE", state_file), \
-         patch("poly_us_trader.LEDGER_FILE", ledger_file):
+         patch("poly_us_trader.LEDGER_FILE", ledger_file), \
+         patch("polymarket_us_client.health_check", return_value=True):
         trader = PolyUSPaperTrader(initial_cash=35.0, reset=True)
         yield trader
 
@@ -41,12 +42,12 @@ def _venue_preview_ok():
 
 
 def _book_ok():
-    book = {"bbo": {"yes_bid": "0.94", "yes_ask": "0.96"}}
+    book = {"bbo": {"yes_bid": "0.89", "yes_ask": "0.90"}}
     return patch("polymarket_us_client.get_market_book", return_value=book)
 
 
 def _opp(slug="l6-market"):
-    return {"slug": slug, "question": "Q", "side": "yes", "price": 0.95,
+    return {"slug": slug, "question": "Q", "side": "yes", "price": 0.90,
             "ref_prob": 0.98}
 
 
