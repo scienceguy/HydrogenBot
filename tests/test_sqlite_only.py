@@ -102,6 +102,13 @@ def test_legacy_quarantine_rows_remain_readable(tmp_path):
     db.close()
 
 
+def test_smoke_names_local_sqlite_persistence_without_running_traders():
+    import e2e_smoke
+
+    assert callable(e2e_smoke.check_pillar_5_local_db)
+    assert not hasattr(e2e_smoke, "check_pillar_5_db_mirror")
+
+
 def test_heartbeat_db_skip_names_local_sqlite(monkeypatch):
     import local_db
 
