@@ -1,28 +1,14 @@
 #!/usr/bin/env python3
-"""forecast14.py — B2: 14-day forward forecast suite with fan charts.
+"""Disabled 14-day forecast entry point.
 
-Generates a 14-day forward forecast of bankroll trajectories using 5 model families:
-1. GBM (Geometric Brownian Motion) - baseline
-2. ML (LightGBM/XGBoost) - learned fair value residuals
-3. LLM - ensemble of NVIDIA Bolt, Groq Qwen, Groq Allam, NVIDIA Lightning
-4. KL Divergence - cross-venue disagreement signal
-5. Box Arbitrage - riskless box opportunities
-
-Produces:
-- Fan chart percentiles (P10, P25, P50, P75, P90)
-- P(bankroll >= $6.25M) - the moonshot probability
-- P(ruin) - probability of hitting cash floor
-- Expected value and CVaR at 95%
-- Per-model contribution breakdown
-
-Usage:
-    python forecast14.py --initial 12.55 --days 14 --sims 10000
-    python forecast14.py --config config.yaml --output forecast.json
+The legacy ForecastEngine below generates synthetic conditions and outcomes,
+so its output is not predictive evidence. main() refuses to run until real
+settled orders/books with provenance drive the forecast. Do not use the legacy
+simulation for sizing, promotion, or performance claims.
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 import logging
 import math
@@ -497,84 +483,12 @@ class ForecastEngine:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="14-day forecast suite")
-    parser.add_argument("--initial", type=float, default=DEFAULT_INITIAL_BANKROLL,
-                        help="Initial bankroll in dollars")
-    parser.add_argument("--days", type=int, default=DEFAULT_DAYS,
-                        help="Forecast horizon in days")
-    parser.add_argument("--sims", type=int, default=DEFAULT_SIMS,
-                        help="Number of Monte Carlo simulations")
-    parser.add_argument("--trades-per-day", type=int, default=DEFAULT_TRADES_PER_DAY,
-                        help="Trades per day (cycles)")
-    parser.add_argument("--per-trade-pct", type=float, default=0.08,
-                        help="Per-trade sizing as fraction of bankroll")
-    parser.add_argument("--max-exposure", type=float, default=0.30,
-                        help="Max exposure as fraction of bankroll")
-    parser.add_argument("--cash-floor", type=float, default=0.70,
-                        help="Cash floor as fraction of initial bankroll")
-    parser.add_argument("--fee-rate", type=float, default=0.07,
-                        help="Taker fee rate")
-    parser.add_argument("--seed", type=int, default=42,
-                        help="Random seed")
-    parser.add_argument("--output", type=str, default=None,
-                        help="Output JSON path")
-    parser.add_argument("--use-ml", action="store_true",
-                        help="Enable ML model (requires trained models)")
-    parser.add_argument("--use-llm", action="store_true",
-                        help="Enable LLM evaluation (requires API keys)")
-    parser.add_argument("--use-kl", action="store_true", default=True,
-                        help="Enable KL divergence signal")
-    parser.add_argument("--use-box", action="store_true", default=True,
-                        help="Enable box arbitrage signal")
-    parser.add_argument("--log-level", type=str, default="INFO",
-                        help="Log level")
-
-    args = parser.parse_args()
-
-    logging.basicConfig(
-        level=getattr(logging, args.log_level),
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    print(
+        "forecast14 disabled: real-data provenance is required; "
+        "real settled orders/books must drive every forecast.",
+        file=sys.stderr,
     )
-
-    config = ForecastConfig(
-        initial_bankroll=args.initial,
-        days=args.days,
-        sims=args.sims,
-        trades_per_day=args.trades_per_day,
-        per_trade_pct=args.per_trade_pct,
-        max_exposure_pct=args.max_exposure,
-        cash_floor_pct=args.cash_floor,
-        fee_rate=args.fee_rate,
-        seed=args.seed,
-        output_path=args.output,
-        use_ml=args.use_ml,
-        use_llm=args.use_llm,
-        use_kl=args.use_kl,
-        use_box=args.use_box,
-    )
-
-    engine = ForecastEngine(config)
-    result = engine.run()
-
-    # Print summary
-    print("\n=== 14-Day Forecast Summary ===")
-    print(f"Initial bankroll: ${config.initial_bankroll:.2f}")
-    print(f"Simulations: {config.sims}")
-    print(f"Horizon: {config.days} days")
-    print(f"P(moonshot ≥ $6.25M): {result.p_moonshot:.4%}")
-    print(f"P(ruin): {result.p_ruin:.4%}")
-    print(f"Expected final: ${result.expected_final:,.2f}")
-    print(f"CVaR 95%: ${result.cvar_95:,.2f}")
-    print("\nFan Chart (percentiles of bankroll by day):")
-    for p in FAN_PERCENTILES:
-        vals = result.fan_chart[p]
-        print(f"  P{p}: Day 0=${vals[0]:.2f} -> Day {config.days}=${vals[-1]:,.2f}")
-
-    print("\nModel Contributions:")
-    for fam, contrib in result.model_contributions.items():
-        print(f"  {fam}: {contrib:.1%}")
-
-    return 0
+    return 2
 
 
 if __name__ == "__main__":
