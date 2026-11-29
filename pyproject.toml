@@ -3,18 +3,47 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "kalshi-deepbot"
+name = "hydrogenbot"
 version = "2.0.0"
-description = "Kalshi SuperBot automated trading engine"
+description = "HydrogenBot dry-run SuperBot - Kalshi + Polymarket.US paper trading"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = [
-    "requests",
-    "cryptography",
-    "pytest",
-    "websockets",
-    "cryptofeed==2.5.0",
-    "mempalace>=0.1.0",
+license = "Apache-2.0"
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+
+[project.dependencies]
+requests = ">=2.31.0"
+cryptography = ">=41.0.0"
+numpy = ">=1.24"
+pandas = ">=2.1"
+polymarket-us = ">=2.4.1"
+python-dateutil = ">=2.9"
+polars = ">=1.0"
+pyarrow = ">=14.0.1"
+scipy = ">=1.11"
+cryptofeed = "==2.5.0"
+mempalace = ">=0.1.0"
+
+[project.optional-dependencies]
+ml = [
+    "torch",
+    "xgboost",
+    "lightgbm",
+]
+stream = ["websockets>=12"]
+legacy = ["kalshi-price-data"]
+test = ["pytest>=7.4", "pyflakes>=3.1"]
+
+[project.entry-points]
+console_scripts = [
+    "hydrogenbot=trader:main",
+    "hydrogenbot-poly=poly_us_trader:main",
 ]
 
 [tool.setuptools]
@@ -30,7 +59,6 @@ py-modules = [
     "model",
     "local_db",
     "local",
-    "supabase_client",
     "n8n_client",
     "llm_eval",
     "binance_feed",
@@ -43,7 +71,36 @@ py-modules = [
     "crossvenue",
     "cfb_monitor",
     "ladder_strategy",
-    "polymarket_portfolio",
+    "polymarket_us_client",
+    "backtest_engine",
+    "backtest",
+    "parallel_backtest",
+]
+
+[tool.setuptools.packages.find]
+include = [
+    "trader",
+    "poly_us_trader",
+    "local_db",
+    "signals",
+    "gates",
+    "risk",
+    "fees",
+    "config",
+    "market_finder",
+    "local",
+    "n8n_client",
+    "llm_eval",
+    "binance_feed",
+    "binance_client",
+    "paper_mode",
+    "resilience",
+    "market_types",
+    "ml_model",
+    "fund_tracker",
+    "crossvenue",
+    "cfb_monitor",
+    "ladder_strategy",
     "polymarket_us_client",
     "backtest_engine",
     "backtest",
