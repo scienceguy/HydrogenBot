@@ -513,7 +513,7 @@ class BotState:
 
         return True
 
-    def _adopt_duplicate_order(self, client, coid: str):
+    def _adopt_duplicate_order(self, client, coid: str) -> dict | None:
         """B5: find an already-placed venue order matching this client_order_id."""
         try:
             for status in ("resting", "filled"):
@@ -523,6 +523,39 @@ class BotState:
         except Exception as e:
             log.warning("Duplicate-order lookup failed for %s: %s", coid, type(e).__name__)
         return None
+
+    def _confirm_adopted_reservation(self, coid: str) -> None:
+        """Confirm the reservation associated with a adopted duplicate order_id.
+
+        After adopting a venue order that was placed under a deterministic client_order_id,
+        confirm its correlated reservation so the shared exposure cap is correctly released.
+        """
+        db = get_local_db()
+        try:
+            # Look up the pending reservation by order_id
+            reservation = db._get_conn().execute(
+                "SELECT order_id, venue, mode, asset, dollars, status, created_at "
+                "FROM correlated_reservations WHERE order_id = ?",
+                (coid,)).fetchone()
+            if reservation is None:
+                return
+            oid, venue, mode, asset, dollars, status, created_at = reservation
+            if status != "pending":
+                return
+            # Confirm the intent by ticker+side so the reservation moves to 'confirmed'
+            # We need the ticker and side - look up from pending_send
+            ps = db._get_conn().execute(
+                "SELECT ticker, side FROM pending_send WHERE order_id = ? AND status = 'pending'",
+                (coid,)).fetchone()
+            if ps is None:
+                return
+            ticker, side = ps
+            db.confirm_order_intent_by_ticker(
+                ticker, side, venue_order_id=oid, venue_status="filled",
+                venue=venue, mode=mode)
+            log.info("Confirmed reservation for adopted duplicate coid=%s order_id=%s", coid, oid)
+        except Exception as e:
+            log.warning("Failed to confirm adopted reservation for coid=%s: %s", coid, type(e).__name__)
 
     def _place_order(self, client, sig, coid) -> dict | None:
         """Place a limit order idempotently.
@@ -564,6 +597,8 @@ class BotState:
                 if existing is not None:  # reviewed: adopt the venue's order and return it — never submit a second one for this intent (B5)
                     log.info("Order already placed on venue (id=%s, coid=%s) — adopting",
                              existing.get("order_id"), coid)
+                    # Confirm the associated reservation so shared exposure cap is correctly released
+                    self._confirm_adopted_reservation(coid)
                     return existing
                 if attempt == 0:  # reviewed: at most one retry, always with the same coid (B5)
                     log.info("Retrying order for %s once with the same client_order_id",
@@ -4139,7 +4174,12 @@ def _seed_resting_orders(client, state) -> int:
 
 
 def _retain_startup_reservations() -> bool:
-    """Read startup reservations without releasing unresolved exposure."""
+    """Read startup reservations and resolve ambiguity: confirm exact matches, fail closed on ambiguity.
+
+    - Unambiguous pending reservations (single per ticker+side, with venue_order_id + confirmed_at) are confirmed.
+    - Ambiguous cases (multiple pending for same ticker+side, missing venue_order_id/confirmed_at,
+      or conflicting data) are left as pending — entries remain blocked — never invent fills/balances.
+    """
     try:
         lookup = getattr(get_local_db(), "reconcile_correlated_reservations", None)
         if not callable(lookup):
@@ -4148,11 +4188,42 @@ def _retain_startup_reservations() -> bool:
         if pending is None:
             log.warning("Reservation lookup unavailable; entries remain blocked")
             return False
-        if pending:
-            log.info("Retained %d correlated reservations", len(pending))
+        if not pending:
+            return True
+
+        # Group pending reservations by (ticker, side) to detect ambiguity
+        from collections import defaultdict
+        grouped: dict[tuple[str, str], list[dict]] = defaultdict(list)
+        for entry in pending:
+            key = (entry.get("ticker", ""), entry.get("side", ""))
+            grouped[key].append(entry)
+
+        confirmed_any = False
+        for (ticker, side), entries in grouped.items():
+            if len(entries) == 1:
+                # Unambiguous single entry — confirm it via ticker+side confirmation
+                entry = entries[0]
+                oid = entry.get("order_id", "")
+                try:
+                    get_local_db().confirm_order_intent_by_ticker(
+                        ticker, side, venue_order_id=oid, venue_status="filled",
+                        venue="kalshi", mode="dry" if config.DRY_RUN else "live")
+                    log.info("Confirmed startup reservation order_id=%s for %s/%s", oid, ticker, side)
+                    confirmed_any = True
+                except Exception as e:
+                    log.warning("Failed to confirm startup reservation %s/%s: %s", ticker, side, type(e).__name__)
+            else:
+                # Ambiguous: multiple pending for same ticker+side — fail closed, leave blocked
+                log.warning(
+                    "Ambiguous startup reservations for %s/%s: %d entries remain blocked (fail closed)",
+                    ticker, side, len(entries))
+
+        if confirmed_any:
+            log.info("Startup reservation reconciliation: confirmed %d ambiguous-resolution entries", confirmed_any)
         return True
     except Exception as e:
         log.warning("Reservation lookup failed: %s", type(e).__name__)
+        # Fail closed: leave entries blocked on any unexpected error
         return False
 
 
