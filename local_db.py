@@ -1,29 +1,16 @@
 #!/usr/bin/env python3
-"""
-local_db.py — Local SQLite database for Kalshi SuperBot.
-
-Provides a local-first database layer that mirrors Supabase tables:
-- signals
-- orders
-- bot_state
-- backtest_runs
+"""Local SQLite persistence for Kalshi SuperBot.
 
 All writes go to local SQLite immediately (fast, reliable, offline-capable).
-A background sync thread pushes changes to Supabase periodically.
+The deprecated auto_sync constructor argument is accepted for compatibility but
+ignored; no remote client or background synchronization is started.
 
 Usage:
     from local_db import LocalDB
     db = LocalDB()
-    
-    # Write (immediate, local)
     db.insert_signal(signal_data)
     db.set_bot_state("session_pnl", 123.45)
-    
-    # Read (local)
     state = db.get_bot_state("session_pnl")
-    
-    # Sync to Supabase (manual or auto via background thread)
-    db.sync_to_supabase()
 """
 
 import hashlib
@@ -37,19 +24,12 @@ import threading
 import time
 import fcntl
 import logging
+import math
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List
 from pathlib import Path
 
 import config
-
-# Try to import supabase client for sync
-try:
-    from supabase_client import get_supabase, is_enabled as supabase_is_enabled
-    SUPABASE_AVAILABLE = True
-except ImportError:
-    SUPABASE_AVAILABLE = False
-    supabase_is_enabled = lambda: False
 
 log = logging.getLogger(__name__)
 
@@ -126,33 +106,10 @@ def get_db_path() -> Path:
 
 DB_PATH = get_db_path()
 
-# Sync interval (seconds) — configurable via env
-SYNC_INTERVAL = float(config.LOCAL_DB_SYNC_INTERVAL)
-
-# Sync circuit breaker — stops hammering a dead Supabase. D2 hardening.
-SYNC_BREAKER_MAX_FAILURES = int(config.LOCAL_DB_SYNC_BREAKER_MAX_FAILURES)
-SYNC_BREAKER_COOLDOWN_SECONDS = float(config.LOCAL_DB_SYNC_BREAKER_COOLDOWN_SECONDS)
-SYNC_MAX_ROW_ATTEMPTS = int(config.LOCAL_DB_SYNC_MAX_ROW_ATTEMPTS)
-# D4: online-backup retention + nightly cadence for the local mirror DBs.
+# D4: online-backup retention + nightly cadence for the local DBs.
 BACKUP_KEEP = 7          # most recent backups to keep per DB
 NIGHTLY_INTERVAL_S = 20 * 3600
 _PRUNE_EVERY_S = 3600    # min seconds between hourly retention prunes
-
-# Columns the remote Supabase `signals` / `pnl_ledger` tables actually have.
-# The local tables also carry D1/D3 bookkeeping columns (venue, mode,
-# origin_host, schema_version, sync_attempts, last_error, next_attempt_at);
-# posting those made every upsert fail, and the attempt cap then quarantined
-# and DELETEd the local audit/P&L row.
-_REMOTE_SIGNAL_COLS = frozenset((
-    "ts", "type", "ticker", "side", "price_cents", "contracts", "edge",
-    "model_prob", "reason", "executed", "blocked_reason", "outcome_won",
-    "outcome_pnl", "settled_at",
-))
-_REMOTE_PNL_LEDGER_COLS = frozenset((
-    "idempotency_key", "market_ticker", "realized_pnl_dollars", "fee_dollars",
-    "applied_at", "source",
-))
-
 
 def default_backup_dir() -> str:
     """Where nightly online backups live (SUPERBOT_DATA_DIR/backups/sqlite)."""
@@ -160,15 +117,14 @@ def default_backup_dir() -> str:
 
 
 class LocalDB:
-    """Local SQLite database with background Supabase sync."""
+    """Local SQLite database; no credentials or remote services required."""
 
-    # Tables the sync thread mirrors to Supabase. PolyLocalDB overrides this
-    # with its own table set (D2).
-    # pnl_ledger before signals for idempotency (settlement PnL before signal state)
+    # Legacy name retained for local schema/table iteration compatibility.
     SYNC_TABLES = ("bot_state", "pnl_ledger", "signals", "orders", "backtest_runs")
 
     # D4: source tag for critical integrity events (N3 catalog).
     EVENT_SOURCE = "kalshi_trader"
+    SHARED_EXPOSURE_VENUES = ("kalshi", "polymarket_us")
 
     def __init__(self, db_path: str | None = None, auto_sync: bool = True,
                  backup_dir: str | None = None):
@@ -176,24 +132,8 @@ class LocalDB:
         self.backup_dir = backup_dir
         self._local = threading.local()
         self._lock = threading.RLock()
-        self._sync_thread = None
-        self._stop_sync = threading.Event()
-        self._auto_sync = auto_sync and supabase_is_enabled()
-        # D2: sync circuit breaker state + metrics
-        self._sync_breaker_open_until = 0.0
-        self._sync_breaker_failures = 0
-        self._sync_metrics = {
-            "sync_success_count": 0,
-            "sync_failure_count": 0,
-            "last_sync_ts": 0.0,
-            "breaker_opens": 0,
-            "breaker_state": "closed",
-        }
-        # M2: sync thread backoff on persistent failures
-        self._sync_consecutive_failures = 0
-        self._sync_backoff_seconds = 0.0
-        self._sync_max_backoff_seconds = float(config.LOCAL_DB_SYNC_MAX_BACKOFF_SECONDS)
-        
+        # compatibility: auto_sync is ignored; SQLite is always local-only.
+
         try:
             self._init_db()
             self._startup_integrity()
@@ -206,8 +146,6 @@ class LocalDB:
                                      "error": str(e)})
                 self._local = threading.local()
                 self._init_db()
-                if self._auto_sync:
-                    self._start_sync_thread()
                 return
             self._emit_critical("db.integrity_failed",
                                 {"status": "recreated", "db": self.db_path,
@@ -230,9 +168,6 @@ class LocalDB:
                 log.warning("Could not rename corrupt DB: %s", re)
             self._local = threading.local()
             self._init_db()
-
-        if self._auto_sync:
-            self._start_sync_thread()
 
     def _get_conn(self) -> sqlite3.Connection:
         """Get or create a dedicated connection per thread for true isolation."""
@@ -512,6 +447,37 @@ class LocalDB:
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_pending_send_status ON pending_send(status, created_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_pending_send_order_id ON pending_send(order_id)")
+
+            # Shared cross-venue exposure snapshots and durable reservations.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS venue_exposure_snapshots (
+                    venue TEXT NOT NULL,
+                    mode TEXT NOT NULL CHECK(mode IN ('dry', 'live')),
+                    cash REAL NOT NULL,
+                    exposure REAL NOT NULL,
+                    asset_exposure_json TEXT NOT NULL,
+                    source_ts REAL NOT NULL,
+                    written_at REAL NOT NULL,
+                    PRIMARY KEY (venue, mode)
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS correlated_reservations (
+                    order_id TEXT PRIMARY KEY,
+                    venue TEXT NOT NULL,
+                    mode TEXT NOT NULL CHECK(mode IN ('dry', 'live')),
+                    asset TEXT NOT NULL,
+                    dollars REAL NOT NULL CHECK(dollars > 0),
+                    status TEXT NOT NULL CHECK(status IN ('pending', 'confirmed', 'released')),
+                    created_at REAL NOT NULL,
+                    confirmed_at REAL,
+                    released_at REAL
+                )
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_correlated_mode_asset_status
+                ON correlated_reservations(mode, asset, status)
+            """)
 
             # H8: latency measurement — per-stage timing for event-driven wake
             conn.execute("""
@@ -960,7 +926,7 @@ class LocalDB:
                 return 0.0
 
     def get_unsynced_pnl_rows(self) -> list:
-        """Get unsynced pnl_ledger rows for cloud sync."""
+        """Get unsynced pnl_ledger rows with the legacy synced flag clear."""
         conn = self._get_conn()
         with self._lock:
             try:
@@ -976,7 +942,7 @@ class LocalDB:
     get_unsynced_pnl_ledger = get_unsynced_pnl_rows
 
     def get_unsynced_bot_state(self) -> list:
-        """Get unsynced bot_state rows for cloud sync."""
+        """Get unsynced bot_state rows with the legacy synced flag clear."""
         conn = self._get_conn()
         with self._lock:
             try:
@@ -989,7 +955,7 @@ class LocalDB:
                 return []
 
     def get_unsynced_signals(self) -> list:
-        """Get unsynced signals rows for cloud sync."""
+        """Get unsynced signals rows with the legacy synced flag clear."""
         conn = self._get_conn()
         with self._lock:
             try:
@@ -1002,7 +968,7 @@ class LocalDB:
                 return []
 
     def get_unsynced_orders(self) -> list:
-        """Get unsynced orders rows for cloud sync."""
+        """Get unsynced orders rows with the legacy synced flag clear."""
         conn = self._get_conn()
         with self._lock:
             try:
@@ -1043,7 +1009,7 @@ class LocalDB:
         return None
 
     def mark_pnl_synced(self, idempotency_key: str) -> bool:
-        """Mark a pnl_ledger row as synced to Supabase."""
+        """Set the legacy synced flag on a local pnl_ledger row."""
         conn = self._get_conn()
         with self._lock:
             try:
@@ -1060,8 +1026,7 @@ class LocalDB:
     def delete_pnl_ledger_entry(self, idempotency_key: str) -> bool:
         """Delete a pnl_ledger entry by idempotency key.
         
-        Used when Supabase sync fails after local insert — we need to remove
-        the local record so it can be retried on the next cycle.
+        Used to remove a duplicate local record before retrying a workflow.
         """
         conn = self._get_conn()
         with self._lock:
@@ -1351,80 +1316,6 @@ class LocalDB:
                 log.warning("insert_backtest_run error: %s", e)
                 return False
 
-    # ── Supabase sync ───────────────────────────────────────────────────────────
-
-    # -- circuit breaker ----------------------------------------------------------
-
-    def _sync_breaker_closed(self) -> bool:
-        """Return True if the sync circuit breaker is closed (sync allowed)."""
-        now = time.time()
-        if self._sync_breaker_open_until > 0 and now < self._sync_breaker_open_until:
-            return False
-        if self._sync_breaker_open_until > 0:
-            # Half-open probe: allow one attempt
-            self._sync_breaker_open_until = 0.0
-            self._sync_breaker_failures = 0
-            self._sync_metrics["breaker_state"] = "half-open"
-        return True
-
-    def _sync_breaker_success(self) -> None:
-        """Record a successful sync; reset breaker."""
-        self._sync_breaker_failures = 0
-        self._sync_breaker_open_until = 0.0
-        self._sync_metrics["breaker_state"] = "closed"
-
-    def _sync_breaker_failure(self) -> None:
-        """Record a failed sync; open breaker if max failures reached."""
-        self._sync_breaker_failures += 1
-        self._sync_metrics["sync_failure_count"] += 1
-        if self._sync_breaker_failures >= SYNC_BREAKER_MAX_FAILURES:
-            self._sync_breaker_open_until = time.time() + SYNC_BREAKER_COOLDOWN_SECONDS
-            self._sync_metrics["breaker_opens"] += 1
-            self._sync_metrics["breaker_state"] = "open"
-            log.warning(
-                "Supabase sync circuit breaker OPEN after %d failures — cooldown %ds",
-                self._sync_breaker_failures, int(SYNC_BREAKER_COOLDOWN_SECONDS),
-            )
-
-    def _record_sync_failure(self, table: str, pk_col: str, pk_val, attempts: int,
-                             wait: int, row_dict: Dict[str, Any], error: str) -> None:
-        """D3: persist one sync failure. Past the attempt cap the row is copied
-        to sync_quarantine (durable poison record) and marked synced = -1 so it
-        stops being retried.
-
-        It is NOT deleted: the local table is the system of record for realized
-        P&L and the trade audit, and losing it is worse than a sticky row.
-        """
-        conn = self._get_conn()
-        with self._lock:
-            try:
-                if attempts >= SYNC_MAX_ROW_ATTEMPTS:
-                    conn.execute(
-                        "INSERT OR REPLACE INTO sync_quarantine "
-                        "(table_name, pk, row_json, attempts, last_error) "
-                        "VALUES (?, ?, ?, ?, ?)",
-                        (table, str(pk_val), json.dumps(row_dict, default=str),
-                         attempts, error[:500]))
-                    # -1, not a DELETE: synced = 0 stops retrying it, and the
-                    # row stays for audit / manual re-sync.
-                    conn.execute(
-                        f"UPDATE {table} SET synced = -1, sync_attempts = ?, "
-                        f"last_error = ?, next_attempt_at = NULL "
-                        f"WHERE {pk_col} = ?",
-                        (attempts, error[:500], pk_val))
-                    log.warning("quarantined poison %s row %s after %d attempts "
-                                "(kept locally, synced = -1)",
-                                table, pk_val, attempts)
-                else:
-                    conn.execute(
-                        f"UPDATE {table} SET sync_attempts = ?, last_error = ?, "
-                        f"next_attempt_at = datetime('now', ?) WHERE {pk_col} = ?",
-                        (attempts, error[:500], f"+{int(wait)} seconds", pk_val))
-                conn.commit()
-            except Exception as qe:
-                log.warning("_record_sync_failure(%s, %s) failed: %s",
-                            table, pk_val, qe)
-
     # ─── D4: online backups + integrity ────────────────────────────────────
     def integrity_check(self, *, read_only: bool = True) -> tuple[bool, str]:
         """PRAGMA integrity_check on a dedicated connection.
@@ -1648,228 +1539,6 @@ class LocalDB:
         except OSError:
             pass
         return out
-
-    def _sync_table(self, table: str, supabase_client) -> int:
-        """Sync unsynced rows from local table to Supabase. Returns count synced.
-
-        D2 hardening:
-        - Circuit breaker: skips sync entirely if breaker is open.
-        - Per-row retry with exponential backoff: tracks attempts per
-          (table, pk) and skips rows that need backoff this cycle.
-        - Dead letters: rows exceeding SYNC_MAX_ROW_ATTEMPTS are skipped
-          forever (in-memory) so they don't block sync of other rows.
-        """
-        if not self._sync_breaker_closed():
-            self._sync_metrics["breaker_state"] = "open"
-            return 0
-
-        # Validate table name against whitelist to prevent SQL injection
-        if table not in self.SYNC_TABLES:
-            log.warning("Sync rejected: table %r not in SYNC_TABLES whitelist", table)
-            return 0
-
-        conn = self._get_conn()
-        # Use appropriate timestamp column for ordering
-        order_col = "updated_at" if table == "bot_state" else "created_at"
-        with self._lock:
-            rows = conn.execute(
-                f"SELECT * FROM {table} WHERE synced = 0 "
-                f"AND (next_attempt_at IS NULL OR next_attempt_at <= datetime('now')) "
-                f"ORDER BY {order_col} LIMIT 100"
-            ).fetchall()
-
-        if not rows:
-            return 0
-
-        synced_count = 0
-        table_failures = 0
-        for row in rows:
-            row_dict = dict(row)
-            row_dict.pop("synced", None)
-            row_dict.pop("created_at", None)
-            row_dict.pop("updated_at", None)
-
-            # Get primary key for update
-            if table == "bot_state":
-                pk_col = "key"
-                pk_val = row_dict[pk_col]
-            elif table == "pnl_ledger":
-                pk_col = "idempotency_key"
-                pk_val = row_dict[pk_col]
-            else:
-                pk_col = "id"
-                pk_val = row_dict["id"]
-                if not table.startswith("poly_"):
-                    row_dict.pop("id")
-
-            # D3: persisted retry/backoff/quarantine. Attempts survive
-            # restarts; a row that keeps failing is moved to
-            # sync_quarantine instead of dead-lettering in memory (which a
-            # restart would lose).
-            attempts = int(row_dict.get("sync_attempts", 0) or 0) + 1
-            wait = min(2 ** attempts, 3600)
-
-            try:
-                # Map local column names to Supabase column names
-                if table == "signals":
-                    if not row_dict.get("type"):
-                        row_dict["type"] = "taker"
-                    # Whitelist to the remote schema (see _REMOTE_SIGNAL_COLS);
-                    # row_dict keeps the local-only columns for quarantine.
-                    signal_data = {k: v for k, v in row_dict.items()
-                                   if k in _REMOTE_SIGNAL_COLS}
-                    result = supabase_client.insert_signal(signal_data)
-                elif table == "orders":
-                    # Strip columns that may not exist in remote Supabase schema yet
-                    # (fill_price_cents, outcome_won, pnl_dollars, settled_at may
-                    #  need manual ALTER TABLE on remote). Local DB keeps them all.
-                    order_data = {k: v for k, v in row_dict.items()
-                                  if k in ("ts", "ticker", "side", "contracts",
-                                           "price_cents", "order_id", "status",
-                                           "fees_dollars", "cycles")}
-                    # remote orders.action is NOT NULL with no default
-                    order_data["action"] = "buy"
-                    result = supabase_client.insert_order(order_data)
-                elif table == "bot_state":
-                    key = row_dict.pop("key")
-                    raw_val = row_dict.pop("value_json")
-                    try:
-                        value = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
-                    except Exception as je:
-                        log.warning("Corrupt bot_state value_json for %s (%s) — syncing raw string", key, je)
-                        value = str(raw_val)
-                    result = supabase_client.set_bot_state(key, value)
-                elif table == "pnl_ledger":
-                    ledger_data = {k: v for k, v in row_dict.items()
-                                   if k in _REMOTE_PNL_LEDGER_COLS}
-                    result = supabase_client.insert_pnl_ledger(ledger_data)
-                elif table == "backtest_runs":
-                    raw_params = row_dict.pop("params_json")
-                    try:
-                        params = json.loads(raw_params) if isinstance(raw_params, str) else raw_params
-                    except Exception as je:
-                        log.warning("Corrupt params_json in backtest_runs: %s", je)
-                        params = {"raw": str(raw_params)}
-                    metrics = {k: v for k, v in row_dict.items() if k != "ts"}
-                    result = supabase_client.insert_backtest_run(params, metrics)
-                elif table.startswith("poly_"):
-                    # D2: poly tables mirror to same-named remote tables.
-                    result = supabase_client.upsert_table(table, row_dict)
-                else:
-                    continue
-
-                if result:
-                    with self._lock:
-                        conn.execute(
-                            f"UPDATE {table} SET synced = 1, sync_attempts = 0, "
-                            f"last_error = NULL, next_attempt_at = NULL "
-                            f"WHERE {pk_col} = ?", (pk_val,)
-                        )
-                        conn.commit()
-                    synced_count += 1
-                    self._sync_metrics["sync_success_count"] += 1
-                else:
-                    # Sync returned False — record the attempt (may quarantine)
-                    self._record_sync_failure(table, pk_col, pk_val,
-                                              attempts, wait, row_dict,
-                                              "upsert returned False")
-                    table_failures += 1
-                    log.warning("Failed to sync %s row %s to Supabase", table, pk_val)
-            except Exception as e:
-                self._record_sync_failure(table, pk_col, pk_val,
-                                          attempts, wait, row_dict, str(e))
-                table_failures += 1
-                log.warning("Error syncing %s row %s: %s", table, pk_val, e)
-
-        # Circuit breaker: if any rows failed in this batch, count it as a
-        # partial failure. If ALL rows failed, trip the breaker.
-        if table_failures > 0 and synced_count == 0 and len(rows) > 0:
-            self._sync_breaker_failure()
-        elif synced_count > 0:
-            self._sync_breaker_success()
-
-        self._sync_metrics["last_sync_ts"] = time.time()
-        return synced_count
-
-    def sync_to_supabase(self, supabase_client=None) -> Dict[str, int]:
-        """Push all unsynced local changes to Supabase. Returns counts per table.
-
-        If ``supabase_client`` is not provided, it is fetched via
-        ``get_supabase()``. The parameter exists for testing with a fake
-        client.
-
-        Conflict policy: local rows for trades are authoritative (remote is
-        a mirror, keyed by order_id / signal_id / pnl idempotency_key /
-        poly row id, merged via on_conflict upserts). Remote config tables
-        are read-only to the traders."""
-        if not supabase_is_enabled():
-            return {t: 0 for t in self.SYNC_TABLES}
-
-        # Circuit breaker check: if open, skip entire sync cycle
-        if not self._sync_breaker_closed():
-            self._sync_metrics["breaker_state"] = "open"
-            return {t: 0 for t in self.SYNC_TABLES}
-
-        if supabase_client is None:
-            try:
-                supabase_client = get_supabase()
-            except Exception as e:
-                log.warning("Could not get Supabase client for sync: %s", e)
-                self._sync_breaker_failure()
-                return {t: 0 for t in self.SYNC_TABLES}
-
-        results = {}
-        # Sync tables with compatible schemas
-        # bot_state uses per-row upsert and is critical for PnL — sync it FIRST
-        # so session_pnl isn't stalled behind large tables.
-        for table in self.SYNC_TABLES:
-            count = self._sync_table(table, supabase_client)
-            results[table] = count
-            if count > 0:
-                log.info("Synced %d rows from %s to Supabase", count, table)
-
-        return results
-
-    def get_sync_health(self) -> Dict[str, Any]:
-        """Return sync health metrics and circuit breaker state."""
-        now = time.time()
-        breaker_open = self._sync_breaker_open_until > 0 and now < self._sync_breaker_open_until
-        return {
-            **dict(self._sync_metrics),
-            "breaker_open": breaker_open,
-            "breaker_open_until": self._sync_breaker_open_until,
-            "breaker_failures": self._sync_breaker_failures,
-            "quarantined_rows": self.quarantine_count(),
-            "supabase_enabled": supabase_is_enabled(),
-            "auto_sync": self._auto_sync,
-        }
-
-    def get_sync_lag_stats(self) -> Dict[str, Any]:
-        """N3: mirror lag for the sync.lag event — unsynced row count and the
-        age (seconds) of the oldest unsynced row across the mirrored tables.
-        """
-        tables = self.SYNC_TABLES
-        total = 0
-        oldest = 0.0
-        conn = self._get_conn()
-        with self._lock:
-            for table in tables:
-                try:
-                    row = conn.execute(
-                        f"SELECT COUNT(*), "
-                        f"COALESCE(MAX((julianday('now') - julianday(created_at)) * 86400.0), 0.0) "
-                        f"FROM {table} WHERE synced = 0"
-                    ).fetchone()
-                    total += int(row[0] or 0)
-                    oldest = max(oldest, float(row[1] or 0.0))
-                except Exception as e:
-                    log.debug("get_sync_lag_stats(%s): %s", table, e)
-        return {
-            "unsynced_count": total,
-            "oldest_unsynced_age_s": oldest,
-            "last_success_ts": self._sync_metrics.get("last_sync_ts", 0.0),
-            "quarantined": self.quarantine_count(),
-        }
 
     def quarantine_count(self) -> int:
         """D3: rows moved to sync_quarantine (poison rows that failed N times)."""
@@ -2097,71 +1766,395 @@ class LocalDB:
             log.warning("record_spot_tick error: %s", e)
             return False
 
-    # H9: write-ahead order intent
-    def record_order_intent(self, order_id: str, ticker: str, side: str,
-                            price_cents: int, contracts: float, dollar_risk: float,
-                            venue: str, mode: str) -> bool:
-        """Record intent to place an order BEFORE the REST call.
-        Returns False on conflict (duplicate order_id)."""
-        import sqlite3
+    # Shared cross-venue exposure snapshots and reservations.
+    @staticmethod
+    def _canonical_asset(asset) -> Optional[str]:
+        if not isinstance(asset, str):
+            return None
+        asset = asset.strip()
+        if not asset or not asset.isalnum() or asset != asset.upper():
+            return None
+        return asset
+
+    @classmethod
+    def _clean_exposures(cls, exposures) -> Optional[Dict[str, float]]:
+        if not isinstance(exposures, dict):
+            return None
+        clean = {}
+        for asset, value in exposures.items():
+            asset = cls._canonical_asset(asset)
+            if asset is None:
+                return None
+            try:
+                value = float(value)
+            except (TypeError, ValueError):
+                return None
+            if not math.isfinite(value) or value < 0:
+                return None
+            clean[asset] = value
+        return clean
+
+    def upsert_venue_snapshot(self, *, venue: str, mode: str, cash: float,
+                              exposure: float, exposures: dict, source_ts: float,
+                              written_at: float = None) -> bool:
+        """Publish one venue snapshot; older source data never wins."""
+        if venue not in self.SHARED_EXPOSURE_VENUES or mode not in ("dry", "live"):
+            return False
+        exposures = self._clean_exposures(exposures)
+        if exposures is None:
+            return False
+        try:
+            cash = float(cash)
+            exposure = float(exposure)
+            source_ts = float(source_ts)
+            written_at = time.time() if written_at is None else float(written_at)
+        except (TypeError, ValueError):
+            return False
+        values = (cash, exposure, source_ts, written_at)
+        if any(not math.isfinite(value) for value in values):
+            return False
+        if cash < 0 or exposure < 0 or source_ts <= 0 or written_at <= 0:
+            return False
         conn = self._get_conn()
         with self._lock:
             try:
+                cur = conn.execute("""
+                    INSERT INTO venue_exposure_snapshots
+                    (venue, mode, cash, exposure, asset_exposure_json,
+                     source_ts, written_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(venue, mode) DO UPDATE SET
+                        cash = excluded.cash,
+                        exposure = excluded.exposure,
+                        asset_exposure_json = excluded.asset_exposure_json,
+                        source_ts = excluded.source_ts,
+                        written_at = excluded.written_at
+                    WHERE excluded.source_ts >= venue_exposure_snapshots.source_ts
+                """, (venue, mode, cash, exposure, json.dumps(exposures, sort_keys=True),
+                      source_ts, written_at))
+                conn.commit()
+                return cur.rowcount > 0
+            except Exception:
+                conn.rollback()
+                return False
+
+    def _fresh_snapshots(self, conn, mode: str, now: float,
+                         max_snapshot_age_seconds: float) -> Optional[Dict[str, dict]]:
+        if mode not in ("dry", "live"):
+            return None
+        try:
+            from sizing import VenueExposureSnapshot
+        except (ImportError, AttributeError):
+            return None
+        try:
+            now = float(now)
+            max_age = float(max_snapshot_age_seconds)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(now) or not math.isfinite(max_age) or max_age < 0:
+            return None
+        rows = conn.execute("""
+            SELECT venue, mode, cash, exposure, asset_exposure_json,
+                   source_ts, written_at
+            FROM venue_exposure_snapshots WHERE mode = ?
+        """, (mode,)).fetchall()
+        snapshots = {}
+        for row in rows:
+            venue = row[0]
+            if venue not in self.SHARED_EXPOSURE_VENUES:
+                return None
+            try:
+                exposures = self._clean_exposures(json.loads(row[4]))
+                cash = float(row[2])
+                exposure = float(row[3])
+                source_ts = float(row[5])
+                written_at = float(row[6])
+            except (TypeError, ValueError, json.JSONDecodeError):
+                return None
+            if exposures is None or any(not math.isfinite(v) for v in
+                                        (cash, exposure, source_ts, written_at)):
+                return None
+            if cash < 0 or exposure < 0 or not 0 <= now - source_ts <= max_age:
+                return None
+            try:
+                snapshots[venue] = VenueExposureSnapshot(
+                    venue=venue, mode=row[1], source_ts=source_ts,
+                    cash=cash, exposure=exposure, exposures=exposures)
+            except (TypeError, ValueError):
+                return None
+        if set(snapshots) != set(self.SHARED_EXPOSURE_VENUES):
+            return None
+        return snapshots
+
+    def load_fresh_snapshots(self, mode: str, *, now: float = None,
+                             max_snapshot_age_seconds: float = 5.0) -> Optional[Dict[str, dict]]:
+        """Return both fresh venue snapshots for one mode, or None."""
+        now = time.time() if now is None else now
+        try:
+            with self._lock:
+                return self._fresh_snapshots(
+                    self._get_conn(), mode, now, max_snapshot_age_seconds)
+        except Exception:
+            return None
+
+    # H9: write-ahead order intent
+    def record_order_intent(self, order_id: str, ticker: str, side: str,
+                            price_cents: int, contracts: float, dollar_risk: float,
+                            venue: str, mode: str, *, asset: str = None,
+                            correlated_cap_pct: float = None, now: float = None,
+                            max_snapshot_age_seconds: float = 5.0) -> bool:
+        """Persist intent before ordering, optionally under a shared asset cap.
+
+        Correlated calls atomically write pending_send and its reservation.
+        False always means the caller must not submit the order.
+        """
+        asset = self._canonical_asset(asset) if asset is not None else None
+        if asset is None and correlated_cap_pct is not None:
+            return False
+        if asset is not None and correlated_cap_pct is None:
+            return False
+        conn = self._get_conn()
+        with self._lock:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                if asset is not None:
+                    if venue not in self.SHARED_EXPOSURE_VENUES:
+                        conn.rollback()
+                        return False
+                    now = time.time() if now is None else now
+                    snapshots = self._fresh_snapshots(
+                        conn, mode, now, max_snapshot_age_seconds)
+                    cap_pct = float(correlated_cap_pct)
+                    dollars = float(dollar_risk)
+                    if (snapshots is None or not math.isfinite(cap_pct)
+                            or not 0 <= cap_pct <= 1
+                            or not math.isfinite(dollars) or dollars <= 0):
+                        conn.rollback()
+                        return False
+                    if any(asset not in snapshot.exposures
+                           for snapshot in snapshots.values()):
+                        conn.rollback()
+                        return False
+                    from sizing import ExposureReservation, shared_exposure_cap_dollars
+                    reservation_rows = conn.execute("""
+                        SELECT venue, status, dollars, confirmed_at
+                        FROM correlated_reservations
+                        WHERE mode = ? AND asset = ? AND status IN ('pending', 'confirmed')
+                    """, (mode, asset)).fetchall()
+                    reservations = []
+                    for row_venue, status, row_dollars, confirmed_at in reservation_rows:
+                        if status == "confirmed" and confirmed_at is None:
+                            conn.rollback()
+                            return False
+                        if confirmed_at is not None:
+                            confirmed_at = float(confirmed_at)
+                            if not math.isfinite(confirmed_at):
+                                conn.rollback()
+                                return False
+                        reservations.append(ExposureReservation(
+                            venue=row_venue, mode=mode, asset=asset,
+                            dollars=float(row_dollars), status=status,
+                            confirmed_at=confirmed_at))
+                    allowed = float(shared_exposure_cap_dollars(
+                        asset, dollars, snapshots, reservations=reservations,
+                        mode=mode, correlated_cap_pct=cap_pct, now=float(now),
+                        max_snapshot_age_seconds=max_snapshot_age_seconds))
+                    if not math.isfinite(allowed) or allowed != dollars:
+                        conn.rollback()
+                        return False
                 conn.execute(
                     "INSERT INTO pending_send "
                     "(order_id, ticker, side, price_cents, contracts, dollar_risk, venue, mode) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (order_id, ticker, side, price_cents, contracts, dollar_risk, venue, mode))
+                if asset is not None:
+                    conn.execute(
+                        "INSERT INTO correlated_reservations "
+                        "(order_id, venue, mode, asset, dollars, status, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, 'pending', ?)",
+                        (order_id, venue, mode, asset, dollars, float(now)))
                 conn.commit()
                 return True
             except sqlite3.IntegrityError:
-                # UNIQUE constraint on order_id — another process/thread already recorded this intent
+                conn.rollback()
                 log.warning("record_order_intent(%s): duplicate intent_id (collision)", order_id)
                 return False
             except Exception as e:
+                conn.rollback()
                 log.warning("record_order_intent(%s) error: %s", order_id, e)
+                return False
+
+    @staticmethod
+    def _confirm_intent_conn(conn, order_id: str, venue_order_id: str,
+                             venue_status: str, confirmed_at: float) -> bool:
+        reservation = conn.execute(
+            "SELECT status FROM correlated_reservations WHERE order_id = ?",
+            (order_id,)).fetchone()
+        if reservation is not None and reservation[0] != "pending":
+            return False
+        confirmed_text = datetime.fromtimestamp(confirmed_at, timezone.utc).isoformat()
+        cur = conn.execute(
+            "UPDATE pending_send SET status = 'confirmed', confirmed_at = ?, "
+            "venue_order_id = ?, venue_status = ? "
+            "WHERE order_id = ? AND status = 'pending'",
+            (confirmed_text, venue_order_id, venue_status, order_id))
+        if cur.rowcount != 1:
+            return False
+        if reservation is not None:
+            cur = conn.execute(
+                "UPDATE correlated_reservations SET status = 'confirmed', "
+                "confirmed_at = ? WHERE order_id = ? AND status = 'pending'",
+                (confirmed_at, order_id))
+            if cur.rowcount != 1:
+                return False
+        return True
+
+    def confirm_order_intent(self, order_id: str, *, venue_order_id: str = "",
+                             venue_status: str = "filled",
+                             confirmed_at: float = None) -> bool:
+        """Explicitly confirm an intent and its correlated reservation."""
+        try:
+            confirmed_at = time.time() if confirmed_at is None else float(confirmed_at)
+            if not math.isfinite(confirmed_at) or confirmed_at <= 0:
+                return False
+        except (TypeError, ValueError):
+            return False
+        conn = self._get_conn()
+        with self._lock:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                ok = self._confirm_intent_conn(
+                    conn, order_id, venue_order_id, venue_status, confirmed_at)
+                if not ok:
+                    conn.rollback()
+                    return False
+                conn.commit()
+                return True
+            except Exception:
+                conn.rollback()
                 return False
 
     def confirm_order_intent_by_ticker(self, ticker: str, side: str,
                                        venue_order_id: str = "",
-                                       venue_status: str = "filled") -> bool:
-        """H9: confirm the oldest pending intent for ticker+side. The order loop
-        allows only one resting entry per ticker, so this is unambiguous."""
+                                       venue_status: str = "filled", *,
+                                       venue: str, mode: str) -> bool:
+        """Confirm the oldest pending intent only in this venue and mode."""
         conn = self._get_conn()
         with self._lock:
             try:
-                cur = conn.execute(
-                    "UPDATE pending_send SET status = 'confirmed', "
-                    "confirmed_at = datetime('now'), venue_order_id = ?, "
-                    "venue_status = ? WHERE id = ("
-                    " SELECT id FROM pending_send WHERE status = 'pending'"
-                    " AND ticker = ? AND side = ? ORDER BY id ASC LIMIT 1)",
-                    (venue_order_id, venue_status, ticker, side))
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT order_id FROM pending_send WHERE status = 'pending' "
+                    "AND ticker = ? AND side = ? AND venue = ? AND mode = ? "
+                    "ORDER BY id ASC LIMIT 1",
+                    (ticker, side, venue, mode)).fetchone()
+                if row is None:
+                    conn.rollback()
+                    return False
+                ok = self._confirm_intent_conn(
+                    conn, row[0], venue_order_id, venue_status, time.time())
+                if not ok:
+                    conn.rollback()
+                    return False
                 conn.commit()
-                if cur.rowcount == 0:
-                    log.warning("confirm_order_intent_by_ticker(%s,%s): no pending intent matched",
-                                ticker, side)
-                return cur.rowcount > 0
+                return True
             except Exception as e:
+                conn.rollback()
                 log.warning("confirm_order_intent_by_ticker(%s,%s) error: %s",
                             ticker, side, e)
                 return False
 
-    def cancel_order_intent(self, order_id: str, venue_status: str = "cancelled") -> bool:
-        """Mark an order intent as cancelled (no fill)."""
+    @staticmethod
+    def _release_intent_conn(conn, order_id: str, venue_status: str,
+                             released_at: float, require_reservation: bool) -> bool:
+        reservation = conn.execute(
+            "SELECT status FROM correlated_reservations WHERE order_id = ?",
+            (order_id,)).fetchone()
+        if reservation is None:
+            if require_reservation:
+                return False
+        elif reservation[0] != "pending":
+            return False
+        else:
+            cur = conn.execute(
+                "UPDATE correlated_reservations SET status = 'released', "
+                "released_at = ? WHERE order_id = ? AND status = 'pending'",
+                (released_at, order_id))
+            if cur.rowcount != 1:
+                return False
+        released_text = datetime.fromtimestamp(released_at, timezone.utc).isoformat()
+        cur = conn.execute(
+            "UPDATE pending_send SET status = 'cancelled', confirmed_at = ?, "
+            "venue_status = ? WHERE order_id = ? AND status = 'pending'",
+            (released_text, venue_status, order_id))
+        if reservation is not None and cur.rowcount != 1:
+            return False
+        return True
+
+    def release_correlated_reservation(self, order_id: str, *,
+                                       venue_status: str = "rejected",
+                                       released_at: float = None) -> bool:
+        """Release a pending reservation only on explicit rejection."""
+        try:
+            released_at = time.time() if released_at is None else float(released_at)
+            if not math.isfinite(released_at) or released_at <= 0:
+                return False
+        except (TypeError, ValueError):
+            return False
         conn = self._get_conn()
         with self._lock:
             try:
-                conn.execute(
-                    "UPDATE pending_send SET status = 'cancelled', "
-                    "confirmed_at = datetime('now'), venue_status = ? "
-                    "WHERE order_id = ?",
-                    (venue_status, order_id))
+                conn.execute("BEGIN IMMEDIATE")
+                ok = self._release_intent_conn(
+                    conn, order_id, venue_status, released_at, True)
+                if not ok:
+                    conn.rollback()
+                    return False
+                conn.commit()
+                return True
+            except Exception:
+                conn.rollback()
+                return False
+
+    def cancel_order_intent(self, order_id: str, venue_status: str = "cancelled") -> bool:
+        """Cancel an intent and release any linked correlated reservation."""
+        conn = self._get_conn()
+        with self._lock:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                ok = self._release_intent_conn(
+                    conn, order_id, venue_status, time.time(), False)
+                if not ok:
+                    conn.rollback()
+                    return False
                 conn.commit()
                 return True
             except Exception as e:
+                conn.rollback()
                 log.warning("cancel_order_intent(%s) error: %s", order_id, e)
                 return False
+
+    def reconcile_correlated_reservations(self, mode: str = None) -> Optional[List[dict]]:
+        """Read pending reservations without age-pruning or resolving ambiguity."""
+        if mode is not None and mode not in ("dry", "live"):
+            return None
+        try:
+            with self._lock:
+                where = "AND r.mode = ?" if mode is not None else ""
+                params = (mode,) if mode is not None else ()
+                rows = self._get_conn().execute(f"""
+                    SELECT r.order_id, r.venue, r.mode, r.asset, r.dollars,
+                           r.status, r.created_at, p.ticker, p.side, p.status
+                    FROM correlated_reservations r
+                    LEFT JOIN pending_send p ON p.order_id = r.order_id
+                    WHERE r.status = 'pending' {where}
+                    ORDER BY r.created_at, r.order_id
+                """, params).fetchall()
+            keys = ("order_id", "venue", "mode", "asset", "dollars", "status",
+                    "created_at", "ticker", "side", "intent_status")
+            return [dict(zip(keys, row)) for row in rows]
+        except Exception:
+            return None
 
     def get_pending_sends(self, limit: int = 100) -> List[Dict[str, Any]]:
         """Get pending order intents for reconciliation."""
@@ -2268,11 +2261,10 @@ class LocalDB:
         created_at), terminal pending_send rows ('confirmed', 'cancelled',
         'failed') older than pending_keep_days, delivered bus_inbox rows older
         than inbox_keep_days, and terminal control_inbox/event_outbox rows
-        (applied/rejected/sent/dead) older than inbox_keep_days. A 'pending'
-        intent older than stale_pending_hours is marked 'failed' rather than
-        deleted: a 15-minute market has long settled, so the intent is dead,
-        but the audit trail stays. 'pending' rows are never deleted — they are
-        live intents.
+        (applied/rejected/sent/dead) older than inbox_keep_days. Pending intents
+        are never deleted or failed by age: venue acceptance may be ambiguous,
+        so only an explicit resolution may change their state. The legacy
+        stale_pending_hours argument is accepted but ignored.
 
         J8: alert_history rows older than alert_keep_days (default 28 days)
         are also deleted. sync_quarantine rows (poison rows) older than
@@ -2322,13 +2314,7 @@ class LocalDB:
                     "WHERE quarantined_at < datetime('now', ?)",
                     (f"-{int(quarantine_keep_days)} days",))
                 quarantine_deleted = cur.rowcount
-                cur = conn.execute(
-                    "UPDATE pending_send SET status = 'failed', "
-                    "venue_status = 'abandoned_stale', "
-                    "confirmed_at = datetime('now') "
-                    "WHERE status = 'pending' AND created_at < datetime('now', ?)",
-                    (f"-{int(stale_pending_hours)} hours",))
-                pending_abandoned = cur.rowcount
+                pending_abandoned = 0
                 # T13-12: spot ticks are telemetry — pruned with the hourly
                 # retention pass (ts is unix seconds).
                 cur = conn.execute(
@@ -2382,49 +2368,8 @@ class LocalDB:
                         "max_ms": round(vals[-1], 2)})
         return out
 
-    def _sync_loop(self):
-        """Background sync loop with exponential backoff on persistent failures (M2)."""
-        while not self._stop_sync.is_set():
-            # Use backoff if we have consecutive failures, otherwise normal interval
-            wait_time = self._sync_backoff_seconds if self._sync_backoff_seconds > 0 else SYNC_INTERVAL
-            self._stop_sync.wait(wait_time)
-            if not self._stop_sync.is_set():
-                try:
-                    self.sync_to_supabase()
-                    # Success: reset backoff
-                    if self._sync_consecutive_failures > 0:
-                        log.info("Supabase sync recovered after %d failures", self._sync_consecutive_failures)
-                    self._sync_consecutive_failures = 0
-                    self._sync_backoff_seconds = 0.0
-                except Exception as e:
-                    self._sync_consecutive_failures += 1
-                    # Exponential backoff: double each failure, capped at max
-                    self._sync_backoff_seconds = min(
-                        SYNC_INTERVAL * (2 ** (self._sync_consecutive_failures - 1)),
-                        self._sync_max_backoff_seconds
-                    )
-                    log.warning("Background sync error (failure %d/%d, next retry in %.0fs): %s",
-                                self._sync_consecutive_failures, int(self._sync_max_backoff_seconds / SYNC_INTERVAL) + 1,
-                                self._sync_backoff_seconds, e)
-
-    def _start_sync_thread(self):
-        """Start background sync thread."""
-        if self._sync_thread is None or not self._sync_thread.is_alive():
-            self._stop_sync.clear()
-            self._sync_thread = threading.Thread(target=self._sync_loop, daemon=True)
-            self._sync_thread.start()
-            log.info("Background Supabase sync started (interval: %ds)", SYNC_INTERVAL)
-
-    def stop_sync(self):
-        """Stop background sync thread."""
-        self._stop_sync.set()
-        if self._sync_thread and self._sync_thread.is_alive():
-            self._sync_thread.join(timeout=5)
-            log.info("Background Supabase sync stopped")
-
     def close(self):
-        """Close database connection and stop sync."""
-        self.stop_sync()
+        """Close the thread-local database connection."""
         if hasattr(self, "_local") and hasattr(self._local, "conn") and self._local.conn:
             try:
                 self._local.conn.close()
@@ -2445,6 +2390,18 @@ def get_local_db(db_path: str | None = None) -> LocalDB:
     if path_str not in _local_dbs:
         _local_dbs[path_str] = LocalDB(db_path=path_str)
     return _local_dbs[path_str]
+
+
+_shared_exposure_dbs: dict[str, LocalDB] = {}
+
+
+def get_shared_exposure_db(db_path: str | None = None) -> LocalDB:
+    """Return the one cross-venue reservation DB, separate from trader state."""
+    path_str = str(db_path or os.environ.get("SUPERBOT_SHARED_EXPOSURE_DB_PATH")
+                   or DB_DIR / "superbot_shared_exposure.db")
+    if path_str not in _shared_exposure_dbs:
+        _shared_exposure_dbs[path_str] = LocalDB(db_path=path_str)
+    return _shared_exposure_dbs[path_str]
 
 
 def get_poly_db_path(mode: str = "dry") -> Path:
@@ -2468,8 +2425,8 @@ class PolyLocalDB(LocalDB):
     """D2: Polymarket US local-first system of record.
 
     The JSON snapshot (poly_us_state.json) and JSONL ledgers remain the
-    crash-recovery export; this DB is the queryable record and the Supabase
-    sync source. Same WAL/backup properties as the kalshi LocalDB.
+    crash-recovery export; this DB is the queryable record. Same WAL/backup
+    properties as the kalshi LocalDB.
     """
 
     SYNC_TABLES = ("poly_orders", "poly_positions", "poly_fills",
@@ -3069,7 +3026,7 @@ class PolyLocalDB(LocalDB):
             return False
 
 class LocalDBAPI:
-    """SupabaseClient-compatible API using local database."""
+    """Legacy database API backed only by local SQLite."""
     
     def __init__(self):
         self.db = get_local_db()
@@ -3109,17 +3066,12 @@ class LocalDBAPI:
         """Always True for local DB — no external credentials needed."""
         return True
     
-    def sync_now(self) -> Dict[str, int]:
-        """Manually trigger sync to Supabase."""
-        return self.db.sync_to_supabase()
-
-
 # Global LocalDB API instance (lazy)
 _local_db_api: Optional[LocalDBAPI] = None
 
 
 def get_local_db_api() -> LocalDBAPI:
-    """Get or create the global LocalDBAPI instance (SupabaseClient-compatible)."""
+    """Get or create the global local SQLite API instance."""
     global _local_db_api
     if _local_db_api is None:
         _local_db_api = LocalDBAPI()

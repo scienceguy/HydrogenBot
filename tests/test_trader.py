@@ -81,6 +81,8 @@ def test_pre_trade_check_blocks_cash_floor(fresh_state, mock_client, monkeypatch
     """_pre_trade_check blocks trades that breach cash floor even after sizing."""
     # Force a scenario where sizing allows a trade but cash floor blocks it
     # Use very small cash so even the Kelly-sized trade breaches floor
+    monkeypatch.setattr(config, "MIN_CASH_ABSOLUTE", 10.0)
+    monkeypatch.setattr(config, "CASH_FLOOR_PCT", 0.50)
     
     sig = MagicMock()
     sig.dollar_risk = 5.0  # Small enough for Kelly, but would breach floor
@@ -291,8 +293,11 @@ def test_hedge_contracts_are_two_decimal_fractions():
     # Patch config to use hedge band that matches test data (HEDGE band 82-88)
     with patch('signals.config.HEDGE_MIN_NO_ENTRY_CENTS', 82), \
          patch('signals.config.HEDGE_MAX_NO_ENTRY_CENTS', 88), \
+         patch('signals.config.ENTRY_WINDOW_START_MIN', 13.0), \
+         patch('signals.config.ENTRY_WINDOW_END_MIN', 14.5), \
+         patch('signals._risk_mgr.kelly_size', return_value=100.0), \
          patch('signals.config.NO_PRICE_IS_COMPLEMENT', False):
-        res = _evaluate_hedge(m, 1.0)
+        res = _evaluate_hedge(m, 10.0)
         sig = res[0]
         assert sig.is_trade
         # Kelly sizing now determines position size; verify it's a valid 2-decimal fraction
@@ -1025,6 +1030,7 @@ def test_paper_exit_charges_taker_exit_fee_when_config_on(monkeypatch):
     exit, silently diverging from live."""
     import config as _cfg
     from fees import buy_cash_out, sell_cash_in
+    monkeypatch.setattr(_cfg, "PAPER_TAKER_EXIT_FEE", True)
     monkeypatch.setattr(_cfg, "DRY_RUN", True)
     # Mock the local ledger so _book_exit crediting is deterministic.
     ledger = MagicMock()
@@ -1056,6 +1062,7 @@ def test_paper_exit_fee_config_off_restores_entry_fee(monkeypatch):
     a taker entry, paper books the entry fee and a free exit."""
     import config as _cfg
     from fees import buy_cash_out, sell_cash_in
+    monkeypatch.setattr(_cfg, "PAPER_TAKER_EXIT_FEE", False)
     monkeypatch.setattr(_cfg, "AGGRESSIVE_FILL", True)
     monkeypatch.setattr(_cfg, "DRY_RUN", True)
     ledger = MagicMock()
@@ -1158,6 +1165,35 @@ def test_paper_position_is_persisted_and_reloaded(tmp_path, monkeypatch):
     assert fresh.position_risk["KXBTC15M-X"] == pytest.approx(3 * 0.90)
 
 
+def test_paper_cash_and_positions_survive_restart_with_new_seed(tmp_path, monkeypatch):
+    import paper_mode
+
+    monkeypatch.setattr(config, "DRY_RUN", True)
+    monkeypatch.setattr(config, "DRY_STARTING_BALANCE", 100.0)
+    monkeypatch.setattr(paper_mode, "STATE_FILE", tmp_path / "paper_state.json")
+    monkeypatch.setattr(trader, "PAPER_POSITIONS_FILE", tmp_path / "paper_positions.json")
+    paper_mode._state = None
+
+    first = trader.BotState()
+    position = {
+        "side": "no", "entry_price": 90, "contracts": 3,
+        "order_id": "paper-order", "paper": True,
+    }
+    first.positions["KXBTC15M-X"] = position
+    trader._save_paper_positions(first.positions)
+    paper_mode.add_pnl(5.0)
+
+    monkeypatch.setattr(config, "DRY_STARTING_BALANCE", 999.0)
+    paper_mode._state = None
+    restarted = trader.BotState()
+
+    assert paper_mode.start_balance() == 100.0
+    assert paper_mode.pnl() == 5.0
+    assert restarted.positions == {"KXBTC15M-X": position}
+    assert restarted.position_risk["KXBTC15M-X"] == pytest.approx(2.70)
+    assert paper_mode.cash(sum(restarted.position_risk.values())) == pytest.approx(102.30)
+
+
 def test_paper_positions_are_not_loaded_in_live_mode(tmp_path, monkeypatch):
     """Live mode reads real positions from the exchange, never this file."""
     import config as _cfg
@@ -1178,6 +1214,22 @@ def test_settle_pnl_maker_entry_pays_no_fee(monkeypatch):
     pnl, fee = trader._settle_pnl(10.0, 97, 1.00, entry_taker=False)
     assert fee == 0.0
     assert pnl == pytest.approx(10.0 * (1.00 - 0.97), abs=1e-6)
+
+
+def test_settlement_and_exit_buy_cost_pass_series_to_fee_math(monkeypatch):
+    calls = []
+    real_buy = trader.fees.buy_cash_out
+
+    def buy_with_series(contracts, price, multiplier=1.0, taker=True, series=None):
+        calls.append(series)
+        return real_buy(contracts, price, multiplier=multiplier, taker=taker)
+
+    monkeypatch.setattr(trader.fees, "buy_cash_out", buy_with_series)
+    monkeypatch.setattr(trader.fees, "taker_multiplier", lambda series: 1.0)
+    trader._settle_pnl(1.0, 95, 1.0, True, series="KXBTC15M")
+    trader._exit_pnl_math(1.0, 95, 100, True, False, series="KXBTC15M")
+    assert calls
+    assert set(calls) == {"KXBTC15M"}
 
 
 def test_settle_pnl_taker_entry_pays_the_fee_it_would_pay_live(monkeypatch):
@@ -1608,6 +1660,7 @@ def test_p3_positions_failure_sentinel_blocks_order_placement(monkeypatch):
     client = MagicMock()
     client.get_positions.side_effect = Exception("500 internal server error")
     client.get_orders.return_value = []
+    client.get_market.return_value = {"expiration_value": None}
     client.invalidate_markets.return_value = None
 
     test_state = trader.BotState()
@@ -1708,6 +1761,8 @@ def test_p9_dry_run_fill_increments_trades_placed_once(monkeypatch):
     )
     monkeypatch.setattr(trader, "find_active_markets", lambda c: [market])
 
+    trader._ml_model = None
+    trader._ladder_strategy = None
     _reset_cycle_state(monkeypatch)
     trader.state.window["budget"] = 100.0
     trader.state.window["used"] = 0.0
@@ -1719,14 +1774,7 @@ def test_p9_dry_run_fill_increments_trades_placed_once(monkeypatch):
     )
     monkeypatch.setattr(trader, "find_active_markets", lambda c: [market])
 
-    _reset_cycle_state(monkeypatch)
-    # Isolate module-level caches that prior tests may have mutated without
-    # monkeypatch (e.g. TestMLModelLoading sets trader._ml_model directly).
-    trader._ml_model = None
-    trader._ladder_strategy = None
-    trader.state.window["budget"] = 100.0
-    trader.state.window["used"] = 0.0
-
+    # The resting paper maker fills on the next cycle, exactly once.
     trader.cycle(client)
 
     # Exactly one fill was recorded → trades_placed == 1, not 2.
@@ -1879,16 +1927,8 @@ def test_place_poly_order_guarded_by_polymarket_enabled(monkeypatch):
     trader._place_poly_order(sig)
 
 
-def test_place_poly_order_poly_leg_places_nothing_until_slug_resolution_lands(monkeypatch, caplog):
-    """T15-01 money-path guard for _place_poly_order.
-
-    With Polymarket execution enabled and credentials present the Poly leg
-    must still place NO order: live 15m slug resolution is not built yet
-    (verified 2026-11-22: per-asset prefixes cpc-btc-/cpceth-/cpcsol-/cpcxrp-,
-    plain cpc-{asset}- guesses 404 outside BTC). Any future slug-resolution
-    change must flip this test deliberately.
-    """
-    import logging
+def test_place_poly_order_incomplete_identity_places_nothing(monkeypatch):
+    """An enabled Poly leg must not place without a complete market identity."""
     from unittest.mock import MagicMock
 
     import config
@@ -1908,9 +1948,7 @@ def test_place_poly_order_poly_leg_places_nothing_until_slug_resolution_lands(mo
     sig.side = "yes"
     sig.entry_price = 95
 
-    with caplog.at_level(logging.DEBUG):
-        trader._place_poly_order(sig)
+    trader._place_poly_order(sig)
 
-    assert placed == [], "enabled Poly leg must place no order before slug resolution"
+    assert placed == [], "enabled Poly leg must place no order with incomplete identity"
     assert client.place_order.call_count == 0
-    assert any("unresolved live 15m" in r.getMessage() for r in caplog.records)

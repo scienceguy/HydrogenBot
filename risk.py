@@ -6,6 +6,7 @@ Pulls from kalshi_15m_bot (70% cash floor, 30% exposure ceiling, 8% per trade,
 take, position tracking).
 """
 import logging
+import math
 import re
 import time
 from dataclasses import dataclass, field
@@ -39,9 +40,6 @@ def market_asset(key: str) -> str:
     # Fallback to regex for unknown formats
     m = _ASSET_RE.match(s)
     return m.group(1) if m else s
-
-
-
 
 
 @dataclass
@@ -139,11 +137,10 @@ class RiskManager:
         peak = max(self.state.session_high, self.state.start_balance)
         drawdown = (total_value - peak) / peak
 
-        # Halt threshold is always config.DRAWDOWN_HALT_PCT; the paper-only
-        # relaxation has been removed (guards now always apply).
+        # Dry and live use the same drawdown threshold and recovery rule.
         halt_pct = config.DRAWDOWN_HALT_PCT
 
-        if drawdown <= -halt_pct and not self.state.halted:  # reviewed: halt_pct is paper-swapped above, live unchanged
+        if drawdown <= -halt_pct and not self.state.halted:
             self.state.halted = True
             self.state.halted_at = time.time()  # reviewed: halt start time bounds the block (B3)
             self.state.halt_reason = (
@@ -253,8 +250,9 @@ class RiskManager:
                 return True, self.state.halt_reason
         return False, "ok"
 
-    def kelly_size(self, win_prob: float, entry_price_cents: int, 
-                   total_balance: float, aggressive_fill: bool = True) -> float:
+    def kelly_size(self, win_prob: float, entry_price_cents: int,
+                   total_balance: float, aggressive_fill: bool = True,
+                   series: str | None = None) -> float:
         """Calculate fractional Kelly bet size in dollars.
         
         Kelly fraction = (p * b - q) / b where:
@@ -286,11 +284,11 @@ class RiskManager:
         # Apply fractional Kelly multiplier
         kelly_fraction *= config.KELLY_FRACTION
         
-        # Must have positive edge after fees
-        # Net EV per contract = p * profit - q * loss - fee
-        # For MAKER mode (aggressive_fill=False), fee = 0
-        fee_rate = fees.FEE_RATE if aggressive_fill else 0.0
-        fee_per_contract = fee_rate * (entry_price_cents / 100.0) * (profit_cents / 100.0)
+        # Net EV is dollars per contract; MIN_EV_EDGE_PCT=0.05 means 5c.
+        price_dollars = entry_price_cents / 100.0
+        fee_per_contract = (fees.taker_fee_dollars(1.0, price_dollars, series=series)
+                            if aggressive_fill else
+                            fees.maker_fee_dollars(1.0, price_dollars, series=series))
         net_ev = p * (profit_cents / 100.0) - q * (loss_cents / 100.0) - fee_per_contract
         
         # Use small epsilon for floating-point comparison (net_ev can be 0.009999... vs 0.01)
@@ -307,6 +305,8 @@ class RiskManager:
 
     def check_liquidity(self, market, side: str) -> Tuple[bool, str]:
         """Check orderbook spread and depth for liquidity protection."""
+        if side not in ("yes", "no"):
+            return False, f"invalid side={side!r}"
         if side == "yes":
             bid = market.yes_bid
             ask = market.yes_ask
@@ -316,9 +316,15 @@ class RiskManager:
             ask = market.no_ask
             depth = market.no_liquidity or 0
         
-        if bid is None or ask is None:
+        if (isinstance(bid, bool) or isinstance(ask, bool)
+                or not isinstance(bid, (int, float))
+                or not isinstance(ask, (int, float))):
             return False, f"no {side} book (bid={bid}, ask={ask})"
-        
+        if not (math.isfinite(bid) and math.isfinite(ask)):
+            return False, f"invalid {side} book (bid={bid}, ask={ask})"
+        if not (1 <= bid <= 99 and 1 <= ask <= 99 and bid < ask):
+            return False, f"invalid {side} book (bid={bid}, ask={ask})"
+
         spread = ask - bid
         if spread > config.MAX_SPREAD_CENTS:
             return False, f"spread {spread}c > max {config.MAX_SPREAD_CENTS}c"
@@ -442,14 +448,14 @@ class RiskManager:
                           mark_to_market_exposure: float = None,
                           ticker: str = None,
                           win_prob: float = None,
-                          entry_price_cents: int = None) -> float:
+                          entry_price_cents: int = None,
+                          aggressive_fill: bool | None = None) -> float:
         """
         Maximum we can spend on one trade right now.
         Returns 0.0 if no trades should be placed.
 
-        paper=True uses the dry-run knobs (see config.PAPER_*): a paper run
-        must be able to buy one 75-95c favourite contract or it never trades
-        and never compounds.
+        The paper flag is retained for caller compatibility only. Every guard
+        and financial constraint is identical to live.
 
         If mark_to_market_exposure is provided, it's used for the exposure
         ceiling check (more accurate than cost-basis). The cost-basis exposure
@@ -458,12 +464,11 @@ class RiskManager:
         If ticker, win_prob, entry_price_cents are provided, applies Kelly sizing
         with min EV edge (Pillar B).
         """
-        # Guards always apply; the paper-only guard bypass has been removed.
-        if self.state.halted:  # reviewed: live drawdown halt blocks all sizing
+        if self.state.halted:  # reviewed: drawdown halt blocks all sizing
             return 0.0
 
         # Consecutive loss cooldown (from Momentum v16), time-bounded (B3)
-        if self._loss_cooldown_active():  # reviewed: live cooling-off after 3 straight losses, expires LOSS_COOLDOWN_MINUTES after it started
+        if self._loss_cooldown_active():  # reviewed: cooling-off after 3 straight losses expires after the configured interval
             return 0.0
 
         portfolio = cash + exposure
@@ -508,8 +513,10 @@ class RiskManager:
 
         # Kelly sizing with min EV edge (Pillar B)
         if ticker and win_prob is not None and entry_price_cents is not None:
-            kelly_dollars = self.kelly_size(  # reviewed: pass aggressive_fill for MAKER/TAKER fee difference
-                win_prob, entry_price_cents, portfolio, aggressive_fill=config.AGGRESSIVE_FILL
+            taker = config.AGGRESSIVE_FILL if aggressive_fill is None else aggressive_fill
+            kelly_dollars = self.kelly_size(
+                win_prob, entry_price_cents, portfolio, aggressive_fill=taker,
+                series=fees.series_from_ticker(ticker),
             )
             per_trade_cap = min(per_trade_cap, kelly_dollars)
 
@@ -528,45 +535,39 @@ class RiskManager:
               win_prob: float = None,
               entry_price_cents: int = None,
               market=None,
-              side: str = "") -> Tuple[bool, str]:
+              side: str = "",
+              aggressive_fill: bool | None = None) -> Tuple[bool, str]:
         """Final pre-order check. Returns (allowed, reason)."""
-        # Guards always apply; the paper-only guard bypass has been removed.
-        if self.state.halted:  # reviewed: pure read of halt state; daily window roll happens at cycle boundary via check_halt_and_reset()
-            # S4 fix: use pure is_halted read; daily window roll happens at cycle boundary
-            if self.is_halted:  # reviewed: pure read of halt state; daily window roll happens at cycle boundary via check_halt_and_reset()
-                # Daily loss circuit breaker takes precedence over generic halt message
-                # reviewed: K6 daily-loss halt message priority
-                if "daily loss" in self.state.halt_reason:
-                    return False, f"daily loss circuit breaker: {self.state.halt_reason}"
-                # reviewed: live drawdown halt blocks every new order
-                return False, f"session halted ({self.state.halt_reason})"
+        # S4 fix: use pure is_halted read; daily window roll happens at cycle boundary
+        if self.is_halted:  # reviewed: daily window roll happens at cycle boundary via check_halt_and_reset()
+            # Daily loss circuit breaker takes precedence over generic halt message
+            if "daily loss" in self.state.halt_reason:
+                return False, f"daily loss circuit breaker: {self.state.halt_reason}"
+            return False, f"session halted ({self.state.halt_reason})"
 
-            if self._loss_cooldown_active():  # reviewed: live cooling-off after 3 straight losses, expires LOSS_COOLDOWN_MINUTES after it started
-                return False, "consecutive loss cooldown"
+        if self._loss_cooldown_active():  # reviewed: cooldown expires after the configured interval
+            return False, "consecutive loss cooldown"
 
-            # Per-market daily loss limit check. The config value is a fraction of
-            # total portfolio value (cash + exposure), so it scales with the full
-            # account. Using cash alone makes the limit artificially tight when
-            # exposure is high (cash << total_value).
-            # reviewed: base market daily limit on actual mark-to-market equity so limits tighten during drawdowns
-            portfolio_value = max(total_value or (cash + exposure), 1.0)
-            market_limit = portfolio_value * config.MARKET_DAILY_LOSS_PCT
-            if self.market_loss_exceeded(ticker, market_limit):  # reviewed: live per-market realized+unrealized loss cap
-                return False, f"market daily loss limit reached: {self.market_loss_total(ticker):.2f} >= {market_limit:.2f}"
+        # Per-market daily loss limit uses the full portfolio value.
+        portfolio_value = max(total_value or (cash + exposure), 1.0)
+        market_limit = portfolio_value * config.MARKET_DAILY_LOSS_PCT
+        if self.market_loss_exceeded(ticker, market_limit):
+            return False, f"market daily loss limit reached: {self.market_loss_total(ticker):.2f} >= {market_limit:.2f}"
 
-            # Liquidity/slippage protection (Pillar B)
-            if market:
-                if side not in ("yes", "no"):  # reviewed: explicit check replaces assert for production safety
-                    return False, f"risk.check called with invalid side={side!r}"
-                liq_ok, liq_reason = self.check_liquidity(market, side)
-                if not liq_ok:
-                    return False, f"liquidity check failed: {liq_reason}"
+        # Liquidity/slippage protection (Pillar B)
+        if market:
+            if side not in ("yes", "no"):  # reviewed: explicit check replaces assert for production safety
+                return False, f"risk.check called with invalid side={side!r}"
+            liq_ok, liq_reason = self.check_liquidity(market, side)
+            if not liq_ok:
+                return False, f"liquidity check failed: {liq_reason}"
 
         mtm_exp = (total_value - cash) if (total_value is not None and cash is not None) else None
         max_trade = self.max_trade_dollars(
             cash, exposure, resting_orders_value, paper=paper, 
             mark_to_market_exposure=mtm_exp,
-            ticker=ticker, win_prob=win_prob, entry_price_cents=entry_price_cents
+            ticker=ticker, win_prob=win_prob, entry_price_cents=entry_price_cents,
+            aggressive_fill=aggressive_fill,
         )
 
         if trade_cost > max_trade:
@@ -577,9 +578,8 @@ class RiskManager:
                 f"portfolio=${portfolio:.2f})"
             )
 
-        # Microstructure bootstrap: on balances under $10.00, allow $0.00 cash floor
-        # so the bot can deploy cash on small accounts. Applied identically in both
-        # modes — the $10 threshold and $0 floor bind the same way regardless of mode.
+        # On micro-balances (<$10.00), allow $0.00 cash floor for microstructure bootstrap
+        # reviewed: microstructure bootstrap allows deploying cash on accounts under $10
         if (cash + exposure) < 10.0:
             min_cash = 0.00
         else:

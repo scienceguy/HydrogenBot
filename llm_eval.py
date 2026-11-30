@@ -132,7 +132,7 @@ def _resolve_api_key(env_key: str) -> str:
 
     Keeps secrets out of `.env`/source: set NVIDIA_API_KEY_FILE to a chmod-600
     file instead of pasting the key inline. Refuses to read files with
-    world-readable permissions (mode & 0o077), matching supabase_client.py.
+    world-readable permissions (mode & 0o077), matching local secret handling.
     """
     key = os.environ.get(env_key, "")
     if key:

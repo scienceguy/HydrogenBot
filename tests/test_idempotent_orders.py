@@ -44,7 +44,7 @@ def _resp(status, body=None, text=""):
 
     def _raise():
         if status >= 400:
-            raise requests.HTTPError(f"{status} error")
+            raise requests.HTTPError(f"{status} error: {text}")
     r.raise_for_status = _raise
     return r
 
@@ -199,3 +199,71 @@ def test_post_409_raises_duplicate_error(monkeypatch):
     with pytest.raises(KalshiDuplicateOrderError):
         client._request("POST", "/portfolio/events/orders", json={"ticker": "T"})
     assert req.call_count == 1
+
+
+def test_forced_taker_signal_passes_explicit_ioc_to_client():
+    state = trader_mod.BotState()
+    client = MagicMock()
+    client.place_order.return_value = {"order_id": "O-TAKER"}
+    sig = _sig()
+    sig.force_taker = True
+    out = state._place_order(client, sig, "coid-taker")
+    assert out["order_id"] == "O-TAKER"
+    assert client.place_order.call_args.kwargs["post_only"] is False
+    assert client.place_order.call_args.kwargs["time_in_force"] == "immediate_or_cancel"
+
+
+@pytest.mark.parametrize("status,error_type", [
+    (409, KalshiDuplicateOrderError),
+    (401, Exception),
+    (500, Exception),
+])
+def test_error_logs_and_exceptions_redact_response_body(
+        monkeypatch, caplog, status, error_type):
+    import logging
+    secret = "credential-and-account-details-must-not-leak"
+    client = _make_client(monkeypatch)
+    monkeypatch.setattr(client.session, "request",
+                        MagicMock(return_value=_resp(status, text=secret)))
+    with caplog.at_level(logging.WARNING, logger="kalshi_client"):
+        with pytest.raises(error_type) as exc_info:
+            client._request("POST", "/portfolio/events/orders", json={})
+    assert secret not in caplog.text
+    assert secret not in str(exc_info.value)
+
+
+def test_request_exception_log_excludes_raw_error(monkeypatch, caplog):
+    import logging
+    secret = "sensitive-transport-detail"
+    client = _make_client(monkeypatch)
+    monkeypatch.setattr(client.session, "request",
+                        MagicMock(side_effect=requests.ConnectionError(secret)))
+    with caplog.at_level(logging.WARNING, logger="kalshi_client"):
+        with pytest.raises(requests.ConnectionError):
+            client._request("POST", "/portfolio/events/orders", json={})
+    assert secret not in caplog.text
+
+
+def test_inline_private_key_parser_error_excludes_original_error(monkeypatch):
+    secret = "sensitive-pem-parser-detail"
+    monkeypatch.setattr(config, "KALSHI_KEY_FILE", "")
+    monkeypatch.setattr(config, "KALSHI_PRIVATE_KEY_CONTENT", "not-a-key")
+    client = KalshiClient.__new__(KalshiClient)
+    with patch("kalshi_client.serialization.load_pem_private_key",
+               side_effect=ValueError(secret)):
+        with pytest.raises(ValueError) as exc_info:
+            client._load_private_key()
+    assert secret not in str(exc_info.value)
+
+
+def test_key_verification_error_redacts_key_id_and_original_error():
+    client = KalshiClient.__new__(KalshiClient)
+    client.key_id = "sensitive-key-id"
+    client._verified = False
+    client.get_markets = MagicMock(
+        side_effect=RuntimeError("sensitive-response-body"))
+    with pytest.raises(RuntimeError) as exc_info:
+        client._verify_key()
+    message = str(exc_info.value)
+    assert "sensitive-key-id" not in message
+    assert "sensitive-response-body" not in message

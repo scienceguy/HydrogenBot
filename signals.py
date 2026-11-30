@@ -12,7 +12,6 @@ Returns a list of TradeSignal (0 or 1 per market).
 import json
 import logging
 import math
-from expiry_core import get_expiry_min_prob
 import os
 import time
 import uuid
@@ -903,18 +902,19 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
             )
             trade_prob = model_prob if direction == "YES" else (1.0 - model_prob)
             
-            # Dynamic final-60s confidence gate (S17-06) — via expiry_core.get_expiry_min_prob
-            # Formula: get_expiry_min_prob(seconds_to_expiry) with .98@60s, .96@37.5s, .94@15s
-            # t < 15: blocks new entries, hold-to-expiry only (raises ValueError)
-            # t > 60: falls back to static config.MODEL_PROB_MIN
-            try:
-                dynamic_min = get_expiry_min_prob(minutes_left * 60)
-            except ValueError:
-                # t < 15: new entries blocked inside final 15 seconds
-                _pass(f"Hold-to-expiry: blocked inside final 15s")
-                continue
-            if trade_prob < dynamic_min:
-                _pass(f"Below dynamic threshold {dynamic_min:.2f}")
+            # High-EV hurdle for taker: model prob >= 0.96
+            # reviewed: MODEL_PROB_MIN gate prevents EV collapse per backtest evidence
+            if trade_prob < config.MODEL_PROB_MIN:
+                n_cands = _size(entry_c, max_dollars, max_contracts, win_prob=trade_prob, 
+                                total_balance=max_dollars / config.BALANCE_PCT_PER_TRADE if config.BALANCE_PCT_PER_TRADE > 0 else 0,
+                                aggressive_fill=True)
+                results.append(TradeSignal(
+                    "PASS", side, entry_c, n_cands, 0.0,
+                    f"Model prob {trade_prob*100:.0f}% below hurdle "
+                    f"{config.MODEL_PROB_MIN*100:.0f}% (ask={entry_c}c)",
+                    market,
+                    win_prob=trade_prob,
+                ))
                 continue
             edge = edge_cents(trade_prob, entry_c, fee_cents)
             log.info(
@@ -992,18 +992,16 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                 if market.minutes_left < 1.0 else 0,
             )
             trade_prob = model_prob if direction == "YES" else (1.0 - model_prob)
-            # Dynamic final-60s confidence gate (S17-06) — via expiry_core.get_expiry_min_prob
-            # Formula: get_expiry_min_prob(seconds_to_expiry) with .98@60s, .96@37.5s, .94@15s
-            # t < 15: blocks new entries, hold-to-expiry only (raises ValueError)
-            # t > 60: falls back to static config.MODEL_PROB_MIN
-            try:
-                dynamic_min = get_expiry_min_prob(minutes_left * 60)
-            except ValueError:
-                # t < 15: new entries blocked inside final 15 seconds
-                _pass(f"Hold-to-expiry: blocked inside final 15s")
-                continue
-            if trade_prob < dynamic_min:
-                _pass(f"Below dynamic threshold {dynamic_min:.2f}")
+            if trade_prob < config.MODEL_PROB_MIN:
+                n_cands = _size(maker_price_c, max_dollars, max_contracts, win_prob=trade_prob,
+                                total_balance=max_dollars / config.BALANCE_PCT_PER_TRADE if config.BALANCE_PCT_PER_TRADE > 0 else 0,
+                                aggressive_fill=False)
+                results.append(TradeSignal(
+                    "PASS", side, maker_price_c, n_cands, 0.0,
+                    f"MAKER model prob {trade_prob*100:.0f}% below hurdle {config.MODEL_PROB_MIN*100:.0f}%",
+                    market,
+                    win_prob=trade_prob,
+                ))
                 continue
             adverse_buf = float(getattr(config, "MAKER_ADVERSE_BUFFER_CENTS", 0.5)) if getattr(config, "MAKER_MOMENTUM_ENABLED", True) else 0.0
             edge = edge_cents(trade_prob, maker_price_c, fee_cents) - adverse_buf

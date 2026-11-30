@@ -117,7 +117,8 @@ def maker_fee_dollars(contracts: float, price_dollars: float, series: str | None
     Charged by the venue when a resting order FILLS on a maker-fee series —
     never on cancel, and never on standard series. 0 contracts -> 0.0.
     """
-    if contracts <= 0 or price_dollars <= 0:  # reviewed: zero contracts/price books zero fee — a cancelled order pays nothing (B6)
+    if (contracts <= 0 or price_dollars <= 0 or price_dollars >= 1.0
+            or not math.isfinite(contracts) or not math.isfinite(price_dollars)):
         return 0.0
     info = series_fee_info(series)
     if not info or not series_has_maker_fees(info.get("fee_type")):  # reviewed: maker fee only on series whose fee_type includes maker fees — standard series stay free for resting orders (B6)
@@ -134,7 +135,8 @@ def taker_fee_dollars(contracts: float, price_dollars: float, multiplier: float 
     ``series`` applies the series' fee_multiplier on top of ``multiplier``
     (B6); with no series data the standard model (multiplier 1.0) applies.
     """
-    if contracts <= 0 or price_dollars <= 0:
+    if (contracts <= 0 or price_dollars <= 0 or price_dollars >= 1.0
+            or not math.isfinite(contracts) or not math.isfinite(price_dollars)):
         return 0.0
     if series is not None:  # reviewed: unknown series keep multiplier 1.0 — standard taker model unchanged (B6)
         multiplier = multiplier * taker_multiplier(series)
@@ -149,21 +151,27 @@ def taker_fee_cents(contracts: float, price_dollars: float, multiplier: float = 
 
 
 def buy_cash_out(contracts: float, price_dollars: float, multiplier: float = 1.0,
-                 taker: bool = True) -> float:
+                 taker: bool = True, series: str | None = None) -> float:
     """Exact cash leaving the balance for a buy, per the rounding rules.
 
-    Kalshi charges the fee to the taker only, and settlement is not a trade.
-    A maker limit order therefore pays no fee: pass taker=False for our own
-    posted orders and for settlement payouts.
+    Pass taker=False for posted orders and settlement payouts. Maker-fee
+    series still charge their fill fee; standard series remain fee-free.
     """
+    if (contracts <= 0 or price_dollars <= 0 or price_dollars >= 1.0
+            or not math.isfinite(contracts) or not math.isfinite(price_dollars)):
+        return 0.0
     cost = contracts * price_dollars
-    fee = taker_fee_dollars(contracts, price_dollars, multiplier) if taker else 0.0
+    fee = (taker_fee_dollars(contracts, price_dollars, multiplier, series=series)
+           if taker else maker_fee_dollars(contracts, price_dollars, series=series))
     return math.ceil((cost + fee) * 100 - 1e-9) / 100.0
 
 
 def sell_cash_in(contracts: float, price_dollars: float, multiplier: float = 1.0,
                  taker: bool = True) -> float:
     """Exact cash credited for a sell (revenue minus fee, floored to the cent grid)."""
+    if (contracts <= 0 or price_dollars < 0 or price_dollars > 1.0
+            or not math.isfinite(contracts) or not math.isfinite(price_dollars)):
+        return 0.0
     proceeds = contracts * price_dollars
     fee = taker_fee_dollars(contracts, price_dollars, multiplier) if taker else 0.0
     return math.floor((proceeds - fee) * 100 + 1e-9) / 100.0

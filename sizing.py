@@ -34,6 +34,112 @@ class VenueBalance:
     
 
 @dataclass
+class VenueExposureSnapshot:
+    """One venue's complete, mode-scoped asset exposure snapshot."""
+    venue: str
+    mode: str
+    source_ts: float
+    cash: float
+    exposure: float
+    exposures: Dict[str, float]
+
+
+@dataclass
+class ExposureReservation:
+    """An atomic reservation recorded by the caller's protected database."""
+    venue: str
+    mode: str
+    asset: str
+    dollars: float
+    status: str
+    confirmed_at: float | None = None
+
+
+def shared_exposure_cap_dollars(
+        asset: str, new_dollars: float, snapshots, reservations=(),
+        *, mode: str, correlated_cap_pct: float, now: float,
+        max_snapshot_age_seconds: float = 5.0) -> float:
+    """Return new_dollars when it fits the shared cap, otherwise zero.
+
+    Used exposure includes pending reservations and confirmed reservations
+    newer than their venue snapshot. Missing, stale, unknown, or invalid data
+    fails closed. The helper performs no database or observability calls.
+    """
+    def nonnegative(value):
+        if isinstance(value, bool):
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        return number if math.isfinite(number) and number >= 0 else None
+
+    if mode not in ("dry", "live") or not isinstance(asset, str) or not asset.strip():
+        return 0.0
+    new = nonnegative(new_dollars)
+    cap_pct = nonnegative(correlated_cap_pct)
+    current_time = nonnegative(now)
+    max_age = nonnegative(max_snapshot_age_seconds)
+    if new is None or cap_pct is None or cap_pct > 1 or current_time is None or max_age is None:
+        return 0.0
+
+    asset = asset.strip().upper()
+    combined_equity = 0.0
+    used = 0.0
+    source_times = {}
+    for venue in ("kalshi", "polymarket_us"):
+        try:
+            snapshot = snapshots.get(venue)
+            exposures = snapshot.exposures
+            if (snapshot.venue != venue or snapshot.mode != mode
+                    or asset not in exposures):
+                return 0.0
+            source_ts = nonnegative(snapshot.source_ts)
+            cash = nonnegative(snapshot.cash)
+            total_exposure = nonnegative(snapshot.exposure)
+            asset_exposure = nonnegative(exposures[asset])
+        except (AttributeError, TypeError):
+            return 0.0
+        if None in (source_ts, cash, total_exposure, asset_exposure):
+            return 0.0
+        if source_ts > current_time or current_time - source_ts > max_age:
+            return 0.0
+        source_times[venue] = source_ts
+        combined_equity += cash + total_exposure
+        used += asset_exposure
+
+    for reservation in reservations or ():
+        try:
+            if reservation.mode != mode:
+                continue
+            if not isinstance(reservation.asset, str):
+                return 0.0
+            if reservation.asset.strip().upper() != asset:
+                continue
+            if reservation.venue not in source_times:
+                return 0.0
+            dollars = nonnegative(reservation.dollars)
+            status = reservation.status.strip().lower()
+        except (AttributeError, TypeError):
+            return 0.0
+        if dollars is None:
+            return 0.0
+        if status == "pending":
+            used += dollars
+        elif status == "confirmed":
+            confirmed_at = nonnegative(reservation.confirmed_at)
+            if confirmed_at is None:
+                return 0.0
+            if confirmed_at > source_times[reservation.venue]:
+                used += dollars
+        else:
+            return 0.0
+
+    remaining = max(0.0, combined_equity * cap_pct - used)
+    return new if new <= remaining else 0.0
+
+
+@dataclass
 class SizingConstraints:
     """All constraints that apply to a sizing decision."""
     # Kelly fraction ceiling
@@ -92,8 +198,9 @@ class SizingInputs:
     # Resting orders value
     resting_orders_value: float = 0.0
     
-    # Paper mode
+    # Paper mode and per-signal execution style
     paper: bool = False
+    aggressive_fill: bool | None = None
 
 
 @dataclass
@@ -196,10 +303,10 @@ def calculate_net_ev(win_prob: float, entry_price_cents: int,
     loss = p_dollars
     q = 1.0 - win_prob
     
-    # Fee
-    fee_rate = fees.FEE_RATE if aggressive_fill else 0.0
-    fee = fee_rate * p_dollars * profit
-    
+    # Net EV is dollars per contract; MIN_EV_EDGE_PCT=0.05 means 5c.
+    fee = (fees.taker_fee_dollars(1.0, p_dollars, series=series)
+           if aggressive_fill else fees.maker_fee_dollars(1.0, p_dollars, series=series))
+
     net_ev = win_prob * profit - q * loss - fee
     return net_ev
 
@@ -278,17 +385,21 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
             warnings=["Zero or negative portfolio value"]
         )
     
-    # Calculate net EV and check minimum edge
+    # Calculate net EV with this signal's execution style, not a global mode.
+    taker = config.AGGRESSIVE_FILL if inputs.aggressive_fill is None else inputs.aggressive_fill
     net_ev = calculate_net_ev(
         inputs.win_prob, inputs.entry_price_cents,
-        aggressive_fill=config.AGGRESSIVE_FILL, series=inputs.series
+        aggressive_fill=taker, series=inputs.series
     )
     
     entry_price_dollars = inputs.entry_price_cents / 100.0
     edge_cents = net_ev * 100.0
     
-    if net_ev < config.MIN_EV_EDGE_PCT - 1e-10:
-        warnings.append(f"Net EV ${net_ev:.4f} < min edge ${config.MIN_EV_EDGE_PCT:.4f}")
+    if net_ev < config.MIN_EV_EDGE_PCT - 1e-10 or inputs.depth_at_price <= 0:
+        if net_ev < config.MIN_EV_EDGE_PCT - 1e-10:
+            warnings.append(f"Net EV ${net_ev:.4f} < min edge ${config.MIN_EV_EDGE_PCT:.4f}")
+        if inputs.depth_at_price <= 0:
+            warnings.append("No executable depth at entry price")
         return SizingResult(
             size_dollars=0.0, size_contracts=0, kelly_dollars=0.0,
             depth_cap_dollars=0.0, impact_adjusted_dollars=0.0,
@@ -296,7 +407,7 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
             exposure_room_dollars=0.0, per_trade_cap_dollars=0.0,
             min_ev_edge_cents=constraints.min_ev_edge_cents,
             win_prob_used=inputs.win_prob, edge_cents=edge_cents,
-            constraints_binding=["min_ev_edge"],
+            constraints_binding=["depth" if inputs.depth_at_price <= 0 else "min_ev_edge"],
             venue_balances_used=venue_balances_used,
             warnings=warnings
         )
@@ -304,7 +415,7 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
     # 1. Kelly sizing on LOWER edge bound
     kelly_fraction = calculate_kelly_fraction(
         inputs.win_prob, inputs.entry_price_cents,
-        aggressive_fill=config.AGGRESSIVE_FILL
+        aggressive_fill=taker
     )
     kelly_fraction *= constraints.kelly_fraction  # Apply fractional Kelly ceiling
     kelly_dollars = kelly_fraction * portfolio
@@ -392,14 +503,17 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
         if size_dollars <= cap + 1e-10:  # Allow tiny FP differences
             binding.append(name)
     
-    # Convert to contracts (floor to integer)
-    if inputs.entry_price_cents > 0:
-        size_contracts = int(size_dollars / entry_price_dollars)
-    else:
-        size_contracts = 0
-    
-    # Recalculate actual dollar size from integer contracts
-    actual_size_dollars = size_contracts * entry_price_dollars
+    # Convert with fee-inclusive cash, then undo any cent-rounding overflow.
+    fee_per_contract = (fees.taker_fee_dollars(1.0, entry_price_dollars, series=inputs.series)
+                        if taker else fees.maker_fee_dollars(1.0, entry_price_dollars, series=inputs.series))
+    effective_price = entry_price_dollars + fee_per_contract
+    size_contracts = int(size_dollars / effective_price) if effective_price > 0 else 0
+    actual_size_dollars = fees.buy_cash_out(
+        size_contracts, entry_price_dollars, taker=taker, series=inputs.series)
+    while size_contracts > 0 and actual_size_dollars > size_dollars + 1e-9:
+        size_contracts -= 1
+        actual_size_dollars = fees.buy_cash_out(
+            size_contracts, entry_price_dollars, taker=taker, series=inputs.series)
     
     return SizingResult(
         size_dollars=actual_size_dollars,

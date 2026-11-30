@@ -64,7 +64,8 @@ def test_take_profit_sells_yes_at_bid(exits_on, monkeypatch):
     trader.state.positions["KXBTC15M-1"] = _pos(30)
     booked = _run(monkeypatch, client, (52, 47, 5.0))
     client.sell_position.assert_called_once_with(
-        "KXBTC15M-1", "yes", 2, 52, client_order_id=ANY)
+        "KXBTC15M-1", "yes", 2, 52, client_order_id=ANY,
+        time_in_force="immediate_or_cancel")
     assert len(booked) == 1
     assert "take profit" in booked[0][5]
 
@@ -74,7 +75,8 @@ def test_stop_loss_sells_yes_at_bid(exits_on, monkeypatch):
     trader.state.positions["KXBTC15M-1"] = _pos(30)
     booked = _run(monkeypatch, client, (18, 81, 5.0))
     client.sell_position.assert_called_once_with(
-        "KXBTC15M-1", "yes", 2, 18, client_order_id=ANY)
+        "KXBTC15M-1", "yes", 2, 18, client_order_id=ANY,
+        time_in_force="immediate_or_cancel")
     assert "stop loss" in booked[0][5]
 
 
@@ -83,7 +85,8 @@ def test_no_side_uses_no_bid(exits_on, monkeypatch):
     trader.state.positions["KXBTC15M-1"] = _pos(60, side="no")
     booked = _run(monkeypatch, client, (38, 80, 5.0))
     client.sell_position.assert_called_once_with(
-        "KXBTC15M-1", "no", 2, 80, client_order_id=ANY)
+        "KXBTC15M-1", "no", 2, 80, client_order_id=ANY,
+        time_in_force="immediate_or_cancel")
     assert len(booked) == 1
 
 
@@ -321,6 +324,7 @@ def test_manage_exits_confirms_venue_contracts_before_drop(monkeypatch):
     # K7 only runs in live mode (not DRY_RUN)
     monkeypatch.setattr(trader.config, "DRY_RUN", False)
     monkeypatch.setattr(trader.config, "EXIT_ENABLED", True)
+    monkeypatch.setattr(trader.config, "EXIT_STOP_LOSS_CENTS", 10)
 
     # First call: venue says 0 contracts -> position dropped
     monkeypatch.setattr(trader, "_venue_contracts", lambda c, t, s, p=None: 0.0)

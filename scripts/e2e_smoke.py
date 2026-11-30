@@ -380,9 +380,9 @@ def check_pillar_4_agent_bus() -> tuple:
         server.stop()
 
 
-# ── pillar 5: local-first DB mirror ────────────────────────────────────
-def check_pillar_5_db_mirror(db) -> tuple:
-    name = "5 local-first DB mirror"
+# --- pillar 5: local SQLite persistence ---------------------------------
+def check_pillar_5_local_db(db) -> tuple:
+    name = "5 local SQLite persistence"
     ts = datetime.now(timezone.utc).isoformat()
 
     if not db.insert_order({"ts": ts, "ticker": "X1-SMOKE", "side": "yes",
@@ -398,20 +398,19 @@ def check_pillar_5_db_mirror(db) -> tuple:
     orders = db.get_unsynced_orders()
     signals = db.get_unsynced_signals()
     if not any(r.get("ticker") == "X1-SMOKE" for r in orders):
-        return name, False, "order row not readable back from the mirror"
+        return name, False, "order row not readable back from local SQLite"
     if not any(r.get("ticker") == "X1-SMOKE" for r in signals):
-        return name, False, "signal row not readable back from the mirror"
+        return name, False, "signal row not readable back from local SQLite"
 
     try:
         status = db.get_sync_status()
     except Exception as e:
         return name, False, f"get_sync_status not callable: {e}"
     if not isinstance(status, dict) or "orders" not in status or "signals" not in status:
-        return name, False, f"sync status missing table keys: {status}"
+        return name, False, f"legacy flag counts missing table keys: {status}"
 
-    return name, True, (f"order+signal roundtrip ok; "
-                        f"unsynced: orders={status['orders']}, "
-                        f"signals={status['signals']}")
+    return name, True, (f"order+signal roundtrip ok; legacy synced flags clear: "
+                        f"orders={status['orders']}, signals={status['signals']}")
 
 
 # ── pillar 6: kalshi — three real dry-run cycles ───────────────────────
@@ -868,7 +867,7 @@ def run_all() -> list:
         results.append(check_pillar_2_outbox(db))
         results.append(check_pillar_3_control_lane(db))
         results.append(check_pillar_4_agent_bus())
-        results.append(check_pillar_5_db_mirror(db))
+        results.append(check_pillar_5_local_db(db))
         # Clear control_inbox so pillars 6/7 see only their own commands.
         try:
             db._get_conn().execute("DELETE FROM control_inbox")

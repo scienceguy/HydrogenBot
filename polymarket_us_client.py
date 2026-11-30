@@ -13,8 +13,10 @@ Never logs or prints credential values.
 import json
 import logging
 import os
+import stat
 import time
 from pathlib import Path
+from urllib.parse import quote, urlencode
 
 from polymarket_us import PolymarketUS
 from config import POLYMARKET_KEY_ID, POLYMARKET_SECRET_KEY
@@ -62,18 +64,31 @@ class PolymarketAPIError(Exception):
     pass
 
 
-class PolymarketOrderAmbiguous(Exception):
-    """Raised when a Polymarket order outcome cannot be disambiguated.
+class PolymarketOrderAmbiguous(PolymarketAPIError):
+    """A create may have been accepted; reconcile before any retry."""
 
-    This happens when the venue reports an order state that is neither
-    definitively filled nor definitively open — e.g. a partial fill that
-    cannot be confirmed, or a settlement-state mismatch. Callers should
-    not blind-retry; instead they should surface the ambiguity for operator
-    review or fallback to fail-closed behaviour.
-    """
 
+def _create_outcome_ambiguous(error: Exception) -> bool:
+    name = type(error).__name__.lower()
+    status = getattr(error, "status_code", None)
+    return (isinstance(error, TimeoutError)
+            or "timeout" in name or "connection" in name
+            or status in (408, 409, 429)
+            or isinstance(status, int) and 500 <= status <= 599)
 
 # ── Credential loading (reads from config, then env, then BW mirror) ───────────
+
+def _read_mirror_value(path: Path) -> str:
+    try:
+        mode = stat.S_IMODE(path.stat().st_mode)
+        if mode & 0o077:
+            log.warning("Refusing insecure Polymarket credential file %s", path)
+            return ""
+        data = json.loads(path.read_text())
+        return data.get("value", "")
+    except (json.JSONDecodeError, OSError):
+        return ""
+
 
 def _load_key_id() -> str:
     """Load POLYMARKET_KEY_ID from config, then env, then BW mirror. Returns empty string if none."""
@@ -89,11 +104,7 @@ def _load_key_id() -> str:
     _BW_DIR = Path(os.environ.get("BW_DIR", _default_bw))
     _key_file = _BW_DIR / "polymarket_api_key.json"
     if _key_file.exists():
-        try:
-            data = json.loads(_key_file.read_text())
-            return data.get("value", "")
-        except (json.JSONDecodeError, OSError):
-            return ""
+        return _read_mirror_value(_key_file)
     return ""
 
 def _load_secret_key() -> str:
@@ -110,11 +121,7 @@ def _load_secret_key() -> str:
     _BW_DIR = Path(os.environ.get("BW_DIR", _default_bw))
     _secret_file = _BW_DIR / "polymarket_secret_key.json"
     if _secret_file.exists():
-        try:
-            data = json.loads(_secret_file.read_text())
-            return data.get("value", "")
-        except (json.JSONDecodeError, OSError):
-            return ""
+        return _read_mirror_value(_secret_file)
     return ""
 
 _cached_client = None
@@ -185,7 +192,7 @@ def get_market_book(slug: str) -> dict:
             res = client.markets.book(slug)
             return res if isinstance(res, dict) else (res.model_dump() if hasattr(res, "model_dump") else {})
         except Exception as e:
-            log.warning("Poly get_market_book %s failed: %s", slug, e)
+            log.warning("Poly get_market_book %s failed: %s", slug, type(e).__name__)
             return {}
 
 def get_market_settlement(slug: str) -> dict | None:
@@ -210,7 +217,7 @@ def get_market_settlement(slug: str) -> dict | None:
         err_str = str(e).lower()
         if "404" in err_str or "not found" in err_str or "not settled" in err_str:
             return None
-        log.warning("Settlement lookup failed for %s: %s", slug, e)
+        log.warning("Settlement lookup failed for %s: %s", slug, type(e).__name__)
         return None
 
 def get_events(limit: int = 100) -> list:
@@ -223,7 +230,7 @@ def get_events(limit: int = 100) -> list:
             return res.get("events", []) or []
         return getattr(res, "events", []) or []
     except Exception as e:
-        log.warning("Poly get_events failed: %s", e)
+        log.warning("Poly get_events failed: %s", type(e).__name__)
         return []
 
 def get_event_by_slug(slug: str) -> dict:
@@ -234,7 +241,7 @@ def get_event_by_slug(slug: str) -> dict:
         res = client.events.retrieve_by_slug(slug)
         return res if isinstance(res, dict) else (res.model_dump() if hasattr(res, "model_dump") else {})
     except Exception as e:
-        log.warning("Poly get_event_by_slug %s failed: %s", slug, e)
+        log.warning("Poly get_event_by_slug %s failed: %s", slug, type(e).__name__)
         return {}
 
 def search_events(query: str) -> list:
@@ -247,7 +254,7 @@ def search_events(query: str) -> list:
             return res.get("events", []) or []
         return getattr(res, "events", []) or []
     except Exception as e:
-        log.warning("Poly search_events %s failed: %s", query, e)
+        log.warning("Poly search_events %s failed: %s", query, type(e).__name__)
         return []
 
 # ── Authenticated API (portfolio & balances) ─────────────────────────────
@@ -268,7 +275,11 @@ def get_portfolio_positions() -> dict:
     """Fetch portfolio positions (authenticated endpoint)."""
     _enforce_rate_limit(lane="reads")
     client = _get_authenticated_client()
-    return client.get("/v1/portfolio/positions", authenticated=True)
+    try:
+        return client.get("/v1/portfolio/positions", authenticated=True)
+    except Exception as e:
+        raise PolymarketAPIError(
+            f"Portfolio positions failed: {type(e).__name__}") from None
 
 def prewarm() -> bool:
     """L6: pre-warm the persistent HTTP session at startup.
@@ -285,14 +296,18 @@ def prewarm() -> bool:
         client.get("/v1/account/balances", authenticated=True)
         return True
     except Exception as e:
-        log.debug("HTTP pre-warm failed (non-fatal): %s", e)
+        log.debug("HTTP pre-warm failed (non-fatal): %s", type(e).__name__)
         return False
 
 def get_account_balances() -> dict:
     """Fetch account balances (authenticated endpoint)."""
     _enforce_rate_limit(lane="reads")
     client = _get_authenticated_client()
-    return client.get("/v1/account/balances", authenticated=True)
+    try:
+        return client.get("/v1/account/balances", authenticated=True)
+    except Exception as e:
+        raise PolymarketAPIError(
+            f"Account balances failed: {type(e).__name__}") from None
 
 def usd_cash_balance(data: dict) -> float:
     """Extract USD cash from a /v1/account/balances response.
@@ -315,7 +330,7 @@ def health_check() -> bool:
         res = client.get("/v1/markets?limit=1", authenticated=False)
         return bool(res and isinstance(res, dict))
     except Exception as e:
-        log.warning("Polymarket US health check failed: %s", e)
+        log.warning("Polymarket US health check failed: %s", type(e).__name__)
         return False
 
 # Public aliases
@@ -359,7 +374,8 @@ def _poly_price(side: str, price_dollars: float) -> float:
     return round(1.0 - price_dollars, 4)
 
 def _build_order_params(slug: str, side: str, price_dollars: float,
-                        contracts: int, good_till_time: str | None = None) -> dict:
+                        contracts: int, good_till_time: str | None = None,
+                        client_order_id: str | None = None) -> dict:
     """F3: Build order params dict shared by preview_order and place_maker_order.
 
     Single source of truth for order construction to prevent drift on money path.
@@ -379,10 +395,13 @@ def _build_order_params(slug: str, side: str, price_dollars: float,
     }
     if good_till_time:
         params["goodTillTime"] = good_till_time
+    if client_order_id:
+        params["clientOrderId"] = client_order_id
     return params
 
 def preview_order(slug: str, side: str, price_dollars: float,
-                  contracts: int, good_till_time: str | None = None) -> dict | None:
+                  contracts: int, good_till_time: str | None = None,
+                  client_order_id: str | None = None) -> dict | None:
     """Validate an order against Polymarket US production order preview API.
 
     Args:
@@ -397,7 +416,8 @@ def preview_order(slug: str, side: str, price_dollars: float,
     """
     _enforce_rate_limit(lane="orders")
     client = _get_authenticated_client()
-    params = _build_order_params(slug, side, price_dollars, contracts, good_till_time)
+    params = _build_order_params(
+        slug, side, price_dollars, contracts, good_till_time, client_order_id)
     try:
         resp = client.orders.preview({"request": params})
         # J4: Capture venue commission fields from preview response for fee model validation
@@ -415,12 +435,13 @@ def preview_order(slug: str, side: str, price_dollars: float,
         return resp
     except Exception as e:
         log.warning("Poly preview failed for %s %s @ %.4f: %s",
-                    slug, side, price_dollars, e)
+                    slug, side, price_dollars, type(e).__name__)
         return None
 
 def place_maker_order(slug: str, side: str, price_dollars: float,
                       contracts: int, preview: bool = True,
-                      good_till_time: str | None = None) -> dict | None:
+                      good_till_time: str | None = None,
+                      client_order_id: str | None = None) -> dict | None:
     """Place a fee-free maker limit order on Polymarket US.
 
     Uses ``participateDontInitiate=True`` so the order provides liquidity and
@@ -439,9 +460,14 @@ def place_maker_order(slug: str, side: str, price_dollars: float,
     Returns:
         The create response dict, or None on failure.
     """
+    if config.DRY_RUN:
+        log.warning("Poly create blocked by dry-run mode")
+        return None
+
     # Preview with GTD if requested
     if preview:
-        preview_resp = preview_order(slug, side, price_dollars, contracts, good_till_time)
+        preview_resp = preview_order(
+            slug, side, price_dollars, contracts, good_till_time, client_order_id)
         if preview_resp is None:
             return None
         # Check if preview succeeded with GTD
@@ -464,14 +490,18 @@ def place_maker_order(slug: str, side: str, price_dollars: float,
 
     _enforce_rate_limit(lane="orders")
     client = _get_authenticated_client()
-    params = _build_order_params(slug, side, price_dollars, contracts, good_till_time)
+    params = _build_order_params(
+        slug, side, price_dollars, contracts, good_till_time, client_order_id)
     # Create: place the order.
     try:
         resp = client.orders.create(params)
         return resp
     except Exception as e:
-        log.warning("Poly create failed for %s %s @ %.4f: %s",
-                    slug, side, price_dollars, e)
+        if _create_outcome_ambiguous(e):
+            raise PolymarketOrderAmbiguous(
+                f"Poly create outcome ambiguous: {type(e).__name__}") from None
+        log.warning("Poly create rejected for %s %s @ %.4f: %s",
+                    slug, side, price_dollars, type(e).__name__)
         return None
 
 def get_open_orders() -> list:
@@ -484,8 +514,84 @@ def get_open_orders() -> list:
     """
     _enforce_rate_limit(lane="orders")
     client = _get_authenticated_client()
-    resp = client.orders.list()
-    return resp.get("orders", []) or []
+    try:
+        resp = client.orders.list()
+        return resp.get("orders", []) or []
+    except Exception as e:
+        raise PolymarketAPIError(
+            f"Open orders failed: {type(e).__name__}") from None
+
+def get_order_by_id(order_id: str) -> dict:
+    """Fetch the authoritative order resource, never an open-list absence."""
+    _enforce_rate_limit(lane="orders")
+    client = _get_authenticated_client()
+    try:
+        return client.get(
+            f"/v1/order/{quote(str(order_id), safe='')}", authenticated=True)
+    except Exception as e:
+        raise PolymarketAPIError(
+            f"Order lookup failed: {type(e).__name__}") from None
+
+
+def find_order_by_client_order_id(client_order_id: str) -> dict | None:
+    """Find a durable client ID, then fetch its specific order resource."""
+    for order in get_open_orders():
+        if (client_order_id in (
+                order.get("clientOrderId"), order.get("client_order_id"))
+                and order.get("id")):
+            return get_order_by_id(order["id"])
+    client = _get_authenticated_client()
+    try:
+        for offset in range(0, 100000, 100):
+            _enforce_rate_limit(lane="orders")
+            resp = client.orders.list({
+                "limit": 100, "offset": offset, "includeClosed": True,
+            })
+            orders = resp.get("orders", []) or []
+            for order in orders:
+                if (client_order_id in (
+                        order.get("clientOrderId"), order.get("client_order_id"))
+                        and order.get("id")):
+                    return get_order_by_id(order["id"])
+            if len(orders) < 100:
+                break
+    except Exception as e:
+        raise PolymarketAPIError(
+            f"Order history failed: {type(e).__name__}") from None
+    return None
+
+
+def find_fill_by_client_order_id(client_order_id: str, market_slug: str) -> dict | None:
+    """Return only trade evidence linked to the durable client order ID."""
+    client = _get_authenticated_client()
+    cursor = ""
+    try:
+        for _ in range(100):
+            _enforce_rate_limit(lane="orders")
+            params = {
+                "types": "ACTIVITY_TYPE_TRADE", "marketSlug": market_slug,
+            }
+            if cursor:
+                params["cursor"] = cursor
+            resp = client.get(
+                f"/v1/portfolio/activities?{urlencode(params)}",
+                authenticated=True)
+            for activity in resp.get("activities", []) or []:
+                if activity.get("type") != "ACTIVITY_TYPE_TRADE":
+                    continue
+                trade = activity.get("trade") or {}
+                if client_order_id in (
+                        trade.get("clientOrderId"),
+                        trade.get("client_order_id")):
+                    return trade
+            cursor = resp.get("nextCursor") or ""
+            if resp.get("eof") or not cursor:
+                break
+    except Exception as e:
+        raise PolymarketAPIError(
+            f"Fill history failed: {type(e).__name__}") from None
+    return None
+
 
 def cancel_order(order_id: str, market_slug: str = "") -> bool:
     """Cancel a Polymarket US order by id and market slug.
@@ -493,6 +599,9 @@ def cancel_order(order_id: str, market_slug: str = "") -> bool:
     If market_slug is not provided, looks up the order's marketSlug from
     get_open_orders() so callers don't fail with BadRequestError.
     """
+    if config.DRY_RUN:
+        log.warning("Poly cancel blocked by dry-run mode")
+        return False
     _enforce_rate_limit(lane="orders")
     client = _get_authenticated_client()
     if not market_slug:
@@ -502,7 +611,7 @@ def cancel_order(order_id: str, market_slug: str = "") -> bool:
                     market_slug = o.get("marketSlug", "")
                     break
         except Exception as e:
-            log.warning("Poly cancel_order %s failed: could not list open orders: %s", order_id, e)
+            log.warning("Poly cancel_order %s failed: could not list open orders: %s", order_id, type(e).__name__)
             return False
     if not market_slug:
         log.warning("Poly cancel_order %s failed: market_slug required and not found in open orders", order_id)
@@ -511,7 +620,7 @@ def cancel_order(order_id: str, market_slug: str = "") -> bool:
         client.orders.cancel(order_id, {"marketSlug": market_slug})
         return True
     except Exception as e:
-        log.warning("Poly cancel_order %s failed: %s", order_id, e)
+        log.warning("Poly cancel_order %s failed: %s", order_id, type(e).__name__)
         return False
 
 def close_position(slug: str) -> bool:
@@ -519,13 +628,16 @@ def close_position(slug: str) -> bool:
 
     A4: Enforces rate limit like other order calls (orders lane).
     """
+    if config.DRY_RUN:
+        log.warning("Poly close_position blocked by dry-run mode")
+        return False
     _enforce_rate_limit(lane="orders")
     client = _get_authenticated_client()
     try:
         client.orders.close_position({"marketSlug": slug})
         return True
     except Exception as e:
-        log.warning("Poly close_position %s failed: %s", slug, e)
+        log.warning("Poly close_position %s failed: %s", slug, type(e).__name__)
         return False
 
 def find_order_by_client_order_id(client_order_id: str, market_slug: str = "") -> dict | None:
