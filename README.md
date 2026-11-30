@@ -1,10 +1,10 @@
 # Kalshi DeepBot
 
-Single-operator live-trading bot for Kalshi 15-minute binary crypto markets and Polymarket US.
+Single-operator paper-trading bot for Kalshi 15-minute binary crypto markets and Polymarket US.
 
 ## Overview
 
-Places favourite-maker limit orders (two-sided YES/NO at 92-99c), evaluates signals via an LLM with 4-layer fallback, writes signals/orders/bot-state to Supabase, and routes settlement P&L through n8n webhooks.
+Places favourite-maker limit orders (two-sided YES/NO at 92-99c), evaluates signals via an LLM with 4-layer fallback, writes signals/orders/bot-state to local SQLite, and routes settlement P&L through n8n webhooks.
 
 ## Quick Start (OCI VPS)
 
@@ -25,7 +25,6 @@ See `.env.example` for all required variables. Never commit real credentials.
 Secrets are stored in `~/.secrets/` (outside the repo):
 - `~/.secrets/kalshi_private.pem` -- Kalshi RSA private key (chmod 600)
 - `~/.secrets/n8n_api_key` -- n8n API key
-- `~/.secrets/supabase_service_key` -- Supabase service role key
 - `~/.secrets/bw/` -- Bitwarden mirror (one JSON per item, chmod 600)
 
 Run `python scripts/n8n_creds_sync.py` to sync credentials from the mirror into n8n.
@@ -43,7 +42,6 @@ Run `python scripts/n8n_creds_sync.py` to sync credentials from the mirror into 
 | `risk.py` | Risk management (cash floor, exposure ceiling, drawdown halt, per-market loss limit) |
 | `resilience.py` | Cycle supervisor with backoff and client rebuild |
 | `n8n_client.py` | n8n webhook/API client (health check + webhooks) |
-| `supabase_client.py` | Supabase REST client with circuit breaker + batch writes |
 | `llm_eval.py` | LLM trade evaluation (4-layer fallback, per-market verdict cache) |
 | `polymarket_us_client.py` | Polymarket US SDK wrapper (US API at api.polymarket.us) |
 | `poly_us_stream.py` | Private order/position stream for Polymarket US |
@@ -60,7 +58,6 @@ Run `python scripts/n8n_creds_sync.py` to sync credentials from the mirror into 
 | `ml_model_lgb.py` | LightGBM/XGBoost calibrated model (opt-in via `--ml-model`) |
 | `forecast14.py` | Multi-model 14-day equity forecaster |
 | `box_arbitrage.py` | Cross-venue box arb engine (YES/NO legs) |
-| `pnl_reconcile.py` | P&L reconciliation (local DB vs Supabase vs n8n) |
 | `backtest.py` / `backtest_engine.py` | Parameter sweep backtester (replay from stored ticks) |
 | `data_collector.py` | Market data collector for backtest DB |
 | `kalshieye_downloader.py` | Kalshi Eye orderbook downloader |
@@ -78,7 +75,7 @@ Run `python scripts/n8n_creds_sync.py` to sync credentials from the mirror into 
 Seven workflows injected into n8n via `inject_n8n_workflows.py` (direct DB upsert; REST API returns 401 upstream):
 - `superbot-backtest` -- Parameter sweep backtest
 - `superbot-collect` -- Market data collection
-- `superbot-trade` -- Settlement processor (webhook -> Supabase PATCH)
+- `superbot-trade` -- Settlement processor (webhook -> local SQLite)
 - `superbot-monitor` -- Position monitoring (ack-only)
 - `superbot-coordinate` -- Agent dispatch (task.request/ack)
 - `superbot-control` -- Signed control commands (pause/resume/reduce caps)
