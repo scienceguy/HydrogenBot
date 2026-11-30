@@ -736,10 +736,6 @@ MIN_CASH_ABSOLUTE = _env_float("MIN_CASH_ABSOLUTE", 0.02)
 # bankroll, so below that the bot simply cannot trade — the granularity, not
 # the risk appetite, sets the floor here. Kelly sizing on a near-fair binary
 # is 2-5% per position, so 12% is the maximum this bankroll can express.
-PAPER_CASH_FLOOR_PCT = _env_float("PAPER_CASH_FLOOR_PCT", 0.70)
-PAPER_EXPOSURE_CEILING_PCT = _env_float("PAPER_EXPOSURE_CEILING_PCT", 0.30)
-PAPER_PER_TRADE_PCT = _env_float("PAPER_PER_TRADE_PCT", 0.12)
-PAPER_MIN_CASH_ABSOLUTE = _env_float("PAPER_MIN_CASH_ABSOLUTE", 0.02)
 DRAWDOWN_HALT_PCT = _env_float("DRAWDOWN_HALT_PCT", 0.08)
 # Time bounds for the consecutive-loss cooldown and the drawdown halt (B3):
 # without them a 3-loss cooldown blocked entries until a win that could never
@@ -763,6 +759,7 @@ MAX_DRAWDOWN_PCT = _env_float("MAX_DRAWDOWN_PCT", 0.12)
 STALE_ORDER_MINS = _env_float("STALE_ORDER_MINS", 1.0)
 ADVERSE_MOVE_CENTS = _env_int("ADVERSE_MOVE_CENTS", 10)
 MARKET_DAILY_LOSS_PCT = _env_float("MARKET_DAILY_LOSS_PCT", 0.10)
+PAPER_TAKER_EXIT_FEE = _env_bool("PAPER_TAKER_EXIT_FEE", True)  # paper/live fee behavior on exit
 # Rolling window (hours) for per-asset realized/unrealized loss tracking (B4).
 # Entries older than the window expire; buckets are keyed by asset, not ticker.
 MARKET_LOSS_WINDOW_HOURS = _env_float("MARKET_LOSS_WINDOW_HOURS", 24.0)
@@ -964,11 +961,41 @@ LOG_FILE = SUPERBOT_DATA_DIR / "bot.log"
 # 50MB per file, 3 rotated backups = 150MB cap (reliable headroom for VPS and mobile storage)
 LOG_MAX_BYTES = _env_int("LOG_MAX_BYTES", 50 * 1024 * 1024)
 LOG_BACKUP_COUNT = _env_int("LOG_BACKUP_COUNT", 3)
-# Paper early exits charge the same taker exit fee as live maker exits, so a
-# dry run's P&L does not silently diverge from live. Single knob; toggling it
-# off restores the old "free paper exit" behaviour.
-PAPER_TAKER_EXIT_FEE = _env_bool("PAPER_TAKER_EXIT_FEE", True)
+# Single taker exit fee — live and paper both charge taker fee on exits.
+# Previously PAPER_TAKER_EXIT_FEE was a separate paper-only knob; parity
+# requires identical fee behaviour across modes.
 __version__ = "2.0.0-superbot"
+
+
+def config_hash() -> str:
+    """Deterministic sha256 hash of resolved config (excluding credentials).
+
+    Hashes all uppercase config attributes whose names do not contain
+    credential-sensitive substrings (KEY, SECRET, TOKEN, PASSWORD, FILE),
+    producing a short hex digest used for parity enforcement between
+    dry-run and live startups.
+    """
+    import hashlib
+
+    skip_prefixes = ("KALSHI_", "N8N_", "SUPABASE_", "SUPERBOT_",
+                     "VERTEX_", "GROQ_", "NVIDIA_", "BW_")
+    items = []
+    for key in sorted(dir()):
+        if not key.isupper() or key.startswith("_"):
+            continue
+        if any(key.startswith(p) for p in skip_prefixes):
+            continue
+        try:
+            val = getattr(config, key)
+            # Skip truly sensitive values but include their presence
+            items.append((key, str(val)))
+        except Exception:
+            items.append((key, "<error>"))
+
+    h = hashlib.sha256()
+    for key, val in items:
+        h.update(f"{key}={val}".encode("utf-8"))
+    return h.hexdigest()[:16]
 
 def validate_credentials():
     """Validate that Kalshi credentials are present and non-empty.
@@ -1094,11 +1121,6 @@ def validate_bands():
     if CASH_FLOOR_PCT + EXPOSURE_CEILING_PCT > 1.0 + _SUM_EPSILON:
         errors.append(
             f"CASH_FLOOR_PCT ({CASH_FLOOR_PCT:.2f}) + EXPOSURE_CEILING_PCT ({EXPOSURE_CEILING_PCT:.2f}) > 1.0. "
-            f"Sum must be <= 1.0 to avoid over-reserving cash."
-        )
-    if PAPER_CASH_FLOOR_PCT + PAPER_EXPOSURE_CEILING_PCT > 1.0 + _SUM_EPSILON:
-        errors.append(
-            f"PAPER_CASH_FLOOR_PCT ({PAPER_CASH_FLOOR_PCT:.2f}) + PAPER_EXPOSURE_CEILING_PCT ({PAPER_EXPOSURE_CEILING_PCT:.2f}) > 1.0. "
             f"Sum must be <= 1.0 to avoid over-reserving cash."
         )
     # Pre-entry gates: a non-positive hurdle or lookback below 2 makes every

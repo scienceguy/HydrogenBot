@@ -489,7 +489,7 @@ def summarize(s, days_n):
         ev_per_dollar = avg_pnl / avg_cost if avg_cost else 0.0
         b, d = s.start_balance, 0
         while b < 3_250_000 and d < 36500:
-            trade_d = min(b * config.PAPER_PER_TRADE_PCT, config.MAX_TRADE_DOLLARS)
+            trade_d = min(b * config.PER_TRADE_PCT, config.MAX_TRADE_DOLLARS)
             b += per_day * trade_d * ev_per_dollar
             d += 1
         cap_days = d if b >= 3_250_000 else None

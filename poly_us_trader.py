@@ -44,17 +44,18 @@ def _load_bs_calibration():
 import polymarket_us_client
 import poly_us_stream  # L4: WebSocket price stream, REST fallback
 import resting_guard  # L5: resting-order protection
+import risk
 import latency  # L1: latency recorder
 import crossvenue_edge
-import crossvenue  # T15-32: Kalshi CDF comparison
 import sizing  # T15-40: sizing policy across venues
 import box_arbitrage  # T15-30: cross-venue box arbitrage detection
+from expiry_core import get_expiry_min_prob, get_polymarket_us_taker_coeff, polymarket_us_taker_fee, evaluate_expiry_candidate, polymarket_us_promo_active  # R6: dynamic confidence, taker coeff, fee, promo, telemetry
 import config
 import report_state  # B19 operator visibility hook
 from resilience import systemd_notify
-from local_db import get_local_db  # D1: local DB is source of truth for settlements
+from local_db import get_local_db, get_shared_exposure_db
 from local_db import PolyLocalDB, get_poly_db  # D2: poly local DB + legacy importer
-from emit import emit_event, emit_sync_lag  # N3: typed event stream to n8n
+from emit import emit_event  # N3: local durable outbox
 
 # Optional ML fair-value model (torch may not be installed everywhere).
 try:
@@ -128,7 +129,7 @@ def _mp_bridge():
         _mp_bridge_inst.start()
         return _mp_bridge_inst
     except Exception as e:
-        log.warning("MemPalace bridge unavailable (%s) — parity features disabled", e)
+        log.warning("MemPalace bridge unavailable (%s) - parity features disabled", type(e).__name__)
         return None
 
 
@@ -314,6 +315,10 @@ def _fee_cents(price_dollars: float) -> float:
     return _taker_fee(1.0, price_dollars) * 100.0
 
 
+def _execution_fee_cents(price_dollars: float, poly_taker: bool) -> float:
+    return _fee_cents(price_dollars) if poly_taker else 0.0
+
+
 def _own_side_prob(ref_prob: float, side: str) -> float:
     """P(the side we actually bought wins).
 
@@ -382,6 +387,27 @@ def price_for_maker_entry(book: dict, side: str) -> float | None:
         price = round(1.0 - ask + tick, 4)
         cap = round(1.0 - bid - tick, 4)
         return price if price <= cap else None
+
+
+_POLY_KNOWN_ASSETS = {"BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC", "NEAR"}
+
+
+def _poly_asset(slug: str, symbol: str = "") -> str:
+    asset = str(symbol or "").upper() or risk.market_asset(slug)
+    return asset if asset in _POLY_KNOWN_ASSETS else ""
+
+
+def _correlated_db(db) -> bool:
+    required = (
+        "upsert_venue_snapshot", "record_order_intent",
+        "confirm_order_intent", "release_correlated_reservation",
+        "reconcile_correlated_reservations",
+    )
+    return all(callable(getattr(db, name, None)) for name in required)
+
+
+def _shared_exposure_db():
+    return get_shared_exposure_db()
 
 
 def exposure_by_asset(state: dict) -> dict:
@@ -475,6 +501,8 @@ class PolyUSPaperTrader:
             self.state = self.reset_state(initial_cash)
         else:
             self.state = self._load_state(initial_cash)
+        if live_mode:
+            self._seed_live_from_venue()
         self.client = polymarket_us_client._get_client()
         log.info(
             "Fee model: %s (source: docs.polymarket.us/fees, effective 2026-11-14); "
@@ -486,7 +514,7 @@ class PolyUSPaperTrader:
         try:
             self.auth_client = polymarket_us_client._get_authenticated_client()
         except Exception as e:
-            log.warning("Polymarket US authenticated client not available: %s", e)
+            log.warning("Polymarket US authenticated client not available: %s", type(e).__name__)
 
         # Wire in gateway health check at startup
         if polymarket_us_client.health_check():
@@ -516,7 +544,7 @@ class PolyUSPaperTrader:
                 self.ml_model = MLFairValue.load(ml_path)
                 log.info("ML fair-value model loaded from %s", ml_path)
             except Exception as e:
-                log.warning("Failed to load ML model from %s: %s", ml_path, e)
+                log.warning("Failed to load ML model from %s: %s", ml_path, type(e).__name__)
         elif ml_path and MLFairValue is None:
             log.warning("ML_MODEL_PATH set but ml_model/torch unavailable; ML gate disabled")
 
@@ -575,6 +603,66 @@ class PolyUSPaperTrader:
         self._pause_cache_lock = threading.Lock()
         self._pause_cache_thread: Optional[threading.Thread] = None
         self._pause_cache_stop = threading.Event()
+
+    def _seed_live_from_venue(self) -> None:
+        """Seed live sizing from venue state, or close entries on any gap."""
+        try:
+            data = polymarket_us_client.get_account_balances()
+            balances = data.get("balances") if isinstance(data, dict) else None
+            if not any(row.get("currency") == "USD" for row in balances or []):
+                raise ValueError("USD balance unavailable")
+            cash = float(polymarket_us_client.usd_cash_balance(data))
+            portfolio = polymarket_us_client.get_portfolio_positions() or {}
+            rows = portfolio if isinstance(portfolio, list) else portfolio.get("positions", [])
+        except Exception as e:
+            self.state["cash"] = 0.0
+            self.state["positions"] = []
+            self.state["venue_recon_halted"] = True
+            self._save_state(self.state)
+            log.warning("Live venue seed failed; entries closed: %s",
+                        type(e).__name__)
+            return
+
+        positions = []
+        unknown_cost = False
+        for row in rows:
+            if not isinstance(row, dict):
+                unknown_cost = True
+                continue
+            try:
+                qty = float(row.get("qty") or row.get("quantity") or 0.0)
+                if qty <= 0:
+                    continue
+                raw_cost = row.get("cost", row.get("costBasis"))
+                raw_price = row.get("price", row.get("avgEntryPrice"))
+                if raw_cost is not None:
+                    cost = float(raw_cost)
+                    price = float(raw_price) if raw_price is not None else 0.0
+                elif raw_price is not None:
+                    price = float(raw_price)
+                    cost = qty * price
+                else:
+                    cost = 0.0
+                    price = 0.0
+                    unknown_cost = True
+            except (TypeError, ValueError):
+                unknown_cost = True
+                continue
+            positions.append({
+                "slug": row.get("marketSlug") or row.get("slug") or "",
+                "question": row.get("question", ""),
+                "side": str(row.get("side", "yes")).lower(),
+                "qty": qty,
+                "price": price,
+                "cost": cost,
+                "order_id": row.get("orderId") or row.get("id"),
+                "paper_fill_model": "maker",
+            })
+        self.state["cash"] = cash
+        self.state["positions"] = positions
+        self.state["start_balance"] = cash + sum(p["cost"] for p in positions)
+        self.state["venue_recon_halted"] = unknown_cost
+        self._save_state(self.state)
 
     def reset_state(self, initial_cash: float = 35.0) -> dict:
         """Manual reset to a fresh bankroll (--reset only; the bot never auto-resets).
@@ -640,7 +728,7 @@ class PolyUSPaperTrader:
             "timestamp": datetime.now(timezone.utc).isoformat(),
         })
         self.flush_ledger()
-        log.info("Reset Polymarket US paper state with initial bankroll $%.2f", initial_cash)
+        log.info("Reset Polymarket US paper state (bankroll redacted)")
         return state
 
     def _daily_loss_key(self) -> str:
@@ -675,8 +763,8 @@ class PolyUSPaperTrader:
         )
         if not self.state.get("daily_loss_halted") and daily_loss >= limit:
             self.state["daily_loss_halted"] = True
-            log.warning("Daily realized loss $%.2f >= limit $%.2f — halting new entries (auto-clears next day)",
-                        daily_loss, limit)
+            log.warning("Daily realized loss limit reached - halting new entries "
+                        "(auto-clears next day; amounts redacted)")
 
     def _daily_loss_halted(self) -> bool:
         """True when today's realized loss already hit the daily limit.
@@ -714,13 +802,7 @@ class PolyUSPaperTrader:
         return list(self.state.get("positions") or [])
 
     def _mp_breaker_state(self) -> dict:
-        try:
-            pdb = self._poly_db()
-            if pdb is not None:
-                return {"sync": pdb.get_sync_health().get("breaker_state", "unknown")}
-        except Exception:
-            pass
-        return {"sync": "unknown"}
+        return {"sync": "local_only"}
 
     def _mp_checkpoint_payload(self) -> dict:
         """Operational-only checkpoint payload. No narrative fields."""
@@ -728,12 +810,7 @@ class PolyUSPaperTrader:
             "venue": "poly",
             "mode": self._mp_mode(),
             "epoch": int(time.time()),
-            "equity": self._mp_equity(),
             "open_positions": len(self._mp_open_positions()),
-            "positions_summary": [
-                {"slug": p.get("slug", ""), "side": p.get("side", ""),
-                 "qty": p.get("qty"), "cost": p.get("cost")}
-                for p in self._mp_open_positions()[:10]],
             "halt": {
                 "ruin": bool(self.state.get("ruin_halted")),
                 "venue_recon": bool(self.state.get("venue_recon_halted")),
@@ -766,12 +843,10 @@ class PolyUSPaperTrader:
             "POLY RISK HALT\n"
             f"reason: {reason}\n"
             f"mode: {self._mp_mode()}\n"
-            f"equity: {self._mp_equity():.2f}\n"
             f"open_positions: {len(self._mp_open_positions())}\n"
             f"ruin_halted: {bool(self.state.get('ruin_halted'))}\n"
             f"venue_recon_halted: {bool(self.state.get('venue_recon_halted'))}\n"
             f"daily_loss_halted: {bool(self.state.get('daily_loss_halted'))}\n"
-            f"daily_realized_loss: {float(self.state.get('daily_realized_loss', 0.0) or 0.0):.2f}\n"
             f"a1_breaker: halted={bool(a1.get('halted'))} probing={bool(a1.get('probing'))} reason={a1.get('reason') or ''}\n"
             f"ts: {ts}\n"
             f"git_commit: {_MP_GIT_COMMIT}\n"
@@ -834,15 +909,13 @@ class PolyUSPaperTrader:
             return
         hint = _mp_resume_hint()
         if hint:
-            log.info("MemPalace resume hint: cycles=%s equity=%s last_cycle=%s "
+            log.info("MemPalace resume hint: cycles=%s last_cycle=%s "
                      "(local DB is authoritative on any conflict)",
-                     hint.get("cycles_completed"), hint.get("equity"),
-                     hint.get("last_cycle_ts"))
+                     hint.get("cycles_completed"), hint.get("last_cycle_ts"))
         bridge.status("online", {
             "venue": "poly",
             "mode": self._mp_mode(),
             "epoch": int(time.time()),
-            "equity": self._mp_equity(),
             "open_positions": len(self._mp_open_positions()),
             "git_commit": _MP_GIT_COMMIT,
             "config_hash": _MP_CONFIG_HASH,
@@ -853,7 +926,7 @@ class PolyUSPaperTrader:
         try:
             self._mp_checkpoint(correlation_id=f"poly-final-{int(time.time())}")
         except Exception as e:
-            log.debug("MemPalace final checkpoint failed: %s", e)
+            log.debug("MemPalace final checkpoint failed: %s", type(e).__name__)
 
     def _sweep_mempalace_tasks(self) -> None:
         """Sweep the MemPalace inbox for task.request events addressed to this
@@ -874,9 +947,9 @@ class PolyUSPaperTrader:
                 try:
                     bridge.ack_event(task.get("event_id", ""), "task received by poly_us_trader")
                 except Exception as e:
-                    log.debug("MemPalace task ack failed: %s", e)
+                    log.debug("MemPalace task ack failed: %s", type(e).__name__)
         except Exception as e:
-            log.debug("MemPalace task sweep failed: %s", e)
+            log.debug("MemPalace task sweep failed: %s", type(e).__name__)
 
     def _ledger_totals(self):
         """(net realized P&L, settlement count) recorded in the paper ledger."""
@@ -927,13 +1000,11 @@ class PolyUSPaperTrader:
         gap = round(state_realized + pre_epoch - ledger_realized, 4)
         state["ledger_realized_gap"] = gap
         if abs(gap) >= 0.005:
-            log.warning(
-                "Settlement tracking mismatch: state realized %+.2f %+.2f pre-epoch vs ledger %+.2f "
-                "(gap %+.2f, %d settled) — run scripts/poly_ledger_audit.py for detail",
-                state_realized, pre_epoch, ledger_realized, gap, settled_count)
+            log.warning("Settlement tracking mismatch (%d settled; amounts "
+                        "redacted) - run scripts/poly_ledger_audit.py", settled_count)
         else:
-            log.info("Settlement tracking reconciled: state realized %+.2f %+.2f pre-epoch == ledger %+.2f (%d settled)",
-                     state_realized, pre_epoch, ledger_realized, settled_count)
+            log.info("Settlement tracking reconciled (%d settled; amounts redacted)",
+                     settled_count)
 
     def _load_state(self, initial_cash: float) -> dict:
         fresh = {
@@ -974,13 +1045,13 @@ class PolyUSPaperTrader:
                 # Quarantine the unreadable file instead of silently discarding
                 # the bankroll history (R13).
                 log.error("Paper state file %s unreadable (%s) — renaming aside, starting fresh",
-                          self.state_file, e)
+                          self.state_file, type(e).__name__)
                 try:
                     quarantine = self.state_file.with_name(
                         f"{self.state_file.name}.corrupt-{int(time.time())}")
                     self.state_file.replace(quarantine)
                 except OSError as re:
-                    log.error("Could not quarantine corrupt state file %s: %s", self.state_file, re)
+                    log.error("Could not quarantine corrupt state file %s: %s", self.state_file, type(re).__name__)
         self._reconcile_ledger(fresh)
         self._save_state(fresh)
         return fresh
@@ -1037,9 +1108,9 @@ class PolyUSPaperTrader:
                         if pdb is not None:
                             pdb.replace_positions(op[1])
                     except Exception as e:
-                        log.debug("Poly DB position mirror failed: %s", e)
+                        log.debug("Poly DB position mirror failed: %s", type(e).__name__)
             except Exception as e:
-                log.error("Ledger writer failed on %s: %s", op[0], e)
+                log.error("Ledger writer failed on %s: %s", op[0], type(e).__name__)
             finally:
                 with self._ledger_count_lock:
                     self._ledger_pending -= 1
@@ -1055,7 +1126,7 @@ class PolyUSPaperTrader:
             if pdb is not None:
                 pdb.mirror_ledger(record)
         except Exception as e:
-            log.debug("Poly DB ledger mirror failed: %s", e)
+            log.debug("Poly DB ledger mirror failed: %s", type(e).__name__)
 
     def flush_ledger(self, timeout: float = 10.0) -> bool:
         """Wait until every enqueued ledger/DB write has hit the disk.
@@ -1087,7 +1158,7 @@ class PolyUSPaperTrader:
         try:
             orders = polymarket_us_client.get_open_orders()
         except Exception as e:
-            log.warning("Shutdown cancel: could not list open orders: %s", e)
+            log.warning("Shutdown cancel: could not list open orders: %s", type(e).__name__)
             return 0
         for o in orders or []:
             oid = o.get("id")
@@ -1104,7 +1175,7 @@ class PolyUSPaperTrader:
                 else:
                     log.warning("Shutdown cancel: venue refused %s", oid)
             except Exception as e:
-                log.warning("Shutdown cancel failed for %s: %s", oid, e)
+                log.warning("Shutdown cancel failed for %s: %s", oid, type(e).__name__)
         return cancelled
 
     def _poly_db(self):
@@ -1127,8 +1198,59 @@ class PolyUSPaperTrader:
                 mode=mode, auto_sync=True)
             return self._poly_db_cache
         except Exception as e:
-            log.warning("Poly local DB unavailable (JSON ledger still authoritative): %s", e)
+            log.warning("Poly local DB unavailable (JSON ledger still authoritative): %s", type(e).__name__)
             return None
+
+    def _publish_exposure_snapshot(self, db, asset: str) -> bool:
+        if not _correlated_db(db):
+            return False
+        try:
+            exposures = {}
+            for position in self.state.get("positions") or []:
+                key = position.get("symbol") or _poly_asset(position.get("slug", ""))
+                if key:
+                    exposures[key] = exposures.get(key, 0.0) + float(
+                        position.get("mtm_value", position.get("cost", 0.0)) or 0.0)
+            if self.live_mode:
+                mode = "live"
+                pending = db.reconcile_correlated_reservations(mode)
+                if pending is None:
+                    return False
+                pending_ids = {
+                    p.get("order_id") for p in pending
+                    if p.get("venue") == "polymarket_us"
+                    and p.get("mode") == mode
+                }
+                for order in self.state.get("resting_orders") or []:
+                    if (order.get("state") != "resting"
+                            or order.get("client_order_id") in pending_ids):
+                        continue
+                    key = order.get("symbol") or _poly_asset(order.get("slug", ""))
+                    if key:
+                        exposures[key] = exposures.get(key, 0.0) + float(
+                            order.get("cost", 0.0) or 0.0)
+            if asset:
+                exposures.setdefault(asset, 0.0)
+            return bool(db.upsert_venue_snapshot(
+                venue="polymarket_us",
+                mode="live" if self.live_mode else "dry",
+                cash=float(self.state.get("cash", 0.0) or 0.0),
+                exposure=sum(exposures.values()),
+                exposures=exposures,
+                source_ts=time.time(),
+            ))
+        except Exception as e:
+            log.warning("Poly exposure snapshot failed: %s", type(e).__name__)
+            return False
+
+    def _release_reservation(self, order: dict, status: str) -> None:
+        intent_id = order.get("client_order_id")
+        if not intent_id:
+            return
+        db = _shared_exposure_db()
+        if _correlated_db(db):
+            db.release_correlated_reservation(
+                intent_id, venue_status=status)
 
     def _on_order_update(self, order: dict) -> None:
         """J2: Callback from Polymarket US stream when an order state changes.
@@ -1154,7 +1276,7 @@ class PolyUSPaperTrader:
         try:
             res = polymarket_us_client.get_portfolio_positions() or {}
         except Exception as e:
-            log.warning("Live reconcile: get_portfolio_positions failed: %s", e)
+            log.warning("Live reconcile: get_portfolio_positions failed: %s", type(e).__name__)
             return None
         rows = []
         if isinstance(res, list):
@@ -1256,7 +1378,7 @@ class PolyUSPaperTrader:
             try:
                 open_orders = polymarket_us_client.get_open_orders() or []
             except Exception as e:
-                log.warning("Live reconcile: get_open_orders failed: %s", e)
+                log.warning("Live reconcile: get_open_orders failed: %s", type(e).__name__)
                 return False
             open_ids = {o.get("id") for o in open_orders if o.get("id")}
 
@@ -1270,6 +1392,7 @@ class PolyUSPaperTrader:
                         if o.get("state") != "resting":
                             continue
                         o["state"] = "cancelled"
+                        self._release_reservation(o, "cancelled_ttl")
                         release_cost = float(o.get("cost", 0.0) or 0.0)
                         self.state["cash"] = round(self.state["cash"] + release_cost, 4)
                         self.state["window_spent"] = max(0.0, round(float(self.state.get("window_spent", 0.0) or 0.0) - release_cost, 4))
@@ -1314,6 +1437,8 @@ class PolyUSPaperTrader:
                 "qty": filled_qty,
                 "cost": fill_cost,
                 "order_id": oid,
+                "client_order_id": o.get("client_order_id"),
+                "symbol": o.get("symbol", ""),
                 "category": o.get("category", ""),
                 "event_slug": o.get("event_slug", ""),
                 "opened_at": o.get("placed_at"),
@@ -1333,7 +1458,7 @@ class PolyUSPaperTrader:
                         "ts": datetime.now(timezone.utc).isoformat(),
                     })
             except Exception as e:
-                log.debug("Poly DB fill record failed: %s", e)
+                log.debug("Poly DB fill record failed: %s", type(e).__name__)
             o["state"] = "filled"
             emit_event("poly_us_trader", "order.filled",
                        {"order_id": oid, "slug": o.get("slug", ""),
@@ -1342,6 +1467,7 @@ class PolyUSPaperTrader:
                        key=f"order.filled:{oid}:{filled_qty}")
         else:
             o["state"] = "cancelled"
+            self._release_reservation(o, "cancelled")
             release_cost = float(o.get("cost", 0.0) or 0.0)
             self.state["cash"] = round(self.state["cash"] + release_cost, 4)
             self.state["window_spent"] = max(0.0, round(float(self.state.get("window_spent", 0.0) or 0.0) - release_cost, 4))
@@ -1370,7 +1496,8 @@ class PolyUSPaperTrader:
             venue_cash = float(polymarket_us_client.usd_cash_balance(bal_data or {}))
             venue_pos = polymarket_us_client.get_portfolio_positions() or {}
         except Exception as e:
-            log.warning("Venue reconcile skipped — venue unavailable: %s", e)
+            log.warning("Venue reconcile skipped - venue unavailable: %s",
+                        type(e).__name__)
             return True
 
         reserved = sum(float(o.get("cost", 0.0) or 0.0)
@@ -1403,8 +1530,8 @@ class PolyUSPaperTrader:
                  for s in set(state_qty) | set(venue_qty)
                  if abs(state_qty.get(s, 0.0) - venue_qty.get(s, 0.0)) > 0.5}
         if cash_gap <= tol and not gaps:
-            log.info("Venue reconcile OK — cash gap $%.2f, positions match on %d slug(s)",
-                     cash_gap, len(state_qty))
+            log.info("Venue reconcile OK; positions match on %d slug(s)",
+                     len(state_qty))
             return True
         self.state["venue_recon_halted"] = True
         self._append_ledger({"event": "venue_recon_halt",
@@ -1413,12 +1540,11 @@ class PolyUSPaperTrader:
                              "timestamp": datetime.now(timezone.utc).isoformat()})
         emit_event("poly_us_trader", "reconcile.mismatch",
                    {"context": "venue_reconcile",
-                    "cash_gap_dollars": round(cash_gap, 4),
-                    "position_gaps": gaps},
+                    "amounts_redacted": True,
+                    "details_redacted": True},
                    key=f"reconcile.mismatch:venue:{datetime.now(timezone.utc):%Y-%m-%dT%H}")
-        log.warning("VENUE RECONCILE MISMATCH — cash gap $%.2f (venue $%.2f vs state+reserved $%.2f), "
-                    "position gaps %s — new entries HALTED until manual --reset",
-                    cash_gap, venue_cash, expected_cash, gaps)
+        log.warning("VENUE RECONCILE MISMATCH - new entries HALTED until "
+                    "manual --reset (amounts redacted)")
         return False
 
     def reconcile_paper_maker_orders(self, market_map: dict):
@@ -1445,6 +1571,7 @@ class PolyUSPaperTrader:
             # TTL: cancel stale resting paper orders.
             if (now - placed).total_seconds() > ttl_seconds:
                 o["state"] = "cancelled"
+                self._release_reservation(o, "cancelled_ttl")
                 release_cost = float(o.get("cost", 0.0) or 0.0)
                 self.state["cash"] = round(self.state["cash"] + release_cost, 4)
                 self.state["window_spent"] = max(
@@ -1494,6 +1621,8 @@ class PolyUSPaperTrader:
                     "qty": qty,
                     "cost": fill_cost,
                     "order_id": o.get("order_id"),
+                    "client_order_id": o.get("client_order_id"),
+                    "symbol": o.get("symbol", ""),
                     "category": o.get("category", ""),
                     "event_slug": o.get("event_slug", ""),
                     "opened_at": datetime.now(timezone.utc).isoformat(),
@@ -1514,8 +1643,14 @@ class PolyUSPaperTrader:
                             "ts": datetime.now(timezone.utc).isoformat(),
                         })
                 except Exception as e:
-                    log.debug("Poly DB fill record failed: %s", e)
+                    log.debug("Poly DB fill record failed: %s", type(e).__name__)
                 o["state"] = "filled"
+                db = _shared_exposure_db()
+                if _correlated_db(db) and o.get("client_order_id"):
+                    db.confirm_order_intent(
+                        o["client_order_id"],
+                        venue_order_id=o.get("order_id", ""),
+                        venue_status="filled")
                 log.info("Paper maker order %s filled on %s @ %.4f — no maker fee",
                          o.get("order_id"), slug, fill_price)
                 emit_event("poly_us_trader", "order.filled",
@@ -1551,7 +1686,7 @@ class PolyUSPaperTrader:
             try:
                 res = self.client.get("/v1/markets", query=q, authenticated=False)
             except Exception as e:
-                log.debug("Market scan page %d failed: %s", pages + 1, e)
+                log.debug("Market scan page %d failed: %s", pages + 1, type(e).__name__)
                 break
             rows = res.get("markets", []) if isinstance(res, dict) else []
             markets.extend(rows)
@@ -1603,7 +1738,7 @@ class PolyUSPaperTrader:
                         if m_slug and not m.get("closed", False):
                             markets_by_slug[m_slug] = m
             except Exception as e:
-                log.debug("Failed %s event search: %s", symbol, e)
+                log.debug("Failed %s event search: %s", symbol, type(e).__name__)
 
         return list(markets_by_slug.values())
 
@@ -1621,15 +1756,17 @@ class PolyUSPaperTrader:
         Args:
             good_till_time: Optional ISO-8601 UTC timestamp for TIME_IN_FORCE_GOOD_TILL_DATE.
         """
-        key = (slug, side)
-        if not getattr(config, "GATES_SHADOW_MODE", False) and key in self._preview_validated:
+        key = (slug, side, price_dollars, qty, good_till_time)
+        if (not self.live_mode
+                and not getattr(config, "GATES_SHADOW_MODE", False)
+                and key in self._preview_validated):
             return True
         try:
             res = polymarket_us_client.preview_order(slug, side, price_dollars, qty, good_till_time)
             ok = res is not None
         except Exception as e:
             log.warning("Order preview failed for %s %s @ $%.2f: %s",
-                        slug, side, price_dollars, e)
+                        slug, side, price_dollars, type(e).__name__)
             return False
         if ok:
             self._preview_validated.add(key)
@@ -1670,7 +1807,7 @@ class PolyUSPaperTrader:
                     self._note_request(1)
                     settle_cache[slug] = polymarket_us_client.get_market_settlement(slug)
                 except Exception as e:
-                    log.debug("Error checking settlement for %s: %s", slug, e)
+                    log.debug("Error checking settlement for %s: %s", slug, type(e).__name__)
                     settle_cache[slug] = None
             return settle_cache[slug]
 
@@ -1686,7 +1823,7 @@ class PolyUSPaperTrader:
                         if oslug:
                             orders_by_slug.setdefault(oslug, []).append(o)
                 except Exception as e:
-                    log.warning("Could not list open orders for settlement cancel: %s", e)
+                    log.warning("Could not list open orders for settlement cancel: %s", type(e).__name__)
                     orders_by_slug = {}
             for o in orders_by_slug.pop(slug, []):
                 oid = o.get("id")
@@ -1702,7 +1839,7 @@ class PolyUSPaperTrader:
                     else:
                         log.warning("cancel_order returned False for %s on %s", oid, slug)
                 except Exception as e:
-                    log.warning("Failed to cancel resting order %s on %s: %s", oid, slug, e)
+                    log.warning("Failed to cancel resting order %s on %s: %s", oid, slug, type(e).__name__)
 
         for pos in list(self.state.get("positions", [])):
             slug = pos["slug"]
@@ -1810,11 +1947,11 @@ class PolyUSPaperTrader:
                         pdb.record_settlement(settle_key, slug, pos, pnl,
                                               total_payout, outcome)
                 except Exception as e:
-                    log.debug("Poly DB settlement mirror failed: %s", e)
+                    log.debug("Poly DB settlement mirror failed: %s", type(e).__name__)
                 try:
                     self.cal_monitor.reconcile_settlement(slug, outcome)
                 except Exception as e:
-                    log.warning("Settlement calibration reconcile failed for %s: %s", slug, e)
+                    log.warning("Settlement calibration reconcile failed for %s: %s", slug, type(e).__name__)
                 self._append_ledger({
                     "event": "settlement",
                     "settle_key": settle_key,
@@ -1827,14 +1964,12 @@ class PolyUSPaperTrader:
                     "cash_after": self.state["cash"],
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                 })
-                log.info(
-                    "🏆 SETTLED %s %s: outcome=%.2f payout=$%.2f cost=$%.2f PnL=$%+.2f | Cash=$%.2f",
-                    slug, pos["side"].upper(), payout_per_contract, total_payout, cost, pnl, self.state["cash"]
-                )
+                log.info("SETTLED %s %s (amounts redacted)",
+                         slug, pos["side"].upper())
                 emit_event("poly_us_trader", "position.settled",
                            {"slug": slug, "order_id": pos.get("order_id"),
                             "side": pos["side"], "qty": pos["qty"],
-                            "pnl_dollars": pnl, "settle_key": settle_key},
+                            "settle_key": settle_key},
                            key=f"position.settled:{settle_key}")
             elif applied is False:
                 # Duplicate — already applied in a prior cycle. Don't re-credit.
@@ -1963,7 +2098,7 @@ class PolyUSPaperTrader:
                             market, kalshi_cdf, spot_override=spot
                         )
         except Exception as e:
-            log.debug("Kalshi CDF comparison failed for %s: %s", slug, e)
+            log.debug("Kalshi CDF comparison failed for %s: %s", slug, type(e).__name__)
 
         # High-EV favorite hurdle: ref_prob >= MODEL_PROB_MIN (0.96) and favorite band (92c-99c).
         # Edge must clear modelled costs (fee + slippage + margin) — the raw 0.5c hurdle
@@ -1973,8 +2108,7 @@ class PolyUSPaperTrader:
         side_prob = (_own_side_prob(chosen_edge["ref_prob"], chosen_edge["best_side"])
                      if chosen_edge else 0.0)
         if (chosen_edge
-                and side_prob >= getattr(config, "MODEL_PROB_MIN", 0.96)
-                and 0.92 <= chosen_edge["best_price"] <= 0.99):
+                and 0.92 <= chosen_edge["best_price"] <= 0.98):
             modelled_cost_cents = (_fee_cents(chosen_edge["best_price"]) + _slippage_cents()
                                    + float(getattr(config, "PM_EDGE_MARGIN_CENTS", 0.5)))
             if chosen_edge["best_edge_cents"] >= modelled_cost_cents:
@@ -1982,7 +2116,41 @@ class PolyUSPaperTrader:
                                                 strike_val, spot, hours_left,
                                                 sigma=chosen_edge.get("vol")):
                     return None
-                return {
+                # R6+Expiry: integrate expiry_core for final-60s dynamic confidence,
+                # 15s cutoff, promo coefficient (0.02085 before 2026-12-30, 0.0695 after),
+                # and per-fill banker-rounded net EV gate (>=5c minimum).
+                # Only gate markets with a real endDate (event-driven, not perpetual).
+                _expiry_telemetry = None
+                if end_date is not None and market.get("category", "") == "CRY" and "updown-15m" in slug:
+                    now_utc = datetime.now(timezone.utc)
+                    secs_to_expiry = max(0.0, (hours_left or 0) * 3600)
+                    # Dynamic threshold governs for final-60s candidates;
+                    # bypass static MODEL_PROB_MIN floor so the linear 0.98->0.94 threshold takes effect.
+                    # For t > 60s, fallback to MODEL_PROB_MIN within evaluate_expiry_candidate.
+                    if secs_to_expiry < 15.0:
+                        log.debug("Expiry gate: %s within 15s cutoff, rejecting", slug)
+                        return None
+                    threshold = get_expiry_min_prob(secs_to_expiry)
+                    promo_active = polymarket_us_promo_active(now_utc)
+                    taker_coeff = get_polymarket_us_taker_coeff(now_utc)
+                    # Compute taker fee in dollars (polymarket_us_taker_fee returns dollars);
+                    # net EV in dollars = edge_cents/100 - fee_dollars (single subtraction, not double-divided)
+                    taker_fee_dollars = polymarket_us_taker_fee(1.0, chosen_edge["best_price"], now_utc)
+                    fee_adjusted_net_ev = (chosen_edge["best_edge_cents"] / 100.0) - taker_fee_dollars
+                    allowed, telemetry = evaluate_expiry_candidate(
+                        venue='polymarket.us',
+                        seconds_to_expiry=secs_to_expiry,
+                        model_prob=side_prob,
+                        fee_adjusted_net_ev=fee_adjusted_net_ev,
+                        now_utc=now_utc,
+                    )
+                    if not allowed:
+                        log.debug("Expiry gate rejected %s: %s", slug, telemetry.get('reason', 'unknown'))
+                        return None
+                    _expiry_telemetry = telemetry
+                # Attach expiry telemetry to the opportunity for downstream audit/logging
+                result = {
+
                     "slug": slug,
                     "question": market.get("question", slug),
                     "side": chosen_edge["best_side"],
@@ -2122,7 +2290,7 @@ class PolyUSPaperTrader:
                                   slug, ml_side_p, ml_min, ml_p)
                         return None
                 except Exception as e:
-                    log.debug("ML gate skipped for %s: %s", slug, e)
+                    log.debug("ML gate skipped for %s: %s", slug, type(e).__name__)
 
         return {
             "slug": slug,
@@ -2208,6 +2376,9 @@ class PolyUSPaperTrader:
         if self.state.get("ruin_halted"):
             log.info("Ruin halt active — refusing new entries (manual --reset required)")
             return False
+        if getattr(self, "_startup_ambiguous", False):
+            log.warning("Unresolved startup order intent - refusing new entries")
+            return False
         # N4: signed pause_entries command from n8n — no new entries.
         try:
             import control
@@ -2215,7 +2386,7 @@ class PolyUSPaperTrader:
                 log.info("Control pause active — refusing new entries")
                 return False
         except Exception as e:
-            log.debug("control pause check failed: %s", e)
+            log.debug("control pause check failed: %s", type(e).__name__)
         # A13: venue reconciliation mismatch — no new entries until manual --reset.
         if self.state.get("venue_recon_halted"):
             log.info("Venue reconcile mismatch halt active — refusing new entries (manual --reset required)")
@@ -2330,7 +2501,8 @@ class PolyUSPaperTrader:
         # opp["ref_prob"] is OUR side's win probability (see _own_side_prob).
         ref_prob = float(opp.get("ref_prob") or 0.0)
         net_edge_cents = (ref_prob - fill_price) * 100.0
-        hurdle_cents = _fee_cents(fill_price) + float(getattr(config, "PM_EDGE_MARGIN_CENTS", 0.5))
+        poly_taker = not self.live_mode and self.paper_fill_model != "maker"
+        hurdle_cents = _execution_fee_cents(fill_price, poly_taker) + float(getattr(config, "PM_EDGE_MARGIN_CENTS", 0.5))
         if net_edge_cents < hurdle_cents:
             log.info(
                 "A2 edge check failed at fill price: net_edge=%.1fc < hurdle=%.1fc "
@@ -2353,10 +2525,32 @@ class PolyUSPaperTrader:
                     current_exposure_by_asset[sym] = current_exposure_by_asset.get(sym, 0.0) + cost
             
             # Get visible depth at executable price
-            depth_at_price = 0.0
-            if yes_ask is not None and yes_bid is not None:
-                depth_at_price = float(opp.get("depth_at_price", 1000.0))
-            
+            depth_at_price = float(opp.get("depth_at_price", 0.0) or 0.0)
+            if depth_at_price <= 0.0:
+                log.info("No executable depth for %s - skipping entry", slug)
+                return False
+
+            asset = _poly_asset(slug, opp.get("symbol", ""))
+            db = _shared_exposure_db()
+            if not _correlated_db(db):
+                log.warning("Shared exposure API unavailable for %s - no order", slug)
+                return False
+            mode = "live" if self.live_mode else "dry"
+            if not asset:
+                log.warning("Unknown Poly asset for %s - no order", slug)
+                return False
+            pending = db.reconcile_correlated_reservations(mode)
+            if pending is None:
+                log.warning("Reservation lookup failed for %s - no order", slug)
+                return False
+            if any(p.get("ticker") == slug and p.get("mode") == mode
+                   for p in pending):
+                log.info("Matching ambiguous Poly intent blocks %s", slug)
+                return False
+            if not self._publish_exposure_snapshot(db, asset):
+                log.warning("Exposure snapshot failed for %s - no order", slug)
+                return False
+
             poly_bal = sizing.VenueBalance(
                 venue="polymarket_us",
                 cash=self.state["cash"],
@@ -2386,9 +2580,13 @@ class PolyUSPaperTrader:
                 ticker=slug,
                 depth_at_price=depth_at_price,
                 current_exposure_by_asset=current_exposure_by_asset,
-                resting_orders_value=0.0,  # Paper mode - no resting orders tracked separately
-                paper=True
+                resting_orders_value=(sum(float(o.get("cost", 0.0) or 0.0)
+                                          for o in self.state.get("resting_orders") or []
+                                          if o.get("state") == "resting")
+                                      if self.live_mode else 0.0),
+                paper=not self.live_mode
             )
+            sizing_inputs.aggressive_fill = poly_taker
             sizing_result = sizing.calculate_sizing(sizing_inputs)
             
             # Apply the tighter of current max_trade_dollars and sizing result
@@ -2406,7 +2604,8 @@ class PolyUSPaperTrader:
                 if qty < 1:
                     return False
         except Exception as e:
-            log.warning("Sizing module error for %s: %s", slug, e)
+            log.warning("Sizing/DB module error for %s: %s", slug, type(e).__name__)
+            return False
 
         # Recalculate cost with potentially updated qty
         cost = round(qty * fill_price + entry_fee, 4)
@@ -2452,7 +2651,8 @@ class PolyUSPaperTrader:
         # opp["ref_prob"] is OUR side's win probability (see _own_side_prob).
         ref_prob = float(opp.get("ref_prob") or 0.0)
         net_edge_cents = (ref_prob - fill_price) * 100.0
-        hurdle_cents = _fee_cents(fill_price) + float(getattr(config, "PM_EDGE_MARGIN_CENTS", 0.5))
+        poly_taker = not self.live_mode and self.paper_fill_model != "maker"
+        hurdle_cents = _execution_fee_cents(fill_price, poly_taker) + float(getattr(config, "PM_EDGE_MARGIN_CENTS", 0.5))
         if net_edge_cents < hurdle_cents:
             log.info(
                 "A2 edge check failed at fill price: net_edge=%.1fc < hurdle=%.1fc "
@@ -2474,18 +2674,16 @@ class PolyUSPaperTrader:
         new_asset_total = asset_exposure.get(symbol, 0.0) + cost
         asset_cap = total_balance * float(getattr(config, "PM_MAX_EXPOSURE_PCT_PER_ASSET", 0.25))
         if new_asset_total > asset_cap:
-            log.debug("A5 exposure cap: %s asset exposure $%.2f > cap $%.2f (%.0f%%) — rejecting %s",
-                      symbol, new_asset_total, asset_cap,
-                      float(getattr(config, "PM_MAX_EXPOSURE_PCT_PER_ASSET", 0.25)) * 100, slug)
+            log.debug("A5 asset exposure cap - rejecting %s %s (amounts redacted)",
+                      symbol, slug)
             return False
 
         expiry_exposure = exposure_by_expiry(self.state)
         new_expiry_total = expiry_exposure.get(end_date, 0.0) + cost
         expiry_cap = total_balance * float(getattr(config, "PM_MAX_EXPOSURE_PCT_PER_EXPIRY_WINDOW", 0.25))
         if new_expiry_total > expiry_cap:
-            log.debug("A5 exposure cap: expiry %s exposure $%.2f > cap $%.2f (%.0f%%) — rejecting %s",
-                      end_date, new_expiry_total, expiry_cap,
-                      float(getattr(config, "PM_MAX_EXPOSURE_PCT_PER_EXPIRY_WINDOW", 0.25)) * 100, slug)
+            log.debug("A5 expiry exposure cap - rejecting %s (amounts redacted)",
+                      slug)
             return False
 
         if float(getattr(config, "PM_MAX_EXPOSURE_PCT_SAME_DIRECTION", 0.0)) > 0:
@@ -2493,9 +2691,8 @@ class PolyUSPaperTrader:
             new_dir_total = dir_exposure.get(side, 0.0) + cost
             dir_cap = total_balance * float(getattr(config, "PM_MAX_EXPOSURE_PCT_SAME_DIRECTION", 0.0))
             if new_dir_total > dir_cap:
-                log.debug("A5 exposure cap: %s direction exposure $%.2f > cap $%.2f (%.0f%%) — rejecting %s",
-                          side, new_dir_total, dir_cap,
-                          float(getattr(config, "PM_MAX_EXPOSURE_PCT_SAME_DIRECTION", 0.0)) * 100, slug)
+                log.debug("A5 direction exposure cap - rejecting %s %s (amounts redacted)",
+                          side, slug)
                 return False
 
         # J1: calculate good_till_time = min(now + TTL, market end)
@@ -2508,54 +2705,84 @@ class PolyUSPaperTrader:
             good_till_dt = min(now_dt + timedelta(seconds=ttl_seconds), market_end_dt)
             good_till_time = good_till_dt.isoformat().replace("+00:00", "Z")
 
-        # Validate order syntax with Polymarket US production API (at the fill price)
-        valid = self.preview_order(slug, side, fill_price, qty, good_till_time=good_till_time)
-        if not valid:
-            return False
-
         order_id = None
-        if getattr(self, "live_mode", False):
-            # J3: Write-ahead order intent — record before REST call so ambiguous
-            # failures can be reconciled at startup (pending_send table).
-            # 16 hex chars = 64 bits; collision probability negligible even at high volume.
-            intent_id = f"poly-{uuid.uuid4().hex[:16]}"
-            dollar_risk = float(cost)
-            db = get_local_db()
-            if not db.record_order_intent(
+        intent_id = f"poly-{uuid.uuid4().hex[:16]}"
+        dollar_risk = float(cost)
+        mode = "live" if self.live_mode else "dry"
+        try:
+            intent_kwargs = dict(
                 order_id=intent_id,
                 ticker=slug,
                 side=side,
                 price_cents=int(round(fill_price * 100)),
                 contracts=float(qty),
                 dollar_risk=dollar_risk,
-                venue="poly",
-                mode="live",
-            ):
-                log.warning("Intent collision for %s — another process already recorded this order", intent_id)
-                return False
-            log.info("J3: Recorded order intent %s for %s %s @ %.2f", intent_id, slug, side, fill_price)
+                venue="polymarket_us",
+                mode=mode,
+            )
+            intent_kwargs.update(
+                asset=asset,
+                correlated_cap_pct=float(getattr(
+                    config, "POLY_CORRELATED_EXPOSURE_PCT", 0.20)),
+            )
+            recorded = db.record_order_intent(**intent_kwargs)
+        except Exception as e:
+            log.warning("Order intent DB failed; no order for %s: %s",
+                        slug, type(e).__name__)
+            return False
+        if not recorded:
+            log.warning("Order intent rejected for %s - no order", slug)
+            return False
 
+        # Reservation is durable before preview/create. Explicit preview
+        # rejection releases; any ambiguous outcome remains pending.
+        valid = self.preview_order(
+            slug, side, fill_price, qty, good_till_time=good_till_time)
+        if not valid:
+            if _correlated_db(db):
+                db.release_correlated_reservation(
+                    intent_id, venue_status="preview_rejected")
+            elif self.live_mode:
+                db.cancel_order_intent(
+                    intent_id, venue_status="preview_rejected")
+            return False
+
+        if getattr(self, "live_mode", False):
             # preview_order above validated the order at fill_price; place at the
             # same price so the booked resting record matches the venue quote.
             _sent_t0 = time.monotonic()
-            resp = polymarket_us_client.place_maker_order(slug, side, fill_price, qty,
-                                                          preview=False, good_till_time=good_till_time)
+            try:
+                resp = polymarket_us_client.place_maker_order(
+                    slug, side, fill_price, qty, preview=False,
+                    good_till_time=good_till_time, client_order_id=intent_id)
+            except polymarket_us_client.PolymarketOrderAmbiguous:
+                log.warning("Live order outcome ambiguous for %s; intent %s remains pending",
+                            slug, intent_id)
+                return False
             self._record_order_sent(_sent_t0)
             if not resp or not resp.get("id"):
                 # Definitive failure — mark intent as failed and release cash
-                db.cancel_order_intent(intent_id, venue_status="failed_placement")
+                if _correlated_db(db):
+                    db.release_correlated_reservation(
+                        intent_id, venue_status="failed_placement")
+                else:
+                    db.cancel_order_intent(intent_id, venue_status="failed_placement")
                 log.warning("Live order placement failed for %s %s @ %.2f (intent %s marked failed)",
                             slug, side, fill_price, intent_id)
                 return False
             order_id = resp.get("id")
             # Confirm the intent with the venue order ID
-            db.confirm_order_intent_by_ticker(slug, side, venue_order_id=order_id,
-                                               venue_status="resting")
+            if _correlated_db(db):
+                db.confirm_order_intent(
+                    intent_id, venue_order_id=order_id, venue_status="resting")
+            else:
+                db.confirm_order_intent_by_ticker(
+                    slug, side, venue_order_id=order_id, venue_status="resting")
             log.info("Live maker order placed: %s (id=%s, intent=%s)", slug, order_id, intent_id)
             emit_event("poly_us_trader", "order.placed",
                        {"slug": slug, "order_id": order_id, "intent_id": intent_id, "side": side,
                         "price": float(fill_price), "qty": int(qty),
-                        "cost": round(float(cost), 4), "good_till_time": good_till_time},
+                        "good_till_time": good_till_time},
                        key=f"order.placed:{order_id}")
 
         if getattr(self, "live_mode", False):
@@ -2568,6 +2795,7 @@ class PolyUSPaperTrader:
                 self.state["window_spent"] = round(window_spent + cost, 4)
                 self.state.setdefault("resting_orders", []).append({
                     "order_id": order_id,
+                    "client_order_id": intent_id,
                     "slug": slug,
                     "question": opp["question"],
                     "side": side,
@@ -2599,7 +2827,7 @@ class PolyUSPaperTrader:
                         "status": "resting",
                     })
             except Exception as e:
-                log.debug("Poly DB resting-order record failed: %s", e)
+                log.debug("Poly DB resting-order record failed: %s", type(e).__name__)
             log.info("Live maker order resting: %s (id=%s) — cash reserved, position booked on confirmed fill",
                      slug, order_id)
         elif self.paper_fill_model == "maker":
@@ -2616,6 +2844,7 @@ class PolyUSPaperTrader:
                 book_id = order_id or f"paper:{self.state.get('current_window_ts')}:{slug}:{side}:{int(qty)}"
                 self.state.setdefault("resting_orders", []).append({
                     "order_id": book_id,
+                    "client_order_id": intent_id,
                     "slug": slug,
                     "question": opp["question"],
                     "side": side,
@@ -2649,13 +2878,13 @@ class PolyUSPaperTrader:
                         "status": "resting",
                     })
             except Exception as e:
-                log.debug("Poly DB resting-order record failed: %s", e)
+                log.debug("Poly DB resting-order record failed: %s", type(e).__name__)
             log.info("Paper maker order resting: %s (id=%s) — fills when the book trades through",
                      slug, order_id)
             emit_event("poly_us_trader", "order.placed",
                        {"slug": slug, "order_id": order_id or "paper", "side": side,
                         "price": float(fill_price), "qty": int(qty),
-                        "cost": round(float(cost), 4)},
+                        "amounts_redacted": True},
                        key=f"order.placed:paper:{slug}:{self.state.get('current_window_ts')}:{side}:{int(qty)}")
         else:
             # Paper taker mode (default): fill modelled at BBO (R5), position booked immediately.
@@ -2675,6 +2904,7 @@ class PolyUSPaperTrader:
                 "qty": qty,
                 "cost": cost,
                 "order_id": order_id,
+                "client_order_id": intent_id,
                 "category": opp.get("category", ""),
                 "symbol": symbol,
                 "end_date": end_date,
@@ -2689,7 +2919,7 @@ class PolyUSPaperTrader:
             emit_event("poly_us_trader", "order.placed",
                        {"slug": slug, "order_id": order_id or "paper", "side": side,
                         "price": float(fill_price), "qty": int(qty),
-                        "cost": round(float(cost), 4)},
+                        "amounts_redacted": True},
                        key=f"order.placed:{_paper_key}")
             emit_event("poly_us_trader", "order.filled",
                        {"slug": slug, "order_id": order_id or "paper", "side": side,
@@ -2716,14 +2946,19 @@ class PolyUSPaperTrader:
                 sigma=self.adjusted_sigma,
             )
         except Exception as e:
-            log.debug("Calibration record_entry failed for %s: %s", slug, e)
+            log.debug("Calibration record_entry failed for %s: %s", slug, type(e).__name__)
+        if (_correlated_db(db) and not self.live_mode
+                and self.paper_fill_model != "maker"):
+            db.confirm_order_intent(
+                intent_id, venue_order_id=order_id or intent_id,
+                venue_status="filled")
         self._save_state(self.state)
+        if _correlated_db(db) and not self._publish_exposure_snapshot(db, asset):
+            log.warning("Post-order exposure snapshot failed for %s", slug)
 
         edge_tag = f" [CrossEdge: {opp['cross_edge_cents']:+.1f}c]" if "cross_edge_cents" in opp else ""
-        log.info(
-            "⚡ PAPER BUY [%s] %s | %s %dx @ $%.2f = $%.2f%s | Cash Remaining: $%.2f",
-            opp.get("category", "gen"), slug, side.upper(), qty, fill_price, cost, edge_tag, self.state["cash"]
-        )
+        log.info("PAPER BUY [%s] %s | %s %dx (amounts redacted)%s",
+                 opp.get("category", "gen"), slug, side.upper(), qty, edge_tag)
         self._append_ledger({
             "event": "open",
             "slug": slug,
@@ -2786,7 +3021,7 @@ class PolyUSPaperTrader:
             try:
                 ok = polymarket_us_client.cancel_order(oid, slug)
             except Exception as e:
-                log.warning("Guard cancel %s failed: %s", oid, e)
+                log.warning("Guard cancel %s failed: %s", oid, type(e).__name__)
                 return False
             if not ok:
                 log.info("Guard cancel %s on %s refused by venue — retry next tick", oid, slug)
@@ -2795,6 +3030,7 @@ class PolyUSPaperTrader:
             if o.get("state") != "resting":
                 return False  # already resolved by the cycle
             o["state"] = "cancelled"
+            self._release_reservation(o, "cancelled")
             release_cost = float(o.get("cost", 0.0) or 0.0)
             self.state["cash"] = round(self.state["cash"] + release_cost, 4)
             self.state["window_spent"] = max(0.0, round(
@@ -2805,7 +3041,7 @@ class PolyUSPaperTrader:
         try:
             self._save_state(self.state)
         except Exception as e:
-            log.warning("Guard state save failed (non-fatal): %s", e)
+            log.warning("Guard state save failed (non-fatal): %s", type(e).__name__)
         return True
 
     def cycle(self):
@@ -2855,7 +3091,7 @@ class PolyUSPaperTrader:
                 except Exception as e:
                     # A13: was swallowed silently; a failed parent-event fetch
                     # hides a position from the book, so say so at WARNING.
-                    log.warning("Failed to fetch event %s for missing market data: %s", ev_slug, e)
+                    log.warning("Failed to fetch event %s for missing market data: %s", ev_slug, type(e).__name__)
             # For any still missing, fetch individually with spacing
             for s in missing_slugs:
                 if s not in market_map:
@@ -2867,7 +3103,7 @@ class PolyUSPaperTrader:
                             if m_data and "slug" in m_data:
                                 market_map[s] = m_data
                     except Exception as e:
-                        log.warning("Failed to fetch market %s even after parent event lookup: %s", s, e)
+                        log.warning("Failed to fetch market %s even after parent event lookup: %s", s, type(e).__name__)
 
         self.check_settlements(market_map)
 
@@ -2929,10 +3165,8 @@ class PolyUSPaperTrader:
                 self.state["lifetime_realized_pnl"] = round(
                     float(self.state.get("lifetime_realized_pnl", 0.0) or 0.0) + pnl, 4)
                 self._track_daily_realized(pnl)  # <-- daily loss tracking
-                log.info(
-                    "🔄 ROTATED long-dated position %s (>24h) | Exit=$%.4f Fee=$%.4f Payout=$%.2f PnL=$%+.2f -> Freed cash=$%.2f",
-                    slug, exit_price, exit_fee, payout, pnl, self.state["cash"]
-                )
+                log.info("ROTATED long-dated position %s (>24h; amounts redacted)",
+                         slug)
                 self._append_ledger({
                     "event": "rotate_exit",
                     "slug": slug,
@@ -3036,9 +3270,8 @@ class PolyUSPaperTrader:
             self.state["ruin_halted"] = True
             self.state["ruin_events"] = int(self.state.get("ruin_events", 0) or 0) + 1
             log.error(
-                "RUIN HALT: realized loss $%.2f / drawdown from peak $%.2f hit the limit — "
-                "no new entries until a manual --reset (lifetime stats preserved)",
-                realized_loss, drawdown)
+                "RUIN HALT: loss/drawdown limit hit - no new entries until "
+                "a manual --reset (amounts redacted; lifetime stats preserved)")
             self._append_ledger({
                 "event": "ruin_halt",
                 "realized_loss": realized_loss,
@@ -3056,7 +3289,7 @@ class PolyUSPaperTrader:
         for m in milestones:
             if total_equity >= m and m not in reached:
                 reached.append(m)
-                log.info("🎉 MILESTONE REACHED: Total Equity $%.2f crossed $%.2f milestone!", total_equity, m)
+                log.info("MILESTONE REACHED (equity/threshold redacted)")
                 self._append_ledger({
                     "event": "milestone",
                     "milestone": m,
@@ -3075,10 +3308,7 @@ class PolyUSPaperTrader:
             self.state["current_window_name"] = window_dt
             self.state["window_budget"] = round(total_equity * 0.03, 2)
             self.state["window_spent"] = 0.0
-            log.info(
-                "── New Window [%s] ── Total Equity: $%.2f | Window Budget (3%%): $%.2f | Spent: $0.00",
-                window_dt, total_equity, self.state["window_budget"]
-            )
+            log.info("New Window [%s] (equity/budget redacted)", window_dt)
 
         self._save_state(self.state)
 
@@ -3095,7 +3325,7 @@ class PolyUSPaperTrader:
         try:
             self._publish_calibration_facts(snap)
         except Exception as e:
-            log.debug("calibration fact publish failed: %s", e)
+            log.debug("calibration fact publish failed: %s", type(e).__name__)
         # A13: persist for --status (read-only) to report.
         self.state["a1_breaker"] = {"halted": bool(halted), "probing": bool(probing),
                                     "reason": str(reason or "")}
@@ -3120,12 +3350,9 @@ class PolyUSPaperTrader:
         self._save_state(self.state)
 
         log.info(
-            "── PolyUS Cycle ── Equity: $%.2f (Cash: $%.2f, MTM: $%.2f) | Realized P&L: %+.2f | Unrealized P&L: %+.2f | Total P&L: %+.2f | Window Budget: $%.2f ($%.2f spent) | Positions: %d | Available Markets: %d | Tradable Brackets: %d",
-            total_equity, self.state["cash"], total_mtm, realized_pnl, total_unrealized, total_pnl,
-            self.state.get("window_budget", round(total_equity * 0.03, 2)),
-            self.state.get("window_spent", 0.0),
-            len(self.state["positions"]), len(markets), len(opportunities)
-        )
+            "PolyUS Cycle: Positions: %d | Available Markets: %d | "
+            "Tradable Brackets: %d (balances/P&L redacted)",
+            len(self.state["positions"]), len(markets), len(opportunities))
 
         current_slugs = {p["slug"] for p in self.state.get("positions", [])}
         new_opps = [opp for opp in opportunities if opp["slug"] not in current_slugs]
@@ -3182,6 +3409,12 @@ class PolyUSPaperTrader:
             log.warning("cycle request budget exceeded: %d > %d (PM_REQUEST_BUDGET_PER_CYCLE)",
                         requests, budget)
 
+        try:
+            db = _shared_exposure_db()
+            if _correlated_db(db) and not self._publish_exposure_snapshot(db, ""):
+                log.warning("Cycle exposure snapshot failed")
+        except Exception as e:
+            log.warning("Cycle exposure snapshot error: %s", type(e).__name__)
 
         # B19: operator visibility — classify and emit to the monitor webhook +
         # bot_state only on change plus a heartbeat. Never raises, never blocks
@@ -3219,17 +3452,12 @@ class PolyUSPaperTrader:
                     try:
                         self._mp_halt_drawer(reason)
                     except Exception as e:
-                        log.debug("halt drawer failed: %s", e)
+                        log.debug("halt drawer failed: %s", type(e).__name__)
                 self.state["_last_halted_seen"] = bool(halted)
             if not markets:
                 emit_event("poly_us_trader", "cycle.degraded",
                            {"degraded_sources": ["markets"]},
                            key="cycle.degraded")
-            try:
-                emit_sync_lag("poly_us_trader",
-                              **get_local_db().get_sync_lag_stats())
-            except Exception:
-                pass
             try:
                 pdb = self._poly_db()
                 if pdb is not None:
@@ -3237,7 +3465,6 @@ class PolyUSPaperTrader:
             except Exception:
                 pass
             _poly_state_reporter.report(new_state,
-                                        equity=total_equity,
                                         positions=len(self.state.get("positions", [])),
                                         markets=len(markets),
                                         a1_halted=a1_halted,
@@ -3245,7 +3472,7 @@ class PolyUSPaperTrader:
                                         daily_loss_halted=dl_halted,
                                         calibration_reason=self.calibration_reason or "")
         except Exception as e:
-            log.warning("report_state hook failed (non-fatal): %s", e)
+            log.warning("report_state hook failed (non-fatal): %s", type(e).__name__)
 
         # M2: MemPalace parity — heartbeat every cycle, operational
         # checkpoint every _MP_CHECKPOINT_EVERY cycles (queued, never blocking).
@@ -3256,7 +3483,7 @@ class PolyUSPaperTrader:
                 if (self.state.get("cycles", 0) or 0) % _MP_CHECKPOINT_EVERY == 0:
                     self._mp_checkpoint()
         except Exception as e:
-            log.debug("MemPalace heartbeat/checkpoint failed: %s", e)
+            log.debug("MemPalace heartbeat/checkpoint failed: %s", type(e).__name__)
 
         # L6: drain deferred ledger/DB writes at cycle end so the next cycle's
         # hot path starts with an empty outbox.
@@ -3275,7 +3502,7 @@ def acquire_instance_lock(lock_path: Path, attempts: int = 5, retry_delay: float
         try:
             fd = os.open(lock_path, os.O_CREAT | os.O_WRONLY)
         except OSError as e:
-            log.warning("Instance lock %s unusable (%s) — proceeding without it", lock_path, e)
+            log.warning("Instance lock %s unusable (%s) - proceeding without it", lock_path, type(e).__name__)
             return None
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -3292,7 +3519,7 @@ def acquire_instance_lock(lock_path: Path, attempts: int = 5, retry_delay: float
             raise SystemExit(1)
         except OSError as e:
             # flock unsupported on this filesystem (FUSE/overlay): non-fatal.
-            log.warning("flock failed on %s (%s) — proceeding without instance lock", lock_path, e)
+            log.warning("flock failed on %s (%s) - proceeding without instance lock", lock_path, type(e).__name__)
             os.close(fd)
             return None
     return None
@@ -3319,57 +3546,31 @@ def _read_state_for_status(state_file: Path, init_cash: float) -> dict:
 
 
 def _print_status(state: dict, init_cash: float) -> None:
+    """Print operational counts and halt states, never monetary values."""
     positions = state.get("positions", [])
-    total_mtm = sum(p.get("mtm_value", p.get("cost", 0.0)) for p in positions)
-    total_equity = round(state.get("cash", init_cash) + total_mtm, 2)
-    realized = state.get("realized_pnl", 0.0)
-    unrealized = state.get("unrealized_pnl", 0.0)
-    total_pnl = state.get("total_pnl", round(realized + unrealized, 4))
     print("=== Polymarket US Paper Trader ===")
-    print(f"Start Balance:  ${state.get('start_balance', init_cash):.2f}")
-    print(f"Total Equity:   ${total_equity:.2f}")
-    print(f"Available Cash: ${state.get('cash', init_cash):.2f}")
-    print(f"Open Positions: {len(positions)} (${total_mtm:.2f} MTM)")
+    print("Total Equity: <redacted>")
+    print(f"Open Positions: {len(positions)}")
     print(f"Available Markets: {state.get('available_markets_count', 0)}")
     print(f"Tradable Brackets: {state.get('tradeable_brackets_count', 0)}")
-    w_budget = state.get('window_budget', round(total_equity * 0.03, 2))
-    w_spent = state.get('window_spent', 0.0)
-    print(f"Window Budget:  ${w_budget:.2f} (Spent: ${w_spent:.2f}, Left: ${max(0.0, w_budget - w_spent):.2f})")
-    print(f"Realized P&L:   ${realized:+.2f}")
-    print(f"Unrealized P&L: ${unrealized:+.2f}")
-    print(f"Total Net P&L:  ${total_pnl:+.2f}")
-    print(f"Lifetime Realized P&L: ${state.get('lifetime_realized_pnl', realized):+.2f} "
-          f"(never cleared by resets)")
-    print(f"Peak Equity:    ${state.get('peak_equity', total_equity):.2f} | "
-          f"Max Drawdown: ${state.get('max_drawdown', 0.0):.2f} | "
-          f"Ruin Events: {state.get('ruin_events', 0)} | "
-          f"Ruin Halted: {bool(state.get('ruin_halted', False))}")
-    print(f"Trades Count:   {state.get('trades_count', 0)}")
-    print(f"Settlements:    {state.get('settlements_count', 0)} "
-          f"(settled P&L ${float(state.get('settled_realized_pnl', 0.0) or 0.0):+.2f})")
-    print(f"Ledger Reconciliation: ledger realized ${float(state.get('ledger_realized_pnl', 0.0) or 0.0):+.2f} "
-          f"vs state ${realized:+.2f} (gap ${float(state.get('ledger_realized_gap', 0.0) or 0.0):+.2f})")
+    print(f"Trades Count: {state.get('trades_count', 0)}")
+    print(f"Settlements: {state.get('settlements_count', 0)}")
+    print(f"Ruin Events: {state.get('ruin_events', 0)}")
+    print(f"Ruin Halted: {bool(state.get('ruin_halted', False))}")
     a1 = state.get("a1_breaker") or {}
     print(f"A1 Calibration Breaker: {'HALTED' if a1.get('halted') else 'ok'} "
           f"(probing={bool(a1.get('probing'))}, reason={a1.get('reason') or 'none'})")
-    print(f"Venue Reconcile:        {'HALTED (mismatch)' if state.get('venue_recon_halted') else 'ok'}")
-    a5 = exposure_by_asset(state)
-    print(f"A5 Exposure by asset:   {', '.join(f'{k}=${v:.2f}' for k, v in sorted(a5.items())) or 'none'}")
-    if state.get("pre_epoch_realized_pnl"):
-        print(f"Pre-epoch ledger P&L (before this ${state.get('start_balance', 0.0):.2f} baseline "
-              f"started {state.get('epoch_started_at')}): ${float(state['pre_epoch_realized_pnl']):+.2f}")
-    print(f"Milestones Reached: {state.get('milestones_reached', [init_cash])}")
-    for p in positions:
-        cat = f"[{p['category']}] " if p.get("category") else ""
-        cur_p = p.get("current_price", p["price"])
-        u_pnl = p.get("unrealized_pnl", 0.0)
-        print(f"  - {cat}{p['slug']} | {p['side'].upper()} {p['qty']}x @ ${p['price']:.2f} -> Cur: ${cur_p:.2f} (cost: ${p['cost']:.2f}, MTM: ${p.get('mtm_value', p['cost']):.2f}, Unrealized: ${u_pnl:+.2f})")
+    print(f"Venue Reconcile: {'HALTED (mismatch)' if state.get('venue_recon_halted') else 'ok'}")
+    assets = sorted({p.get("symbol", "") for p in positions if p.get("symbol")})
+    print(f"A5 Exposure by asset: {', '.join(assets) or 'none'}")
+    print("Balances, P&L, costs, milestones, and exposure amounts: <redacted>")
 
 
 def _record_day0_snapshot() -> None:
-    """T13-32: record the day-0 real balance once, read from the venue API,
-    into the local DB (and a KG fact). Growth reporting references this row,
-    never a prose/default balance. Never raises; paper mode uses state cash.
+    """Record the day-0 balance only in the protected local DB.
+
+    Growth reporting references this row, never a prose/default balance.
+    Never raises; paper mode uses state cash. Values are not logged or shared.
     """
     try:
         from local_db import get_local_db
@@ -3383,19 +3584,12 @@ def _record_day0_snapshot() -> None:
             balance = polymarket_us_client.usd_cash_balance(data)
             source = "polymarket_us /v1/account/balances (live)"
         else:
-            balance = float(getattr(_get_trader_state(), {}).get("cash", 0.0) or 0.0)
+            balance = float(_get_trader_state().get("cash", 0.0) or 0.0)
             source = "poly_us_trader paper state cash"
         db.record_day0_balance("polymarket", balance, source)
-        log.info("T13-32: day-0 balance snapshot polymarket=$%.2f (%s)", balance, source)
-        try:
-            import agent_identity
-            import mempalace_bridge
-            mempalace_bridge.get_default_bridge(agent_identity.POLY_TRADER).kg_add(
-                "venue:polymarket", "day0_balance_usd", f"{balance:.2f} ({source})")
-        except Exception:
-            pass
+        log.info("T13-32: day-0 balance snapshot recorded locally")
     except Exception as e:
-        log.warning("T13-32: day-0 snapshot skipped: %s", e)
+        log.warning("T13-32: day-0 snapshot skipped: %s", type(e).__name__)
 
 
 def _get_trader_state() -> dict:
@@ -3427,7 +3621,7 @@ def _load_persisted_pause() -> None:
         import control
         control.STATE.pause_entries = True
         log.error("H1: could not read persisted pause state (%s) — pausing "
-                  "entries until an operator resumes", e)
+                  "entries until an operator resumes", type(e).__name__)
 
 
 def _drain_control_commands(state: dict) -> None:
@@ -3447,7 +3641,7 @@ def _drain_control_commands(state: dict) -> None:
         # one — without this call a poly-only host keeps every control row.
         get_local_db().maybe_prune()
     except Exception as e:
-        log.warning("control drain failed: %s", e)
+        log.warning("control drain failed: %s", type(e).__name__)
 
 
 def _pause_entries_active() -> bool:
@@ -3473,7 +3667,7 @@ def _pause_entries_active() -> bool:
         from local_db import get_local_db
         ps = get_local_db().get_control_state("pause_entries")
     except Exception as e:
-        log.error("Persisted pause read failed (%s) — %s", e,
+        log.error("Persisted pause read failed (%s) - %s", type(e).__name__,
                   "staying paused" if mem else "staying unpaused")
         return mem
     if ps is None or "paused" not in ps:
@@ -3507,6 +3701,158 @@ def _wait_for_resume(trader, interval: float) -> bool:
     return False
 
 
+def _reconcile_pending_poly_intent(trader, db, pending: dict) -> bool:
+    """Recover linked venue evidence without retrying create or mutating early."""
+    mode = "live" if trader.live_mode else "dry"
+    if pending.get("mode") != mode:
+        return False
+    intent_id = pending.get("order_id", "")
+    slug = pending.get("ticker", "")
+    side = pending.get("side", "")
+    contracts = int(float(pending.get("contracts", 0) or 0))
+    if contracts <= 0:
+        return False
+    try:
+        order = polymarket_us_client.find_order_by_client_order_id(intent_id)
+        if order is None:
+            fill = polymarket_us_client.find_fill_by_client_order_id(
+                intent_id, slug)
+            if fill and fill.get("orderId"):
+                fill_qty = float(
+                    fill.get("qtyDecimal", fill.get("qty", 0)) or 0)
+                held = trader._held_position_qty(slug)
+                if (0 < fill_qty <= contracts and held is not None
+                        and held >= fill_qty):
+                    order = {
+                        "id": fill["orderId"], "clientOrderId": intent_id,
+                        "state": "ORDER_STATE_PARTIALLY_FILLED",
+                        "filledQty": fill_qty,
+                    }
+    except Exception as e:
+        log.warning("Pending Poly order lookup failed: %s", type(e).__name__)
+        return False
+    if not order or not order.get("id") or intent_id not in (
+            order.get("clientOrderId"), order.get("client_order_id")):
+        return False
+    filled_qty = int(float(order.get("filledQty", 0) or 0))
+
+    state = str(order.get("state", ""))
+    if state not in {
+            "ORDER_STATE_PENDING_NEW", "ORDER_STATE_NEW", "ORDER_STATE_OPEN",
+            "ORDER_STATE_PENDING_REPLACE", "ORDER_STATE_PENDING_CANCEL",
+            "ORDER_STATE_PENDING_RISK", "ORDER_STATE_PARTIALLY_FILLED",
+            "ORDER_STATE_FILLED", "ORDER_STATE_CANCELLED",
+            "ORDER_STATE_CANCELED", "ORDER_STATE_REJECTED",
+            "ORDER_STATE_EXPIRED", "ORDER_STATE_FAILED"}:
+        return False
+    terminal = state in {
+        "ORDER_STATE_CANCELLED", "ORDER_STATE_CANCELED",
+        "ORDER_STATE_REJECTED", "ORDER_STATE_EXPIRED", "ORDER_STATE_FAILED",
+    }
+    if state == "ORDER_STATE_FILLED":
+        filled_qty = contracts
+    filled_qty = min(contracts, max(0, filled_qty))
+    venue_order_id = order["id"]
+    terminal_status = {
+        "ORDER_STATE_CANCELLED": "cancelled",
+        "ORDER_STATE_CANCELED": "cancelled",
+        "ORDER_STATE_REJECTED": "rejected",
+        "ORDER_STATE_EXPIRED": "expired",
+        "ORDER_STATE_FAILED": "failed",
+    }.get(state, "cancelled")
+    if terminal and filled_qty == 0:
+        return db.release_correlated_reservation(
+            intent_id, venue_status=terminal_status) is True
+
+    price = float(pending.get("price_cents", 0)) / 100.0
+    fill_cost = round(filled_qty * price, 4)
+    reserved_cost = float(pending.get("dollar_risk", 0.0) or 0.0)
+    remaining_qty = 0 if terminal else contracts - filled_qty
+    if terminal and filled_qty < contracts:
+        venue_status = f"partial_fill_{terminal_status}"
+    else:
+        venue_status = "resting" if remaining_qty else "filled"
+    if db.confirm_order_intent(
+            intent_id, venue_order_id=venue_order_id,
+            venue_status=venue_status) is not True:
+        log.warning("Pending Poly confirmation failed for %s", intent_id)
+        return False
+    with trader._guard_lock:
+        positions = trader.state.setdefault("positions", [])
+        resting = trader.state.setdefault("resting_orders", [])
+        if any(o.get("order_id") == venue_order_id
+               or o.get("client_order_id") == intent_id
+               for o in positions + resting):
+            return True
+        cash_cost = reserved_cost if remaining_qty else fill_cost
+        trader.state["cash"] = round(trader.state["cash"] - cash_cost, 4)
+        trader.state["window_spent"] = round(
+            float(trader.state.get("window_spent", 0.0) or 0.0) + cash_cost, 4)
+        record = {
+            "order_id": venue_order_id,
+            "client_order_id": intent_id,
+            "slug": slug,
+            "question": pending.get("question", ""),
+            "side": side,
+            "price": price,
+            "fee": 0.0,
+            "symbol": _poly_asset(slug),
+            "placed_at": datetime.now(timezone.utc).isoformat(),
+            "window_ts": trader.state.get("current_window_ts"),
+        }
+        if filled_qty:
+            position = dict(record, qty=filled_qty, cost=fill_cost,
+                            opened_at=record["placed_at"],
+                            paper_fill_model="maker")
+            positions.append(position)
+            trader.state["trades_count"] = int(
+                trader.state.get("trades_count", 0) or 0) + 1
+        if remaining_qty:
+            resting.append(dict(
+                record, qty=remaining_qty,
+                cost=round(reserved_cost - fill_cost, 4), state="resting"))
+    trader._save_state(trader.state)
+    asset = _poly_asset(slug)
+    if asset:
+        trader._publish_exposure_snapshot(db, asset)
+    log.info("Recovered ambiguous Poly order %s without a duplicate create",
+             venue_order_id)
+    return True
+
+
+def _reconcile_startup_poly_intents(trader, db) -> bool:
+    trader._startup_ambiguous = True
+    if not _correlated_db(db) or not callable(
+            getattr(db, "get_pending_sends", None)):
+        return False
+    mode = "live" if trader.live_mode else "dry"
+    try:
+        if db.reconcile_correlated_reservations(mode) is None:
+            return False
+        pending = db.get_pending_sends()
+        resolved = True
+        for item in pending:
+            if (item.get("venue") != "polymarket_us"
+                    or item.get("mode") != mode):
+                continue
+            if not _reconcile_pending_poly_intent(trader, db, item):
+                resolved = False
+    except Exception as e:
+        log.warning("Startup Poly reconciliation failed: %s", type(e).__name__)
+        return False
+    trader._startup_ambiguous = not resolved
+    return resolved
+
+
+def _prewarm_order_session(live_mode: bool) -> None:
+    if not live_mode:
+        return
+    try:
+        polymarket_us_client.prewarm()
+    except Exception:
+        pass
+
+
 def main():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(
@@ -3522,12 +3868,14 @@ def main():
     parser.add_argument("--interval", type=int, default=15, help="Seconds between cycles (default 15)")
     parser.add_argument("--status", action="store_true", help="Show current paper state and exit")
     parser.add_argument("--reset", nargs="?", const=35.0, type=float, default=None, help="Reset paper bankroll to starting balance (default: 35.0)")
-    parser.add_argument("--live", action="store_true", help="Enable live trading mode (places real maker orders via Polymarket US API)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--live", action="store_true", help="Enable live trading mode (places real maker orders via Polymarket US API)")
+    mode.add_argument("--dry", dest="live", action="store_false", help="Run in dry/paper mode (default)")
+    parser.set_defaults(live=False)
     parser.add_argument("--import-legacy", action="store_true",
                         help="Import pre-D2 JSON state/JSONL ledgers into the local poly DB and exit")
-    parser.add_argument("--sync-status", action="store_true",
-                        help="Print local poly DB sync lag metrics and exit")
     args = parser.parse_args()
+    config.DRY_RUN = not args.live
 
     # R3: refuse --live unless POLY_CONFIRM_LIVE=true (exit non-zero).
     if args.live and not getattr(config, "POLY_CONFIRM_LIVE", False):
@@ -3556,13 +3904,6 @@ def main():
         print(json.dumps(counts, indent=2, sort_keys=True))
         return
 
-    # D3: local mirror lag metrics, read-only.
-    if args.sync_status:
-        print(json.dumps(
-            get_poly_db("live" if args.live else "dry").get_sync_lag_stats(),
-            indent=2, sort_keys=True))
-        return
-
     # A9: take the single-instance lock BEFORE constructing the trader, whose
     # constructor loads, reconciles and saves the state file. A second instance
     # therefore cannot rewrite state on the way to losing the lock, and
@@ -3572,25 +3913,13 @@ def main():
     trader = PolyUSPaperTrader(initial_cash=init_cash,
                                reset=args.reset is not None, live_mode=args.live)
 
-    # J3: Reconcile pending order intents at startup (mirrors Kalshi H9).
-    # Pending intents that survived a restart are marked cancelled/unverified
-    # so they cannot double-count exposure. Real fills are recovered when
-    # live positions are seeded from the venue later in startup.
+    # J3: unresolved startup evidence blocks every new entry, not just one slug.
     try:
-        db = get_local_db()
-        pending = db.get_pending_sends()
-        if pending:
-            log.warning("J3: Found %d pending order intents at startup — reconciling", len(pending))
-            for p in pending:
-                if p.get("venue") != "poly":
-                    continue
-                try:
-                    db.cancel_order_intent(p["order_id"], venue_status="reconciled_startup")
-                    log.info("J3: pending_send %s marked cancelled/unverified at startup (fills recovered from venue)", p["order_id"])
-                except Exception as e:
-                    log.warning("J3: Failed to reconcile %s: %s", p.get("order_id"), e)
+        db = _shared_exposure_db()
+        _reconcile_startup_poly_intents(trader, db)
     except Exception as e:
-        log.warning("J3: reconcile pending_send failed: %s", e)
+        trader._startup_ambiguous = True
+        log.warning("J3: reconcile pending_send failed: %s", type(e).__name__)
 
     # H1: resume a signed pause_entries persisted before the restart, so the
     # entry path (which reads control.STATE.pause_entries in memory) refuses
@@ -3610,7 +3939,7 @@ def main():
         _bf.start_ws_streams([f"{a}USDT" for a in _assets])
         log.info("Spot WebSocket streams started for %s", ",".join(_assets))
     except Exception as e:
-        log.warning("Spot WS streams unavailable (%s) — guard spot will be stale", e)
+        log.warning("Spot WS streams unavailable (%s) - guard spot will be stale", type(e).__name__)
 
     # J2: start Polymarket US private WebSocket stream for order/position/balance updates.
     # The reconcile_live_orders method uses stream.get_order() instead of REST polling.
@@ -3618,7 +3947,7 @@ def main():
     try:
         import poly_us_stream as _pus
         _poly_stream = _pus.get_poly_stream()
-        if _poly_stream is not None and _poly_stream.has_credentials():
+        if args.live and _poly_stream is not None and _poly_stream.has_credentials():
             # Set up order callback to track order state changes
             _poly_stream.set_order_callback(trader._on_order_update)
             _poly_stream.start()
@@ -3626,21 +3955,17 @@ def main():
         else:
             log.info("Polymarket US stream not started (no credentials)")
     except Exception as e:
-        log.warning("Polymarket US stream unavailable (%s) — reconcile will fall back to REST", e)
+        log.warning("Polymarket US stream unavailable (%s) - reconcile will fall back to REST", type(e).__name__)
 
-    # L6: pre-warm the persistent HTTP session (one cheap authenticated read)
-    # so the first order does not pay the TCP+TLS handshake.
-    try:
-        polymarket_us_client.prewarm()
-    except Exception:
-        pass
+    # L6: authenticated prewarm is live-only; dry mode must not read balances.
+    _prewarm_order_session(args.live)
 
     # M2: MemPalace parity — resume hint (advisory; local DB wins),
     # then announce this session as online.
     try:
         trader.on_mempalace_session_start()
     except Exception as e:
-        log.warning("MemPalace session start failed: %s — continuing without continuity", e)
+        log.warning("MemPalace session start failed: %s - continuing without continuity", type(e).__name__)
 
     # C1: localhost push bus for peer messages. Log-only handler — the
     # poly trader takes no commands; the logstream stays the audit trail.
@@ -3659,7 +3984,7 @@ def main():
         _poly_bus.start()
         log.info("Agent bus listening on 127.0.0.1:%s", _poly_bus.port)
     except Exception as e:
-        log.warning("Agent bus unavailable (%s) — logstream poll remains the path", e)
+        log.warning("Agent bus unavailable (%s) - logstream poll remains the path", type(e).__name__)
 
     # R17: SIGTERM/SIGINT -> clean shutdown after the current cycle finishes.
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -3680,11 +4005,14 @@ def main():
         _log_listener = logging.handlers.QueueListener(_log_queue, *_old_handlers)
         _log_listener.start()
     except Exception as e:
-        log.warning("QueueHandler setup failed (%s) — logging stays inline", e)
+        log.warning("QueueHandler setup failed (%s) - logging stays inline", type(e).__name__)
     guard_stop = threading.Event()
     guard_thread = None
     try:
-        log.info("Starting Polymarket US Paper Trader with $%.2f Bankroll", trader.state["start_balance"])
+        if args.live:
+            log.info("Starting Polymarket US live trader")
+        else:
+            log.info("Starting Polymarket US experimental dry trader; not live validation")
         if args.once:
             # A persisted pause also gates the single-shot path: no cycle
             # until the pause is lifted (or a stop signal arrives).
@@ -3721,7 +4049,7 @@ def main():
                                                "version": data_version}
                 except Exception as e:
                     # Log but don't crash the refresher
-                    log.warning("J5: pause cache refresh failed: %s", e)
+                    log.warning("J5: pause cache refresh failed: %s", type(e).__name__)
 
         trader._pause_cache_thread = threading.Thread(target=_pause_cache_refresh,
                                                       name="pause-cache-refresh",
@@ -3752,7 +4080,7 @@ def main():
                 # outage does not hammer the API at full cadence.
                 backoff = min(args.interval * (2 ** (cycle_failures - 1)), 300)
                 log.error("Cycle error (%d consecutive, backing off %.0fs): %s",
-                          cycle_failures, backoff, e)
+                          cycle_failures, backoff, type(e).__name__)
                 _sleep_with_watchdog(backoff)
                 continue
             _sleep_with_watchdog(args.interval)
@@ -3777,30 +4105,30 @@ def main():
                 _s.stop()
                 log.info("Polymarket US stream stopped")
         except Exception as e:
-            log.warning("Polymarket US stream stop failed: %s", e)
+            log.warning("Polymarket US stream stop failed: %s", type(e).__name__)
         # V2: live mode pulls venue resting orders before the slow teardown —
         # an unmanned maker order is naked exposure once this process is gone.
         try:
             trader.cancel_all_resting_orders(reason="shutdown")
         except Exception as e:
-            log.warning("Shutdown order cancel failed (non-fatal): %s", e)
+            log.warning("Shutdown order cancel failed (non-fatal): %s", type(e).__name__)
         # L6: drain deferred ledger/DB writes so nothing is lost on shutdown.
         try:
             trader.flush_ledger(timeout=5.0)
         except Exception as e:
-            log.warning("Ledger flush on shutdown failed: %s", e)
+            log.warning("Ledger flush on shutdown failed: %s", type(e).__name__)
         # M2: final operational checkpoint, then flush the bridge before
         # releasing the instance lock.
         try:
             trader.on_mempalace_session_end()
         except Exception as e:
-            log.warning("MemPalace session end failed: %s", e)
+            log.warning("MemPalace session end failed: %s", type(e).__name__)
         try:
             _b = _mp_bridge()
             if _b is not None:
                 _b.stop(timeout=5.0)
         except Exception as e:
-            log.warning("MemPalace bridge stop failed: %s", e)
+            log.warning("MemPalace bridge stop failed: %s", type(e).__name__)
         # L6: logging goes through a QueueHandler/listener above the trading
         # thread — stop it after the last log call so shutdown output stays.
         if _log_listener is not None:

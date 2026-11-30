@@ -78,7 +78,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--days", type=int, default=25)
     ap.add_argument("--balance", type=float, default=100.0)
-    ap.add_argument("--pct", type=float, default=config.PAPER_PER_TRADE_PCT)
+    ap.add_argument("--pct", type=float, default=config.PER_TRADE_PCT)
     ap.add_argument("--no-gate", action="store_true")
     ap.add_argument("--target", type=float, default=10000.0)
     ap.add_argument("--band-min", type=int, default=config.ENTRY_BAND_MIN)

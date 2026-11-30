@@ -116,26 +116,12 @@ class SizingResult:
     warnings: List[str] = field(default_factory=list)
 
 
-def _paper_constraints() -> SizingConstraints:
-    """Constraints for paper/dry-run mode."""
-    return SizingConstraints(
-        kelly_fraction=config.KELLY_FRACTION,
-        min_ev_edge_cents=config.MIN_EV_EDGE_PCT * 100,
-        cash_floor_pct=config.PAPER_CASH_FLOOR_PCT,
-        min_cash_absolute=config.PAPER_MIN_CASH_ABSOLUTE,
-        exposure_ceiling_pct=config.PAPER_EXPOSURE_CEILING_PCT,
-        per_trade_pct=config.PAPER_PER_TRADE_PCT,
-        depth_cap_fraction=0.10,
-        impact_coefficient=0.001,
-        max_trade_dollars=config.MAX_TRADE_DOLLARS,
-        correlated_exposure_pct=0.20,
-        micro_balance_threshold=10.0,
-        micro_max_fraction=0.50,
-    )
-
-
 def _live_constraints() -> SizingConstraints:
-    """Constraints for live mode."""
+    """Constraints for both paper/dry-run and live mode.
+    
+    Single shared constraints dataclass used by both modes.
+    All values come from the shared (non-PAPER_) config knobs.
+    """
     return SizingConstraints(
         kelly_fraction=config.KELLY_FRACTION,
         min_ev_edge_cents=config.MIN_EV_EDGE_PCT * 100,
@@ -255,7 +241,7 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
     7. Per-trade percentage cap
     8. Hard max trade dollars
     """
-    constraints = _paper_constraints() if inputs.paper else _live_constraints()
+    constraints = _live_constraints()
     warnings = []
     binding = []
     

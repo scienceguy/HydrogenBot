@@ -165,3 +165,10 @@ secrets/
 
 # Supervisor plugin runtime state (sessions), host-local.
 .supervisor/
+
+# OpenCode runtime state (goal objectives, session maps)
+.opencode/
+
+# Backup files from prior lanes
+original_*.py
+wt_probe*.txt

@@ -3164,7 +3164,7 @@ def cycle(client: KalshiClient) -> None:
         log.info("Pause entries active — no new entries")
         return
 
-    min_cash_req = config.PAPER_MIN_CASH_ABSOLUTE if config.DRY_RUN else config.MIN_CASH_ABSOLUTE
+    min_cash_req = config.MIN_CASH_ABSOLUTE
     # reviewed: check minimum cash floor dynamically from config
     if cash_available and cash < min_cash_req:
         log.warning("Cash $%.2f below minimum $%.2f", cash, min_cash_req)
@@ -3788,9 +3788,9 @@ def _run_loop(args) -> None:
              "ON (limit orders)" if not config.AGGRESSIVE_FILL else "OFF (taker)",
              config.MAX_TRADE_DOLLARS, config.MAX_OPEN_POSITIONS)
     log.info("Risk: %.0f%% cash floor | %.0f%% exposure ceiling | %.0f%% per-trade | %.0f%% drawdown halt%s",
-             (config.PAPER_CASH_FLOOR_PCT if config.DRY_RUN else config.CASH_FLOOR_PCT) * 100,
-             (config.PAPER_EXPOSURE_CEILING_PCT if config.DRY_RUN else config.EXPOSURE_CEILING_PCT) * 100,
-             (config.PAPER_PER_TRADE_PCT if config.DRY_RUN else config.PER_TRADE_PCT) * 100,
+             config.CASH_FLOOR_PCT * 100,
+             config.EXPOSURE_CEILING_PCT * 100,
+             config.PER_TRADE_PCT * 100,
              config.DRAWDOWN_HALT_PCT * 100,
              " (paper — dry runs fill only when the live book crosses the resting price and settle for real)" if config.DRY_RUN else "")
     llm_active = bool(config.NVIDIA_API_KEY or getattr(config, "GROQ_API_KEY", ""))
@@ -3820,9 +3820,9 @@ def _run_loop(args) -> None:
         "maker_mode": not config.AGGRESSIVE_FILL,
         "max_trade_dollars": config.MAX_TRADE_DOLLARS,
         "max_positions": config.MAX_OPEN_POSITIONS,
-        "cash_floor_pct": config.PAPER_CASH_FLOOR_PCT if config.DRY_RUN else config.CASH_FLOOR_PCT,
-        "exposure_ceiling_pct": config.PAPER_EXPOSURE_CEILING_PCT if config.DRY_RUN else config.EXPOSURE_CEILING_PCT,
-        "per_trade_pct": config.PAPER_PER_TRADE_PCT if config.DRY_RUN else config.PER_TRADE_PCT,
+        "cash_floor_pct": config.CASH_FLOOR_PCT,
+        "exposure_ceiling_pct": config.EXPOSURE_CEILING_PCT,
+        "per_trade_pct": config.PER_TRADE_PCT,
         "drawdown_halt_pct": config.DRAWDOWN_HALT_PCT,
         "model_type": config.MODEL_TYPE,
         "model_vol_dynamic": config.MODEL_VOL_DYNAMIC,

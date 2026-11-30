@@ -41,14 +41,7 @@ def market_asset(key: str) -> str:
     return m.group(1) if m else s
 
 
-def _paper_guards_relaxed() -> bool:
-    """True when a DRY_RUN runs with the paper guards switched off.
 
-    # reviewed: paper-only relaxation (config.PAPER_GUARDS_ENABLED); the live
-    # path never takes this branch because config.DRY_RUN is False there, so
-    # live halt/cooldown/market-loss behaviour is unchanged.
-    """
-    return bool(config.DRY_RUN) and not bool(config.PAPER_GUARDS_ENABLED)
 
 
 @dataclass
@@ -146,11 +139,9 @@ class RiskManager:
         peak = max(self.state.session_high, self.state.start_balance)
         drawdown = (total_value - peak) / peak
 
-        # Paper experiments may raise the halt threshold (PAPER_DRAWDOWN_HALT_PCT)
-        # so a losing streak cannot deadlock the run. # reviewed: paper-only
-        # threshold swap, live keeps config.DRAWDOWN_HALT_PCT.
-        halt_pct = (config.PAPER_DRAWDOWN_HALT_PCT if _paper_guards_relaxed()
-                    else config.DRAWDOWN_HALT_PCT)
+        # Halt threshold is always config.DRAWDOWN_HALT_PCT; the paper-only
+        # relaxation has been removed (guards now always apply).
+        halt_pct = config.DRAWDOWN_HALT_PCT
 
         if drawdown <= -halt_pct and not self.state.halted:  # reviewed: halt_pct is paper-swapped above, live unchanged
             self.state.halted = True
@@ -467,25 +458,22 @@ class RiskManager:
         If ticker, win_prob, entry_price_cents are provided, applies Kelly sizing
         with min EV edge (Pillar B).
         """
-        # Paper-only guard bypass (PAPER_GUARDS_ENABLED=false); live keeps the
-        # drawdown halt and the consecutive-loss cooldown.
-        if not _paper_guards_relaxed():  # reviewed: bypass is paper-only, live always runs the guards
-            if self.state.halted:  # reviewed: live drawdown halt blocks all sizing
-                return 0.0
+        # Guards always apply; the paper-only guard bypass has been removed.
+        if self.state.halted:  # reviewed: live drawdown halt blocks all sizing
+            return 0.0
 
-            # Consecutive loss cooldown (from Momentum v16), time-bounded (B3)
-            if self._loss_cooldown_active():  # reviewed: live cooling-off after 3 straight losses, expires LOSS_COOLDOWN_MINUTES after it started
-                return 0.0
+        # Consecutive loss cooldown (from Momentum v16), time-bounded (B3)
+        if self._loss_cooldown_active():  # reviewed: live cooling-off after 3 straight losses, expires LOSS_COOLDOWN_MINUTES after it started
+            return 0.0
 
         portfolio = cash + exposure
         if portfolio <= 0:
             return 0.0
 
-        floor_pct = config.PAPER_CASH_FLOOR_PCT if paper else config.CASH_FLOOR_PCT
-        min_cash = config.PAPER_MIN_CASH_ABSOLUTE if paper else config.MIN_CASH_ABSOLUTE
-        ceiling_pct = (config.PAPER_EXPOSURE_CEILING_PCT if paper
-                       else config.EXPOSURE_CEILING_PCT)
-        per_trade_pct = config.PAPER_PER_TRADE_PCT if paper else config.PER_TRADE_PCT
+        floor_pct = config.CASH_FLOOR_PCT
+        min_cash = config.MIN_CASH_ABSOLUTE
+        ceiling_pct = config.EXPOSURE_CEILING_PCT
+        per_trade_pct = config.PER_TRADE_PCT
 
         # Exposure room under ceiling — use mark-to-market if available for
         # accuracy. When mtm is unavailable (None), skip the ceiling instead of
@@ -542,9 +530,8 @@ class RiskManager:
               market=None,
               side: str = "") -> Tuple[bool, str]:
         """Final pre-order check. Returns (allowed, reason)."""
-        # Paper-only guard bypass (PAPER_GUARDS_ENABLED=false); the live path
-        # still enforces the halt, cooldown and per-market loss limit.
-        if not _paper_guards_relaxed():  # reviewed: bypass is paper-only, live always runs the guards
+        # Guards always apply; the paper-only guard bypass has been removed.
+        if self.state.halted:  # reviewed: pure read of halt state; daily window roll happens at cycle boundary via check_halt_and_reset()
             # S4 fix: use pure is_halted read; daily window roll happens at cycle boundary
             if self.is_halted:  # reviewed: pure read of halt state; daily window roll happens at cycle boundary via check_halt_and_reset()
                 # Daily loss circuit breaker takes precedence over generic halt message
@@ -590,12 +577,13 @@ class RiskManager:
                 f"portfolio=${portfolio:.2f})"
             )
 
-        # On micro-balances (<$10.00), allow $0.00 cash floor for microstructure bootstrap
-        # reviewed: microstructure bootstrap allows deploying cash on accounts under $10
-        if not paper and (cash + exposure) < 10.0:
+        # Microstructure bootstrap: on balances under $10.00, allow $0.00 cash floor
+        # so the bot can deploy cash on small accounts. Applied identically in both
+        # modes — the $10 threshold and $0 floor bind the same way regardless of mode.
+        if (cash + exposure) < 10.0:
             min_cash = 0.00
         else:
-            min_cash = config.PAPER_MIN_CASH_ABSOLUTE if paper else config.MIN_CASH_ABSOLUTE
+            min_cash = config.MIN_CASH_ABSOLUTE
         # reviewed: enforce minimum cash buffer after trade cost
         if cash - trade_cost < min_cash - 1e-6:
             return False, f"cash floor: ${cash:.2f} - ${trade_cost:.2f} < ${min_cash:.2f}"

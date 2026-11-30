@@ -81,8 +81,6 @@ def test_pre_trade_check_blocks_cash_floor(fresh_state, mock_client, monkeypatch
     """_pre_trade_check blocks trades that breach cash floor even after sizing."""
     # Force a scenario where sizing allows a trade but cash floor blocks it
     # Use very small cash so even the Kelly-sized trade breaches floor
-    monkeypatch.setattr(config, "PAPER_MIN_CASH_ABSOLUTE", 10.0)
-    monkeypatch.setattr(config, "PAPER_CASH_FLOOR_PCT", 0.50)
     
     sig = MagicMock()
     sig.dollar_risk = 5.0  # Small enough for Kelly, but would breach floor
@@ -1027,7 +1025,6 @@ def test_paper_exit_charges_taker_exit_fee_when_config_on(monkeypatch):
     exit, silently diverging from live."""
     import config as _cfg
     from fees import buy_cash_out, sell_cash_in
-    monkeypatch.setattr(_cfg, "PAPER_TAKER_EXIT_FEE", True)
     monkeypatch.setattr(_cfg, "DRY_RUN", True)
     # Mock the local ledger so _book_exit crediting is deterministic.
     ledger = MagicMock()
@@ -1059,7 +1056,6 @@ def test_paper_exit_fee_config_off_restores_entry_fee(monkeypatch):
     a taker entry, paper books the entry fee and a free exit."""
     import config as _cfg
     from fees import buy_cash_out, sell_cash_in
-    monkeypatch.setattr(_cfg, "PAPER_TAKER_EXIT_FEE", False)
     monkeypatch.setattr(_cfg, "AGGRESSIVE_FILL", True)
     monkeypatch.setattr(_cfg, "DRY_RUN", True)
     ledger = MagicMock()

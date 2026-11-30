@@ -12,6 +12,7 @@ Returns a list of TradeSignal (0 or 1 per market).
 import json
 import logging
 import math
+from expiry_core import get_expiry_min_prob
 import os
 import time
 import uuid
@@ -61,6 +62,11 @@ class TradeSignal:
     force_taker: bool = False
 
     @property
+    def aggressive_fill(self) -> bool:
+        """Execution economics for this signal, including a forced fallback."""
+        return bool(self.force_taker or config.AGGRESSIVE_FILL)
+
+    @property
     def is_trade(self) -> bool:
         """True when the signal is a real trade (not PASS, valid side/price/size).
 
@@ -104,8 +110,9 @@ def floor_contracts(n: float) -> float:
     return round(math.floor(float(n) * 100) / 100, 2)
 
 
-def _size(entry_cents: int, max_dollars: float, max_contracts: int = 0, 
-          win_prob: float = 0.5, total_balance: float = 0.0, aggressive_fill: bool = True) -> float:
+def _size(entry_cents: int, max_dollars: float, max_contracts: int = 0,
+          win_prob: float = 0.5, total_balance: float = 0.0,
+          aggressive_fill: bool | None = None, series: str | None = None) -> float:
     """Convert a dollar budget into contracts (fractional, 2dp).
     
     Uses Kelly sizing when win_prob and total_balance are provided, otherwise
@@ -117,7 +124,8 @@ def _size(entry_cents: int, max_dollars: float, max_contracts: int = 0,
         return 0.0
     
     cost = entry_cents / 100.0
-    
+    taker = config.AGGRESSIVE_FILL if aggressive_fill is None else aggressive_fill
+
     # Try Kelly sizing first if we have the required parameters
     # reviewed: Kelly sizing is optional optimization, falls back to budget-based if unavailable
     # If Kelly returns 0 (negative EV or invalid), do not fall back to budget sizing
@@ -127,7 +135,8 @@ def _size(entry_cents: int, max_dollars: float, max_contracts: int = 0,
             win_prob=win_prob,
             entry_price_cents=entry_cents,
             total_balance=total_balance,
-            aggressive_fill=aggressive_fill
+            aggressive_fill=taker,
+            series=series,
         )
         # reviewed: Kelly returns 0 for negative EV - this is a hard stop, not a fallback trigger
         if kelly_dollars > 0:
@@ -137,20 +146,17 @@ def _size(entry_cents: int, max_dollars: float, max_contracts: int = 0,
             # Negative EV or invalid Kelly - do not trade
             return 0.0
     
-    # Include estimated taker fee if AGGRESSIVE_FILL is active so size fits within max_dollars
-    # reviewed: size budget accounts for taker fee when aggressive fill crosses spread
-    if config.AGGRESSIVE_FILL:
-        fee_per_contract = fees.FEE_RATE * cost * (1.0 - cost)
-        effective_cost = cost + fee_per_contract
-    else:
-        effective_cost = cost
-    
+    # Budget with the actual execution style and series fee schedule.
+    fee_per_contract = (fees.taker_fee_dollars(1.0, cost, series=series)
+                        if taker else fees.maker_fee_dollars(1.0, cost, series=series))
+    effective_cost = cost + fee_per_contract
+
     n = min(max_dollars, config.MAX_TRADE_DOLLARS) / (effective_cost if effective_cost > 0 else cost)
     if max_contracts and max_contracts > 0:
         n = min(n, float(max_contracts))
     n = floor_contracts(n)
     # reviewed: ensure exact cash outlay after rounding never exceeds max_dollars
-    while n >= 0.01 and fees.buy_cash_out(n, cost, taker=config.AGGRESSIVE_FILL) > max_dollars + 1e-9:
+    while n >= 0.01 and fees.buy_cash_out(n, cost, taker=taker, series=series) > max_dollars + 1e-9:
         n = round(n - 0.01, 2)
     return n if n >= 0.01 else 0.0
 
@@ -159,63 +165,32 @@ def _size(entry_cents: int, max_dollars: float, max_contracts: int = 0,
 # MAKER PRICING
 # ═════════════════════════════════════════════════════════════════════
 
-def _maker_price(market: MarketInfo, bullish: bool) -> Optional[int]:
-    """
-    Decide entry price per direction (from kalshi_live_bot).
-    In aggressive mode we cross the book (with optional buffer); otherwise we
-    quote 1c inside the spread with fill-optimized depth.
+def _maker_price(market: MarketInfo, bullish: bool,
+                 aggressive_fill: bool | None = None) -> Optional[int]:
+    """Return a real own-side quote, or None for an unusable book.
 
-    Returns None when the book for the direction being bought is locked or
-    crossed (best bid >= best ask) — no honest maker price exists there.
+    Passive orders always rest strictly below the ask. Missing, locked,
+    crossed, non-finite, and out-of-range books fail closed in both modes.
     """
-    buffer = getattr(config, "AGGRESSIVE_ENTRY_BUFFER_CENTS", 0)
-    if config.AGGRESSIVE_FILL:
-        if bullish:
-            base = market.yes_ask or market.yes_bid or 50
-        else:
-            base = (
-                market.no_ask
-                or market.no_bid
-                or (100 - market.yes_bid if market.yes_bid else None)
-                or 50  # explicit fallback with logged warning
-            )
-        result = base + buffer
-    else:
-        yes_bid, yes_ask, no_bid, no_ask = (
-            market.yes_bid, market.yes_ask, market.no_bid, market.no_ask
-        )
-        if bullish:
-            if yes_bid and yes_ask:
-                if yes_ask < yes_bid:  # reviewed: strictly crossed (bid > ask) rejects; zero spread (bid==ask) allows maker price
-                    return None  # crossed YES book (bid > ask) — no honest maker price
-                target = yes_bid + 1 if (yes_ask - yes_bid) > 1 else yes_bid
-                # Deeper quote: 1c under ask. Fill-rate report (computed
-                # 2026-11-15, B19) from the local orders tables
-                # (local_data/, distinct order_id, duplicate rows from sync
-                # double-writes collapsed): legacy superbot_local.db
-                # (pre-mode-split) 40 rows / 20 distinct, 19 settled
-                # (fill confirmed at settlement) vs 1 "executed"-only, never
-                # settled → 19/20 = 95%; superbot_local_dry.db 34 rows / 17
-                # distinct, all settled → 17/17 = 100% (dry fills are
-                # simulated from the live book). Rows span 2026-11-14 only —
-                # small sample. A true resting-maker fill rate is NOT
-                # computable from this table: unfilled maker orders are
-                # never inserted. The old "~85% live fill rate" figure has
-                # no local-data source.
-                result = min(target, max(1, yes_ask - 1))
-            else:
-                result = yes_ask or yes_bid or 1
-        else:
-            if no_bid and no_ask:
-                if no_ask < no_bid:  # reviewed: strictly crossed (bid > ask) rejects; zero spread (bid==ask) allows maker price
-                    return None  # crossed NO book (bid > ask) — no honest maker price
-                target = no_bid + 1 if (no_ask - no_bid) > 1 else no_bid
-                result = min(target, max(1, no_ask - 1))
-            else:
-                result = 100 - (yes_ask or yes_bid or 99)  # symmetric to YES
+    bid = market.yes_bid if bullish else market.no_bid
+    ask = market.yes_ask if bullish else market.no_ask
+    if isinstance(bid, bool) or isinstance(ask, bool):
+        return None
+    try:
+        bid, ask = float(bid), float(ask)
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(bid) and math.isfinite(ask)):
+        return None
+    if not (1 <= bid <= 99 and 1 <= ask <= 99 and bid < ask):
+        return None
 
-    # Kalshi prices must be 1-99; clamp edge cases (0/100) before returning.
-    return max(1, min(99, result))
+    taker = config.AGGRESSIVE_FILL if aggressive_fill is None else aggressive_fill
+    if taker:
+        buffer = getattr(config, "AGGRESSIVE_ENTRY_BUFFER_CENTS", 0)
+        return max(1, min(99, int(ask + buffer)))
+    target = int(bid) + 1 if ask - bid > 1 else int(bid)
+    return min(target, int(ask) - 1)
 
 
 # ═════════════════════════════════════════════════════════════════════
@@ -361,6 +336,9 @@ class BidHistory:
     def compute_momentum(self, ticker: str, now: float, lookback_min: float = 2.0) -> float:
         """Slope of the YES bid in cents/minute over the lookback window (0.0 when insufficient data)."""
         h = self.get_history(ticker)
+        # reviewed: stale or future BBO history cannot drive a subsecond entry
+        if not h or not math.isfinite(h[-1][0]) or h[-1][0] > now or now - h[-1][0] > 1.0:
+            return 0.0
         # reviewed: need at least 2 points for a slope
         if len(h) < 2:
             return 0.0
@@ -429,14 +407,35 @@ def _force_save_bid_hist() -> None:
 
 
 def record_ws_bbo(ticker: str, yes_bid_cents: int, no_bid_cents: int | None = None,
-                  bid_hist: Optional[BidHistory] = None) -> None:
-    """Push a real-time WebSocket BBO tick into BidHistory for sub-cycle momentum."""
+                  bid_hist: Optional[BidHistory] = None,
+                  observed_at: float | None = None) -> bool:
+    """Record a fresh, valid WebSocket BBO tick; return whether it was used."""
     now = time.time()
+    observed = now if observed_at is None else observed_at
+    if isinstance(observed, bool):
+        return False
+    try:
+        observed = float(observed)
+    except (TypeError, ValueError):
+        return False
+    if not math.isfinite(observed) or observed > now or now - observed > 1.0:
+        return False
+    prices = (yes_bid_cents, no_bid_cents)
+    if all(price is None for price in prices):
+        return False
+    for price in prices:
+        if price is None:
+            continue
+        if isinstance(price, bool) or not isinstance(price, (int, float)):
+            return False
+        if not math.isfinite(price) or not 1 <= price <= 99:
+            return False
     bh = bid_hist or _default_bid_hist
     if yes_bid_cents is not None:
-        bh.track_bid(ticker, int(yes_bid_cents), now)
+        bh.track_bid(ticker, int(yes_bid_cents), observed)
     if no_bid_cents is not None:
-        bh.track_bid(f"{ticker}:no", int(no_bid_cents), now)
+        bh.track_bid(f"{ticker}:no", int(no_bid_cents), observed)
+    return True
 
 
 def _compute_momentum(ticker: str, now: float, lookback_min: float = 2.0) -> float:
@@ -600,14 +599,17 @@ def _evaluate_common(
     source: str,
     strength: float,
     win_prob: float = 0.5,
+    aggressive_fill: bool | None = None,
 ):
     """
     Shared evaluation logic. Returns TradeSignal or None.
     """
     eval_side = "yes" if bullish else "no"
-    ep_val = _maker_price(market, bullish)
+    taker = config.AGGRESSIVE_FILL if aggressive_fill is None else aggressive_fill
+    series = fees.series_from_ticker(market.ticker)
+    ep_val = _maker_price(market, bullish, aggressive_fill=taker)
     ep = max(1, min(99, int(ep_val))) if ep_val is not None else 0
-    n = _size(ep, max_dollars, max_contracts) if ep > 0 else 0
+    n = _size(ep, max_dollars, max_contracts, aggressive_fill=taker, series=series) if ep > 0 else 0
 
     def _pass(r, p=ep, count=n, s=eval_side):
         return TradeSignal("PASS", s, p, count, 0.0, r, market, win_prob=win_prob)
@@ -638,14 +640,14 @@ def _evaluate_common(
     ep = ep_val  # guaranteed 1-99 here
 
     # Entry band check (allow 1c inside spread for maker orders resting below ask)
-    min_allowed = (entry_min - 1) if not config.AGGRESSIVE_FILL else entry_min
+    min_allowed = (entry_min - 1) if not taker else entry_min
     # reviewed: allow maker price within band including 1c spread buffer
     if ep < min_allowed or ep > entry_max:
         direction = "YES" if bullish else "NO"
         return _pass(f"{direction} price {ep}c outside band {min_allowed}-{entry_max}c")
 
     # ── Size ────────────────────────────────────────────────────────────
-    n = _size(ep, max_dollars, max_contracts)
+    n = _size(ep, max_dollars, max_contracts, aggressive_fill=taker, series=series)
     avail = market.yes_liquidity if bullish else market.no_liquidity
     if avail and n > avail:
         n = min(n, float(avail))
@@ -655,7 +657,7 @@ def _evaluate_common(
     direction = "YES" if bullish else "NO"
     side = "yes" if bullish else "no"
     # Include taker fee if AGGRESSIVE_FILL enabled
-    risk_ = fees.buy_cash_out(n, ep / 100.0, taker=config.AGGRESSIVE_FILL)
+    risk_ = fees.buy_cash_out(n, ep / 100.0, taker=taker, series=series)
 
     # Confidence scoring (from kalshi_live_bot)
     # reviewed: compute taker favourite confidence from distance from 50c coinflip
@@ -741,9 +743,11 @@ def _evaluate_hedge(market: MarketInfo, max_dollars: float, max_contracts: int =
         _pass(why)
         return results
 
-    # Buy NO at 1c under NO ask (maker order)
-    ep = no_ask - 1
-    ep = max(1, min(99, ep))
+    # Hedge orders are always passive, regardless of the global taker mode.
+    ep = _maker_price(market, False, aggressive_fill=False)
+    if ep is None:
+        _pass("Missing, locked, crossed, or invalid NO book")
+        return results
 
     # NO entry band check
     if ep < config.HEDGE_MIN_NO_ENTRY_CENTS or ep > config.HEDGE_MAX_NO_ENTRY_CENTS:
@@ -757,7 +761,7 @@ def _evaluate_hedge(market: MarketInfo, max_dollars: float, max_contracts: int =
     # Approximate using mid_yes: if mid_yes is low, P(YES wins) is low, so P(NO wins) is high
     hedge_win_prob = 1.0 - (market.mid_yes or 50.0) / 100.0
     # Use total balance for Kelly sizing (cash + exposure)
-    n = _size(ep, max_dollars, max_contracts, win_prob=hedge_win_prob, total_balance=max_dollars / config.BALANCE_PCT_PER_TRADE if config.BALANCE_PCT_PER_TRADE > 0 else 0, aggressive_fill=False)
+    n = _size(ep, max_dollars, max_contracts, win_prob=hedge_win_prob, total_balance=max_dollars / config.BALANCE_PCT_PER_TRADE if config.BALANCE_PCT_PER_TRADE > 0 else 0, aggressive_fill=False, series=fees.series_from_ticker(market.ticker))
     avail = market.no_liquidity
     if avail and n > avail:
         n = min(n, float(avail))
@@ -765,7 +769,7 @@ def _evaluate_hedge(market: MarketInfo, max_dollars: float, max_contracts: int =
         _pass(f"Budget ${max_dollars:.2f} too low for {ep}c entry")
         return results
 
-    risk_ = n * ep / 100
+    risk_ = fees.buy_cash_out(n, ep / 100.0, taker=False, series=fees.series_from_ticker(market.ticker))
     # Strength based on how far YES ask is below hedge max (wider edge = stronger)
     strength = float(config.HEDGE_YES_ASK_MAX - market.yes_ask)
     # Confidence based on favourite strength (distance from 50c)
@@ -792,8 +796,8 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
     """
     results = []
 
-    ya_cand = market.yes_ask or (100 - market.no_bid if market.no_bid else 0)
-    na_cand = market.no_ask or (100 - market.yes_bid if market.yes_bid else 0)
+    ya_cand = market.yes_ask or (100 - market.no_bid if config.AGGRESSIVE_FILL and market.no_bid else 0)
+    na_cand = market.no_ask or (100 - market.yes_bid if config.AGGRESSIVE_FILL and market.yes_bid else 0)
     fav_side = "yes" if ya_cand >= na_cand else "no"
     fav_price = max(ya_cand, na_cand)
     fav_n = _size(fav_price, max_dollars, max_contracts) if fav_price > 0 else 0
@@ -822,10 +826,9 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
     # Kalshi returns NO prices directly on crypto series (quadratic fee_type).
     # NO_PRICE_IS_COMPLEMENT=False confirms we must NOT derive NO from YES bid:
     # a missing NO ask means no quote, not a synthetic price.
-    if not yes_ask and market.no_bid:
+    if config.AGGRESSIVE_FILL and not yes_ask and market.no_bid:
         yes_ask = 100 - market.no_bid
-    # reviewed: derive NO ask complement from YES bid when direct NO quote is absent
-    if not no_ask and market.yes_bid:
+    if config.AGGRESSIVE_FILL and not no_ask and market.yes_bid:
         no_ask = 100 - market.yes_bid
 
     if not yes_ask and not no_ask:
@@ -884,6 +887,10 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                 asset = asset[:-3]
             spot_price = gates.spot_for(asset)
             strike = float(market.strike) if market.strike else None
+            if (spot_price is None or not math.isfinite(spot_price) or spot_price <= 0
+                    or strike is None or not math.isfinite(strike) or strike <= 0):
+                _pass("TAKER missing or invalid spot/strike")
+                continue
             model_prob = model_probability_from_market(
                 market, model_type=config.MODEL_TYPE,
                 spot_price=spot_price, strike=strike,
@@ -896,19 +903,18 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
             )
             trade_prob = model_prob if direction == "YES" else (1.0 - model_prob)
             
-            # High-EV hurdle for taker: model prob >= 0.96
-            # reviewed: MODEL_PROB_MIN gate prevents EV collapse per backtest evidence
-            if trade_prob < config.MODEL_PROB_MIN:
-                n_cands = _size(entry_c, max_dollars, max_contracts, win_prob=trade_prob, 
-                                total_balance=max_dollars / config.BALANCE_PCT_PER_TRADE if config.BALANCE_PCT_PER_TRADE > 0 else 0,
-                                aggressive_fill=True)
-                results.append(TradeSignal(
-                    "PASS", side, entry_c, n_cands, 0.0,
-                    f"Model prob {trade_prob*100:.0f}% below hurdle "
-                    f"{config.MODEL_PROB_MIN*100:.0f}% (ask={entry_c}c)",
-                    market,
-                    win_prob=trade_prob,
-                ))
+            # Dynamic final-60s confidence gate (S17-06) — via expiry_core.get_expiry_min_prob
+            # Formula: get_expiry_min_prob(seconds_to_expiry) with .98@60s, .96@37.5s, .94@15s
+            # t < 15: blocks new entries, hold-to-expiry only (raises ValueError)
+            # t > 60: falls back to static config.MODEL_PROB_MIN
+            try:
+                dynamic_min = get_expiry_min_prob(minutes_left * 60)
+            except ValueError:
+                # t < 15: new entries blocked inside final 15 seconds
+                _pass(f"Hold-to-expiry: blocked inside final 15s")
+                continue
+            if trade_prob < dynamic_min:
+                _pass(f"Below dynamic threshold {dynamic_min:.2f}")
                 continue
             edge = edge_cents(trade_prob, entry_c, fee_cents)
             log.info(
@@ -931,22 +937,23 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                 continue
         else:
             series = fees.series_from_ticker(market.ticker)
-            maker_price_c = max(1, min(99, (_maker_price(market, bullish) or entry_c)))
+            maker_price_c = _maker_price(market, bullish)
+            if maker_price_c is None:
+                _pass("Missing, locked, crossed, or invalid book")
+                continue
             fee_cents = fees.maker_fee_dollars(1.0, maker_price_c / 100.0, series=series) * 100.0
+            asset = series[2:] if series.startswith("KX") else series
+            if asset.endswith("15M"):
+                asset = asset[:-3]
+            spot_price = gates.spot_for(asset)
+            strike = float(market.strike) if market.strike else None
             lookback_min = getattr(config, "MAKER_MOMENTUM_LOOKBACK_MIN", 2.0)
             bh = bid_hist if bid_hist is not None else _default_bid_hist
             pts_in_win = [p for p in bh.get_history(market.ticker) if p[0] >= time.time() - lookback_min * 60]
             momentum = bh.compute_momentum(market.ticker, time.time(), lookback_min=lookback_min)
-            if len(pts_in_win) < 2:
-                # Cold-start fallback: infer directional momentum from spot vs strike
-                _s_asset = series[2:] if series.startswith("KX") else series
-                if _s_asset.endswith("15M"):
-                    _s_asset = _s_asset[:-3]
-                _s_spot = gates.spot_for(_s_asset)
-                _s_strike = float(market.strike) if market.strike else None
-                if _s_spot and _s_strike and _s_strike > 0:
-                    _pct_diff = (_s_spot - _s_strike) / _s_strike
-                    momentum = max(-5.0, min(5.0, _pct_diff * 1000.0))
+            if len(pts_in_win) < 2 and spot_price and strike and strike > 0:
+                pct_diff = (spot_price - strike) / strike
+                momentum = max(-5.0, min(5.0, pct_diff * 1000.0))
             if getattr(config, "MAKER_MOMENTUM_ENABLED", True):
                 min_slope = float(getattr(config, "MAKER_MOMENTUM_MIN_SLOPE", 0.5))
                 signed_momentum = momentum if direction == "YES" else -momentum
@@ -960,47 +967,44 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                         market,
                     ))
                     continue
-                asset = series[2:] if series.startswith("KX") else series
-                if asset.endswith("15M"):
-                    asset = asset[:-3]
-                spot_price = gates.spot_for(asset)
-                strike = float(market.strike) if market.strike else None
-                model_prob = model_probability_from_market(
-                    market, model_type=config.MODEL_TYPE,
-                    spot_price=spot_price, strike=strike,
-                    minutes_left=market.minutes_left,
-                    volatility=_model_volatility(asset),
-                    momentum_cents_per_min=momentum,
-                    seconds_into_final_minute=max(0, min(59, int((1.0 - market.minutes_left) * 60)))
-                    if market.minutes_left < 1.0 else 0,
-                )
-                min_cushion = float(getattr(config, "MAKER_MIN_SPOT_CUSHION_PCT", 0.0012))
-                if spot_price and strike and strike > 0 and min_cushion > 0:
-                    signed_cushion = ((spot_price - strike) / strike) if direction == "YES" else ((strike - spot_price) / strike)
-                    if signed_cushion < min_cushion:
-                        n_cands = _size(maker_price_c, max_dollars, max_contracts,
-                                        total_balance=max_dollars / config.BALANCE_PCT_PER_TRADE if config.BALANCE_PCT_PER_TRADE > 0 else 0,
-                                        aggressive_fill=False)
-                        results.append(TradeSignal(
-                            "PASS", side, maker_price_c, n_cands, 0.0,
-                            f"MAKER spot cushion {signed_cushion*10000:.1f}bps < min {min_cushion*10000:.1f}bps",
-                            market,
-                        ))
-                        continue
-                trade_prob = model_prob if direction == "YES" else (1.0 - model_prob)
-                if trade_prob < config.MODEL_PROB_MIN:
-                    n_cands = _size(maker_price_c, max_dollars, max_contracts, win_prob=trade_prob,
-                                    total_balance=max_dollars / config.BALANCE_PCT_PER_TRADE if config.BALANCE_PCT_PER_TRADE > 0 else 0,
-                                    aggressive_fill=False)
-                    results.append(TradeSignal(
-                        "PASS", side, maker_price_c, n_cands, 0.0,
-                        f"MAKER model prob {trade_prob*100:.0f}% below hurdle {config.MODEL_PROB_MIN*100:.0f}%",
-                        market,
-                        win_prob=trade_prob,
-                    ))
-                    continue
-            else:
-                trade_prob = 0.95 + (entry_c - 94) * 0.01
+            if spot_price is None or not math.isfinite(spot_price) or spot_price <= 0 or not strike or strike <= 0:
+                _pass("MAKER missing or invalid spot/strike")
+                continue
+            min_cushion = float(getattr(config, "MAKER_MIN_SPOT_CUSHION_PCT", 0.0012))
+            signed_cushion = ((spot_price - strike) / strike) if direction == "YES" else ((strike - spot_price) / strike)
+            if min_cushion > 0 and signed_cushion < min_cushion:
+                n_cands = _size(maker_price_c, max_dollars, max_contracts,
+                                total_balance=max_dollars / config.BALANCE_PCT_PER_TRADE if config.BALANCE_PCT_PER_TRADE > 0 else 0,
+                                aggressive_fill=False)
+                results.append(TradeSignal(
+                    "PASS", side, maker_price_c, n_cands, 0.0,
+                    f"MAKER spot cushion {signed_cushion*10000:.1f}bps < min {min_cushion*10000:.1f}bps",
+                    market,
+                ))
+                continue
+            model_prob = model_probability_from_market(
+                market, model_type=config.MODEL_TYPE,
+                spot_price=spot_price, strike=strike,
+                minutes_left=market.minutes_left,
+                volatility=_model_volatility(asset),
+                momentum_cents_per_min=momentum,
+                seconds_into_final_minute=max(0, min(59, int((1.0 - market.minutes_left) * 60)))
+                if market.minutes_left < 1.0 else 0,
+            )
+            trade_prob = model_prob if direction == "YES" else (1.0 - model_prob)
+            # Dynamic final-60s confidence gate (S17-06) — via expiry_core.get_expiry_min_prob
+            # Formula: get_expiry_min_prob(seconds_to_expiry) with .98@60s, .96@37.5s, .94@15s
+            # t < 15: blocks new entries, hold-to-expiry only (raises ValueError)
+            # t > 60: falls back to static config.MODEL_PROB_MIN
+            try:
+                dynamic_min = get_expiry_min_prob(minutes_left * 60)
+            except ValueError:
+                # t < 15: new entries blocked inside final 15 seconds
+                _pass(f"Hold-to-expiry: blocked inside final 15s")
+                continue
+            if trade_prob < dynamic_min:
+                _pass(f"Below dynamic threshold {dynamic_min:.2f}")
+                continue
             adverse_buf = float(getattr(config, "MAKER_ADVERSE_BUFFER_CENTS", 0.5)) if getattr(config, "MAKER_MOMENTUM_ENABLED", True) else 0.0
             edge = edge_cents(trade_prob, maker_price_c, fee_cents) - adverse_buf
             log.info(
@@ -1050,11 +1054,19 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                 t_fee_c = fees.taker_fee_cents(1.0, entry_c / 100.0)
                 t_edge = edge_cents(trade_prob, entry_c, t_fee_c)
                 if t_edge >= float(getattr(config, "MAKER_TAKER_FALLBACK_MIN_EDGE_CENTS", 1.5)):
-                    sig.force_taker = True
-                    sig.entry_price = entry_c
-                    sig.risk_dollars = fees.buy_cash_out(sig.contracts, entry_c / 100.0, taker=True) if hasattr(sig, "risk_dollars") else sig.dollar_risk
-                    sig.dollar_risk = fees.buy_cash_out(sig.contracts, entry_c / 100.0, taker=True)
-                    sig.reason = f"{sig.reason} [HYBRID-TAKER-FALLBACK edge={t_edge:+.2f}c]"
+                    series = fees.series_from_ticker(market.ticker)
+                    n_taker = _size(entry_c, max_dollars, max_contracts,
+                                    aggressive_fill=True, series=series)
+                    avail = market.yes_liquidity if bullish else market.no_liquidity
+                    if avail and n_taker > avail:
+                        n_taker = min(n_taker, float(avail))
+                    if n_taker > 0:
+                        sig.force_taker = True
+                        sig.entry_price = entry_c
+                        sig.contracts = n_taker
+                        sig.dollar_risk = fees.buy_cash_out(
+                            n_taker, entry_c / 100.0, taker=True, series=series)
+                        sig.reason = f"{sig.reason} [HYBRID-TAKER-FALLBACK edge={t_edge:+.2f}c]"
             results.append(sig)
         elif sig:
             _pass(sig.reason)

@@ -61,6 +61,18 @@ class PolymarketAPIError(Exception):
     """Raised when a Polymarket US API call fails."""
     pass
 
+
+class PolymarketOrderAmbiguous(Exception):
+    """Raised when a Polymarket order outcome cannot be disambiguated.
+
+    This happens when the venue reports an order state that is neither
+    definitively filled nor definitively open — e.g. a partial fill that
+    cannot be confirmed, or a settlement-state mismatch. Callers should
+    not blind-retry; instead they should surface the ambiguity for operator
+    review or fallback to fail-closed behaviour.
+    """
+
+
 # ── Credential loading (reads from config, then env, then BW mirror) ───────────
 
 def _load_key_id() -> str:
@@ -515,3 +527,49 @@ def close_position(slug: str) -> bool:
     except Exception as e:
         log.warning("Poly close_position %s failed: %s", slug, e)
         return False
+
+def find_order_by_client_order_id(client_order_id: str, market_slug: str = "") -> dict | None:
+    """Find a Polymarket US order by its client order ID.
+
+    Queries the venue order book to locate an open or recently-cancelled
+    order that matches the given client order ID. Returns the order dict
+    if found, or None if no matching order exists.
+
+    This is used for startup reconciliation and ambiguous-order resolution.
+    """
+    _enforce_rate_limit(lane="orders")
+    client = _get_authenticated_client()
+    try:
+        resp = client.get("/v2/orders", params={"clientOrderId": client_order_id})
+        if resp and isinstance(resp, list):
+            for order in resp:
+                if order.get("clientOrderId") == client_order_id or order.get("client_order_id") == client_order_id:
+                    return order
+    except Exception:
+        pass
+    return None
+
+
+def find_fill_by_client_order_id(client_order_id: str, market_slug: str = "") -> dict | None:
+    """Find a Polymarket US fill by its client order ID.
+
+    Queries the venue fill history to locate a fill that matches the given
+    client order ID. Returns the fill dict if found, or None if no matching
+    fill exists. Used for exact-ID startup reconciliation and ambiguous
+    order resolution.
+
+    Never invents fills or balances; returns None when no matching fill
+    can be found in the venue history.
+    """
+    _enforce_rate_limit(lane="orders")
+    client = _get_authenticated_client()
+    try:
+        resp = client.get("/v2/fills", params={"clientOrderId": client_order_id})
+        if resp and isinstance(resp, list):
+            for fill in resp:
+                if fill.get("clientOrderId") == client_order_id or fill.get("client_order_id") == client_order_id:
+                    return fill
+    except Exception:
+        pass
+    return None
+
