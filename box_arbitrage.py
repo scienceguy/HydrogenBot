@@ -14,6 +14,7 @@ the box is a statistical deviation study, not a riskless arb.
 
 import logging
 import math
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
@@ -634,6 +635,237 @@ def execute_cross_venue_box(
             "cross_venue": True,
         }
     return {"executed": True, "dry_run": False, "net_edge_cents": net_edge, "kalshi": k_resp, "poly": p_resp}
+
+
+
+
+# ═════════════════════════════════════════════════════════════════════
+# REAL-TIME CROSS-VENUE SPREAD MONITORING (T17-44)
+# ═════════════════════════════════════════════════════════════════════
+
+# Minimum spread deviation to flag as noteworthy (cents)
+SPREAD_DEVIATION_THRESHOLD_CENTS = 5.0
+
+# Maximum age of price data to consider "real-time" (seconds)
+PRICE_DATA_MAX_AGE = 30.0
+
+# Monitoring window: how many recent spreads to keep in memory
+SPREAD_HISTORY_SIZE = 100
+
+# Minimum notional to consider for spread monitoring
+MIN_NOTIONAL_DOLLARS = 10.0
+
+
+class CrossVenueSpreadMonitor:
+    """Real-time spread monitoring between Kalshi and Polymarket US.
+
+    Tracks the best bid/ask from each venue for the same market
+    and flags when the cross-venue spread deviates from fair value.
+    """
+
+    def __init__(self):
+        self._spread_history: list[dict] = []  # timestamp, spread_cents, venues
+        self._last_flagged: dict = {}  # market_id -> timestamp of last flag
+
+    def update(self, market_id: str, kalshi_snapshot: MarketSnapshot | None,
+                poly_snapshot: MarketSnapshot | None) -> List[dict]:
+        """Update spread monitoring with latest price data.
+
+        Args:
+            market_id: The market identifier (ticker slug)
+            kalshi_snapshot: Latest Kalshi MarketSnapshot, or None
+            poly_snapshot: Latest Polymarket MarketSnapshot, or None
+
+        Returns:
+            List of spread deviation events flagged (empty if none)
+        """
+        events = []
+
+        # Only proceed if we have data from at least one venue
+        if kalshi_snapshot is None and poly_snapshot is None:
+            return events
+
+        # Calculate mid prices from available venues
+        kalshi_mid = None
+        if kalshi_snapshot and kalshi_snapshot.yes_mid is not None:
+            kalshi_mid = kalshi_snapshot.yes_mid
+        elif kalshi_snapshot and kalshi_snapshot.no_mid is not None:
+            kalshi_mid = kalshi_snapshot.no_mid
+
+        poly_mid = None
+        if poly_snapshot and poly_snapshot.yes_mid is not None:
+            poly_mid = poly_snapshot.yes_mid
+        elif poly_snapshot and poly_snapshot.no_mid is not None:
+            poly_mid = poly_snapshot.no_mid
+
+        # Need both mids to compute a spread
+        if kalshi_mid is None or poly_mid is None:
+            return events
+
+        # Calculate the implied cross-venue spread
+        # If both quote YES mids, the "fair" relationship is: poly_mid ≈ 1 - kalshi_mid
+        # A deviation means one venue is mispriced relative to the other
+        implied_poly = 1.0 - kalshi_mid
+        implied_kalshi = 1.0 - poly_mid
+
+        # Spread in cents: how far off each venue is from the other's implied price
+        # Positive kalshi_deviation means Kalshi YES is richer than Polymarket NO would imply
+        kalshi_deviation_cents = (implied_poly - poly_mid) * 100.0
+        poly_deviation_cents = (implied_kalshi - kalshi_mid) * 100.0
+
+        # Use the larger absolute deviation as the flag
+        if abs(kalshi_deviation_cents) > abs(poly_deviation_cents):
+            deviation_cents = kalshi_deviation_cents
+            our_side = "kalshi"
+        else:
+            deviation_cents = poly_deviation_cents
+            our_side = "polymarket"
+
+        # Only flag significant deviations
+        if abs(deviation_cents) >= SPREAD_DEVIATION_THRESHOLD_CENTS:
+            # Check cooldown: don't flag same market too frequently
+            last_flag = self._last_flagged.get(market_id, 0)
+            now = time.time()
+            if now - last_flag < 60.0:  # 1-minute cooldown
+                # Still record the observation but don't flag
+                self._spread_history.append({
+                    "timestamp": now,
+                    "market_id": market_id,
+                    "deviation_cents": deviation_cents,
+                    "kalshi_mid": kalshi_mid,
+                    "poly_mid": poly_mid,
+                    "our_side": our_side,
+                })
+                # Trim history
+                if len(self._spread_history) > SPREAD_HISTORY_SIZE:
+                    self._spread_history = self._spread_history[-SPREAD_HISTORY_SIZE:]
+                return events
+
+            # Flag this deviation
+            self._last_flagged[market_id] = now
+            event = {
+                "timestamp": now,
+                "market_id": market_id,
+                "deviation_cents": round(deviation_cents, 2),
+                "kalshi_mid": round(kalshi_mid, 4),
+                "poly_mid": round(poly_mid, 4),
+                "our_side": our_side,
+                "notional_kalshi": round(kalshi_snapshot.yes_ask * 100 if kalshi_snapshot and kalshi_snapshot.yes_ask else 0, 0),
+                "notional_poly": round(poly_snapshot.yes_ask * 100 if poly_snapshot and poly_snapshot.yes_ask else 0, 0),
+            }
+            self._spread_history.append(event)
+            if len(self._spread_history) > SPREAD_HISTORY_SIZE:
+                self._spread_history = self._spread_history[-SPREAD_HISTORY_SIZE:]
+            events.append(event)
+
+        # Always record the observation even if not flagging
+        self._spread_history.append({
+            "timestamp": now if 'now' in dir() else time.time(),
+            "market_id": market_id,
+            "deviation_cents": round(deviation_cents, 2),
+            "kalshi_mid": round(kalshi_mid, 4),
+            "poly_mid": round(poly_mid, 4),
+            "our_side": our_side,
+        })
+        # Trim history
+        if len(self._spread_history) > SPREAD_HISTORY_SIZE:
+            self._spread_history = self._spread_history[-SPREAD_HISTORY_SIZE:]
+
+        return events
+
+    def get_history(self, market_id: str | None = None,
+                    since: float | None = None) -> list[dict]:
+        """Get spread history, optionally filtered by market or time.
+
+        Args:
+            market_id: Filter by this market only
+            since: Only return events after this timestamp
+
+        Returns:
+            List of spread events matching the filters
+        """
+        results = self._spread_history
+        if market_id is not None:
+            results = [e for e in results if e["market_id"] == market_id]
+        if since is not None:
+            results = [e for e in results if e["timestamp"] > since]
+        return results
+
+    def get_stats(self, market_id: str | None = None) -> dict:
+        """Get statistics for spread deviations on a market.
+
+        Args:
+            market_id: Filter by this market only
+
+        Returns:
+            Dict with min, max, avg deviation and count
+        """
+        events = self.get_history(market_id=market_id)
+        if not events:
+            return {"count": 0, "min_deviation": 0, "max_deviation": 0, "avg_deviation": 0}
+
+        deviations = [e["deviation_cents"] for e in events]
+        return {
+            "count": len(events),
+            "min_deviation": min(deviations),
+            "max_deviation": max(deviations),
+            "avg_deviation": sum(deviations) / len(deviations),
+        }
+
+
+def monitor_cross_venue_spreads(kalshi_markets: List[dict],
+                                polymarket_markets: List[dict],
+                                monitor: CrossVenueSpreadMonitor | None = None) -> List[dict]:
+    """Scan Kalshi and Polymarket markets for cross-venue spread deviations.
+
+    Args:
+        kalshi_markets: List of Kalshi market dicts
+        polymarket_markets: List of Polymarket market dicts
+        monitor: CrossVenueSpreadMonitor instance (creates new if None)
+
+    Returns:
+        List of spread deviation events flagged
+    """
+    import time
+    if monitor is None:
+        monitor = CrossVenueSpreadMonitor()
+
+    kalshi_snaps = []
+    for m in kalshi_markets:
+        if m.get("strike_type") != "greater" or m.get("floor_strike") is None:
+            continue
+        from box_arbitrage import extract_kalshi_snapshot
+        snap = extract_kalshi_snapshot(m)
+        if snap:
+            kalshi_snaps.append(snap)
+
+    poly_snaps = []
+    for m in polymarket_markets:
+        from box_arbitrage import extract_poly_snapshot
+        snap = extract_poly_snapshot(m)
+        if snap:
+            poly_snaps.append(snap)
+
+    # Group by market ID (strike + asset)
+    # Use a dict keyed by (strike rounded, asset)
+    market_groups: dict[tuple[str, str], list[tuple[str, MarketSnapshot]]] = {}
+    for snap in kalshi_snaps:
+        key = (f"{snap.strike:.0f}", snap.asset or "unknown")
+        market_groups.setdefault(key, []).append(("kalshi", snap))
+    for snap in poly_snaps:
+        key = (f"{snap.strike:.0f}", snap.asset or "unknown")
+        market_groups.setdefault(key, []).append(("polymarket", snap))
+
+    # Update monitor for each group that has data from both venues
+    all_events = []
+    for key, venues in market_groups.items():
+        kalshi_data = next((s for v, s in venues if v == "kalshi"), None)
+        poly_data = next((s for v, s in venues if v == "polymarket"), None)
+        if kalshi_data and poly_data:
+            events = monitor.update(key[1], kalshi_data, poly_data)
+            all_events.extend(events)
+
+    return all_events
 
 
 if __name__ == "__main__":
