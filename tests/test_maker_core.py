@@ -272,7 +272,6 @@ def test_dry_outer_minimum_cash_uses_live_limit(monkeypatch):
     state, client = _cycle_harness(monkeypatch, market, sig)
     monkeypatch.setattr(trader.paper_mode, "cash", lambda *a: 10.0)
     monkeypatch.setattr(config, "MIN_CASH_ABSOLUTE", 20.0)
-    monkeypatch.setattr(config, "PAPER_MIN_CASH_ABSOLUTE", 1.0)
     trader.cycle(client)
     client.place_order.assert_not_called()
 
@@ -280,9 +279,6 @@ def test_dry_outer_minimum_cash_uses_live_limit(monkeypatch):
 def test_dry_startup_parameters_report_live_config_names(monkeypatch):
     monkeypatch.setattr(config, "CASH_FLOOR_PCT", 0.31)
     monkeypatch.setattr(config, "EXPOSURE_CEILING_PCT", 0.32)
-    monkeypatch.setattr(config, "PAPER_CASH_FLOOR_PCT", 0.91)
-    monkeypatch.setattr(config, "PAPER_EXPOSURE_CEILING_PCT", 0.92)
-    monkeypatch.setattr(config, "PAPER_PER_TRADE_PCT", 0.93)
     params = trader._startup_parameters(llm_active=False)
     assert params["cash_floor_pct"] == 0.31
     assert params["exposure_ceiling_pct"] == 0.32

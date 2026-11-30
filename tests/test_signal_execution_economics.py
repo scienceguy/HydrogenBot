@@ -141,36 +141,28 @@ def test_gate_fee_uses_explicit_style_on_maker_fee_series(monkeypatch):
 
 def test_paper_and_live_use_the_same_per_trade_cap(monkeypatch):
     monkeypatch.setattr(config, "PER_TRADE_PCT", 0.05)
-    monkeypatch.setattr(config, "PAPER_PER_TRADE_PCT", 0.12)
     monkeypatch.setattr(config, "CASH_FLOOR_PCT", 0.0)
-    monkeypatch.setattr(config, "PAPER_CASH_FLOOR_PCT", 0.0)
     monkeypatch.setattr(config, "MIN_CASH_ABSOLUTE", 0.0)
-    monkeypatch.setattr(config, "PAPER_MIN_CASH_ABSOLUTE", 0.0)
     monkeypatch.setattr(config, "EXPOSURE_CEILING_PCT", 1.0)
-    monkeypatch.setattr(config, "PAPER_EXPOSURE_CEILING_PCT", 1.0)
     monkeypatch.setattr(config, "MAX_TRADE_DOLLARS", 100.0)
     manager = risk.RiskManager()
     live = manager.max_trade_dollars(100.0, 0.0, paper=False)
     paper = manager.max_trade_dollars(100.0, 0.0, paper=True)
     assert live == paper == 5.0
-    assert sizing._paper_constraints().per_trade_pct == config.PER_TRADE_PCT
+    assert sizing._live_constraints().per_trade_pct == config.PER_TRADE_PCT
 
 
 def test_paper_and_live_share_floor_and_exposure_knobs(monkeypatch):
     monkeypatch.setattr(config, "PER_TRADE_PCT", 1.0)
-    monkeypatch.setattr(config, "PAPER_PER_TRADE_PCT", 1.0)
     monkeypatch.setattr(config, "CASH_FLOOR_PCT", 0.10)
-    monkeypatch.setattr(config, "PAPER_CASH_FLOOR_PCT", 0.0)
     monkeypatch.setattr(config, "MIN_CASH_ABSOLUTE", 1.0)
-    monkeypatch.setattr(config, "PAPER_MIN_CASH_ABSOLUTE", 0.0)
     monkeypatch.setattr(config, "EXPOSURE_CEILING_PCT", 0.50)
-    monkeypatch.setattr(config, "PAPER_EXPOSURE_CEILING_PCT", 1.0)
     monkeypatch.setattr(config, "MAX_TRADE_DOLLARS", 100.0)
     manager = risk.RiskManager()
     live = manager.max_trade_dollars(100.0, 0.0, paper=False)
     paper = manager.max_trade_dollars(100.0, 0.0, paper=True)
     assert live == paper == 50.0
-    constraints = sizing._paper_constraints()
+    constraints = sizing._live_constraints()
     assert constraints.cash_floor_pct == config.CASH_FLOOR_PCT
     assert constraints.min_cash_absolute == config.MIN_CASH_ABSOLUTE
     assert constraints.exposure_ceiling_pct == config.EXPOSURE_CEILING_PCT

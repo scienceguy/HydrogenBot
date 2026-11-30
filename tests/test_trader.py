@@ -81,8 +81,8 @@ def test_pre_trade_check_blocks_cash_floor(fresh_state, mock_client, monkeypatch
     """_pre_trade_check blocks trades that breach cash floor even after sizing."""
     # Force a scenario where sizing allows a trade but cash floor blocks it
     # Use very small cash so even the Kelly-sized trade breaches floor
-    monkeypatch.setattr(config, "PAPER_MIN_CASH_ABSOLUTE", 10.0)
-    monkeypatch.setattr(config, "PAPER_CASH_FLOOR_PCT", 0.50)
+    monkeypatch.setattr(config, "MIN_CASH_ABSOLUTE", 10.0)
+    monkeypatch.setattr(config, "CASH_FLOOR_PCT", 0.50)
     
     sig = MagicMock()
     sig.dollar_risk = 5.0  # Small enough for Kelly, but would breach floor
