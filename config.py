@@ -961,6 +961,7 @@ def config_hash() -> str:
     dry-run and live startups.
     """
     import hashlib
+    import sys
 
     skip_prefixes = ("KALSHI_", "N8N_", "SUPABASE_", "SUPERBOT_",
                      "VERTEX_", "GROQ_", "NVIDIA_", "BW_")
@@ -971,7 +972,7 @@ def config_hash() -> str:
         if any(key.startswith(p) for p in skip_prefixes):
             continue
         try:
-            val = getattr(config, key)
+            val = getattr(sys.modules[__name__], key)
             # Skip truly sensitive values but include their presence
             items.append((key, str(val)))
         except Exception:

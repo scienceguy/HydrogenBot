@@ -46,6 +46,7 @@ import poly_us_stream  # L4: WebSocket price stream, REST fallback
 import resting_guard  # L5: resting-order protection
 import risk
 import latency  # L1: latency recorder
+import crossvenue
 import crossvenue_edge
 import sizing  # T15-40: sizing policy across venues
 import box_arbitrage  # T15-30: cross-venue box arbitrage detection

@@ -33,6 +33,7 @@ import config
 import fees
 from gbm import cushion_z as gbm_cushion_z, prob_above_zero_drift, GBMParams
 from kl_tools import symmetric_kl_divergence, kl_divergence
+from market_finder import MarketInfo
 
 # T15-10: Event-driven tick bus (Binance WS + Coinbase WS) for spot/ATR/sigma
 # T15-11: BRTI tracker for settlement-index reference (60s running average)
