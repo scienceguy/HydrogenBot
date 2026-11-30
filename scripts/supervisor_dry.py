@@ -90,7 +90,7 @@ def release_venue_lock(fd: int, lock_path: Path, venue: str) -> None:
         pass
 
 # ── Graceful shutdown helpers ─────────────────────────────────────────
-def _safe_cancel_g tc_orders(client, venue: str) -> None:
+def _safe_cancel_gtc_orders(client, venue: str) -> None:
     """Gracefully cancel all resting GTC orders for a venue."""
     try:
         log.info("Initiating graceful GTC cancellation for %s", venue)
