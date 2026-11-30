@@ -937,10 +937,23 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
 
     # Determine the favourite: the side with ask >= 75c (favourite zone)
     # We pay the ask, so the price we pay IS the ask
-    cands = []
-    entry_min = getattr(config, "ENTRY_BAND_MIN", config.MIN_NO_ENTRY_CENTS)
+    
+    # ── Market regime detection ──────────────────────────────────────────
+    # Classify regime and adjust entry threshold accordingly for per-regime
+    # entry pricing. Regime is cached per ticker (re-evaluated every 30 min).
+    regime = _classify_regime(market, time.time())
+    entry_min = _regime_entry_threshold(regime)  # regime-aware threshold
     entry_max = getattr(config, "ENTRY_BAND_MAX", config.MAX_NO_ENTRY_CENTS)
-
+    
+    # Regime-adjusted entry band:
+    # - Trending: lower bar (70c) - momentum continuation allows easier entry
+    # - Ranging: standard bar (75c) - mean reversion requires stronger signal
+    # - Volatile: highest bar (80c) - risk-off, only take highest-confidence trades
+    # - Unknown: default bar (75c)
+    # reviewed: regime-adjusted entry band preserves edge while accounting
+    # for regime-appropriate risk tolerance
+    
+    cands = []
     # reviewed: check ALLOW_NO_BUYS flag to prevent mean-reversion short traps on crypto
     if config.ALLOW_NO_BUYS and no_ask and entry_min <= no_ask <= entry_max:
         # NO is the favourite (NO ask >= 75c means YES is <= 25c)
