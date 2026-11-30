@@ -44,11 +44,12 @@ class TestExitTiming:
         assert "momentum_decay" in result
 
     def test_final_expiry_zone_exit(self, near_expiry):
-        """Exit in final 2 minutes of expiry triggers should_exit=True."""
+        """Exit when minutes_left <= 2 triggers should_exit=True."""
         result = _exit_timing_assessment(near_expiry, "yes")
-        # Final expiry zone should trigger exit
+        # time_to_expiry reflects minutes_left (time remaining until expiry)
+        # with minutes_left=1, time_to_expiry = 1.0
         assert result["time_to_expiry"] == 1.0
-        # In final zone, should_exit should be True
+        # In final zone (minutes_left <= 2), should_exit should be True
         assert result["should_exit"] is True
 
     def test_exit_urgency_bounded(self, fresh_market):

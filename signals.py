@@ -1355,8 +1355,7 @@ def _exit_timing_assessment(market: MarketInfo, our_side: str) -> dict:
     - time_to_expiry: float (minutes)
     - momentum_decay: float (cents/min)
     """
-    minutes_in = 15.0 - market.minutes_left
-    time_to_expiry = minutes_in
+    time_to_expiry = market.minutes_left
 
     # Get momentum decay
     momentum_decay = _momentum_cents_per_min(market, lookback_min=5.0)
@@ -1366,7 +1365,7 @@ def _exit_timing_assessment(market: MarketInfo, our_side: str) -> dict:
     half_life = EXIT_HALF_LIFE.get(regime, EXIT_HALF_LIFE["unknown"])
 
     # Exponential decay: effective edge at time t = initial_edge * (0.5)^(t/half_life)
-    effective_edge = abs(momentum_decay) * (0.5 ** (minutes_in / half_life)) if half_life > 0 else 0
+    effective_edge = abs(momentum_decay) * (0.5 ** (time_to_expiry / half_life)) if half_life > 0 else 0
 
     should_exit = False
     exit_reason = ""
@@ -1379,21 +1378,21 @@ def _exit_timing_assessment(market: MarketInfo, our_side: str) -> dict:
         exit_urgency = min(1.0, abs(effective_edge) / EXIT_MOMENTUM_DECAY_THRESHOLD + 0.5)
 
     # Check 2: Final expiry zone - exit in final 2 minutes
-    if minutes_in <= EXIT_ZONE_FINAL_MIN:
+    if time_to_expiry <= EXIT_ZONE_FINAL_MIN:
         should_exit = True
-        exit_reason = f"Final {minutes_in:.1f}min expiry zone"
+        exit_reason = f"Final {time_to_expiry:.1f}min expiry zone"
         exit_urgency = 1.0
 
     # Check 3: Early exit zone - consider exiting in final 15 min if momentum weak
-    if minutes_in <= EXIT_ZONE_EARLY and abs(momentum_decay) < 0.2:
+    if time_to_expiry <= EXIT_ZONE_EARLY and abs(momentum_decay) < 0.2:
         should_exit = True
-        exit_reason = f"Early exit zone {minutes_in:.1f}min with weak momentum"
+        exit_reason = f"Early exit zone {time_to_expiry:.1f}min with weak momentum"
         exit_urgency = 0.7
 
     # Check 4: Volatile regime - exit sooner
-    if regime == "volatile" and minutes_in <= EXIT_ZONE_MID and abs(momentum_decay) < 1.0:
+    if regime == "volatile" and time_to_expiry <= EXIT_ZONE_MID and abs(momentum_decay) < 1.0:
         should_exit = True
-        exit_reason = f"Volatile regime {minutes_in:.1f}min remaining"
+        exit_reason = f"Volatile regime {time_to_expiry:.1f}min remaining"
         exit_urgency = 0.8
 
     return {
