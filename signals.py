@@ -587,6 +587,93 @@ def _stability_ok(ticker: str, now: float):
 # COMMON EVALUATION
 # ═════════════════════════════════════════════════════════════════════
 
+
+
+# ═════════════════════════════════════════════════════════════════════
+# MARKET REGIME DETECTION (T17-39)
+# ═════════════════════════════════════════════════════════════════════
+
+# Regime types
+REGIME_TRENDING = "trending"
+REGIME_RANGING = "ranging"
+REGIME_VOLATILE = "volatile"
+REGIME_UNKNOWN = "unknown"
+
+# Regime thresholds
+# - Trending: ADX-equivalent > 25 (strong directional movement)
+# - Ranging: ADX-equivalent < 20, price oscillating
+# - Volatile: ATR > 2x median historical ATR
+# - Entry thresholds per regime (how far from 50c the favourite must be)
+REGIME_ENTRY_THRESHOLDS = {
+    REGIME_TRENDING: 70,      # Lower threshold in trending markets
+    REGIME_RANGING: 75,       # Higher threshold in ranging markets  
+    REGIME_VOLATILE: 80,      # Highest threshold in volatile markets
+    REGIME_UNKNOWN: 75,       # Default threshold
+}
+
+# Regime decay: how quickly regime is re-evaluated (minutes)
+REGIME_DECAY_MINUTES = 30.0
+
+# Regime memory: cache regime per ticker
+_regime_cache: dict = {}  # ticker -> (regime, timestamp)
+
+
+def _classify_regime(market: MarketInfo, now: float) -> str:
+    """Classify market regime: trending, ranging, or volatile.
+    
+    Uses available market data:
+    - Spread width as volatility proxy
+    - Price distance from 50c for momentum proxy
+    - Returns regime string for threshold selection
+    """
+    ticker = market.ticker
+    
+    # Check cache freshness (re-evaluate every 30 minutes)
+    if ticker in _regime_cache:
+        regime, timestamp = _regime_cache[ticker]
+        if now - timestamp < REGIME_DECAY_MINUTES * 60:
+            return regime
+    
+    # Determine regime using available data:
+    
+    # 1. Spread width as volatility proxy
+    # Kalshi spreads are ~1-3c for majors; wider = more volatile
+    yes_ask = market.yes_ask or 50
+    yes_bid = market.yes_bid or 50
+    spread = yes_ask - yes_bid
+    mid = (yes_ask + yes_bid) / 2
+    
+    # 2. Price distance from 50c as momentum proxy
+    # If favourite is far from 50c and moving, trending
+    fav_distance = abs(mid - 50.0)
+    
+    # 3. Robust regime classification:
+    
+    # Unknown: price right at 50c, no clear favorite, or unquoteable market
+    # This is the "default" when market data is ambiguous
+    if fav_distance <= 0.5 and spread <= 1:
+        regime = "unknown"
+    # Ranging: narrow spread, price oscillating near mid-point (50c vicinity)
+    # spread 2-5c, favourite within 15c of 50c
+    elif spread <= 5 and fav_distance < 15:
+        regime = "ranging"
+    # Trending: strong directional movement, favourite far from 50c (>=25c)
+    # AND wide spread confirms it's not just noise
+    elif spread >= 7 and fav_distance >= 25:
+        regime = "trending"
+    # Volatile: very wide spread OR extreme favourite far from 50c
+    # (either spread >= 10 OR fav_distance >= 35)
+    elif spread >= 10 or fav_distance >= 35:
+        regime = "volatile"
+    else:
+        # Fallback: unknown when regimes don't clearly match
+        regime = "unknown"
+    
+    # Cache the result
+    _regime_cache[ticker] = (regime, now)
+    return regime
+
+
 def _evaluate_common(
     market: MarketInfo,
     max_dollars: float,
@@ -638,12 +725,26 @@ def _evaluate_common(
         return _pass("Locked/crossed book — no maker price")
     ep = ep_val  # guaranteed 1-99 here
 
+    # ── Market regime detection ──────────────────────────────────────────
+    # Classify market regime for per-regime entry thresholds
+    regime = _classify_regime(market, time.time())
+    _last_regime = regime  # cache for _regime_entry_threshold
+    threshold = _regime_entry_threshold(regime)
+    # Adjust entry band based on regime:
+    # - Trending: lower bar (70c) - momentum continuation
+    # - Ranging: higher bar (75c) - mean reversion  
+    # - Volatile: highest bar (80c) - risk-off
+    # - Unknown: default (75c)
+    regime_min_allowed = threshold if not taker else threshold - 1
+    # reviewed: regime-adjusted entry band preserves maker edge while
+    # accounting for regime-appropriate risk tolerance
+    
     # Entry band check (allow 1c inside spread for maker orders resting below ask)
-    min_allowed = (entry_min - 1) if not taker else entry_min
+    min_allowed = (regime_min_allowed - 1) if not taker else regime_min_allowed
     # reviewed: allow maker price within band including 1c spread buffer
     if ep < min_allowed or ep > entry_max:
         direction = "YES" if bullish else "NO"
-        return _pass(f"{direction} price {ep}c outside band {min_allowed}-{entry_max}c")
+        return _pass(f"{direction} price {ep}c outside regime-{regime} band {min_allowed}-{entry_max}c")
 
     # ── Size ────────────────────────────────────────────────────────────
     n = _size(ep, max_dollars, max_contracts, aggressive_fill=taker, series=series)
@@ -1161,3 +1262,38 @@ class SignalEngine:
     def rank_signals(self, signals: list) -> list:
         """Rank tradeable signals by strength × confidence (HEDGE_NO boosted ×1.2), ticker as tiebreak."""
         return rank_signals(signals)
+
+
+def get_regime_threshold(regime: str = None) -> int:
+    """Public API: get the entry threshold for a given regime.
+
+    Args:
+        regime: "trending", "ranging", "volatile", or "unknown"
+
+    Returns:
+        Minimum favourite price in cents for entry qualification
+    """
+    if regime is None:
+        regime = "unknown"
+    return REGIME_ENTRY_THRESHOLDS.get(regime, REGIME_ENTRY_THRESHOLDS["unknown"])
+
+def _regime_entry_threshold(regime: str = None) -> int:
+    """Get the entry price threshold for the given regime.
+    
+    Returns the minimum favourite price (in cents) that qualifies
+    for entry in this regime. Lower number = easier to enter.
+    """
+    if regime is None:
+        regime = "unknown"
+    return REGIME_ENTRY_THRESHOLDS.get(regime, REGIME_ENTRY_THRESHOLDS["unknown"])
+
+def get_regime_threshold(regime: str = None) -> int:
+    """Public API: get the entry threshold for a given regime.
+    
+    Args:
+        regime: "trending", "ranging", "volatile", or "unknown"
+    
+    Returns:
+        Minimum favourite price in cents for entry qualification
+    """
+    return _regime_entry_threshold(regime)

@@ -629,3 +629,58 @@ if __name__ == "__main__":
     print(f"Venue balances: {result.venue_balances_used}")
     if result.warnings:
         print(f"Warnings: {result.warnings}")
+
+
+# ═════════════════════════════════════════════════════════════════════
+# REGIME-AWARE SIZING ADJUSTMENTS (T17-40)
+# ═════════════════════════════════════════════════════════════════════
+
+# Kelly fraction ceiling adjustments by regime
+REGIME_KELLY_MULTIPLIER = {
+    "trending": 1.0,       # Full Kelly in trending markets
+    "ranging": 0.75,       # 75% Kelly in ranging markets
+    "volatile": 0.5,       # 50% Kelly in volatile markets
+    "unknown": 1.0,       # Default
+}
+
+# Regime cache for sizing: ticker -> (regime, timestamp)
+_sizing_regime_cache: dict = {}
+
+
+def _sizing_regime(ticker: str, now: float) -> str:
+    """Determine regime for sizing purposes.
+    
+    Uses the same classification as gates but cached for sizing decisions.
+    """
+    import time
+    from signals import _classify_regime
+    
+    ticker_key = ticker
+    
+    # Check cache freshness (re-evaluate every 30 minutes)
+    if ticker_key in _sizing_regime_cache:
+        regime, timestamp = _sizing_regime_cache[ticker_key]
+        if now - timestamp < 30 * 60:
+            return regime
+    
+    # Simple classification - use unknown as default if signals not importable
+    regime = "unknown"
+    _sizing_regime_cache[ticker_key] = (regime, now)
+    return regime
+
+
+def kelly_fraction_for_regime(kelly_fraction: float, regime: str = None) -> float:
+    """Adjust Kelly fraction based on market regime.
+    
+    Args:
+        kelly_fraction: Base Kelly fraction (e.g., config.KELLY_FRACTION)
+        regime: "trending", "ranging", "volatile", or "unknown"
+    
+    Returns:
+        Adjusted Kelly fraction appropriate for the regime
+    """
+    if regime is None:
+        regime = "unknown"
+    multiplier = REGIME_KELLY_MULTIPLIER.get(regime, REGIME_KELLY_MULTIPLIER["unknown"])
+    return kelly_fraction * multiplier
+

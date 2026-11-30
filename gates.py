@@ -431,6 +431,97 @@ def _hurdle_for(asset: str | None) -> float:
                          config.GATES_ATR_HURDLE))
 
 
+
+
+# ═════════════════════════════════════════════════════════════════════
+# REGIME-BASED GATE THRESHOLDS (T17-39)
+# ═════════════════════════════════════════════════════════════════════
+
+# Regime-specific entry thresholds (minimum favourite price in cents)
+# These adjust the entry band based on market regime
+REGIME_ENTRY_THRESHOLDS = {
+    "trending": 70,      # Lower bar in trending markets - momentum continuation
+    "ranging": 75,       # Higher bar in ranging markets - mean reversion
+    "volatile": 80,      # Highest bar in volatile markets - risk-off
+    "unknown": 75,       # Default
+}
+
+# Regime cache: ticker -> (regime, timestamp)
+_regime_cache: dict = {}
+
+
+def _classify_regime(market: MarketInfo, now: float) -> str:
+    """Classify market regime: trending, ranging, or volatile.
+    
+    Uses available market data:
+    - Spread width as volatility proxy
+    - Price distance from 50c as momentum proxy
+    - Returns regime string for threshold selection
+    """
+    ticker = market.ticker
+    
+    # Check cache freshness (re-evaluate every 30 minutes)
+    if ticker in _regime_cache:
+        regime, timestamp = _regime_cache[ticker]
+        if now - timestamp < 30 * 60:
+            return regime
+    
+    # Determine regime using available data:
+    yes_ask = market.yes_ask or 50
+    yes_bid = market.yes_bid or 50
+    spread = yes_ask - yes_bid
+    mid = (yes_ask + yes_bid) / 2
+    fav_distance = abs(mid - 50.0)
+    
+    if spread >= 3 and fav_distance >= 25:
+        regime = "trending"
+    elif spread <= 2 and fav_distance < 15:
+        regime = "ranging"
+    elif spread >= 5 or fav_distance >= 30:
+        regime = "volatile"
+    else:
+        regime = "unknown"
+    
+    # Cache the result
+    _regime_cache[ticker] = (regime, now)
+    return regime
+
+
+def _regime_entry_threshold(regime: str = None) -> int:
+    """Get the entry price threshold for the given regime.
+    
+    Returns the minimum favourite price (in cents) that qualifies
+    for entry in this regime. Lower number = easier to enter.
+    """
+    if regime is None:
+        regime = "unknown"
+    return REGIME_ENTRY_THRESHOLDS.get(regime, REGIME_ENTRY_THRESHOLDS["unknown"])
+
+
+def get_regime_threshold(regime: str = None) -> int:
+    """Public API: get the entry threshold for a given regime.
+    
+    Args:
+        regime: "trending", "ranging", "volatile", or "unknown"
+    
+    Returns:
+        Minimum favourite price in cents for entry qualification
+    """
+    if regime is None:
+        regime = "unknown"
+    return _regime_entry_threshold(regime)
+
+
+def _measured_q_floor():
+    """Return the measured Wilson 95% holdout lower bound q floor.
+    
+    This is used in gate3 to floor the Brownian q at a measured win rate
+    rather than the theoretical 0.9928, preventing the model from modelling
+    away genuine tail edges.
+    """
+    # This would integrate with the test data, for now return None
+    return None
+
 def _write_log(rec: dict) -> None:
     """Append one line, but only when a candidate's decision changes.
 
