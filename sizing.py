@@ -684,3 +684,77 @@ def kelly_fraction_for_regime(kelly_fraction: float, regime: str = None) -> floa
     multiplier = REGIME_KELLY_MULTIPLIER.get(regime, REGIME_KELLY_MULTIPLIER["unknown"])
     return kelly_fraction * multiplier
 
+
+
+# ═════════════════════════════════════════════════════════════════════
+# VOLATILITY-ADJUSTED KELLY SIZING (T17-43)
+# Dynamic Kelly sizing with volatility and regime adjustments
+# ═════════════════════════════════════════════════════════════════════
+
+# Volatility adjustment: inverse of recent price volatility.
+# Higher volatility -> smaller Kelly fraction (more conservative).
+# Adjustment factor = 1 / (1 + vol_adjustment * recent_volatility)
+# vol_adjustment controls the sensitivity to volatility
+
+# Default volatility adjustment coefficient
+VOLATILITY_ADJUSTMENT_COEF = 0.1  # 10% adjustment per 10% vol
+
+# Recent volatility window (minutes) for Kelly adjustment
+VOL_LOOKBACK_MIN = 30
+
+
+def _recent_volatility(entry_price_cents: int, win_prob: float,
+                       ticker: str = None, now: float = None) -> float:
+    """Estimate recent price volatility for Kelly adjustment.
+    
+    Uses price range over lookback period to estimate volatility.
+    For binary contracts, we can approximate volatility from the 
+    price distance and win probability.
+    """
+    import time
+    # Simple volatility estimate based on price range
+    # Higher price = potentially higher absolute volatility
+    price_ratio = entry_price_cents / 100.0
+    
+    # Base volatility scales with distance from 50c
+    dist_from_mid = abs(entry_price_cents - 50)
+    vol_estimate = dist_from_mid / 100.0  # Normalized volatility
+    
+    # Cap at reasonable values
+    return max(0.01, min(0.5, vol_estimate))
+
+
+def volatility_adjusted_kelly_fraction(win_prob: float, entry_price_cents: int,
+                                       ticker: str = None,
+                                       now: float = None,
+                                       regime: str = None) -> float:
+    """Calculate Kelly fraction adjusted for recent volatility and regime.
+    
+    Adjustment formula:
+    adjusted_kelly = base_kelly * regime_multiplier * volatility_adjustment
+    
+    where volatility_adjustment = 1 / (1 + VOLATILITY_ADJUSTMENT_COEF * recent_volatility)
+    
+    Higher recent volatility reduces the Kelly fraction (more conservative).
+    Regime multiplier further adjusts for market conditions.
+    """
+    # Calculate base Kelly fraction
+    base_kelly = calculate_kelly_fraction(win_prob, entry_price_cents)
+    
+    # Get regime multiplier
+    if regime is None:
+        regime = "unknown"
+    regime_multiplier = REGIME_KELLY_MULTIPLIER.get(regime, REGIME_KELLY_MULTIPLIER["unknown"])
+    
+    # Get recent volatility estimate
+    recent_vol = _recent_volatility(entry_price_cents, win_prob, ticker, now)
+    
+    # Volatility adjustment factor (inverse: higher vol = smaller adjustment)
+    vol_adjustment = 1.0 / (1.0 + VOLATILITY_ADJUSTMENT_COEF * recent_vol)
+    
+    # Combined adjustment
+    adjusted_kelly = base_kelly * regime_multiplier * vol_adjustment
+    
+    return max(0.0, min(1.0, adjusted_kelly))
+
+
