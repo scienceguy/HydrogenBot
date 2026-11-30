@@ -1300,6 +1300,12 @@ def _regime_entry_threshold(regime: str = None) -> int:
         regime = "unknown"
     return REGIME_ENTRY_THRESHOLDS.get(regime, REGIME_ENTRY_THRESHOLDS["unknown"])
 
+# ═════════════════════════════════════════════════════════════════════
+# EXIT TIMING OPTIMIZATION (T17-42)
+# Dynamic exit based on momentum decay and time-to-expiry
+# ═════════════════════════════════════════════════════════════════════
+
+
 def get_regime_threshold(regime: str = None) -> int:
     """Public API: get the entry threshold for a given regime.
     
@@ -1310,3 +1316,91 @@ def get_regime_threshold(regime: str = None) -> int:
         Minimum favourite price in cents for entry qualification
     """
     return _regime_entry_threshold(regime)
+
+# ═════════════════════════════════════════════════════════════════════
+# EXIT TIMING OPTIMIZATION (T17-42)
+# Dynamic exit based on momentum decay and time-to-expiry
+# ═════════════════════════════════════════════════════════════════════
+
+# Minimum momentum decay threshold (cents per minute) below which we exit
+EXIT_MOMENTUM_DECAY_THRESHOLD = 0.05  # 0.5c/min
+
+# Time-to-expiry exit zones (in minutes)
+EXIT_ZONE_FINAL_MIN = 2    # Exit within 2 min of expiry
+EXIT_ZONE_EARLY = 15       # Consider exiting in final 15 min
+EXIT_ZONE_MID = 45         # Consider exiting in final 45 min
+
+# Regime-specific exit half-lives (minutes)
+EXIT_HALF_LIFE = {
+    "trending": 20,       # Trending: hold longer, momentum decays slower
+    "ranging": 10,        # Ranging: exit sooner, mean reversion
+    "volatile": 5,        # Volatile: quick exit, risk-off
+    "unknown": 10,        # Default
+}
+
+
+def _momentum_cents_per_min(market: MarketInfo, lookback_min: float = 2.0) -> float:
+    """Calculate momentum in cents per minute over lookback period."""
+    momentum = _compute_momentum(market.ticker, time.time(), lookback_min=lookback_min)
+    return momentum
+
+
+def _exit_timing_assessment(market: MarketInfo, our_side: str) -> dict:
+    """Assess whether to exit a position based on momentum decay and time-to-expiry.
+
+    Returns dict with:
+    - should_exit: bool
+    - exit_reason: str
+    - exit_urgency: float (0.0 = no urgency, 1.0 = exit immediately)
+    - time_to_expiry: float (minutes)
+    - momentum_decay: float (cents/min)
+    """
+    minutes_in = 15.0 - market.minutes_left
+    time_to_expiry = minutes_in
+
+    # Get momentum decay
+    momentum_decay = _momentum_cents_per_min(market, lookback_min=5.0)
+
+    # Determine regime for half-life adjustment
+    regime = _classify_regime(market, time.time())
+    half_life = EXIT_HALF_LIFE.get(regime, EXIT_HALF_LIFE["unknown"])
+
+    # Exponential decay: effective edge at time t = initial_edge * (0.5)^(t/half_life)
+    effective_edge = abs(momentum_decay) * (0.5 ** (minutes_in / half_life)) if half_life > 0 else 0
+
+    should_exit = False
+    exit_reason = ""
+    exit_urgency = 0.0
+
+    # Check 1: Momentum decay below threshold
+    if abs(effective_edge) < EXIT_MOMENTUM_DECAY_THRESHOLD:
+        should_exit = True
+        exit_reason = f"Momentum decay below {EXIT_MOMENTUM_DECAY_THRESHOLD}c/min (decay: {effective_edge:.2f}c/min)"
+        exit_urgency = min(1.0, abs(effective_edge) / EXIT_MOMENTUM_DECAY_THRESHOLD + 0.5)
+
+    # Check 2: Final expiry zone - exit in final 2 minutes
+    if minutes_in <= EXIT_ZONE_FINAL_MIN:
+        should_exit = True
+        exit_reason = f"Final {minutes_in:.1f}min expiry zone"
+        exit_urgency = 1.0
+
+    # Check 3: Early exit zone - consider exiting in final 15 min if momentum weak
+    if minutes_in <= EXIT_ZONE_EARLY and abs(momentum_decay) < 0.2:
+        should_exit = True
+        exit_reason = f"Early exit zone {minutes_in:.1f}min with weak momentum"
+        exit_urgency = 0.7
+
+    # Check 4: Volatile regime - exit sooner
+    if regime == "volatile" and minutes_in <= EXIT_ZONE_MID and abs(momentum_decay) < 1.0:
+        should_exit = True
+        exit_reason = f"Volatile regime {minutes_in:.1f}min remaining"
+        exit_urgency = 0.8
+
+    return {
+        "should_exit": should_exit,
+        "exit_reason": exit_reason,
+        "exit_urgency": exit_urgency,
+        "time_to_expiry": time_to_expiry,
+        "momentum_decay": momentum_decay,
+    }
+
