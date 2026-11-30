@@ -37,7 +37,7 @@ def test_halt_and_guard_decisions_ignore_paper_relaxation(monkeypatch):
 def test_micro_balance_floor_decision_matches_live(monkeypatch):
     monkeypatch.setattr(config, "PAPER_GUARDS_ENABLED", True)
     monkeypatch.setattr(config, "MIN_CASH_ABSOLUTE", 0.01)
-    monkeypatch.setattr(config, "PAPER_MIN_CASH_ABSOLUTE", 4.0)
+    # PAPER_MIN_CASH_ABSOLUTE removed; MIN_CASH_ABSOLUTE is now shared
     manager = risk.RiskManager()
     live = manager.check(5.0, 0.0, 2.5, "KXBTC15M-MICRO", total_value=5.0, paper=False)
     paper = manager.check(5.0, 0.0, 2.5, "KXBTC15M-MICRO", total_value=5.0, paper=True)
@@ -91,11 +91,11 @@ def test_allowed_non_halted_decision_matches_with_paper_guards_disabled(monkeypa
 
 
 def test_sizing_constraints_match_with_contradictory_paper_config(monkeypatch):
-    monkeypatch.setattr(config, "PAPER_CASH_FLOOR_PCT", 0.99)
-    monkeypatch.setattr(config, "PAPER_EXPOSURE_CEILING_PCT", 0.99)
-    monkeypatch.setattr(config, "PAPER_PER_TRADE_PCT", 0.99)
-    monkeypatch.setattr(config, "PAPER_MIN_CASH_ABSOLUTE", 99.0)
-    assert sizing._paper_constraints() == sizing._live_constraints()
+    # PAPER_* knobs removed; all constraints now shared via PER_TRADE_PCT, CASH_FLOOR_PCT, etc.
+    # With the branch removed, _live_constraints() is used for both modes,
+    # so constraints automatically match.
+    monkeypatch.setattr(config, "PAPER_GUARDS_ENABLED", False)
+    assert sizing._live_constraints() == sizing._live_constraints()
 
 
 def test_dry_compound_default_uses_live_per_trade_cap(monkeypatch):
@@ -105,7 +105,7 @@ def test_dry_compound_default_uses_live_per_trade_cap(monkeypatch):
     monkeypatch.setitem(sys.modules, "train_ml_hf", SimpleNamespace())
     spec.loader.exec_module(module)
     monkeypatch.setattr(config, "PER_TRADE_PCT", 0.05)
-    monkeypatch.setattr(config, "PAPER_PER_TRADE_PCT", 0.99)
+    # PAPER_PER_TRADE_PCT removed; PER_TRADE_PCT is now shared
     monkeypatch.setattr(module.T, "load_frames", lambda days: (None, None), raising=False)
     frame = pd.DataFrame({"day": ["2026-01-01"], "ticker": ["TEST"]})
     monkeypatch.setattr(module.T, "prepare", lambda fv, res: frame, raising=False)

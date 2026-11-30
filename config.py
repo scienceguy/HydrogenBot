@@ -699,26 +699,26 @@ TOTAL_CASH_TRADABLE_PCT = _env_float("TOTAL_CASH_TRADABLE_PCT", 0.70)
 # Defaults sum to 1.0 exactly; 1e-9 epsilon in validator handles float rounding.
 CASH_FLOOR_PCT = _env_float("CASH_FLOOR_PCT", 0.70)
 EXPOSURE_CEILING_PCT = _env_float("EXPOSURE_CEILING_PCT", 0.30)
-PER_TRADE_PCT = _env_float("PER_TRADE_PCT", 0.05)  # quarter-Kelly-ish, up to 5%
 MIN_CASH_ABSOLUTE = _env_float("MIN_CASH_ABSOLUTE", 0.02)
 
-# Paper-mode sizing (dry runs only). Dry runs deploy the whole paper balance so
-# a favourite at 75-95c can actually be bought: with a 70% cash floor and a
-# $1.00 absolute floor, a $1.22 bankroll can never afford one 90c contract and
-# no trade — and no compounding — ever happens. Live keeps the conservative
-# knobs above.
-# Paper runs use the same shape as live but sized so one bad tail cannot take
-# the bankroll: 15% per trade, 45% total exposure, 55% never at risk. The old
-# 0.95/0.95/0.02 profile put ~95% of cash in a single trade, so one loss was a
-# ~95% drawdown — which is what the dry-run curve was actually measuring.
-# One contract at the cheap end of the 15-55c entry band is ~12% of a $1.22
-# bankroll, so below that the bot simply cannot trade — the granularity, not
-# the risk appetite, sets the floor here. Kelly sizing on a near-fair binary
-# is 2-5% per position, so 12% is the maximum this bankroll can express.
-PAPER_CASH_FLOOR_PCT = _env_float("PAPER_CASH_FLOOR_PCT", 0.70)
-PAPER_EXPOSURE_CEILING_PCT = _env_float("PAPER_EXPOSURE_CEILING_PCT", 0.30)
-PAPER_PER_TRADE_PCT = _env_float("PAPER_PER_TRADE_PCT", 0.12)
-PAPER_MIN_CASH_ABSOLUTE = _env_float("PAPER_MIN_CASH_ABSOLUTE", 0.02)
+# Sizing parameters — shared between dry (paper) and live modes.
+# PER_TRADE_PCT is the per-trade percentage of cash used for each trade.
+# Default 5% (quarter-Kelly-ish). Live and dry use the SAME value;
+# any .env override applies to both modes uniformly.
+PER_TRADE_PCT = _env_float("PER_TRADE_PCT", 0.05)  # quarter-Kelly-ish, up to 5%
+
+# Cash floor — minimum cash remaining after a trade.
+# Same default (70%) for both dry and live; overridden via CASH_FLOOR_PCT env.
+CASH_FLOOR_PCT = _env_float("CASH_FLOOR_PCT", 0.70)
+
+# Exposure ceiling — max fraction of portfolio exposed at mark-to-market.
+# Same default (30%) for both dry and live; overridden via EXPOSURE_CEILING_PCT env.
+EXPOSURE_CEILING_PCT = _env_float("EXPOSURE_CEILING_PCT", 0.30)
+
+# Absolute cash floor — minimum cash remaining in dollara, never.
+MIN_CASH_ABSOLUTE = _env_float("MIN_CASH_ABSOLUTE", 0.02)
+
+# Drawdown halt — percentage drawdown that triggers halt.
 DRAWDOWN_HALT_PCT = _env_float("DRAWDOWN_HALT_PCT", 0.08)
 # Time bounds for the consecutive-loss cooldown and the drawdown halt (B3):
 # without them a 3-loss cooldown blocked entries until a win that could never
@@ -1077,11 +1077,6 @@ def validate_bands():
             f"CASH_FLOOR_PCT ({CASH_FLOOR_PCT:.2f}) + EXPOSURE_CEILING_PCT ({EXPOSURE_CEILING_PCT:.2f}) > 1.0. "
             f"Sum must be <= 1.0 to avoid over-reserving cash."
         )
-    if PAPER_CASH_FLOOR_PCT + PAPER_EXPOSURE_CEILING_PCT > 1.0 + _SUM_EPSILON:
-        errors.append(
-            f"PAPER_CASH_FLOOR_PCT ({PAPER_CASH_FLOOR_PCT:.2f}) + PAPER_EXPOSURE_CEILING_PCT ({PAPER_EXPOSURE_CEILING_PCT:.2f}) > 1.0. "
-            f"Sum must be <= 1.0 to avoid over-reserving cash."
-        )
     # Pre-entry gates: a non-positive hurdle or lookback below 2 makes every
     # candidate fail closed (or makes ATR undefined), which looks like a dead bot.
     for asset, hurdle in (("BTC", GATES_ATR_HURDLE_BTC),
@@ -1223,6 +1218,29 @@ def validate_kalshi_base_url() -> None:
                 "signature paths may be incorrect. KALSHI_ALLOW_NONSTANDARD_URL=true set.",
                 KALSHI_BASE_URL,
             )
+
+def config_hash() -> str:
+    """Return a short sha256 hash of the resolved config (excluding credentials).
+
+    Used by live mode to refuse startup if the resolved config hash differs
+    from the dry-validated reference hash, ensuring dry/live parity.
+    """
+    import hashlib
+    import sys
+    mod = sys.modules[__name__]
+    items = []
+    for k in sorted(vars(mod)):
+        if k.startswith("_"):
+            continue
+        # Never fold credential values into the hash input — the hash
+        # is identical for identical effective config without them.
+        if any(s in k.upper() for s in ("KEY", "SECRET", "TOKEN", "PASSWORD")):
+            continue
+        v = getattr(mod, k)
+        if v is None or isinstance(v, (str, int, float, bool)):
+            items.append(f"{k}={v}")
+    return hashlib.sha256("|".join(items).encode()).hexdigest()[:16]
+
 
 def validate_all(silent: bool = False):
     """Run all validation checks. Called at module import for early failure detection."""

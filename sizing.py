@@ -223,11 +223,6 @@ class SizingResult:
     warnings: List[str] = field(default_factory=list)
 
 
-def _paper_constraints() -> SizingConstraints:
-    """Compatibility adapter: paper sizing is exactly live sizing."""
-    return _live_constraints()
-
-
 def _live_constraints() -> SizingConstraints:
     """Constraints for live mode."""
     return SizingConstraints(
@@ -349,7 +344,7 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
     7. Per-trade percentage cap
     8. Hard max trade dollars
     """
-    constraints = _paper_constraints() if inputs.paper else _live_constraints()
+    constraints = _live_constraints()
     warnings = []
     binding = []
     
