@@ -70,6 +70,27 @@ def _valid_quote(quote) -> bool:
         return False
 
 
+def _compute_spread(bid: float, ask: float) -> float:
+    """Compute the raw spread in cents: ask - bid."""
+    return ask - bid
+
+
+def _compute_slippage(contracts: float, price_dollars: float,
+                      notional_dollars: float, spread_cents: float) -> float:
+    """Estimate slippage in cents based on order notional vs spread.
+
+    Larger orders relative to the spread experience more slippage.
+    The model: slippage_cents ~ spread * (notional / (price * 100))^0.5
+    capped at 2x the spread.
+    """
+    if contracts <= 0 or price_dollars <= 0 or notional_dollars <= 0:
+        return 0.0
+    effective_contracts = notional_dollars / price_dollars
+    ratio = effective_contracts / 100.0
+    slippage_cents = spread_cents * min(2.0, 0.5 + 0.5 * ratio ** 0.5)
+    return slippage_cents
+
+
 def _maker_filled(quotes, entry_minute_key, entry_price, side_bullish,
                   minutes_in) -> bool:
     """Require a valid trade-through after entry and before market expiry."""
@@ -276,6 +297,21 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
     pnl = sell_revenue - buy_cost
     won = pnl > 0
 
+    # Compute spread/slippage metadata from the entry-minute quote.
+    # This uses only past data (entry-minute book), so no look-ahead bias.
+    raw_spread = 0
+    slippage_cents = 0
+    effective_entry_cents = ep
+    if entry_minute_key is not None and entry_minute_key in (quotes or {}):
+        yb, ya = quotes[entry_minute_key]
+        raw_spread = _compute_spread(yb, ya)  # in cents
+        # Estimate notional for slippage modeling using proxy contracts
+        proxy_contracts = max(0.01, balance / ep) if ep > 0 else 0.01
+        proxy_notional = proxy_contracts * ep / 100.0
+        slippage_cents = _compute_slippage(proxy_contracts, ep / 100.0,
+                                           proxy_notional, raw_spread)
+        effective_entry_cents = ep + raw_spread + slippage_cents
+
     return {
         "ticker": ticker,
         "direction": "YES" if side_bullish else "NO",
@@ -290,6 +326,9 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
         "pnl": pnl,
         "minutes_in": minutes_in,
         "mid": entry_price_proxy,
+        "entry_spread_cents": raw_spread,
+        "entry_slippage_cents": slippage_cents,
+        "effective_entry_cents": effective_entry_cents,
     }
 
 
