@@ -307,6 +307,44 @@ def _bbo_for_slug_cached(slug: str) -> tuple[Optional[float], Optional[float]]:
     return None, None
 
 
+def _depth_at_price(slug: str, side: str, limit_price: float) -> float:
+    """Visible contracts buyable at `limit_price` or better; 0.0 if unknown.
+
+    A missing book must fail closed: execution already refuses entries whose
+    depth is zero. Stream depth is preferred, REST book is the fallback, and
+    the NO side is the complement of the YES book.
+    """
+    if not limit_price or limit_price <= 0:
+        return 0.0
+    side = (side or "yes").lower()
+    try:
+        stream = poly_us_stream.get_poly_stream()
+        ob = (stream.get_orderbook(slug)
+              if stream is not None and stream.is_connected() else None)
+        if ob is not None:
+            age = time.time() - float(ob.updated_at or 0.0)
+            if 0.0 <= age <= 2.0:
+                if side == "yes":
+                    return float(sum(l.size for l in ob.yes_asks
+                                     if l.price <= limit_price))
+                if ob.no_asks:
+                    return float(sum(l.size for l in ob.no_asks
+                                     if l.price <= limit_price))
+                # The stream leaves no_asks empty: a NO ask is the complement
+                # of the YES bid, so mirror it instead of reporting no depth.
+                return float(sum(l.size for l in ob.yes_bids
+                                 if 1.0 - l.price <= limit_price))
+            # Stale stream book can contain cancelled size; use REST instead.
+        book = polymarket_us_client.get_market_book(slug) or {}
+        if side == "yes":
+            return float(sum(float(l["size"]) for l in book.get("asks", [])
+                             if float(l["price"]) <= limit_price))
+        return float(sum(float(l["size"]) for l in book.get("bids", [])
+                         if 1.0 - float(l["price"]) <= limit_price))
+    except Exception:
+        return 0.0
+
+
 def _slippage_cents() -> float:
     return float(getattr(config, "PM_SLIPPAGE_TICKS", 1)) * 1.0
 
@@ -2170,6 +2208,8 @@ class PolyUSPaperTrader:
                     "event_slug": event_slug,
                     "source": "crossvenue_kalshi_cdf" if kalshi_cdf_edge else "crossvenue",
                     "kalshi_cdf_comparison": kalshi_cdf_edge is not None,
+                    "depth_at_price": _depth_at_price(
+                        slug, chosen_edge["best_side"], chosen_edge["best_price"]),
                 }
                 return result
         # Fallback branch has no model of its own: only trade markets a model can

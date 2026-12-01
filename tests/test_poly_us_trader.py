@@ -11,6 +11,8 @@ import logging
 import os
 import subprocess
 import sys
+import time
+from types import SimpleNamespace
 import pytest
 
 # poly_us_trader imports polymarket_us_client, which imports the polymarket_us
@@ -3065,3 +3067,44 @@ def test_paper_state_survives_reconstruction_with_different_initial_cash(
     assert restarted.state["cash"] == pytest.approx(32.30)
     assert restarted.state["positions"] == [position]
     assert restarted.flush_ledger()
+
+
+class TestDepthAtPrice:
+    """Executable depth must be fresh, mirrored for NO, and fail closed."""
+
+    def _stream(self, monkeypatch, put, book):
+        stream = MagicMock()
+        stream.is_connected.return_value = True
+        stream.get_orderbook.return_value = book
+        monkeypatch.setattr(put.poly_us_stream, "get_poly_stream", lambda: stream)
+        monkeypatch.setattr(put.polymarket_us_client, "get_market_book",
+                            lambda slug: (_ for _ in ()).throw(AssertionError("REST used")))
+
+    def test_stale_stream_book_falls_back_to_rest(self, monkeypatch):
+        import poly_us_trader as put
+        book = SimpleNamespace(updated_at=time.time() - 30.0,
+                               yes_asks=[], yes_bids=[], no_asks=[])
+        stream = MagicMock()
+        stream.is_connected.return_value = True
+        stream.get_orderbook.return_value = book
+        monkeypatch.setattr(put.poly_us_stream, "get_poly_stream", lambda: stream)
+        monkeypatch.setattr(put.polymarket_us_client, "get_market_book", lambda slug: {
+            "asks": [{"price": 0.30, "size": 50}], "bids": []})
+        assert put._depth_at_price("s", "yes", 0.32) == 50.0
+
+    def test_stream_no_side_mirrors_yes_bids(self, monkeypatch):
+        import poly_us_trader as put
+        level = SimpleNamespace(price=0.07, size=100.0)
+        book = SimpleNamespace(updated_at=time.time(), yes_asks=[],
+                               yes_bids=[level], no_asks=[])
+        self._stream(monkeypatch, put, book)
+        # NO ask 0.93 = 1 - YES bid 0.07; a NO buy at 0.94 can take it.
+        assert put._depth_at_price("s", "no", 0.94) == 100.0
+        assert put._depth_at_price("s", "no", 0.90) == 0.0
+
+    def test_missing_book_fails_closed(self, monkeypatch):
+        import poly_us_trader as put
+        monkeypatch.setattr(put.poly_us_stream, "get_poly_stream", lambda: None)
+        monkeypatch.setattr(put.polymarket_us_client, "get_market_book",
+                            lambda slug: (_ for _ in ()).throw(RuntimeError("down")))
+        assert put._depth_at_price("s", "yes", 0.5) == 0.0
