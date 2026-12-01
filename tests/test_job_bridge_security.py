@@ -8,12 +8,14 @@ import hashlib
 import hmac
 import os
 import sys
+import time
 from collections import OrderedDict
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import n8n_coordination  # noqa: E402
 import job_bridge  # noqa: E402
 
 
@@ -36,6 +38,10 @@ class FakeRFile:
         return self.payload[:length]
 
 
+def _now_ms() -> int:
+    return int(time.time() * 1000)
+
+
 def _sign(secret, ts_ms, nonce, body):
     msg = f"{ts_ms}.{nonce}.{body}".encode()
     return hmac.new(secret.encode(), msg, hashlib.sha256).hexdigest()
@@ -49,12 +55,15 @@ def bridge_secret(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def isolated_nonce_store(monkeypatch):
-    monkeypatch.setattr(job_bridge, "_nonce_seen", OrderedDict())
+def isolated_nonce_store(monkeypatch, tmp_path):
+    # The nonce store moved from a module-level OrderedDict to a file-backed
+    # _NonceStore; point it at a throwaway file so replays cannot leak between tests.
+    monkeypatch.setenv("SUPERBOT_NONCE_STORE_FILE", str(tmp_path / "nonces.json"))
+    monkeypatch.setattr(job_bridge, "_NONCE_STORE", n8n_coordination._NonceStore())
 
 
 def test_valid_ms_request_passes(bridge_secret):
-    ts_ms = job_bridge._now_ms()
+    ts_ms = _now_ms()
     nonce = "abcdef0123456789"
     body = "{}"
     sig = _sign("test-bridge-secret", ts_ms, nonce, body)
@@ -67,7 +76,7 @@ def test_valid_ms_request_passes(bridge_secret):
 
 
 def test_future_and_stale_timestamps_are_rejected(bridge_secret):
-    now = job_bridge._now_ms()
+    now = _now_ms()
     for ts_ms in (now - 120_000, now + 120_000):
         nonce = "abcdef0123456789"
         body = "{}"
@@ -81,7 +90,7 @@ def test_future_and_stale_timestamps_are_rejected(bridge_secret):
 
 
 def test_replayed_signed_request_is_rejected(bridge_secret):
-    ts_ms = job_bridge._now_ms()
+    ts_ms = _now_ms()
     nonce = "abcdef0123456789"
     body = "{}"
     sig = _sign("test-bridge-secret", ts_ms, nonce, body)
@@ -96,7 +105,7 @@ def test_replayed_signed_request_is_rejected(bridge_secret):
 
 
 def test_bad_signature_does_not_poison_fresh_nonce(bridge_secret):
-    ts_ms = job_bridge._now_ms()
+    ts_ms = _now_ms()
     nonce = "abcdef0123456789"
     body = "{}"
     bad_req = FakeRequest(FakeHeaders({
@@ -116,7 +125,7 @@ def test_bad_signature_does_not_poison_fresh_nonce(bridge_secret):
 def test_bridge_specific_secret_env_is_supported(monkeypatch):
     monkeypatch.delenv("SUPERBOT_WEBHOOK_SECRET", raising=False)
     monkeypatch.setenv("SUPERBOT_JOB_BRIDGE_HMAC_SECRET", "route-secret")
-    ts_ms = job_bridge._now_ms()
+    ts_ms = _now_ms()
     nonce = "abcdef0123456789"
     body = "{}"
     sig = _sign("route-secret", ts_ms, nonce, body)
@@ -128,18 +137,20 @@ def test_bridge_specific_secret_env_is_supported(monkeypatch):
     assert job_bridge._verify_hmac(req, body.encode()) is True
 
 
-def test_missing_secret_is_rejected_and_dev_override_is_explicit(monkeypatch):
+def test_missing_secret_is_rejected_even_with_legacy_dev_override(monkeypatch):
     monkeypatch.delenv("SUPERBOT_WEBHOOK_SECRET", raising=False)
     monkeypatch.delenv("SUPERBOT_JOB_BRIDGE_HMAC_SECRET", raising=False)
     monkeypatch.delenv("SUPERBOT_ALLOW_NO_HMAC", raising=False)
     req = FakeRequest(FakeHeaders({
-        "X-Superbot-Timestamp": str(job_bridge._now_ms()),
+        "X-Superbot-Timestamp": str(_now_ms()),
         "X-Superbot-Nonce": "abcdef0123456789",
         "X-Superbot-Signature": "0" * 64,
     }))
     assert job_bridge._verify_hmac(req, b"") is False
+    # The legacy SUPERBOT_ALLOW_NO_HMAC dev override no longer bypasses
+    # authentication: with no secret configured the bridge must fail closed.
     monkeypatch.setenv("SUPERBOT_ALLOW_NO_HMAC", "1")
-    assert job_bridge._verify_hmac(req, b"") is True
+    assert job_bridge._verify_hmac(req, b"") is False
 
 
 def _post_request(headers, payload):
@@ -163,7 +174,7 @@ def _post_request(headers, payload):
 
 def test_post_reads_body_exactly_once_and_rejects_oversize(monkeypatch, bridge_secret):
     monkeypatch.setattr(job_bridge, "run_route", lambda *a, **k: {"ok": True, "result": {}})
-    ts_ms = job_bridge._now_ms()
+    ts_ms = _now_ms()
     nonce = "abcdef0123456789"
     body = "{}"
     sig = _sign("test-bridge-secret", ts_ms, nonce, body)

@@ -72,10 +72,19 @@ def _isolated(monkeypatch, tmp_path, db):
     monkeypatch.setattr(config, "NO_ONLY", False)
     # Route every get_local_db() call in trader.py at the tmp DB.
     monkeypatch.setattr(trader, "get_local_db", lambda: db)
+    # Correlated exposure reservation fails closed unless every shared venue has
+    # a fresh snapshot carrying the asset; seed both dry venues for BTC.
+    import time as _time
+    _now = _time.time()
+    for _venue in local_db.LocalDB.SHARED_EXPOSURE_VENUES:
+        db.upsert_venue_snapshot(venue=_venue, mode="dry", cash=100.0,
+                                 exposure=0.0, exposures={"BTC": 0.0},
+                                 source_ts=_now, written_at=_now)
     # Hermetic side effects: no repo files, no webhooks, no reporter.
     monkeypatch.setattr(trader, "PAPER_POSITIONS_FILE", tmp_path / "paper_positions.json")
     monkeypatch.setattr(trader, "emit_event", lambda *a, **k: None)
-    monkeypatch.setattr(trader, "emit_sync_lag", lambda *a, **k: None)
+    # emit_sync_lag was removed from trader (test_maker_core asserts it is gone)
+    monkeypatch.setattr(trader, "emit_sync_lag", lambda *a, **k: None, raising=False)
     monkeypatch.setattr(trader, "_report_cycle_state", lambda *a, **k: None)
     # Paper bankroll so _pre_trade_check doesn't block on empty state file.
     monkeypatch.setattr(trader.paper_mode, "cash", lambda *a, **k: 100.0)
@@ -113,7 +122,9 @@ def _placement_cycle(monkeypatch, place_resp=_SUCCESS_RESP):
     order. Pass None to drive the unknown-outcome branch.
     """
     mkt = _market()
-    sig = TradeSignal("YES", "yes", 93, 1.0, 1.0, "test", mkt, win_prob=0.99)
+    # Pin taker execution: the default maker path rests and never confirms.
+    sig = TradeSignal("YES", "yes", 93, 1.0, 1.0, "test", mkt, win_prob=0.99,
+                      force_taker=True)
     monkeypatch.setattr(trader.se, "evaluate",
                         lambda m, cash, max_trade_override=None: [sig])
     monkeypatch.setattr(trader.se, "rank_signals", lambda sigs: list(sigs))

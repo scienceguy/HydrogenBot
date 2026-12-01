@@ -530,6 +530,11 @@ def check_pillar_6_kalshi_e2e(db) -> tuple:
         client.place_order.return_value = {
             "order": {"order_id": ORDER_ID, "status": "resting"}}
         client.invalidate_markets.return_value = None
+        now = time.time()
+        for venue in ("kalshi", "polymarket_us"):
+            db.upsert_venue_snapshot(
+                venue=venue, mode="dry", cash=100.0, exposure=0.0,
+                exposures={"BTC": 0.0}, source_ts=now, written_at=now)
 
         with _MockN8n() as mock:
             # ── cycle 1: place + dry-run fill off the book ──
@@ -834,6 +839,17 @@ def run_all() -> list:
     Returns a list of (pillar, ok, detail) tuples. Never raises."""
     saved_secret = config.SUPERBOT_WEBHOOK_SECRET
     config.SUPERBOT_WEBHOOK_SECRET = WEBHOOK_SECRET
+    pinned = {
+        "AGGRESSIVE_FILL": True,
+        "PM_PAPER_FILL_MODEL": "taker",
+        "GATES_SHADOW_MODE": False,
+        "EXIT_MAKER_TAKE_PROFIT": False,
+        "EXIT_TAKE_PROFIT_CENTS": 20,
+        "NO_ONLY": True,
+    }
+    saved_config = {key: getattr(config, key) for key in pinned}
+    for key, value in pinned.items():
+        setattr(config, key, value)
 
     tmp = tempfile.mkdtemp(prefix="x1-smoke-run-")
     results = []
@@ -894,6 +910,8 @@ def run_all() -> list:
         results.append(("setup", False, f"temporary LocalDB failed: {e}"))
     finally:
         config.SUPERBOT_WEBHOOK_SECRET = saved_secret
+        for key, value in saved_config.items():
+            setattr(config, key, value)
         # Restore the caller's env so embedded/pytest use doesn't clobber the
         # process. The module-level force-set stays in place for first import.
         for k, v in _prior_env.items():
