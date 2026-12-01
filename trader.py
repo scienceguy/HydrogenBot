@@ -248,12 +248,13 @@ def _publish_kalshi_snapshot(cash: float, exposure: float, ticker: str) -> bool:
     if not callable(publish):
         return True
     exposures = {}
-    for position_ticker, position in state.positions.items():
+    st = get_state()
+    for position_ticker, position in st.positions.items():
         asset = _canonical_asset(position_ticker)
         if asset:
             exposures[asset] = exposures.get(asset, 0.0) + float(
-                state.position_risk.get(position_ticker, 0.0))
-    for meta in state.resting_value.values():
+                st.position_risk.get(position_ticker, 0.0))
+    for meta in st.resting_value.values():
         if not isinstance(meta, dict):
             continue
         resting_asset = _canonical_asset(meta.get("ticker", ""))
