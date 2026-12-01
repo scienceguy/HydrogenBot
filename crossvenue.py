@@ -20,6 +20,7 @@ from __future__ import annotations
 import bisect
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Tuple
@@ -149,8 +150,23 @@ def parse_pm_slug(slug: str) -> Optional[Tuple[str, datetime]]:
     except (KeyError, ValueError):
         return None
 
+_LADDER_CACHE: dict = {}
+# Entries consume this CDF, so the cache must stay inside the entry freshness
+# budget (15s cycle, sub-minute markets). 30s would let stale quotes drive EV.
+_LADDER_CACHE_TTL = 5.0  # seconds
+
+
 def fetch_kalshi_ladder(event_ticker: str, timeout: int = 20) -> Optional[Ladder]:
-    """Terminal-threshold ('greater' strike) markets for one Kalshi event."""
+    """Terminal-threshold ('greater' strike) markets for one Kalshi event.
+
+    Cached for 5s and bounded to 3s on the hot path: a slow venue must never
+    stretch a 15s cycle, and entries must not consume a stale CDF.
+    """
+    now = time.time()
+    hit = _LADDER_CACHE.get(event_ticker)
+    if hit and now - hit[0] < _LADDER_CACHE_TTL:
+        return hit[1]
+    timeout = min(timeout, 3.0)
     parsed = parse_kalshi_event(event_ticker)
     if not parsed:
         return None
@@ -184,6 +200,7 @@ def fetch_kalshi_ladder(event_ticker: str, timeout: int = 20) -> Optional[Ladder
             continue
         ladder.rungs.append(Rung(float(m["floor_strike"]), mid, bid, ask,
                                  m.get("ticker", ""), (m.get("rules_primary") or "")[:400]))
+    _LADDER_CACHE[event_ticker] = (now, ladder)
     return ladder
 
 def fetch_pm_ladder_us(slug: str, timeout: int = 20) -> Optional[Ladder]:

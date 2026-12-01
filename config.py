@@ -893,6 +893,11 @@ LLM_EVAL_ENFORCE = _env_bool("LLM_EVAL_ENFORCE", False)
 # Deadline for the full LLM evaluation so a slow/hung LLM can't
 # blow the cycle timeout. Must be < CYCLE_TIMEOUT_SECONDS.
 LLM_EVAL_DEADLINE_SECONDS = _env_float("LLM_EVAL_DEADLINE_SECONDS", 25.0)
+# Advisory-only LLM evaluation is OFF by default: with enforcement disabled it
+# would still burn up to LLM_EVAL_DEADLINE_SECONDS per candidate on the order
+# path, exceeding the 15s cycle budget. Set LLM_EVAL_ADVISORY=true to accept
+# that latency for research, or LLM_EVAL_ENFORCE=true to veto synchronously.
+LLM_EVAL_ADVISORY = _env_bool("LLM_EVAL_ADVISORY", False)
 # T13-25: per-market verdict cache TTL — the LLM is called once per market
 # per window of this length (at discovery); the hot path reads the cache.
 LLM_VERDICT_TTL_SECONDS = _env_float("LLM_VERDICT_TTL_SECONDS", 300.0)

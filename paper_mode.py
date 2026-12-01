@@ -101,9 +101,8 @@ def _load() -> dict:
                       "settlement_pnl": 0.0, "exit_pnl": 0.0, "ledger": []}
             log.info("Paper ledger seeded")
     except Exception as e:
-        log.warning("Could not read %s (%s) — reseeding", STATE_FILE, e)
-        _state = {"start_balance": _seed(), "pnl": 0.0,
-                  "settlement_pnl": 0.0, "exit_pnl": 0.0, "ledger": []}
+        log.error("Could not read %s (%s) - refusing to reseed", STATE_FILE, e)
+        raise
     _save()
     return _state
 

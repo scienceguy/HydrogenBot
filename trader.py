@@ -194,9 +194,9 @@ def _load_paper_positions() -> dict:
     except FileNotFoundError:
         return {}
     except Exception as e:
-        log.warning("Could not read %s (%s) — starting with no paper positions",
-                    PAPER_POSITIONS_FILE, e)
-        return {}
+        # An unreadable positions file must not silently become an empty book.
+        log.error("Could not read %s (%s) - refusing to reseed", PAPER_POSITIONS_FILE, e)
+        raise
     return data if isinstance(data, dict) else {}
 
 def _save_paper_positions(positions: dict) -> None:
@@ -3599,11 +3599,19 @@ def cycle(client: KalshiClient) -> None:
 
     # LLM evaluation as pre-entry filter (runs before gates so it can veto early).
     # Rank signals first by EV/strength and evaluate top candidate(s) to avoid multi-signal timeouts.
-    if config.LLM_EVALUATION_ENABLED:
-        signals = se.rank_signals(signals)
+    # Advisory-only LLM evaluation must not spend order-path time: a 25s
+    # per-candidate deadline exceeds the 15s cycle budget. Enforcement still
+    # runs synchronously when enabled; advisory telemetry is opt-in.
+    # Ranking and truncation are part of candidate SELECTION, not of the LLM
+    # call: skipping advisory evaluation must not let lower-ranked backups in.
+    signals = se.rank_signals(signals)
+    max_llm_candidates = max(1, config.MAX_OPEN_POSITIONS - len(state.positions))
+    signals = signals[:max_llm_candidates]
+    if config.LLM_EVALUATION_ENABLED and (
+            config.LLM_EVAL_ENFORCE
+            or getattr(config, "LLM_EVAL_ADVISORY", False)):
         llm_filtered = []
-        max_llm_candidates = max(1, config.MAX_OPEN_POSITIONS - len(state.positions))
-        for sig in signals[:max_llm_candidates]:
+        for sig in signals:
             minutes_in = 15.0 - sig.market.minutes_left
             if config.ENTRY_WINDOW_START_MIN <= minutes_in <= config.ENTRY_WINDOW_END_MIN:
                 total_value = (cash if cash is not None else 0.0) + mark_to_market_exposure

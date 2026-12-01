@@ -114,7 +114,7 @@ def test_no_hydrogenbot_live_unit_is_shipped():
 
 
 def test_only_isolated_dry_units_are_shipped():
-    assert sorted(path.name for path in DEPLOY.glob("*.service")) == sorted(UNITS)
+    assert sorted(path.name for path in DEPLOY.rglob("*.service")) == sorted(UNITS)
 
 
 @pytest.mark.parametrize("unit", UNITS)

@@ -1072,16 +1072,9 @@ class PolyUSPaperTrader:
                     return data
                 raise ValueError("state file missing required keys (cash/positions)")
             except Exception as e:
-                # Quarantine the unreadable file instead of silently discarding
-                # the bankroll history (R13).
-                log.error("Paper state file %s unreadable (%s) — renaming aside, starting fresh",
+                log.error("Paper state file %s unreadable (%s) - refusing to reseed",
                           self.state_file, type(e).__name__)
-                try:
-                    quarantine = self.state_file.with_name(
-                        f"{self.state_file.name}.corrupt-{int(time.time())}")
-                    self.state_file.replace(quarantine)
-                except OSError as re:
-                    log.error("Could not quarantine corrupt state file %s: %s", self.state_file, type(re).__name__)
+                raise
         self._reconcile_ledger(fresh)
         self._save_state(fresh)
         return fresh
@@ -4106,6 +4099,7 @@ def main():
         if _pause_entries_active():
             _wait_for_resume(trader, args.interval)
         while not _stop_requested:
+            cycle_start = time.monotonic()
             try:
                 trader.cycle()
                 cycle_failures = 0
@@ -4121,7 +4115,10 @@ def main():
                           cycle_failures, backoff, type(e).__name__)
                 _sleep_with_watchdog(backoff)
                 continue
-            _sleep_with_watchdog(args.interval)
+            # Hold the cadence: cycle work counts toward the interval instead
+            # of being added to it (a 20s ladder call must not stretch cycles).
+            elapsed = time.monotonic() - cycle_start
+            _sleep_with_watchdog(max(0.0, args.interval - elapsed))
         if _stop_requested:
             log.info("Stop signal received — shutting down cleanly.")
     finally:

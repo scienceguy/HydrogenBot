@@ -70,8 +70,6 @@ cd /opt/HydrogenBot
 # venv already created at .venv
 python trader.py --dry --interval 15    # Kalshi dry run cycle
 python poly_us_trader.py --dry --interval 15   # Poly US dry run cycle
-# Supervisor runs both venues concurrently
-python scripts/supervisor_dry.py
 ```
 
 ## Tested & Gates (commit 940ddb4)
@@ -91,23 +89,23 @@ All focused test suites pass on commit `940ddb4`:
 
 ## Services (dry-only, no live canary)
 
+Run only the two standalone dry services; there is no supervisor process.
+
 ```bash
 # Install dry services only (no live, no canary)
 sudo install -m 0644 deploy/hydrogenbot-kalshi-dry.service /etc/systemd/system/
 sudo install -m 0644 deploy/hydrogenbot-poly-us-dry.service /etc/systemd/system/
-sudo install -m 0644 deploy/systemd/hydrogenbot-supervisor-dry.service /etc/systemd/system/
 sudo install -m 0644 deploy/logrotate/hydrogenbot /etc/logrotate.d/
 sudo install -m 0644 deploy/install_systemd.sh .
 
 # Enable (dry only, no live activation)
 systemctl enable --now hydrogenbot-kalshi-dry.service
 systemctl enable --now hydrogenbot-poly-us-dry.service
-systemctl enable --now hydrogenbot-supervisor-dry.service
 ```
 
 **No MemoryMax/CPUQuota** in any dry service — dry mode runs without resource caps.
 
-**Rollback**: restore previous service files; the supervisor includes staged cutover with rollback instructions.
+**Rollback**: restore the previous standalone service files.
 
 ## n8n Workflows (injected via `inject_n8n_workflows.py`)
 

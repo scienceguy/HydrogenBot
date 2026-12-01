@@ -138,8 +138,7 @@ class LocalDB:
             self._init_db()
             self._startup_integrity()
         except sqlite3.DatabaseError as e:
-            log.error("Local SQLite DB image corrupted (%s) — backing up and recreating clean database", e)
-            # D4: before discarding history, try the newest good backup.
+            log.error("Local SQLite DB image corrupted (%s) - attempting verified restore", e)
             if self.restore_latest_backup():
                 self._emit_critical("db.integrity_failed",
                                     {"status": "restored", "db": self.db_path,
@@ -148,26 +147,9 @@ class LocalDB:
                 self._init_db()
                 return
             self._emit_critical("db.integrity_failed",
-                                {"status": "recreated", "db": self.db_path,
+                                {"status": "unrecoverable", "db": self.db_path,
                                  "error": str(e)})
-            corrupt_path = f"{self.db_path}.corrupt.{int(time.time())}"
-            try:
-                # Close connection before renaming files so file locks are released
-                if hasattr(self._local, "conn") and self._local.conn is not None:
-                    try:
-                        self._local.conn.close()
-                    except Exception:
-                        pass
-                    self._local.conn = None
-                if os.path.exists(self.db_path):
-                    os.rename(self.db_path, corrupt_path)
-                for ext in ("-wal", "-shm"):
-                    if os.path.exists(self.db_path + ext):
-                        os.rename(self.db_path + ext, corrupt_path + ext)
-            except Exception as re:
-                log.warning("Could not rename corrupt DB: %s", re)
-            self._local = threading.local()
-            self._init_db()
+            raise
 
     def _get_conn(self) -> sqlite3.Connection:
         """Get or create a dedicated connection per thread for true isolation."""
