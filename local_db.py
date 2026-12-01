@@ -1110,16 +1110,19 @@ class LocalDB:
     def _execute_outbox_write(conn: sqlite3.Connection, sql: str,
                               params: Any = ()) -> list:
         """Retry one write after rolling back a stale SQLite read snapshot."""
-        for attempt in range(2):
+        for attempt in range(5):
             try:
                 rows = conn.execute(sql, params).fetchall()
                 conn.commit()
                 return rows
             except sqlite3.OperationalError as e:
                 conn.rollback()
-                if attempt or e.sqlite_errorcode not in (
+                if attempt == 4 or e.sqlite_errorcode not in (
                         sqlite3.SQLITE_BUSY, sqlite3.SQLITE_BUSY_SNAPSHOT):
                     raise
+                # Competing outbox writers hold the lock for real intervals;
+                # an immediate second attempt fails the same way.
+                time.sleep(0.05 * (attempt + 1))
             except Exception:
                 conn.rollback()
                 raise

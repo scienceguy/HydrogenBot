@@ -17,6 +17,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import local_db
 import pytest
 
 import config
@@ -438,3 +439,33 @@ def test_outbox_write_retries_sqlite_busy(tmp_path):
     assert conn.execute(
         "SELECT status FROM event_outbox WHERE id = ?", (row_id,)
     ).fetchone()[0] == "sending"
+
+
+def test_outbox_write_retries_beyond_the_second_attempt():
+    """A lock that clears only after three failures must still succeed."""
+    import sqlite3
+
+    class FlakyConn:
+        def __init__(self):
+            self.calls = 0
+
+        def execute(self, sql, params=()):
+            self.calls += 1
+            if self.calls < 4:
+                err = sqlite3.OperationalError("database is locked")
+                err.sqlite_errorcode = sqlite3.SQLITE_BUSY
+                raise err
+            return self
+
+        def fetchall(self):
+            return [(1,)]
+
+        def commit(self):
+            pass
+
+        def rollback(self):
+            pass
+
+    conn = FlakyConn()
+    assert local_db.LocalDB._execute_outbox_write(conn, "UPDATE x", ()) == [(1,)]
+    assert conn.calls == 4
