@@ -529,27 +529,24 @@ class RiskManager:
         # mark-to-market ceiling above are the limits that actually apply.
         return min(exposure_room, cash_room, per_trade_cap, config.MAX_TRADE_DOLLARS)
 
-    def _is_stale(self, market, max_age_seconds: float = 1.0) -> bool:
-        """Expiry-clock check on close_time/open_time, not quote freshness.
+    def _is_stale(self, market, max_age_seconds: float = 1.0,
+                  now: float | None = None) -> bool:
+        """Reject market data whose timestamps are older than max_age_seconds.
 
-        Quote freshness is enforced in gates.py (spot cache TTL, gate5 book
-        age). This only rejects markets whose expiry/open timestamps are
-        already in the past; missing or non-datetime values carry no evidence
-        and are not treated as stale.
+        ``now`` defaults to the wall clock; replays pass the event timestamp so
+        a backtest market is judged against its own time, not today's. Quote
+        freshness for live entries is additionally enforced in gates.py (spot
+        cache TTL, gate5 book age).
         """
         if market is None:
             return True  # no data = stale
-        # Only real datetimes count. close_time/open_time are expiry timestamps,
-        # not quote freshness; a non-datetime (string, mock) carries no evidence
-        # either way and must not silently mark every trade stale.
-        # shortcut: quote freshness is enforced in gates.py (spot cache TTL,
-        # gate5 book age); upgrade here if risk ever needs its own quote clock.
+        now = time.time() if now is None else now
         for attr in ("close_time", "open_time"):
             ts = getattr(market, attr, None)
             if isinstance(market, dict):
                 ts = _parse_api_time(market.get(attr, ""))
             if isinstance(ts, datetime) and ts.tzinfo is not None:
-                if time.time() - ts.timestamp() > max_age_seconds:
+                if now - ts.timestamp() > max_age_seconds:
                     return True
         return False
 
@@ -562,12 +559,13 @@ class RiskManager:
               entry_price_cents: int = None,
               market=None,
               side: str = "",
-              aggressive_fill: bool | None = None) -> Tuple[bool, str]:
+              aggressive_fill: bool | None = None,
+              now: float | None = None) -> Tuple[bool, str]:
         """Final pre-order check. Returns (allowed, reason)."""
         # S4 fix: use pure is_halted read; daily window roll happens at cycle boundary
         # Stale-data detection: spot older than 1.0s = no trade (Pillar C latency requirement)
-        if market is not None and self._is_stale(market, max_age_seconds=1.0):
-            return False, "stale market data (spot older than 1.0s)"
+        if market is not None and self._is_stale(market, max_age_seconds=1.0, now=now):
+            return False, "stale market data (close/open time older than 1.0s)"
 
         if self.is_halted:  # reviewed: daily window roll happens at cycle boundary via check_halt_and_reset()
             # Daily loss circuit breaker takes precedence over generic halt message

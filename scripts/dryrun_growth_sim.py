@@ -434,6 +434,7 @@ def simulate(tickers, days_n, start_balance):
             total_value=eq, resting_orders_value=0.0, paper=True,
             win_prob=sig_pick.win_prob, entry_price_cents=entry_price,
             market=mkt, side=sig_pick.side, aggressive_fill=is_taker,
+            now=ts,
         )
         if not ok:
             continue
