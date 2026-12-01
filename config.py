@@ -376,7 +376,8 @@ GATES_PIN_RISK_MINUTES = _env_float("GATES_PIN_RISK_MINUTES", 6.0)
 GATES_DENY_PIN_RISK = _env_bool("GATES_DENY_PIN_RISK", False)
 
 # Feed cache + per-candidate JSONL diagnostics
-GATES_SPOT_CACHE_SECONDS = _env_int("GATES_SPOT_CACHE_SECONDS", 30)
+# Entry spot must be <=1s old (Pillar C). A 30s cache let stale prices through.
+GATES_SPOT_CACHE_SECONDS = _env_int("GATES_SPOT_CACHE_SECONDS", 1)
 GATES_ATR_CACHE_SECONDS = _env_int("GATES_ATR_CACHE_SECONDS", 60)
 GATES_SIGMA_CACHE_SECONDS = _env_int("GATES_SIGMA_CACHE_SECONDS", 60)
 # B11: ATR is a mean true range (~1.6 sigma), not E|dS| (~0.8 sigma). V2

@@ -184,6 +184,29 @@ def spot_for(asset: str) -> float | None:
     )
 
 
+def spot_with_age(asset: str) -> tuple[float | None, float | None]:
+    """(spot, age_seconds) with the timestamp belonging to THAT price.
+
+    Callers supplying spot_state must not be able to pair a cached price with
+    an unrelated fresh timestamp: the age is read from the same cache entry
+    that produced the price, or from the tick bus's own last-tick time.
+    """
+    if TICK_BUS_AVAILABLE and config.USE_TICK_BUS:
+        try:
+            price = tick_bus.spot_price(asset)
+            ts = getattr(tick_bus, "last_update_ts", lambda a: None)(asset)
+            if ts is not None:
+                return price, max(0.0, time.time() - ts)
+            return price, None
+        except Exception:
+            pass
+    price = spot_for(asset)
+    hit = _spot_cache.get(asset)
+    if hit and hit[2] is not None:
+        return hit[2], max(0.0, time.time() - hit[0])
+    return price, None
+
+
 def atr_1m(asset: str) -> float | None:
     """Dollar average true range of recent 1-minute candles.
 
@@ -617,28 +640,39 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
         block_reasons.append("gate0: unsupported underlying")
     else:
         if spot is None:
-            spot = spot_for(asset)
+            spot, feed_age = spot_with_age(asset)
+            if feed_age is not None:
+                metrics["spot_age_seconds"] = feed_age
+                if feed_age > 1.0:
+                    block_reasons.append(f"gate5: spot age {feed_age:.1f}s > max 1.0s")
+            else:
+                block_reasons.append("gate5: spot missing valid timestamp (fail closed)")
         if atr is None:
             atr = atr_1m(asset)
     metrics["spot"] = spot
     metrics["atr_1m"] = atr
 
     # reviewed: every entry needs a real spot timestamp no more than 1s old
-    metrics["spot_age_seconds"] = None
+    metrics.setdefault("spot_age_seconds", None)
     if spot is None:
         block_reasons.append("gate5: spot missing (fail closed)")
+    elif metrics["spot_age_seconds"] is None and asset is not None and spot_state.get("spot") is None:
+        # Feed path without an age is never accepted as fresh.
+        if not any(r.startswith("gate5: spot") for r in block_reasons):
+            block_reasons.append("gate5: spot missing valid timestamp (fail closed)")
     spot_ts = spot_state.get("timestamp")
-    if (isinstance(spot_ts, bool) or not isinstance(spot_ts, (int, float))
-            or not math.isfinite(spot_ts) or spot_ts <= 0):
-        block_reasons.append("gate5: spot missing valid timestamp (fail closed)")
-    else:
-        spot_age = time.time() - spot_ts
-        metrics["spot_age_seconds"] = spot_age
-        if spot_age < 0:
-            block_reasons.append(
-                f"gate5: spot age {spot_age:.1f}s < 0 (future timestamp)")
-        elif spot_age > 1.0:
-            block_reasons.append(f"gate5: spot age {spot_age:.1f}s > max 1.0s")
+    if spot_state.get("spot") is not None:
+        if (isinstance(spot_ts, bool) or not isinstance(spot_ts, (int, float))
+                or not math.isfinite(spot_ts) or spot_ts <= 0):
+            block_reasons.append("gate5: spot missing valid timestamp (fail closed)")
+        else:
+            spot_age = time.time() - spot_ts
+            metrics["spot_age_seconds"] = spot_age
+            if spot_age < 0:
+                block_reasons.append(
+                    f"gate5: spot age {spot_age:.1f}s < 0 (future timestamp)")
+            elif spot_age > 1.0:
+                block_reasons.append(f"gate5: spot age {spot_age:.1f}s > max 1.0s")
 
     # ── Gate 1: ATR hurdle ──────────────────────────────────────────────
     if config.GATES_ATR_ENABLED:

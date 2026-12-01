@@ -1359,3 +1359,42 @@ class TestBRTIGate:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+@pytest.fixture
+def clean_spot_cache():
+    import gates
+    saved = dict(gates._spot_cache)
+    gates._spot_cache.clear()
+    yield
+    gates._spot_cache.clear()
+    gates._spot_cache.update(saved)
+
+
+def test_cached_spot_older_than_one_second_is_refused(monkeypatch, clean_spot_cache):
+    """Gamma: a cached price must not masquerade as a fresh one."""
+    import gates
+    market = MockMarket(strike=95000.0, minutes_left=8.0)
+    gates._spot_cache["BTC"] = (time.time() - 30.0, time.time(), 95500.0)
+    monkeypatch.setattr(config, "GATES_SPOT_CACHE_SECONDS", 30)
+    monkeypatch.setattr(config, "GATES_ATR_ENABLED", False)
+    monkeypatch.setattr(config, "GATES_EV_ENABLED", False)
+    monkeypatch.setattr(config, "GATES_SHADOW_MODE", False)
+    result = gates.evaluate_entry(market, side="yes", entry_price_cents=95)
+    assert result.allowed is False
+    assert any("spot age" in r and "> max 1.0s" in r for r in result.reasons)
+
+
+def test_caller_timestamp_cannot_freshen_a_cached_price(monkeypatch, clean_spot_cache):
+    """A fresh caller timestamp must not validate a stale cached price."""
+    import gates
+    market = MockMarket(strike=95000.0, minutes_left=8.0)
+    gates._spot_cache["BTC"] = (time.time() - 30.0, time.time(), 95500.0)
+    monkeypatch.setattr(config, "GATES_SPOT_CACHE_SECONDS", 30)
+    monkeypatch.setattr(config, "GATES_ATR_ENABLED", False)
+    monkeypatch.setattr(config, "GATES_EV_ENABLED", False)
+    monkeypatch.setattr(config, "GATES_SHADOW_MODE", False)
+    # Caller supplies NO spot of its own but DOES supply a fresh timestamp.
+    result = gates.evaluate_entry(market, side="yes", entry_price_cents=95,
+                                  spot_state={"timestamp": time.time()})
+    assert result.allowed is False
+    assert any("spot age" in r for r in result.reasons)
