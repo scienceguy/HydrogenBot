@@ -242,6 +242,28 @@ def test_rsi_loop_strips_role_headers():
     assert "[User]:" not in _sanitize_output("line one\n[User]: line two")
 
 
+def test_rsi_loop_topic_propagation():
+    """--topic flows into patch.ready events (scheduled job uses hydrogenbot)."""
+    from scripts.rsi_loop import CRSILoop
+
+    loop = CRSILoop(topic="hydrogenbot")
+    event = loop.emit_patch_ready_event({"patch_id": "x"})
+    assert event["topic"] == "hydrogenbot"
+
+
+def test_rsi_loop_green_baseline_recorded(tmp_path):
+    """Green runs record a baseline artifact instead of fabricating patches."""
+    from scripts.rsi_loop import CRSILoop
+
+    test_file = tmp_path / "test_green.py"
+    test_file.write_text("def test_ok():\n    assert True\n")
+    loop = CRSILoop(test_paths=[str(test_file)], dry_run=True)
+    res = loop.run_crsi_loop(verification_status=True)
+    assert res["triggered"] is False
+    assert res["before"]["failed"] == 0
+    assert res["round_progress"][0]["patch_id"] == "baseline"
+
+
 def test_rsi_loop_patch_ready_event():
     """Test that patch.ready MemPalace events are emitted."""
     from scripts.rsi_loop import CRSILoop

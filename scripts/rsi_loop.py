@@ -87,7 +87,8 @@ class CRSILoop:
                  pytest_cmd: Optional[List[str]] = None,
                  allow_money_path: bool = True,
                  dry_run: bool = False,
-                 patch_files: Optional[List[str]] = None):
+                 patch_files: Optional[List[str]] = None,
+                 topic: str = "delta-crsi"):
         self.max_rounds = max_rounds
         self.max_edits_per_round = max_edits_per_round
         self.round_num = 0
@@ -101,11 +102,12 @@ class CRSILoop:
         self.holdout_paths = list(holdout_paths or [])
         self.pytest_cmd = list(pytest_cmd or [sys.executable, "-m", "pytest", "-q"])
         self.last_test_result: Optional[Dict] = None
-        self.test_timeout_s = 180
+        self.test_timeout_s = 280  # full suite fits the 300s job timeout
         # AGENTS.md rule 11: money-path patches are permitted in dry/backtest
         # runs; they never enable live orders. Set False for a live-adjacent run.
         self.allow_money_path = allow_money_path
         self.dry_run = dry_run
+        self.topic = topic
         # Unified diffs supplied by an external proposer; each round consumes one.
         self.pending_diffs: List[str] = []
         for pf in (patch_files or []):
@@ -345,7 +347,7 @@ class CRSILoop:
             "timestamp": __import__("time").time(),
             "status": "pending_review",
             "from_agent": "ubuntu:opencode:kalshi_deepbot",
-            "topic": "delta-crsi",
+            "topic": self.topic,
         }
         self.patch_id_counter += 1
         return event
@@ -576,6 +578,13 @@ Review date: {__import__("time").time()}
         result["triggered"] = should_trigger
 
         if not should_trigger:
+            # Green baseline: record it as evidence, generate no patch.
+            if self.test_paths:
+                baseline = self.run_tests()
+                result["before"] = {k: baseline.get(k) for k in
+                                    ("rc", "passed", "failed", "skipped", "ran")}
+                result["round_progress"].append(
+                    self.record_progress("baseline", None, baseline, False))
             return result
 
         # Baseline for per-round before/after evidence.
@@ -706,24 +715,35 @@ def main():
                         help="Held-out test paths run before keeping a patch")
     parser.add_argument("--patch-file", action="append", default=None, metavar="DIFF",
                         help="Unified diff to propose in the next round (repeatable)")
+    parser.add_argument("--auto", action="store_true",
+                        help="Detect failure by running the test scope (default: tests/)")
+    parser.add_argument("--topic", default="delta-crsi",
+                        help="MemPalace topic for patch.ready events")
     parser.add_argument("--block-money-path", action="store_true",
                         help="Refuse money-path edits (AGENTS.md rule 11 permits them in dry runs)")
 
     args = parser.parse_args()
 
     # Initialize loop
+    test_paths = args.pytest or (["tests"] if args.auto else None)
     loop = CRSILoop(max_rounds=args.max_rounds, max_edits_per_round=args.max_edits,
-                    test_paths=args.pytest, holdout_paths=args.holdout,
+                    test_paths=test_paths, holdout_paths=args.holdout,
                     allow_money_path=not args.block_money_path,
                     dry_run=not args.apply,
-                    patch_files=args.patch_file)
+                    patch_files=args.patch_file,
+                    topic=args.topic)
 
     # Determine verification status
+    probe = None
     if args.test_results:
         import json
         with open(args.test_results) as f:
             test_results = json.load(f)
         verification_passed = test_results.get("passed", True)
+    elif args.auto:
+        probe = loop.run_tests()
+        verification_passed = bool(probe.get("ran")) and probe.get("rc") == 0
+        print(f"[CRSI] Auto verification: {probe}")
     elif args.trigger:
         # --trigger forces failure mode (CRSI activates on verification failure)
         verification_passed = False
@@ -732,16 +752,20 @@ def main():
         verification_passed = True  # Would check real test suite
 
     # Run CRSI loop
-    if args.trigger and not verification_passed:
-        # Run with failure analysis
+    if not verification_passed:
+        # Failure analysis from the probe output when available.
+        failing = []
+        if probe and probe.get("output"):
+            failing = re.findall(r"^FAILED (\S+)", probe["output"], re.MULTILINE)[:5]
         test_analysis = {
             "error_type": "test_failure",
-            "failing_tests": ["test_l6_order_path.py::test_slow_ledger_write_does_not_delay_order"],
-            "summary": "Test failure detected - CRSI loop activating",
+            "failing_tests": failing or ["auto-detected failure"],
+            "summary": "Verification failure detected - CRSI loop activating",
         }
         result = loop.run_crsi_loop(verification_status=False, test_analysis=test_analysis)
     else:
-        result = loop.run_crsi_loop(verification_status=verification_passed)
+        # Green baseline: record it, do not fabricate patches.
+        result = loop.run_crsi_loop(verification_status=True)
 
     # Output summary
     kept = result.get("kept_patches", [])
