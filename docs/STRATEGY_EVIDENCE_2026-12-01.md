@@ -1,0 +1,95 @@
+# Strategy evidence review — 2026-12-01
+
+Purpose: record what was actually measured, so no one re-runs these candidates
+expecting a different result. Every number below comes from real recorded data
+or from a named third party's published measurement, not from a fitted backtest.
+
+## Verdict
+
+No candidate currently has demonstrated positive net-of-fee expected value.
+The $3.25M dry-run target is therefore not being approached. Engineering
+correctness (green suite, parity, audit closure) does not change that.
+
+## Candidate measurements
+
+### 1. Taker at the ask (Kalshi 15-minute)
+- 15,102 real KXBTC15M windows with a usable ask about 3 minutes before close
+  (DegenHedge windows.parquet, sha256 verified against published CHECKSUMS).
+- Buying at ask with the real 0.07 quadratic taker fee: **-1.388c per contract**
+  overall, and negative in every 10c bucket including underdogs.
+- Closest bucket: 90-99c at -0.449c, of which about 0.269c is the taker fee.
+- Independent corroboration: DegenHedge's own published feed finished 0.55
+  points below breakeven before fees, and 95-99c late entries won 96.75% at an
+  average 96.74c price, i.e. no edge before fees.
+
+### 2. Naive maker at the bid on the favorite
+- botforkalshi ran this live and on paper (Jul 19 - Aug 3 2026, nine 15-minute
+  crypto series): 815 contracts, average fill 49.5c, won 45.3% against the
+  49.5% the prices implied. Paper lost about 5.87c per contract; 207 live
+  contracts lost about 5.79c.
+- Cause: a resting order on the favorite fills when someone sells down to it,
+  which is when that side stops being the favorite (adverse selection).
+- Our own maker-at-bid upper bounds (+2.367c YES 10-20c, +2.676c NO 20-30c)
+  assume every quote fills and are therefore ceilings, not edges.
+
+### 3. Final-minute GBM pricer on the partly observed settlement average
+- 229 recorded final-minute seconds across four windows with official strikes
+  and results from Kalshi's public API.
+- The book mid beats the pricer: Brier .03415 (book) vs .03750 (pricer), log
+  loss .11377 vs .11802. A model that is less accurate than the price it would
+  trade against has no capturable edge.
+
+### 4. Polymarket US lead-lag versus Kalshi
+- 1,346 Poly rows and 10,008 Kalshi rows over 2h23m on 2026-12-01.
+- Best positive-lag correlations are only 0.019-0.158, and Poly's response after
+  larger-than-spread Kalshi moves is smaller than the Poly spread.
+- Structural note: Kalshi's hourly KXBTCD is a ladder of absolute strikes, not
+  direction-vs-open, so there is no like-for-like hourly comparison. Cross-venue
+  differences here are basis deviation, not arbitrage (rule 10).
+- Poly spreads: BTC 1.61c mean, ETH 5.20c, SOL 5.48c, XRP 6.95c, so most
+  apparent discrepancies are untradable anyway.
+
+### 5. Locked-settlement maker
+- Strict mathematical locks occur in **0 of 21 recorded windows**. With 60
+  prints, one remaining print at 0 or 2x current moves the average by about
+  $1,000 at BTC $61k, while strikes sit within a few dollars of the running
+  average. A strict lock cannot occur before the final print.
+- In the last 15 seconds, only 10 of 293 quotes (3.41%) were below 99c, all in
+  one window. Ex-post net was +8.14c in that subset but -0.0072c excluding it.
+
+### 6. Options-implied fair value for the hourly ladder
+- Deribit does provide free timestamped chains bracketing Kalshi's strikes.
+- Sampled model probability 42.83c against a 40c YES ask: a 2.83c gap, only
+  0.15c above spread plus raw taker fee, and inside the hurdle after
+  one-contract rounding.
+- Nearest options expired 12.6 hours after Kalshi, so there is no genuine
+  expiry alignment. Stopped without infrastructure.
+
+## What this means
+
+1. The Kalshi 15-minute book is well priced. Buying at ask loses money in every
+   bucket, and selling into a resting bid gets you filled at the wrong time.
+2. A final-minute edge cannot come from a strict settlement lock, because the
+   arithmetic never produces one until the final print.
+3. Any remaining edge has to be an information advantage measured against the
+   book, not a re-parameterized GBM. The candidates not yet exhausted are:
+   - **Latency**: sub-second spot/index updates versus Kalshi's own book, which
+     needs per-millisecond recording we do not currently have.
+   - **Queue position**: being early in the resting queue on the winning side,
+     which requires real order-level fill evidence rather than BBO snapshots.
+   - **Other series**: hourly/daily ladders where an independent fair value
+     (options-implied) can be aligned on expiry, unlike the failed 12.6h
+     mismatch above.
+4. The 24-hour recording currently running is the minimum viable evidence for
+   any of these. A 24-hour statistical screen still needs about 21h36m more
+   data at the time of the last measurement.
+
+## Evidence artifacts
+
+- `taker-ev-external-2026-12-01.md` (15,102-window taker EV table)
+- `alpha-pricer-validation.md` (pricer vs book Brier/log loss)
+- `alpha-polyus-efficiency.md` (lead-lag cross-correlations)
+- `alpha-locked-settlement-maker.md` (strict locks and last-15s quotes)
+- `alpha-options-implied-feasibility.md` (options-implied gap)
+- MemPalace: art_20261201T053225_29c7cb5d9421, art_20261201T062134_ab1b5e7443e3,
+  art_20261201T160213_022118364b63, art_20261201T230240_a56d39956ba1
