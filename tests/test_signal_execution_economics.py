@@ -171,21 +171,10 @@ def test_paper_and_live_share_floor_and_exposure_knobs(monkeypatch):
     assert constraints.exposure_ceiling_pct == config.EXPOSURE_CEILING_PCT
 
 
-def test_cross_venue_post_only_is_gtc_even_in_aggressive_mode(monkeypatch):
+def test_cross_venue_aggressive_mode_has_no_execution_path(monkeypatch):
     monkeypatch.setattr(config, "AGGRESSIVE_FILL", True)
-    opp = box_arbitrage.BoxOpportunity(
-        venue_a="kalshi", venue_b="polymarket_us",
-        market_a_id="KXBTC15M-T", market_b_id="btc-15m-90000",
-        strike=90000.0, side_a="yes", side_b="no",
-        price_a=0.45, price_b=0.50, total_cost=0.95,
-        edge_cents=5.0, box_type="cross_venue", resolution_equiv=True)
     kalshi = MagicMock()
-    kalshi.place_order.return_value = {"order_id": "k-1"}
     poly = MagicMock()
-    poly.place_maker_order.return_value = {"order_id": "p-1"}
-    result = box_arbitrage.execute_cross_venue_box(
-        opp, kalshi, poly, contracts=1, dry_run=False)
-    assert result["executed"]
-    kwargs = kalshi.place_order.call_args.kwargs
-    assert kwargs["post_only"] is True
-    assert kwargs["time_in_force"] == "good_till_canceled"
+    assert not hasattr(box_arbitrage, "execute_cross_venue_box")
+    kalshi.place_order.assert_not_called()
+    poly.place_maker_order.assert_not_called()

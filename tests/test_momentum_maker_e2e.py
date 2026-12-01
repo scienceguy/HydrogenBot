@@ -273,32 +273,9 @@ class TestMomentumMakerE2E(unittest.TestCase):
         net_edge = box_arbitrage.net_cross_venue_edge_cents(cv[0], contracts=1.0, maker_a=True, maker_b=True)
         self.assertGreater(net_edge, 4.0)
 
-    def test_cross_venue_box_execution_unwinds_on_poly_failure(self):
+    def test_cross_venue_box_execution_path_is_unavailable(self):
         import box_arbitrage
-        opp = box_arbitrage.BoxOpportunity(
-            venue_a="kalshi",
-            venue_b="polymarket_us",
-            market_a_id="KXBTC15M-26NOV27-T90000",
-            market_b_id="btc-15m-90000",
-            strike=90000.0,
-            side_a="yes",
-            side_b="no",
-            price_a=0.45,
-            price_b=0.50,
-            total_cost=0.95,
-            edge_cents=5.0,
-            box_type="cross_venue",
-            resolution_equiv=True,
-        )
-        mock_k = MagicMock()
-        mock_k.place_order.return_value = {"order_id": "k-arb-1"}
-        mock_p = MagicMock()
-        mock_p.place_maker_order.return_value = None
-
-        res = box_arbitrage.execute_cross_venue_box(opp, mock_k, mock_p, contracts=2, dry_run=False)
-        self.assertFalse(res["executed"])
-        self.assertEqual(res["reason"], "poly_leg_failed_kalshi_unwound")
-        mock_k.cancel_order.assert_called_once_with("k-arb-1", market_ticker="KXBTC15M-26NOV27-T90000")
+        self.assertFalse(hasattr(box_arbitrage, "execute_cross_venue_box"))
 
 
 
@@ -327,7 +304,7 @@ class TestMomentumMakerE2E(unittest.TestCase):
         trader.stop_kalshi_resting_guard_thread(timeout=1.0)
         self.assertFalse(th.is_alive())
 
-    def test_cross_venue_rejects_mismatched_asset_or_expiry_and_books_position(self):
+    def test_cross_venue_rejects_mismatches_and_has_no_position_booking_path(self):
         import box_arbitrage
         # Different assets with same strike must NOT match
         k_btc = [{
@@ -353,23 +330,10 @@ class TestMomentumMakerE2E(unittest.TestCase):
         }]
         self.assertEqual(box_arbitrage.find_cross_venue_boxes(k_btc, p_btc_late), [])
 
-        # Paired execution records position in state.positions
-        opp = box_arbitrage.BoxOpportunity(
-            venue_a="kalshi", venue_b="polymarket_us",
-            market_a_id="KXBTC15M-26NOV27-T3000", market_b_id="btc-15m-3000",
-            strike=3000.0, side_a="yes", side_b="no",
-            price_a=0.45, price_b=0.50, total_cost=0.95, edge_cents=5.0,
-            box_type="cross_venue", resolution_equiv=True, max_contracts=3.0,
-        )
-        mock_k = MagicMock()
-        mock_k.place_order.return_value = {"order_id": "k-1"}
-        mock_p = MagicMock()
-        mock_p.place_maker_order.return_value = {"order_id": "p-1"}
+        # A valid deviation remains log-only: no executor can book local state.
+        self.assertFalse(hasattr(box_arbitrage, "execute_cross_venue_box"))
         st = trader.BotState()
-        res = box_arbitrage.execute_cross_venue_box(opp, mock_k, mock_p, contracts=10, dry_run=False, state=st)
-        self.assertTrue(res["executed"])
-        self.assertIn("XVARB:KXBTC15M-26NOV27-T3000:btc-15m-3000", st.positions)
-        self.assertEqual(st.positions["XVARB:KXBTC15M-26NOV27-T3000:btc-15m-3000"]["contracts"], 3)
+        self.assertEqual(st.positions, {})
 
 
 

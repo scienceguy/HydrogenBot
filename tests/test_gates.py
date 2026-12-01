@@ -74,7 +74,11 @@ class TestGatesEvaluateEntry:
                             with patch('gates.spot_for', return_value=96000.0):  # Spot well above strike -> high prob
                                 market = MockMarket(strike=95000.0, minutes_left=5.0)
                                 # Required move = 0 (spot already past strike for YES), Expected = 223, Ratio = 0 < 5.0 → allow
-                                result = gates.evaluate_entry(market, orderbook={"timestamp": time.time()}, side="yes", entry_price_cents=77)
+                                result = gates.evaluate_entry(
+                                    market,
+                                    spot_state={"spot": 96000.0, "timestamp": time.time()},
+                                    orderbook={"timestamp": time.time()},
+                                    side="yes", entry_price_cents=77)
                                 assert result.allowed is True
 
     def test_gate2_ev_blocks_when_net_ev_below_min(self):
@@ -117,7 +121,11 @@ class TestGatesEvaluateEntry:
                         with patch('gates.atr_1m', return_value=100.0):
                             with patch('gates.spot_for', return_value=96000.0):  # Spot above strike -> high prob
                                 market = MockMarket(strike=95000.0, minutes_left=1.5)
-                                result = gates.evaluate_entry(market, orderbook={"timestamp": time.time()}, side="yes", entry_price_cents=77)
+                                result = gates.evaluate_entry(
+                                    market,
+                                    spot_state={"spot": 96000.0, "timestamp": time.time()},
+                                    orderbook={"timestamp": time.time()},
+                                    side="yes", entry_price_cents=77)
                                 assert result.allowed is True
                                 assert result.metrics.get("high_gamma_zone") is True
                                 # Not blocked by high gamma because DENY_HIGH_GAMMA=False
@@ -158,7 +166,11 @@ class TestGatesEvaluateEntry:
                                 market = MockMarket(strike=95000.0, minutes_left=5.0)
                                 # For YES side: required_move = max(0, strike - spot) = 0 (already past strike)
                                 # Ratio = 0/223 = 0 < 1.0 → should allow
-                                result = gates.evaluate_entry(market, orderbook={"timestamp": time.time()}, side="yes", entry_price_cents=77)
+                                result = gates.evaluate_entry(
+                                    market,
+                                    spot_state={"spot": 96000.0, "timestamp": time.time()},
+                                    orderbook={"timestamp": time.time()},
+                                    side="yes", entry_price_cents=77)
                                 assert result.allowed is True
 
     def test_no_side_uses_spot_above_strike(self):
@@ -179,8 +191,7 @@ class TestGatesEvaluateEntry:
 
 
 class TestGatesStaleOk:
-    """A feed outage must reuse the last good spot/ATR (stale-ok) rather than
-    knock the bot out of the market; only an over-stale value fails closed."""
+    """Slow ATR/sigma indicators may reuse stale values; spot may not."""
 
     @contextmanager
     def _clock(self, ttl, stale_ok):
@@ -204,19 +215,29 @@ class TestGatesStaleOk:
         finally:
             patcher.stop()
 
-    def test_feed_failure_returns_last_good_spot(self):
-        """After a good fetch, a TTL-expired refetch that fails returns the
-        last good value while it is still within the stale-ok window."""
+    def test_feed_failure_returns_last_good_atr(self):
+        """ATR keeps its last good value during a short candle-feed outage."""
+        gates._atr_cache.clear()
+        klines = [[0, 0, 94100, 93900, 94000]
+                  for _ in range(config.GATES_ATR_LOOKBACK + 1)]
+        with self._clock(ttl=30, stale_ok=300) as holder:
+            with patch('binance_feed.get_klines', return_value=klines):
+                assert gates.atr_1m("BTC") == 200.0
+            holder["now"] += 31.0
+            with patch('binance_feed.get_klines',
+                       side_effect=RuntimeError("binance down")):
+                assert gates.atr_1m("BTC") == 200.0
+
+    def test_spot_feed_failure_does_not_return_stale_spot(self):
+        """A spot feed outage fails immediately instead of reusing old spot."""
         gates._spot_cache.clear()
         with self._clock(ttl=30, stale_ok=300) as holder:
             with patch('binance_feed.composite_price', return_value=94000.0):
                 assert gates.spot_for("BTC") == 94000.0
-            # Advance past the spot TTL (30s) so the next call refetches.
             holder["now"] += 31.0
             with patch('binance_feed.composite_price',
                        side_effect=RuntimeError("binance down")):
-                # 31s of age is < stale_ok (300) -> the gate reuses the good value.
-                assert gates.spot_for("BTC") == 94000.0
+                assert gates.spot_for("BTC") is None
 
     def test_over_stale_feed_fails_closed(self):
         """Once the last good value is older than GATES_STALE_OK_SECONDS,
@@ -569,7 +590,8 @@ class TestPinRiskGateBoundaries:
 
     def _eval(self, minutes_left):
         market = MockMarket(minutes_left=minutes_left, strike=95000.0)
-        spot_state = {"spot": 100000.0, "sigma_per_min": 0.001, "atr_1m": 10.0}
+        spot_state = {"spot": 100000.0, "timestamp": time.time(),
+                      "sigma_per_min": 0.001, "atr_1m": 10.0}
         return gates.evaluate_entry(
             market, spot_state=spot_state, orderbook=Mock(),
             side="yes", entry_price_cents=95)
@@ -878,13 +900,64 @@ class TestMeasuredFloorFourCorners:
         assert result.metrics.get("q_floor_source") != "config:GATES_MEASURED_Q (NO complement)"
 
 
+class TestSpotAgeGate:
+    """Spot must carry a real timestamp and be no more than one second old."""
+
+    @staticmethod
+    def _evaluate(spot_state, aggressive_fill):
+        market = MockMarket(strike=95000.0, minutes_left=8.0)
+        with patch.object(config, "GATES_ENABLED", True), \
+             patch.object(config, "GATES_SHADOW_MODE", False), \
+             patch.object(config, "GATES_ATR_ENABLED", False), \
+             patch.object(config, "GATES_TIME_DECAY_ENABLED", False), \
+             patch.object(config, "GATES_EV_ENABLED", False), \
+             patch.object(config, "GATES_MOMENTUM_ENABLED", False), \
+             patch.object(config, "GATES_BRTI_ENABLED", False), \
+             patch.object(config, "GATES_BOOK_AGE_ENABLED", False), \
+             patch.object(gates, "spot_for", return_value=None), \
+             patch.object(gates, "atr_1m", return_value=10.0), \
+             patch.object(gates.time, "time", return_value=1000.0):
+            return gates.evaluate_entry(
+                market, spot_state=spot_state, side="yes", entry_price_cents=95,
+                aggressive_fill=aggressive_fill)
+
+    @pytest.mark.parametrize("aggressive_fill", [True, False])
+    def test_spot_300_seconds_old_blocks_taker_and_maker(self, aggressive_fill):
+        res = self._evaluate(
+            {"spot": 100000.0, "timestamp": 700.0}, aggressive_fill)
+        assert res.allowed is False
+        assert any("spot age" in reason for reason in res.reasons)
+        assert res.metrics["spot_age_seconds"] == 300.0
+
+    @pytest.mark.parametrize("aggressive_fill", [True, False])
+    def test_fresh_spot_allows_taker_and_maker(self, aggressive_fill):
+        res = self._evaluate(
+            {"spot": 100000.0, "timestamp": 999.5}, aggressive_fill)
+        assert res.allowed is True
+        assert res.metrics["spot_age_seconds"] == 0.5
+
+    @pytest.mark.parametrize("aggressive_fill", [True, False])
+    def test_missing_spot_timestamp_fails_closed(self, aggressive_fill):
+        res = self._evaluate({"spot": 100000.0}, aggressive_fill)
+        assert res.allowed is False
+        assert any("spot missing valid timestamp" in reason for reason in res.reasons)
+        assert res.metrics["spot_age_seconds"] is None
+
+    @pytest.mark.parametrize("aggressive_fill", [True, False])
+    def test_missing_spot_fails_closed_with_fresh_timestamp(self, aggressive_fill):
+        res = self._evaluate({"timestamp": 1000.0}, aggressive_fill)
+        assert res.allowed is False
+        assert any("spot missing" in reason for reason in res.reasons)
+
+
 class TestBookAgeGate:
     """T15-12: Book age gate — reject entries when venue orderbook is stale."""
 
     def test_book_age_gate_disabled_allows(self):
         """GATES_BOOK_AGE_ENABLED=False skips the gate entirely."""
         market = MockMarket(strike=95000.0, minutes_left=8.0)
-        spot_state = {"spot": 100000.0, "sigma_per_min": 0.001, "atr_1m": 10.0}
+        spot_state = {"spot": 100000.0, "timestamp": time.time(),
+                      "sigma_per_min": 0.001, "atr_1m": 10.0}
         with patch.object(config, "GATES_BOOK_AGE_ENABLED", False), \
              patch.object(config, "GATES_ATR_ENABLED", False), \
              patch.object(config, "GATES_SHADOW_MODE", False):
@@ -898,7 +971,8 @@ class TestBookAgeGate:
         """Orderbook with recent timestamp (< GATES_MAX_BOOK_AGE_SECONDS) passes."""
         import time
         market = MockMarket(strike=95000.0, minutes_left=8.0)
-        spot_state = {"spot": 100000.0, "sigma_per_min": 0.001, "atr_1m": 10.0}
+        spot_state = {"spot": 100000.0, "timestamp": time.time(),
+                      "sigma_per_min": 0.001, "atr_1m": 10.0}
         fresh_book = Mock()
         fresh_book.timestamp = time.time()  # now
         with patch.object(config, "GATES_BOOK_AGE_ENABLED", True), \
@@ -917,7 +991,8 @@ class TestBookAgeGate:
         """Orderbook older than GATES_MAX_BOOK_AGE_SECONDS blocks the entry."""
         import time
         market = MockMarket(strike=95000.0, minutes_left=8.0)
-        spot_state = {"spot": 100000.0, "sigma_per_min": 0.001, "atr_1m": 10.0}
+        spot_state = {"spot": 100000.0, "timestamp": time.time(),
+                      "sigma_per_min": 0.001, "atr_1m": 10.0}
         stale_book = Mock()
         stale_book.timestamp = time.time() - 10.0  # 10 seconds old
         with patch.object(config, "GATES_BOOK_AGE_ENABLED", True), \
@@ -935,7 +1010,8 @@ class TestBookAgeGate:
     def test_book_age_gate_missing_timestamp_blocks(self):
         """Orderbook without valid timestamp fails closed."""
         market = MockMarket(strike=95000.0, minutes_left=8.0)
-        spot_state = {"spot": 100000.0, "sigma_per_min": 0.001, "atr_1m": 10.0}
+        spot_state = {"spot": 100000.0, "timestamp": time.time(),
+                      "sigma_per_min": 0.001, "atr_1m": 10.0}
         book_no_ts = Mock()
         # No timestamp attribute
         with patch.object(config, "GATES_BOOK_AGE_ENABLED", True), \
@@ -951,7 +1027,8 @@ class TestBookAgeGate:
         """Orderbook dict with 'updated_at' key is supported."""
         import time
         market = MockMarket(strike=95000.0, minutes_left=8.0)
-        spot_state = {"spot": 100000.0, "sigma_per_min": 0.001, "atr_1m": 10.0}
+        spot_state = {"spot": 100000.0, "timestamp": time.time(),
+                      "sigma_per_min": 0.001, "atr_1m": 10.0}
         book_dict = {"updated_at": time.time() - 2.0}  # 2 seconds old
         with patch.object(config, "GATES_BOOK_AGE_ENABLED", True), \
              patch.object(config, "GATES_MAX_BOOK_AGE_SECONDS", 5.0), \
@@ -1115,7 +1192,8 @@ class TestBRTIGate:
         monkeypatch.setattr(gates, "BRTI_TRACKER_AVAILABLE", False)
         
         market = MockMarket(strike=95000.0, minutes_left=8.0)
-        spot_state = {"spot": 100000.0, "sigma_per_min": 0.001, "atr_1m": 10.0}
+        spot_state = {"spot": 100000.0, "timestamp": time.time(),
+                      "sigma_per_min": 0.001, "atr_1m": 10.0}
         
         with patch.object(config, "GATES_ATR_ENABLED", False), \
              patch.object(config, "GATES_SHADOW_MODE", False), \
@@ -1138,7 +1216,8 @@ class TestBRTIGate:
         monkeypatch.setattr(gates.brti_tracker, "get_brti_tracker", Mock(return_value=mock_tracker))
         
         market = MockMarket(strike=95000.0, minutes_left=8.0)
-        spot_state = {"spot": 100000.0, "sigma_per_min": 0.001, "atr_1m": 10.0}
+        spot_state = {"spot": 100000.0, "timestamp": time.time(),
+                      "sigma_per_min": 0.001, "atr_1m": 10.0}
         
         with patch.object(config, "GATES_ATR_ENABLED", False), \
              patch.object(config, "GATES_SHADOW_MODE", False), \
@@ -1168,7 +1247,8 @@ class TestBRTIGate:
         monkeypatch.setattr(gates.brti_tracker, "get_brti_tracker", Mock(return_value=mock_tracker))
         
         market = MockMarket(strike=95000.0, minutes_left=8.0)
-        spot_state = {"spot": 100000.0, "sigma_per_min": 0.001, "atr_1m": 10.0}
+        spot_state = {"spot": 100000.0, "timestamp": time.time(),
+                      "sigma_per_min": 0.001, "atr_1m": 10.0}
         
         with patch.object(config, "GATES_ATR_ENABLED", False), \
              patch.object(config, "GATES_SHADOW_MODE", False), \
@@ -1200,7 +1280,8 @@ class TestBRTIGate:
         monkeypatch.setattr(gates.brti_tracker, "get_brti_tracker", Mock(return_value=mock_tracker))
         
         market = MockMarket(strike=95000.0, minutes_left=8.0)
-        spot_state = {"spot": 100000.0, "sigma_per_min": 0.001, "atr_1m": 10.0}
+        spot_state = {"spot": 100000.0, "timestamp": time.time(),
+                      "sigma_per_min": 0.001, "atr_1m": 10.0}
         
         with patch.object(config, "GATES_ATR_ENABLED", False), \
              patch.object(config, "GATES_SHADOW_MODE", False), \
@@ -1231,7 +1312,8 @@ class TestBRTIGate:
         monkeypatch.setattr(gates.brti_tracker, "get_brti_tracker", Mock(return_value=mock_tracker))
         
         market = MockMarket(strike=95000.0, minutes_left=8.0)
-        spot_state = {"spot": 100000.0, "sigma_per_min": 0.001, "atr_1m": 10.0}
+        spot_state = {"spot": 100000.0, "timestamp": time.time(),
+                      "sigma_per_min": 0.001, "atr_1m": 10.0}
         
         with patch.object(config, "GATES_ATR_ENABLED", False), \
              patch.object(config, "GATES_SHADOW_MODE", False), \
@@ -1261,7 +1343,8 @@ class TestBRTIGate:
         monkeypatch.setattr(gates.brti_tracker, "get_brti_tracker", Mock(return_value=mock_tracker))
         
         market = MockMarket(strike=95000.0, minutes_left=8.0)
-        spot_state = {"spot": 100000.0, "sigma_per_min": 0.001, "atr_1m": 10.0}
+        spot_state = {"spot": 100000.0, "timestamp": time.time(),
+                      "sigma_per_min": 0.001, "atr_1m": 10.0}
         
         with patch.object(config, "GATES_ATR_ENABLED", False), \
              patch.object(config, "GATES_SHADOW_MODE", False), \

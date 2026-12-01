@@ -5,11 +5,12 @@ a fixed payoff at expiry. If the sum of bid prices > 1.0 or sum of ask prices < 
 there is an arbitrage opportunity.
 
 Within-venue box: Combining YES and NO contracts on the same event/strike.
-Cross-venue box: Combining YES on one venue with NO on another for the same underlying.
+Cross-venue box: YES on one venue with NO on another is a basis-deviation
+signal, never an execution instruction. This module is log-only.
 
 Also checks resolution equivalence: Kalshi uses CF Benchmarks BRTI 60s average,
-Polymarket uses Binance 1m candle. If resolution sources differ significantly,
-the box is a statistical deviation study, not a riskless arb.
+Polymarket uses Binance 1m candle. Resolution differences create basis risk,
+so even matched quotes are not riskless arbitrage.
 """
 
 import logging
@@ -560,86 +561,6 @@ def net_cross_venue_edge_cents(
 
     total_fee_cents = ((fee_a + fee_b) / max(contracts, 1e-9)) * 100.0
     return opp.edge_cents - total_fee_cents
-
-
-def execute_cross_venue_box(
-    opp: BoxOpportunity,
-    kalshi_client,
-    poly_client,
-    contracts: int = 1,
-    dry_run: bool | None = None,
-    state=None,
-) -> dict:
-    """Execute a net-positive cross-venue box (Kalshi leg + Polymarket US leg)."""
-    if dry_run is None:
-        dry_run = bool(getattr(config, "DRY_RUN", True))
-    if opp.max_contracts is not None and opp.max_contracts > 0:
-        contracts = max(1, min(contracts, int(opp.max_contracts)))
-    if opp.box_type != "cross_venue" or opp.side_a == opp.side_b:
-        return {"executed": False, "reason": "invalid_box"}
-    if not opp.resolution_equiv:
-        return {"executed": False, "reason": "resolution_mismatch"}
-    net_edge = net_cross_venue_edge_cents(opp, contracts=float(contracts), maker_a=True, maker_b=True)
-    min_edge = float(getattr(config, "CROSSVENUE_ARB_MIN_NET_EDGE_CENTS", 1.5))
-    if net_edge < min_edge:
-        return {"executed": False, "reason": f"net_edge {net_edge:.2f}c < {min_edge:.2f}c", "net_edge_cents": net_edge}
-
-    if dry_run:
-        log.info("[DRY RUN] CROSS-VENUE ARB: %s net_edge=%.2fc contracts=%d",
-                 format_opportunity(opp), net_edge, contracts)
-        return {"executed": True, "dry_run": True, "net_edge_cents": net_edge, "contracts": contracts}
-
-    # Determine which leg is Kalshi vs Polymarket
-    if opp.venue_a == "kalshi" and opp.venue_b == "polymarket_us":
-        k_id, k_side, k_price = opp.market_a_id, opp.side_a, opp.price_a
-        p_id, p_side, p_price = opp.market_b_id, opp.side_b, opp.price_b
-    elif opp.venue_b == "kalshi" and opp.venue_a == "polymarket_us":
-        k_id, k_side, k_price = opp.market_b_id, opp.side_b, opp.price_b
-        p_id, p_side, p_price = opp.market_a_id, opp.side_a, opp.price_a
-    else:
-        return {"executed": False, "reason": "unsupported_venue_pair"}
-
-    import time
-    k_coid = f"xvarb-{k_id}-{int(time.time())}"
-    k_resp = kalshi_client.place_order(
-        ticker=k_id,
-        side=k_side,
-        contracts=contracts,
-        price_cents=max(1, min(99, int(round(k_price * 100)))),
-        client_order_id=k_coid,
-        order_type="limit",
-        post_only=True,
-        time_in_force="good_till_canceled",
-    )
-    if not k_resp:
-        return {"executed": False, "reason": "kalshi_leg_failed"}
-
-    p_resp = poly_client.place_maker_order(
-        slug=p_id,
-        side=p_side,
-        price_dollars=p_price,
-        contracts=contracts,
-    )
-    if not p_resp:
-        k_oid = (k_resp.get("order") or {}).get("order_id") or k_resp.get("order_id", "")
-        if k_oid:
-            try:
-                kalshi_client.cancel_order(k_oid, market_ticker=k_id)
-            except Exception as e:
-                log.error("Failed to unwind Kalshi arb leg %s after Poly failure: %s", k_oid, e)
-        return {"executed": False, "reason": "poly_leg_failed_kalshi_unwound"}
-
-    if state is not None and hasattr(state, "positions"):
-        arb_key = f"XVARB:{opp.market_a_id}:{opp.market_b_id}"
-        state.positions[arb_key] = {
-            "side": f"{opp.side_a}+{opp.side_b}",
-            "entry_price": int(round(opp.total_cost * 100)),
-            "contracts": contracts,
-            "cross_venue": True,
-        }
-    return {"executed": True, "dry_run": False, "net_edge_cents": net_edge, "kalshi": k_resp, "poly": p_resp}
-
-
 
 
 # ═════════════════════════════════════════════════════════════════════

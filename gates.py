@@ -97,14 +97,12 @@ def asset_for(market) -> str | None:
     return None
 
 
-def _cached(cache: dict, key: str, ttl: float, fn):
-    """Fetch `fn()` once per TTL, returning the last good value on failure.
+def _cached(cache: dict, key: str, ttl: float, fn, *, stale_ok: bool = True):
+    """Fetch once per TTL; slow indicators may use the last good value.
 
-    A dead feed must not knock the bot out of the market: a transient failure
-    keeps the previous non-None value (stale-ok) so the gate still scores with
-    the last known spot/ATR. Only once the stale value is older than
-    GATES_STALE_OK_SECONDS does it truly fail closed (None), so a prolonged
-    outage is still visible to the operator in the gate metrics.
+    A transient failure keeps the previous non-None value only when stale_ok
+    is true and it is younger than GATES_STALE_OK_SECONDS. Spot disables this
+    fallback because entries require a real tick no more than one second old.
     """
     now = time.time()
     hit = cache.get(key)
@@ -117,7 +115,8 @@ def _cached(cache: dict, key: str, ttl: float, fn):
     except Exception as e:  # feed failure -> stale-ok, never a crash
         log.warning("gate feed failed for %s: %s", key, e)
         # reviewed: stale-ok fallback reuses a real good value inside its window
-        if hit and hit[2] is not None and now - hit[0] < config.GATES_STALE_OK_SECONDS:
+        if (stale_ok and hit and hit[2] is not None
+                and now - hit[0] < config.GATES_STALE_OK_SECONDS):
             # Reuse the last good value, but record this attempt so the dead
             # feed is not hammered every cycle (next retry after one TTL).
             cache[key] = (hit[0], now, hit[2])
@@ -181,7 +180,7 @@ def spot_for(asset: str) -> float | None:
     # Fallback to binance_feed (REST composite or WS if running)
     return _cached(
         _spot_cache, asset, config.GATES_SPOT_CACHE_SECONDS,
-        lambda: binance_feed.spot_price(f"{asset}USDT"),
+        lambda: binance_feed.spot_price(f"{asset}USDT"), stale_ok=False,
     )
 
 
@@ -550,7 +549,9 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
 
     ``spot_state`` may carry already-fetched ``spot`` / ``atr_1m`` /
     ``sigma_per_min`` (dollars per sqrt-minute); anything missing is fetched
-    from binance_feed and cached. ``orderbook`` is accepted for callers that
+    from binance_feed and cached. Spot also requires its real ``timestamp``;
+    missing timestamps and spot older than one second fail closed.
+    ``orderbook`` is accepted for callers that
     have one; the gates only need prices, which live on ``market``.
 
     In shadow mode a deny is returned as allowed=True with a ``would_block``
@@ -621,6 +622,23 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
             atr = atr_1m(asset)
     metrics["spot"] = spot
     metrics["atr_1m"] = atr
+
+    # reviewed: every entry needs a real spot timestamp no more than 1s old
+    metrics["spot_age_seconds"] = None
+    if spot is None:
+        block_reasons.append("gate5: spot missing (fail closed)")
+    spot_ts = spot_state.get("timestamp")
+    if (isinstance(spot_ts, bool) or not isinstance(spot_ts, (int, float))
+            or not math.isfinite(spot_ts) or spot_ts <= 0):
+        block_reasons.append("gate5: spot missing valid timestamp (fail closed)")
+    else:
+        spot_age = time.time() - spot_ts
+        metrics["spot_age_seconds"] = spot_age
+        if spot_age < 0:
+            block_reasons.append(
+                f"gate5: spot age {spot_age:.1f}s < 0 (future timestamp)")
+        elif spot_age > 1.0:
+            block_reasons.append(f"gate5: spot age {spot_age:.1f}s > max 1.0s")
 
     # ── Gate 1: ATR hurdle ──────────────────────────────────────────────
     if config.GATES_ATR_ENABLED:

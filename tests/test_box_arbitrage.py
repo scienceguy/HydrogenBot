@@ -57,9 +57,11 @@ class TestExtractKalshiSnapshot:
         snap = extract_kalshi_snapshot(market)
         assert snap is not None
         assert abs(snap.yes_mid - 0.95) < 1e-10
-        assert abs(snap.no_mid - 0.05) < 1e-10  # complement
-        assert abs(snap.no_bid - 0.04) < 1e-10  # 1 - yes_ask
-        assert abs(snap.no_ask - 0.06) < 1e-10  # 1 - yes_bid
+        # Kalshi supplies NO directly (NO_PRICE_IS_COMPLEMENT=False), so a
+        # missing NO side must stay missing, not become a synthetic book.
+        assert snap.no_mid is None
+        assert snap.no_bid is None
+        assert snap.no_ask is None
 
     def test_extract_missing_data_returns_none(self):
         """Invalid market data returns None."""
@@ -409,3 +411,18 @@ class TestFormatOpportunity:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+def test_complement_only_when_explicitly_enabled(monkeypatch):
+    """Complement derivation is allowed only when the venue needs it."""
+    import config
+    monkeypatch.setattr(config, "NO_PRICE_IS_COMPLEMENT", True)
+    market = {
+        "ticker": "KXBTC15M-2611201200",
+        "floor_strike": 95000.0,
+        "yes_bid_dollars": 0.94,
+        "yes_ask_dollars": 0.96,
+        "no_bid_dollars": None,
+        "no_ask_dollars": None,
+    }
+    snap = extract_kalshi_snapshot(market)
+    assert abs(snap.no_mid - 0.05) < 1e-10

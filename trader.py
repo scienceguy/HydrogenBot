@@ -2732,15 +2732,6 @@ def cycle(client: KalshiClient) -> None:
         if box_opps:  # reviewed: log-only, no orders placed; scanning is read-only
             for opp in box_opps[:5]:  # Log top 5 opportunities
                 log.info("BOX OPPORTUNITY: %s", box_arbitrage.format_opportunity(opp))
-                if config.CROSSVENUE_ARB_ENABLED and config.POLYMARKET_ENABLED and opp.box_type == "cross_venue":
-                    box_arbitrage.execute_cross_venue_box(
-                        opp,
-                        kalshi_client=client,
-                        poly_client=_poly_cli,
-                        contracts=min(config.CROSSVENUE_ARB_MAX_CONTRACTS, 5),
-                        dry_run=config.DRY_RUN,
-                        state=state,
-                    )
             state.box_opportunities = len(box_opps)
         else:
             state.box_opportunities = 0
