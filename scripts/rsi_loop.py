@@ -323,11 +323,14 @@ class CRSILoop:
                                if p.get("patch_id") != patch_id]
         self.round_progress.append(payload)
         try:
-            subprocess.run(
+            proc = subprocess.run(
                 ["mempalace", "artifact", "put", "--kind", "json",
                  "--created-by", "ubuntu:opencode:kalshi_deepbot",
                  "--content", json.dumps(payload), "--json"],
                 capture_output=True, text=True, timeout=30)
+            if proc.returncode == 0 and proc.stdout.strip():
+                stored = json.loads(proc.stdout)
+                payload["artifact_id"] = stored.get("id") or stored.get("artifact_id")
         except Exception:
             pass  # evidence is best effort; never fail the loop on it
         return payload
