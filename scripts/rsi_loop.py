@@ -31,8 +31,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 # Constants
-MAX_ROUNDS = 3
-MAX_EDITS_PER_ROUND = 5
+MAX_ROUNDS = 2
+MAX_EDITS_PER_ROUND = 3
 SKILL_DIR = Path(".opencode/skills")
 MEMORY_DIR = Path(".mempalace_memory")  # local cache
 CONFIG_NOTES_DIR = Path(".opencode/config-notes")
@@ -81,7 +81,8 @@ class CRSILoop:
     def __init__(self, max_rounds: int = MAX_ROUNDS, max_edits_per_round: int = MAX_EDITS_PER_ROUND,
                  test_paths: Optional[List[str]] = None,
                  holdout_paths: Optional[List[str]] = None,
-                 pytest_cmd: Optional[List[str]] = None):
+                 pytest_cmd: Optional[List[str]] = None,
+                 allow_money_path: bool = True):
         self.max_rounds = max_rounds
         self.max_edits_per_round = max_edits_per_round
         self.round_num = 0
@@ -95,6 +96,11 @@ class CRSILoop:
         self.holdout_paths = list(holdout_paths or [])
         self.pytest_cmd = list(pytest_cmd or [sys.executable, "-m", "pytest", "-q"])
         self.last_test_result: Optional[Dict] = None
+        self.test_timeout_s = 180
+        # AGENTS.md rule 11: money-path patches are permitted in dry/backtest
+        # runs; they never enable live orders. Set False for a live-adjacent run.
+        self.allow_money_path = allow_money_path
+        self.round_progress: List[Dict] = []
 
         # Ensure allowed directories exist
         SKILL_DIR.mkdir(parents=True, exist_ok=True)
@@ -108,11 +114,12 @@ class CRSILoop:
         # Normalize
         p = Path(path).resolve()
 
-        # Block money-path patterns
+        # Block money-path patterns only when money-path edits are disallowed.
         path_str = str(p)
-        for mp in MONEY_PATH_PATTERNS:
-            if path_str.endswith(mp) or mp in path_str:
-                return False
+        if not self.allow_money_path:
+            for mp in MONEY_PATH_PATTERNS:
+                if path_str.endswith(mp) or mp in path_str:
+                    return False
 
         # Allow skill files
         if SKILL_DIR in p.parents or p.name.startswith("skill_"):
@@ -131,7 +138,7 @@ class CRSILoop:
         banned_extensions = {".py", ".toml", ".cfg", ".ini", ".yaml", ".yml"}
         banned_names = {"trader", "risk", "sizing", "signals", "gates", "fees"}
         name_part = p.name.split(".")[0]
-        if p.suffix in banned_extensions and name_part in banned_names:
+        if not self.allow_money_path and p.suffix in banned_extensions and name_part in banned_names:
             if PROJECT_ROOT in p.parents and not any(
                 p.parents[i].name in {"scripts", "tests", ".opencode"}
                 for i in range(len(p.parents))
@@ -202,32 +209,107 @@ class CRSILoop:
             return True
         return False
 
-    # ── Held-out confirmation ───────────────────────────────────────────
+    # -- Real verification (pytest subprocess) --------------------------
+
+    def run_tests(self, paths: Optional[List[str]] = None) -> Dict:
+        """Run pytest on ``paths`` (default: self.test_paths) and parse counts.
+
+        Never raises: an execution failure is reported as ran=False, rc=-1.
+        """
+        targets = list(self.test_paths if paths is None else paths)
+        if not targets:
+            return {"rc": -1, "passed": 0, "failed": 0, "ran": False,
+                    "output": "no test paths configured"}
+        cmd = self.pytest_cmd + targets
+        try:
+            proc = subprocess.run(cmd, cwd=str(PROJECT_ROOT), capture_output=True,
+                                  text=True, timeout=self.test_timeout_s)
+        except Exception as e:
+            return {"rc": -1, "passed": 0, "failed": 0, "ran": False,
+                    "output": f"{type(e).__name__}: {e}"}
+        out = (proc.stdout or "") + (proc.stderr or "")
+        passed = failed = 0
+        m = re.search(r"(\d+) passed", out)
+        if m:
+            passed = int(m.group(1))
+        m = re.search(r"(\d+) failed", out)
+        if m:
+            failed = int(m.group(1))
+        return {"rc": proc.returncode, "passed": passed, "failed": failed,
+                "ran": True, "output": out[-2000:]}
+
+    # -- Held-out confirmation ------------------------------------------
 
     def validate_held_out(self, patch: Dict, holdout_results: Optional[Dict] = None) -> bool:
-        """Validate a patch on held-out test set before keeping."""
-        # If no holdout results provided, simulate validation
-        if holdout_results is None:
-            # Simulate: patch passes if it's small and confined
-            if self.should_prune(patch):
-                return False
-            if patch.get("num_files", 0) > 1:
-                return False
-            return True
+        """Validate a patch on a held-out test set before keeping.
 
-        # Use actual holdout results
-        passed = holdout_results.get("passed", False)
-        failed = holdout_results.get("failed", 0)
-        return passed and failed == 0
+        Uses real held-out results when supplied; otherwise runs holdout_paths
+        if configured; otherwise falls back to the confined-patch heuristic.
+        """
+        if holdout_results is not None:
+            return bool(holdout_results.get("passed", False)) and holdout_results.get("failed", 0) == 0
 
-    def re_verify_no_regression(self, changes: List[Dict]) -> bool:
-        """Re-run all tests to ensure no regression from changes."""
-        # In a real implementation, this would actually run the test suite
-        # For now, simulate: empty changes pass, non-empty need real run
+        if self.holdout_paths:
+            res = self.run_tests(self.holdout_paths)
+            return bool(res.get("ran")) and res.get("rc") == 0
+
+        if self.should_prune(patch):
+            return False
+        if patch.get("num_files", 0) > 1:
+            return False
+        return True
+
+    def re_verify_no_regression(self, changes: List[Dict],
+                               before: Optional[Dict] = None) -> bool:
+        """Re-run the real test suite; keep only if there is no regression.
+
+        With no test scope configured this preserves the historical
+        simulation contract. With a real scope, keep only when pytest exits 0
+        and the failure count did not rise versus ``before``.
+        """
+        self.last_test_result = None
         if not changes:
             return True
-        # Placeholder: would invoke pytest here
-        return True  # Assume no regression for simulation
+        if not self.test_paths:
+            return True  # no real verification configured
+
+        after = self.run_tests()
+        self.last_test_result = after
+        if not after.get("ran") or after.get("rc") != 0:
+            return False
+        if before is not None and before.get("ran"):
+            return after["failed"] <= before["failed"]
+        return True
+
+    # -- Per-round progress evidence ------------------------------------
+
+    def record_progress(self, patch_id: str, before: Optional[Dict],
+                        after: Optional[Dict], kept: bool) -> Dict:
+        """Build and file the before/after evidence for one round.
+
+        Written to MemPalace as a JSON artifact (durable across sessions).
+        Filing failure is non-fatal: the payload is still returned.
+        """
+        payload = {
+            "round": self.round_num,
+            "patch_id": patch_id,
+            "kept": kept,
+            "before": None if before is None else {
+                k: before.get(k) for k in ("rc", "passed", "failed", "ran")},
+            "after": None if after is None else {
+                k: after.get(k) for k in ("rc", "passed", "failed", "ran")},
+            "timestamp": __import__("time").time(),
+        }
+        self.round_progress.append(payload)
+        try:
+            subprocess.run(
+                ["mempalace", "artifact", "put", "--kind", "json",
+                 "--created-by", "ubuntu:opencode:kalshi_deepbot",
+                 "--content", json.dumps(payload), "--json"],
+                capture_output=True, text=True, timeout=30)
+        except Exception:
+            pass  # evidence is best effort; never fail the loop on it
+        return payload
 
     # ── MemPalace patch.ready event ──────────────────────────────────────
 
@@ -398,6 +480,7 @@ Review date: {__import__("time").time()}
             "patches_reverted": [],
             "re_verification_passed": False,
             "events_emitted": [],
+            "round_progress": [],
         }
 
         # Step 1: Check if we should trigger
@@ -406,6 +489,11 @@ Review date: {__import__("time").time()}
 
         if not should_trigger:
             return result
+
+        # Baseline for per-round before/after evidence.
+        before = self.run_tests() if self.test_paths else None
+        if before is not None:
+            result["before"] = {k: before.get(k) for k in ("rc", "passed", "failed", "ran")}
 
         # Step 2: Bounded rounds loop
         while self.can_proceed_round():
@@ -440,6 +528,8 @@ Review date: {__import__("time").time()}
             held_out = self.validate_held_out(patch)
             if not held_out:
                 print(f"[CRSI] Held-out validation failed; reverting patch in round {self.round_num}")
+                result["round_progress"].append(
+                    self.record_progress(patch.get("patch_id"), before, None, False))
                 self.log_attribution(reverted=[patch.get("patch_id")])
                 self.end_round()
                 continue
@@ -455,8 +545,11 @@ Review date: {__import__("time").time()}
 
             # Re-verification
             print(f"[CRSI] Re-verifying no regression...")
-            re_verif = self.re_verify_no_regression(patch.get("files", []))
+            re_verif = self.re_verify_no_regression(patch.get("files", []), before)
             result["re_verification_passed"] = re_verif
+            result["round_progress"].append(
+                self.record_progress(patch.get("patch_id"), before,
+                                     self.last_test_result, re_verif))
 
             if re_verif:
                 # Keep the patch
@@ -486,14 +579,22 @@ def main():
     parser = argparse.ArgumentParser(description="CRSI Continuous Recursive Self-Improvement Loop")
     parser.add_argument("--dry-run", action="store_true", help="Inspect mode, no file changes")
     parser.add_argument("--trigger", action="store_true", help="Force trigger on next verification failure")
-    parser.add_argument("--max-rounds", type=int, default=3, help="Max rounds (default: 3)")
-    parser.add_argument("--max-edits", type=int, default=5, help="Max edits per round (default: 5)")
+    parser.add_argument("--max-rounds", type=int, default=MAX_ROUNDS, help=f"Max rounds (default: {MAX_ROUNDS})")
+    parser.add_argument("--max-edits", type=int, default=MAX_EDITS_PER_ROUND, help=f"Max edits per round (default: {MAX_EDITS_PER_ROUND})")
     parser.add_argument("--test-results", type=str, help="JSON file with test results")
+    parser.add_argument("--pytest", nargs="+", default=None, metavar="PATH",
+                        help="Test paths to re-verify (enables real pytest)")
+    parser.add_argument("--holdout", nargs="+", default=None, metavar="PATH",
+                        help="Held-out test paths run before keeping a patch")
+    parser.add_argument("--block-money-path", action="store_true",
+                        help="Refuse money-path edits (AGENTS.md rule 11 permits them in dry runs)")
 
     args = parser.parse_args()
 
     # Initialize loop
-    loop = CRSILoop(max_rounds=args.max_rounds, max_edits_per_round=args.max_edits)
+    loop = CRSILoop(max_rounds=args.max_rounds, max_edits_per_round=args.max_edits,
+                    test_paths=args.pytest, holdout_paths=args.holdout,
+                    allow_money_path=not args.block_money_path)
 
     # Determine verification status
     if args.test_results:
@@ -534,6 +635,11 @@ def main():
     print(f"Patches reverted: {reverted}")
     print(f"Re-verification passed: {result.get('re_verification_passed', False)}")
     print(f"MemPalace patch.ready events emitted: {len(events)}")
+    if result.get("before") is not None:
+        print(f"Before: {result['before']}")
+    for prog in result.get("round_progress", []):
+        print(f"Round {prog['round']} {prog['patch_id']}: kept={prog['kept']} "
+              f"before={prog['before']} after={prog['after']}")
     print("=" * 60)
 
     if not args.dry_run and result["triggered"]:

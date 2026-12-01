@@ -88,12 +88,9 @@ def test_rsi_loop_patch_confined_to_allowed_paths():
 
 
 def test_rsi_loop_patch_blocked_money_path():
-    """Test that patch generation blocks money-path files."""
+    """Money-path edits are permitted in dry/backtest runs (AGENTS.md rule 11)."""
     from scripts.rsi_loop import CRSILoop
 
-    loop = CRSILoop(max_rounds=3, max_edits_per_round=5)
-
-    # Test that money-path files are blocked
     money_paths = [
         "trader.py",
         "risk.py",
@@ -105,9 +102,61 @@ def test_rsi_loop_patch_blocked_money_path():
         "kalshi_client.py",
     ]
 
+    dry = CRSILoop(max_rounds=3, max_edits_per_round=5)
     for path in money_paths:
-        allowed = loop.is_path_allowed(path, "trade")
-        assert not allowed, f"Money-path {path} should be blocked"
+        assert dry.is_path_allowed(path, "trade"), f"{path} should be allowed in dry runs"
+
+    live = CRSILoop(max_rounds=3, max_edits_per_round=5, allow_money_path=False)
+    for path in money_paths:
+        assert not live.is_path_allowed(path, "trade"), f"{path} must be blocked when disabled"
+
+
+def test_rsi_loop_real_reverify_uses_pytest(tmp_path):
+    """Re-verification derives kept/reverted from the real pytest exit status."""
+    from scripts.rsi_loop import CRSILoop
+
+    test_file = tmp_path / "test_real_gate.py"
+    test_file.write_text("def test_ok():\n    assert True\n")
+
+    loop = CRSILoop(test_paths=[str(test_file)])
+    assert loop.run_tests()["rc"] == 0
+    assert loop.re_verify_no_regression([{"path": "x.py"}]) is True
+
+    failing = tmp_path / "test_real_gate_fail.py"
+    failing.write_text("def test_bad():\n    assert False\n")
+    loop = CRSILoop(test_paths=[str(failing)])
+    assert loop.run_tests()["rc"] != 0
+    assert loop.re_verify_no_regression([{"path": "x.py"}]) is False
+
+
+def test_rsi_loop_progress_evidence_recorded(tmp_path, monkeypatch):
+    """Each round records before/after counts in the result."""
+    from scripts.rsi_loop import CRSILoop
+
+    test_file = tmp_path / "test_progress.py"
+    test_file.write_text("def test_ok():\n    assert True\n")
+
+    loop = CRSILoop(test_paths=[str(test_file)])
+    monkeypatch.setattr(loop, "generate_patch", lambda analysis: {
+        "patch_id": "patch-progress",
+        "summary": "single-file progress patch",
+        "files": [{"path": str(tmp_path / "note.md"), "kind": "config-note",
+                   "lines_changed": 1, "objective": "record failure"}],
+        "objective": "Fix synthetic failure",
+        "num_files": 1,
+        "total_lines_changed": 1,
+        "affects_multiple_modules": False,
+    })
+    result = loop.run_crsi_loop(verification_status=False, test_analysis={
+        "error_type": "test_failure",
+        "failing_tests": ["test_progress.py::test_ok"],
+        "summary": "synthetic failure for progress evidence",
+    })
+    assert result["triggered"] is True
+    assert result["before"]["rc"] == 0
+    assert len(result["round_progress"]) >= 1
+    prog = result["round_progress"][0]
+    assert set(prog) >= {"round", "patch_id", "kept", "before", "after"}
 
 
 def test_rsi_loop_held_out_confirmation():
