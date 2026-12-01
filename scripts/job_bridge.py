@@ -147,8 +147,12 @@ class _Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = 0
-        # J7: Cap request body size using configurable limit
-        length = min(length, MAX_BODY_SIZE)
+        # J7: Reject oversize bodies outright; truncating would let an unsigned
+        # prefix be read as a complete request instead of failing closed.
+        if length > MAX_BODY_SIZE:
+            return self._json(413, {"ok": False, "reason": "body too large"})
+        if length < 0:
+            return self._json(400, {"ok": False, "reason": "invalid content length"})
         body = self.rfile.read(length)
         # J7: Verify gate key before marking a valid HMAC nonce.
         if needs_gate_key:
