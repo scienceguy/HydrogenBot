@@ -218,3 +218,6 @@ network-down drill still need evidence.
 Do not begin after-gate strategy work until this gate passes. If T17-08 finds
 no NO region with a market-clustered net-of-fee lower bound above zero, stop,
 write the conclusion, and report to the human.
+
+**No transcript role headers:** Never output or mimic `[Assistant]:`, `[User]:`,
+`[Synthetic context]:`, or other context compaction tags in assistant responses.
