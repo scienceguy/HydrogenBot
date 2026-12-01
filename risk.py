@@ -14,6 +14,7 @@ from typing import Tuple
 
 import config
 import fees
+from market_finder import _parse_api_time
 
 log = logging.getLogger(__name__)
 
@@ -527,6 +528,30 @@ class RiskManager:
         # mark-to-market ceiling above are the limits that actually apply.
         return min(exposure_room, cash_room, per_trade_cap, config.MAX_TRADE_DOLLARS)
 
+    def _is_stale(self, market, max_age_seconds: float = 1.0) -> bool:
+        """Check if market data is stale (older than max_age_seconds).
+
+        Spot prices older than 1.0s mean no trade. This is a hard boundary
+        for production latency requirements; the backtest engine's gap handling
+        operates on minute granularity but live must enforce second-level
+        freshness.
+        """
+        if market is None:
+            return True  # no data = stale
+        # Check close_time freshness
+        ct = _parse_api_time(market.get("close_time", ""))
+        if ct is not None:
+            age = (time.time() - ct.timestamp())
+            if age > max_age_seconds:
+                return True
+        # Check open_time freshness too
+        ot = _parse_api_time(market.get("open_time", ""))
+        if ot is not None:
+            age = (time.time() - ot.timestamp())
+            if age > max_age_seconds:
+                return True
+        return False
+
     def check(self, cash: float, exposure: float,
               trade_cost: float, ticker: str,
               total_value: float = None,
@@ -539,6 +564,10 @@ class RiskManager:
               aggressive_fill: bool | None = None) -> Tuple[bool, str]:
         """Final pre-order check. Returns (allowed, reason)."""
         # S4 fix: use pure is_halted read; daily window roll happens at cycle boundary
+        # Stale-data detection: spot older than 1.0s = no trade (Pillar C latency requirement)
+        if market is not None and self._is_stale(market, max_age_seconds=1.0):
+            return False, "stale market data (spot older than 1.0s)"
+
         if self.is_halted:  # reviewed: daily window roll happens at cycle boundary via check_halt_and_reset()
             # Daily loss circuit breaker takes precedence over generic halt message
             if "daily loss" in self.state.halt_reason:

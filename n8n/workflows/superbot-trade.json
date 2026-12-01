@@ -1,9 +1,9 @@
 {
-  "name": "SuperBot Trade",
+  "name": "HydrogenBot Trade",
   "nodes": [
     {
       "id": "node_webhook",
-      "name": "SuperBot Trade",
+      "name": "HydrogenBot Trade",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
       "position": [
@@ -86,7 +86,7 @@
     }
   ],
   "connections": {
-    "SuperBot Trade": {
+    "HydrogenBot Trade": {
       "main": [
         [
           {

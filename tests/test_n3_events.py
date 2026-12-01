@@ -191,7 +191,7 @@ def test_daily_summary_emitted_on_day_rollover(monkeypatch):
 
 WORKFLOWS = sorted((REPO / "n8n" / "workflows").glob("*.json"))
 EXPECTED_WORKFLOWS = {
-    # All SuperBot workflows shipped as JSON in n8n/workflows/
+    # All HydrogenBot workflows shipped as JSON in n8n/workflows/
     "superbot-backtest",
     "superbot-control",
     "superbot-coordinate",
@@ -338,6 +338,9 @@ def test_json_workflows_install_idempotently(monkeypatch, capsys):
         url = f"http://127.0.0.1:{server.server_address[1]}"
         monkeypatch.delenv("SUPABASE_URL", raising=False)
         monkeypatch.delenv("SUPABASE_SERVICE_KEY", raising=False)
+        for suffix in ("OPERATOR", "N8N", "CODING_AGENT"):
+            monkeypatch.setenv(f"SUPERBOT_WEBHOOK_SECRET_{suffix}",
+                               f"identity-{suffix}")
         monkeypatch.setattr(inject_n8n_workflows, "N8nClient",
                             lambda api_key: n8n_client.N8nClient(base_url=url, api_key=api_key))
         monkeypatch.setattr(inject_n8n_workflows, "load_api_key", lambda: "test-key")
@@ -354,7 +357,7 @@ def test_json_workflows_install_idempotently(monkeypatch, capsys):
     names = sorted(w["name"] for w in state["workflows"].values())
     # H5: only the webhook lanes ship as JSON now; the digest and the
     # watchdogs run from superbot-jobs.timer.
-    json_names = {"SuperBot Critical Alert", "SuperBot Control"}
+    json_names = {"HydrogenBot Critical Alert", "HydrogenBot Control"}
     assert json_names <= set(names), names
     # second run updated JSON workflows instead of duplicating them
     assert state["updates"] >= len(json_names)
@@ -363,13 +366,13 @@ def test_json_workflows_install_idempotently(monkeypatch, capsys):
     assert len(state["active"]) == len(state["workflows"])
     # the critical-alert webhook got the live credential id injected
     crit = next(w for w in state["workflows"].values()
-                if w["name"] == "SuperBot Critical Alert")
+                if w["name"] == "HydrogenBot Critical Alert")
     wh = next(n for n in crit["nodes"] if n["type"] == "n8n-nodes-base.webhook")
     assert wh["credentials"]["httpHeaderAuth"]["id"] == "cred-1"
     assert wh["parameters"]["authentication"] == "headerAuth"
     # H5: the control lane reaches the loopback bridge, never a shell
     ctrl = next(w for w in state["workflows"].values()
-                if w["name"] == "SuperBot Control")
+                if w["name"] == "HydrogenBot Control")
     assert not [n for n in ctrl["nodes"]
                 if n["type"] == "n8n-nodes-base.executeCommand"]
     assert any(n["type"] == "n8n-nodes-base.httpRequest"

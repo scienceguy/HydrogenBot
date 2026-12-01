@@ -74,11 +74,17 @@ def encrypt_value(plaintext: str, key: bytes) -> str:
     return base64.b64encode(nonce + AESGCM(key).encrypt(nonce, plaintext.encode(), None)).decode()
 
 
+def _read_mirror_json(path: Path):
+    if path.stat().st_mode & 0o077:
+        raise RuntimeError(f"{path} has insecure permissions; refusing to read it")
+    return json.loads(path.read_text())
+
+
 def load_mirror() -> list:
-    index = json.loads((STORE / "index.json").read_text())
+    index = _read_mirror_json(STORE / "index.json")
     out = []
     for entry in index:
-        rec = json.loads((STORE / entry["file"]).read_text())
+        rec = _read_mirror_json(STORE / entry["file"])
         value = (rec.get("value") or "").strip()
         if not value:
             continue
@@ -95,7 +101,7 @@ def cmd_list():
     if not (STORE / "index.json").exists():
         print(f"no mirror at {STORE}")
         return 1
-    for entry in json.loads((STORE / "index.json").read_text()):
+    for entry in _read_mirror_json(STORE / "index.json"):
         print(f"  {entry.get('n8n_name') or entry['name']}")
     return 0
 

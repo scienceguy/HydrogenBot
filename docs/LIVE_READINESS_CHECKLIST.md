@@ -14,12 +14,12 @@
 | **Polymarket US** | Dry-run, ~$34 cash / ~$35 equity, +$0.20 realized, not ruin-halted | ⚠️ **CONDITIONAL** | Needs funded account ($35 → target); human approval required |
 
 **Code status**: ALL AGENT_TASKS_v8 items (H3–H16) + 6 review follow-ups **COMPLETE**
-(reconciled in `docs/TASKS_RECONCILIATION_v8.md`, verified 2026-11-19), plus
+(historical reconciliation retired; current open work is in `docs/CURRENT_STATUS.md`), plus
 ALL AGENT_TASKSv15 pillars (T15-60 through T15-71) **COMPLETE**
 - Full suite green; all 4 source-corruption gates pass (`verify_source`,
   `verify_compiles`, `verify_undefined`, `verify_operators`)
 - Dry-run growth measured on 81 days of live orderbook data
-  (`docs/DRY_RUN_GROWTH_TRAJECTORY.md` v2): with the fill rule corrected to
+  (historical trajectory retired; see current caveats in `docs/CURRENT_STATUS.md`): with the fill rule corrected to
   `trader._dry_run_fill_count` semantics, **both maker configs are negative-EV**
   (paper knobs −$25.23, production guards −$5.06), and on **today's live fill
   data** (905 rows, 63 settled windows) the same strategy recorded **0 fills of
@@ -187,7 +187,7 @@ $ python -c "from local_db import LocalDB; db=LocalDB(auto_sync=False); print(db
 
 Dry-run growth simulation against live orderbook history (81 days,
 76,507 windows, 15 series; `scripts/dryrun_growth_sim.py`, trades recorded in
-`$TMPDIR/drysim_trades.json`, write-up in `docs/DRY_RUN_GROWTH_TRAJECTORY.md`
+`$TMPDIR/drysim_trades.json`; current open work is tracked in `docs/CURRENT_STATUS.md`
 with the full method and the v1-fill-rule retraction) and against **today's
 live fill data** (905 rows, 63 settled windows, 5.25h span, collected by
 `scripts/live_book_collector.py` 2026-11-21 07:24–08:59Z):

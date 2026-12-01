@@ -1,5 +1,5 @@
 {
-  "name": "SuperBot Breaker Alert",
+  "name": "HydrogenBot Breaker Alert",
   "nodes": [
     {
       "id": "node_webhook",

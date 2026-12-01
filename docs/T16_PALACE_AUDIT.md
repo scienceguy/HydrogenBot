@@ -24,12 +24,12 @@ is redacted here (referenced only as `SUPERBOT_WEBHOOK_SECRET=<redacted>`).
 | 3 | Never create a second palace (code paths) | PARTIAL -- no direct creator in repo, but the bridge can mkdir a new palace dir and fail soft |
 | 4 | No direct opens (fix `_mp_resume_hint`, F-12) | PARTIAL -- `_mp_resume_hint` fixed via bridge; 2 direct Logstream opens remain outside the bridge; F-12 itself is T16-61 scope, still open |
 | 5 | Health check | PARTIAL -- bridge degraded check exists and is surfaced, but is inert because MEMPALACE_EXPECTED_DIR is set nowhere; no MCP-server health check (no service) |
-| 6 | Documented safe restart | PARTIAL -- trader shutdown ordering documented; no mempalace-mcp restart/health drill; MEMPALACE_GUIDE.md is stale for this host |
+| 6 | Documented safe restart | PARTIAL -- trader shutdown ordering documented; no mempalace-mcp restart/health drill; stale guide retired, current commands are in AGENTS.md |
 | 7 | File findings/model cards/backtests/forecasts/incidents/decisions/quirks | PASS (coding-agent palace) -- wings kalshi_deepbot (71 decisions), kalshi_superbot, kalshi_superbot_v15 verified via `mempalace status` |
 | 8 | Agents query before tasks / file after (process) | PARTIAL -- mandated in AGENTS.md and evidenced by filed drawers; not technically enforced |
 | 9 | Nightly n8n job summarizes the day | PARTIAL -- daily-digest exists in scripts/scheduled_jobs.py (86400 s cadence, event type `daily.summary` at line 161); no evidence it summarizes the palace; scripts/periodic_insights.py exists but has no scheduler entry found |
 | 10 | Never store secrets / raw balances beyond need | PASS on spot-check -- bridge stores caller-provided content only; no balance logging in bridge/trader palace paths reviewed |
-| 11 | MEMPALACE_GUIDE.md verbs | FAIL -- guide exists (docs/MEMPALACE_GUIDE.md) but is written for the old termux host; and the HANDOFF-confirmed verb `mempalace event list` is invalid on the installed CLI |
+| 11 | Current CLI verbs | FAIL -- the retired guide targeted the old termux host, and `mempalace event list` is invalid on the installed CLI; use `logstream list` |
 | 12 | Accept: fresh session answers "NO-side floor?" from MemPalace with entry IDs | PARTIAL -- answer retrievable; entry IDs only via `mempalace logstream list`, not search output |
 | 13 | Accept: fresh session answers "last forecast and its coverage?" with entry IDs | PARTIAL -- same as 12; the palace itself answers "no forecast filed yet" with a measured-verdict drawer |
 | 14 | Single palace means one knowledge scope across agents | FAIL -- the two palaces hold disjoint knowledge (see A1) |
@@ -178,11 +178,11 @@ Missing:
   (AGENT_TASKSv16.md:648) but nothing is installed
   (`systemctl list-unit-files | grep -i mempalace` -> empty; user units empty;
   /etc/systemd/system has no mempalace/palace unit).
-- docs/MEMPALACE_GUIDE.md is stale for this host: identity
+- The retired MemPalace guide was stale for this host: identity
   `termux:opencode:kalshi_superbot`, hub 127.0.0.1:8765, backend
   `/opt/mempalace/palace`, termux filesystem paths -- all contradict
   agent_identity.py (`ubuntu:opencode:kalshi_deepbot`) and this host.
-- HANDOFF.md contains no mempalace section (grep: 0 hits). The two verbs it
+- The retired HANDOFF contained no mempalace section (grep: 0 hits). The two verbs it
   once confirmed are partially wrong on the installed CLI:
   `mempalace status` works; `mempalace event list` is INVALID --
   `mempalace: error: argument command: invalid choice: 'event'` (valid
@@ -258,7 +258,7 @@ gap that bit production (A2).
    mistakes. Smallest fix: on startup, if PALACE_DIR does not exist, log a
    WARNING naming the dir and skip makedirs in the spill path (spill to TMPDIR
    instead), so a bad MEMPALACE_DIR cannot conjure a new palace.
-6. Stale docs: docs/MEMPALACE_GUIDE.md (termux-era), invalid `event list` verb,
+6. Stale MemPalace guide retired; invalid `event list` verb,
    stale header comment in deploy/superbot-dry.service ("M1 bridge palace" at
    ~/.mempalace). Smallest fix: one pass updating identity, palace path, and
    the confirmed verbs (`mempalace status`, `mempalace logstream list`).

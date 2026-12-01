@@ -1,4 +1,5 @@
 """Tests for backtest_engine.py — core backtest logic."""
+import pytest
 from datetime import datetime, timedelta, timezone
 from backtest_engine import (
     StratParams,
@@ -6,6 +7,7 @@ from backtest_engine import (
     run_backtest,
     parameter_grid,
     _default_settlement_yes_won,
+    _valid_quote,
 )
 
 
@@ -33,6 +35,10 @@ def _make_market(ticker="KXBTC15M-TEST", close_minutes=10, yes_won=True,
     market["no_ask_dollars"] = str((100 - mid_cents) / 100.0)
     if last_price is not None:
         market["last_price_dollars"] = last_price / 100.0
+    market["minute_quotes"] = {
+        14: (mid_cents, mid_cents + 2),
+        15: (mid_cents - 1, mid_cents),
+    }
     return market
 
 
@@ -91,7 +97,7 @@ class TestRunBacktest:
         markets = []
         for i in range(5):
             open_t = f"2026-01-01T10:{i:02d}:00Z"
-            close_t = f"2026-01-01T10:{i+1:02d}:00Z"
+            close_t = f"2026-01-01T10:{i+15:02d}:00Z"
             market = {
                 "ticker": f"TEST{i}",
                 "close_time": close_t,
@@ -103,6 +109,7 @@ class TestRunBacktest:
                 "no_bid_dollars": "0.13",
                 "no_ask_dollars": "0.17",
                 "last_price_dollars": "0.85",
+                "minute_quotes": {14: (83, 87), 15: (84, 85)},
             }
             markets.append(market)
         # Shuffle order — run_backtest should sort by close_time
@@ -121,6 +128,13 @@ class TestRunBacktest:
         assert result["ev"] == 0.0
 
 
+class TestDefaultParameters:
+    def test_default_parameters_allow_valid_in_band_trade(self):
+        m = _make_market(mid_cents=85, yes_won=True)
+        result = run_backtest(StratParams(), [m])
+        assert result["n_trades"] == 1
+
+
 class TestDefaultSettlement:
     """Tests for _default_settlement_yes_won."""
 
@@ -133,6 +147,12 @@ class TestDefaultSettlement:
     def test_returns_none_on_missing_values(self):
         assert _default_settlement_yes_won({"expiration_value": None, "floor_strike": 1.0}) is None
         assert _default_settlement_yes_won({"expiration_value": 1.0, "floor_strike": None}) is None
+
+    @pytest.mark.parametrize("field", ["expiration_value", "floor_strike"])
+    @pytest.mark.parametrize("value", [float("nan"), float("inf")])
+    def test_non_finite_settlement_inputs_return_none(self, field, value):
+        market = {"expiration_value": 1.0, "floor_strike": 1.0, field: value}
+        assert _default_settlement_yes_won(market) is None
 
 
 class TestMinuteQuotes:
@@ -150,7 +170,7 @@ class TestMinuteQuotes:
 
     def test_enters_at_quote_for_window_start(self):
         # minute 6 is 30c, minute 12 is 90c — window start 6 must pick 30c
-        m = self._market({1: (20, 21), 6: (30, 31), 12: (90, 91)})
+        m = self._market({1: (20, 21), 6: (30, 31), 7: (29, 30), 12: (90, 91)})
         r = simulate_trade(
             m, StratParams(STRATEGY_MODE="early_maker", ENTRY_WINDOW_START_MIN=6.0,
                            ENTRY_BAND_MIN=15, ENTRY_BAND_MAX=55),
@@ -160,7 +180,8 @@ class TestMinuteQuotes:
         assert r["entry_price"] == 30
 
     def test_window_change_changes_entry_price(self):
-        m = self._market({1: (20, 21), 6: (30, 31), 12: (50, 51)})
+        m = self._market({1: (20, 21), 6: (30, 31), 7: (29, 30),
+                          12: (50, 51), 13: (49, 50)})
         settle = lambda mk: mk["result"] == "yes"
         early = simulate_trade(m, StratParams(STRATEGY_MODE="early_maker", ENTRY_WINDOW_START_MIN=6.0,
                                               ENTRY_BAND_MIN=15, ENTRY_BAND_MAX=55),
@@ -172,12 +193,199 @@ class TestMinuteQuotes:
         assert late["entry_price"] == 50
 
     def test_settles_on_result(self):
-        m = self._market({6: (30, 31)}, result="no")
+        m = self._market({6: (30, 31), 7: (29, 30)}, result="no")
         r = simulate_trade(
             m, StratParams(ENTRY_WINDOW_START_MIN=6.0, ENTRY_BAND_MIN=15, ENTRY_BAND_MAX=55),
             balance=100.0, settlement_yes_won=lambda mk: mk["result"] == "yes",
         )
         assert r["won"] is False
+
+
+class TestEntryEvidence:
+    @staticmethod
+    def _market(quotes):
+        close = datetime.now(timezone.utc) + timedelta(minutes=15)
+        return {
+            "ticker": "KXBTC15M-EVIDENCE",
+            "open_time": (close - timedelta(minutes=15)).isoformat(),
+            "close_time": close.isoformat(),
+            "minute_quotes": quotes,
+            "result": "yes",
+        }
+
+    @staticmethod
+    def _params(mode, start, end, band_min=95):
+        return StratParams(
+            STRATEGY_MODE=mode, ENTRY_WINDOW_START_MIN=start,
+            ENTRY_WINDOW_END_MIN=end, ENTRY_BAND_MIN=band_min,
+            ENTRY_BAND_MAX=99,
+        )
+
+    @pytest.mark.parametrize("mode", ["early_maker", "final_taker", "momentum_maker"])
+    def test_only_early_quotes_mean_no_entry(self, mode):
+        m = self._market({1: (80, 82), 2: (95, 97)})
+        params = self._params(mode, start=6.0, end=11.0)
+        assert simulate_trade(
+            m, params, balance=100.0,
+            settlement_yes_won=lambda mk: mk["result"] == "yes",
+        ) is None
+
+    @pytest.mark.parametrize("mode", ["early_maker", "final_taker", "momentum_maker"])
+    def test_only_late_quotes_mean_no_entry(self, mode):
+        m = self._market({12: (95, 97), 13: (95, 95)})
+        params = self._params(mode, start=6.0, end=11.0)
+        assert simulate_trade(
+            m, params, balance=100.0,
+            settlement_yes_won=lambda mk: mk["result"] == "yes",
+        ) is None
+
+    def test_yes_maker_last_quote_has_no_fill_evidence(self):
+        m = self._market({5: (80, 82), 6: (95, 97)})
+        params = self._params("momentum_maker", start=6.0, end=11.0)
+        assert simulate_trade(
+            m, params, balance=100.0,
+            settlement_yes_won=lambda mk: mk["result"] == "yes",
+        ) is None
+
+    def test_no_maker_last_quote_has_no_fill_evidence(self):
+        m = self._market({5: (20, 22), 6: (9, 11)})
+        params = self._params("momentum_maker", start=6.0, end=11.0, band_min=85)
+        assert simulate_trade(
+            m, params, balance=100.0,
+            settlement_yes_won=lambda mk: mk["result"] == "yes",
+        ) is None
+
+    def test_early_maker_last_quote_has_no_fill_evidence(self):
+        m = self._market({6: (30, 31)})
+        params = self._params("early_maker", start=6.0, end=11.0, band_min=15)
+        assert simulate_trade(
+            m, params, balance=100.0,
+            settlement_yes_won=lambda mk: mk["result"] == "yes",
+        ) is None
+
+    @pytest.mark.parametrize("mode", ["early_maker", "momentum_maker"])
+    @pytest.mark.parametrize("later_quote", [
+        (0, 0), (29, 29), (31, 29), (True, 1),
+        (1, 101), (95, float("inf")),
+    ])
+    def test_invalid_later_quote_is_not_fill_evidence(self, mode, later_quote):
+        m = self._market({5: (25, 27), 6: (30, 31), 7: later_quote})
+        params = self._params(mode, start=6.0, end=11.0, band_min=15)
+        assert simulate_trade(
+            m, params, balance=100.0,
+            settlement_yes_won=lambda mk: mk["result"] == "yes",
+        ) is None
+
+    @pytest.mark.parametrize("mode", ["early_maker", "momentum_maker"])
+    def test_post_expiry_crossing_is_not_fill_evidence(self, mode):
+        m = self._market({5: (25, 27), 6: (30, 31), 16: (29, 30)})
+        params = self._params(mode, start=6.0, end=11.0, band_min=15)
+        assert simulate_trade(
+            m, params, balance=100.0,
+            settlement_yes_won=lambda mk: mk["result"] == "yes",
+        ) is None
+
+    @pytest.mark.parametrize("quote", [
+        (True, 97),
+        (95, float("inf")),
+        (101, 102),
+        (-1, 97),
+        (95, float("nan")),
+    ])
+    def test_non_finite_or_out_of_range_entry_quote_means_no_trade(self, quote):
+        m = _make_market(mid_cents=95, yes_won=True)
+        m["minute_quotes"] = {14: quote}
+        params = StratParams(
+            STRATEGY_MODE="final_taker", ENTRY_BAND_MIN=95, ENTRY_BAND_MAX=99,
+        )
+        assert simulate_trade(m, params, balance=100.0) is None
+
+    @pytest.mark.parametrize("mode", ["early_maker", "final_taker", "momentum_maker"])
+    def test_entry_after_market_lifetime_means_no_trade(self, mode):
+        m = self._market({5: (25, 27), 6: (30, 31), 11: (95, 97), 12: (94, 95)})
+        close = datetime.fromisoformat(m["close_time"])
+        m["open_time"] = (close - timedelta(minutes=10)).isoformat()
+        params = self._params(mode, start=11.0, end=12.0)
+        assert simulate_trade(
+            m, params, balance=100.0,
+            settlement_yes_won=lambda mk: mk["result"] == "yes",
+        ) is None
+
+    def test_momentum_history_discards_invalid_quote_points(self):
+        m = self._market({5: (0, 0), 6: (30, 31), 7: (29, 30)})
+        params = self._params("momentum_maker", start=6.0, end=11.0, band_min=15)
+        assert simulate_trade(
+            m, params, balance=100.0,
+            settlement_yes_won=lambda mk: mk["result"] == "yes",
+        ) is None
+
+    @pytest.mark.parametrize("quote,expected", [
+        ((0.5, 1), False),
+        ((99, 100), False),
+        ((1, 2), True),
+        ((98, 99), True),
+    ])
+    def test_exact_venue_quote_boundaries(self, quote, expected):
+        assert _valid_quote(quote) is expected
+
+    def test_reversed_percentage_caps_use_the_smaller_cap(self):
+        m = _make_market(mid_cents=95, yes_won=True)
+        m["yes_ask_dollars"] = "0.9700"
+        params = StratParams(
+            STRATEGY_MODE="final_taker", PER_TRADE_PCT=0.10,
+            BALANCE_PCT_PER_TRADE=0.05, MAX_TRADE_DOLLARS=100.0,
+        )
+        r = simulate_trade(m, params, balance=100.0)
+        assert r["dollar_risk"] == pytest.approx(5.0)
+
+
+class TestFinalTakerFallback:
+    def test_no_favourite_without_minute_quotes_buys_no(self):
+        m = _make_market(mid_cents=3, yes_won=False)
+        m["yes_ask_dollars"] = "0.0300"
+        m["yes_bid_dollars"] = "0.0100"
+        m["no_ask_dollars"] = "0.9700"
+        m["no_bid_dollars"] = "0.9500"
+        m.pop("minute_quotes", None)
+        params = StratParams(
+            STRATEGY_MODE="final_taker", ENTRY_BAND_MIN=95, ENTRY_BAND_MAX=99,
+        )
+        r = simulate_trade(m, params, balance=100.0)
+        assert r["direction"] == "NO"
+        assert r["entry_price"] == 97
+        assert r["won"] is True
+
+    def test_minute_quotes_do_not_use_top_level_for_missing_entry(self):
+        m = _make_market(mid_cents=95, yes_won=True)
+        m["yes_ask_dollars"] = "0.9700"
+        m["minute_quotes"] = {14: (None, None)}
+        params = StratParams(
+            STRATEGY_MODE="final_taker", ENTRY_BAND_MIN=95, ENTRY_BAND_MAX=99,
+        )
+        assert simulate_trade(m, params, balance=100.0) is None
+    def test_high_yes_ask_without_minute_quotes_buys_yes(self):
+        m = _make_market(mid_cents=95, yes_won=True)
+        m["yes_ask_dollars"] = "0.9700"
+        m.pop("minute_quotes", None)
+        params = StratParams(
+            STRATEGY_MODE="final_taker", ENTRY_BAND_MIN=95, ENTRY_BAND_MAX=99,
+        )
+        r = simulate_trade(m, params, balance=100.0)
+        assert r["direction"] == "YES"
+        assert r["entry_price"] == 97
+        assert r["won"] is True
+
+    def test_missing_opposite_ask_without_minute_quotes_means_no_trade(self):
+        m = _make_market(mid_cents=95, yes_won=True)
+        m["yes_ask_dollars"] = "0.9900"
+        m["yes_bid_dollars"] = ""
+        m["no_bid_dollars"] = ""
+        m["no_ask_dollars"] = ""
+        m.pop("minute_quotes", None)
+        params = StratParams(
+            STRATEGY_MODE="final_taker", ENTRY_BAND_MIN=95, ENTRY_BAND_MAX=99,
+        )
+        assert simulate_trade(m, params, balance=100.0) is None
 
 
 class TestParameterGrid:
@@ -227,6 +435,7 @@ class TestProfitFactorAndMetrics:
                 "no_bid_dollars": "0.13",
                 "no_ask_dollars": "0.17",
                 "last_price_dollars": "0.85",
+                "minute_quotes": {14: (83, 87), 15: (84, 85)},
             }
             markets.append(market)
 
@@ -257,6 +466,7 @@ class TestProfitFactorAndMetrics:
                 "no_bid_dollars": "0.13",
                 "no_ask_dollars": "0.17",
                 "last_price_dollars": "0.85",
+                "minute_quotes": {14: (83, 87), 15: (84, 85)},
             }
             markets.append(market)
 
@@ -319,6 +529,7 @@ class TestProfitFactorAndMetrics:
                 "no_bid_dollars": "0.13",
                 "no_ask_dollars": "0.17",
                 "last_price_dollars": "0.85",
+                "minute_quotes": {14: (83, 87), 15: (84, 85)},
             }
             markets.append(market)
 
@@ -369,7 +580,23 @@ class TestStopLoss:
 
     def test_stop_uses_only_quotes_after_entry(self):
         # minute 5 is already below the stop but we are not in the trade yet
-        m = self._market({5: (10, 11), 6: (30, 31), 8: (35, 36)}, "yes")
+        m = self._market({5: (10, 11), 6: (30, 31), 7: (29, 30), 8: (35, 36)}, "yes")
         r = simulate_trade(m, self._params(8), balance=100.0, settlement_yes_won=self._settle)
         assert r["stopped"] is False
         assert r["won"] is True
+
+    def test_no_stop_uses_no_bid_derived_from_yes_ask(self):
+        # NO enters at 90c with an 80c stop. At minute 7, YES 85/86 means
+        # NO bid 14c; the YES bid of 85c must not be used as the NO exit.
+        m = self._market({5: (12, 14), 6: (9, 11), 7: (85, 86)}, "no")
+        params = StratParams(
+            STRATEGY_MODE="momentum_maker", ENTRY_WINDOW_START_MIN=6.0,
+            ENTRY_BAND_MIN=85, ENTRY_BAND_MAX=99, EXIT_STOP_LOSS_CENTS=10,
+            MAX_TRADE_DOLLARS=1.0, BALANCE_PCT_PER_TRADE=1.0,
+            PER_TRADE_PCT=1.0,
+        )
+        r = simulate_trade(m, params, balance=100.0, settlement_yes_won=self._settle)
+        assert r["direction"] == "NO"
+        assert r["entry_price"] == 90
+        assert r["stopped"] is True
+        assert r["sell_revenue"] == 0.15

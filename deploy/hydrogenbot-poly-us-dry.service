@@ -29,6 +29,7 @@ Environment=MEMPALACE_DIR=/var/lib/superbot/mempalace
 Environment=MEMPALACE_PALACE_PATH=/var/lib/superbot/mempalace
 Environment=MEMPALACE_EXPECTED_DIR=/var/lib/superbot/mempalace
 Environment=BOT_STATE_HOST=hydrogenbot
+# No MemoryMax/CPUQuota — dry mode, no resource caps needed
 ExecStart=/opt/HydrogenBot/.venv/bin/python /opt/HydrogenBot/poly_us_trader.py --dry --interval 15
 Restart=on-failure
 RestartSec=15
@@ -40,7 +41,6 @@ ProtectSystem=strict
 ReadWritePaths=/var/lib/hydrogenbot /var/lib/superbot/mempalace
 PrivateTmp=true
 LimitNOFILE=65536
-MemoryMax=1G
 UMask=0007
 LimitCORE=0
 

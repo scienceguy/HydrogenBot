@@ -21,7 +21,8 @@ Workflows:
 Webhook nodes use header authentication with the shared secret from
 ~/.secrets/ (X-Superbot-Key); coordination/control webhooks additionally
 verify the HMAC-SHA256 signature (body + timestamp + nonce) in a Code node
-before any side effect runs.
+before any side effect runs. Installation fails before any n8n write unless
+every allowlisted control identity has a distinct protected HMAC secret.
 """
 
 import json
@@ -34,6 +35,7 @@ def __getattr__(name):
         return get_workflows()
     raise AttributeError(f"module 'inject_n8n_workflows' has no attribute '{name}'")
 
+import control
 import n8n_webhook_auth
 from n8n_client import N8nClient, load_api_key, n8n_health_check
 
@@ -73,24 +75,47 @@ const ts = String(h['x-superbot-timestamp'] || '');
 const nonce = String(h['x-superbot-nonce'] || '');
 const sig = String(h['x-superbot-signature'] || '');
 const raw = typeof $json.body === 'string' ? $json.body : JSON.stringify($json.body);
-const secret = $env.SUPERBOT_WEBHOOK_SECRET || '';
+let parsed = $json.body;
+if (typeof parsed === 'string') {
+  try { parsed = JSON.parse(parsed); } catch (e) { parsed = {}; }
+}
+const control = parsed && typeof parsed === 'object' &&
+  typeof parsed.command === 'string';
+const identity = control ? String(parsed.agent_id || 'n8n') : '';
+const suffixes = {
+  'ubuntu:opencode:kalshi_deepbot': 'CODING_AGENT',
+  'ubuntu:service:kalshi_trader': 'KALSHI_TRADER',
+  'ubuntu:service:poly_us_trader': 'POLY_TRADER',
+  'operator': 'OPERATOR', 'n8n': 'N8N'
+};
+const suffix = suffixes[identity] || identity.replace(/:/g, '_').replace(/\./g, '_').toUpperCase();
+const secret = control ? ($env['SUPERBOT_WEBHOOK_SECRET_' + suffix] || '') :
+  ($env.SUPERBOT_WEBHOOK_SECRET || '');
 if (!ts || !nonce || !sig || !secret) {
   throw new Error('missing signed fields');
 }
+const now = Date.now();
+const fresh = Number.isFinite(Number(ts)) && Math.abs(now - Number(ts)) <= 60000;
+if (!fresh) { throw new Error('stale timestamp'); }
 const expected = crypto.createHmac('sha256', secret)
   .update(ts + '.' + nonce + '.' + raw).digest('hex');
-const fresh = Math.abs(Date.now() - Number(ts)) <= 60000;
-let replay = false;
-try {
-  const sd = $getWorkflowStaticData('global');
-  sd.seenNonces = sd.seenNonces || {};
-  if (sd.seenNonces[nonce]) { replay = true; } else { sd.seenNonces[nonce] = Date.now(); }
-} catch (e) { /* static data unavailable — signature freshness still enforced */ }
-const ok = fresh && !replay && sig.length === expected.length &&
-  crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(sig));
-if (!ok) {
-  throw new Error(replay ? 'replayed nonce' : (fresh ? 'signature mismatch' : 'stale timestamp'));
+if (sig.length !== expected.length ||
+    !crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(sig))) {
+  throw new Error('signature mismatch');
 }
+const sd = $getWorkflowStaticData('global');
+sd.seenNonces = sd.seenNonces || {};
+const cutoff = now - 120000;
+if (sd.seenNonces[nonce] && sd.seenNonces[nonce] >= cutoff) {
+  throw new Error('replayed nonce');
+}
+for (const key of Object.keys(sd.seenNonces)) {
+  if (sd.seenNonces[key] < cutoff) { delete sd.seenNonces[key]; }
+}
+sd.seenNonces[nonce] = now;
+const keys = Object.keys(sd.seenNonces).sort(
+  (a, b) => sd.seenNonces[a] - sd.seenNonces[b]);
+while (keys.length > 4096) { delete sd.seenNonces[keys.shift()]; }
 return [{ json: { ok: true, reason: 'ok', body: $json.body, headers: {
   'x-superbot-timestamp': ts, 'x-superbot-nonce': nonce, 'x-superbot-signature': sig } } }];
 """
@@ -104,6 +129,17 @@ def _bridge_node(webhook_path: str) -> dict:
     route. The verified payload is forwarded verbatim on the request body.
     """
     route = BRIDGE_ROUTES[webhook_path]
+    outer_hmac = webhook_path in ("superbot-backtest", "superbot-collect")
+    headers = [{"name": "Content-Type", "value": "application/json"}]
+    if outer_hmac:
+        headers.extend([
+            {"name": "X-Superbot-Timestamp",
+             "value": "={{ $json.headers['x-superbot-timestamp'] }}"},
+            {"name": "X-Superbot-Nonce",
+             "value": "={{ $json.headers['x-superbot-nonce'] }}"},
+            {"name": "X-Superbot-Signature",
+             "value": "={{ $json.headers['x-superbot-signature'] }}"},
+        ])
     return {
         "id": "node_bridge",
         "name": "Run Job",
@@ -114,12 +150,11 @@ def _bridge_node(webhook_path: str) -> dict:
             "method": "POST",
             "url": f"http://127.0.0.1:{BRIDGE_PORT}/{route}",
             "sendHeaders": True,
-            "headerParameters": {
-                "parameters": [{"name": "Content-Type", "value": "application/json"}]
-            },
+            "headerParameters": {"parameters": headers},
             "sendBody": True,
             "specifyBody": "json",
-            "jsonBody": "={{ JSON.stringify($json) }}",
+            "jsonBody": ("={{ JSON.stringify($json.body) }}" if outer_hmac
+                         else "={{ JSON.stringify($json) }}"),
             "options": {"timeout": 900000},
         },
     }
@@ -269,39 +304,39 @@ def get_workflows():
 
 _WORKFLOWS_TEMPLATE = [
         {
-            "name": "SuperBot Backtest",
+            "name": "HydrogenBot Backtest",
             "webhook_path": "superbot-backtest",
-            "node_name": "SuperBot Backtest",
+            "node_name": "HydrogenBot Backtest",
             "script": os.path.join(BASE_DIR, "backtest.py"),
             "args": "--quick --limit 50 --top 10 --jobs 2"
         },
         {
-            "name": "SuperBot Data Collect",
+            "name": "HydrogenBot Data Collect",
             "webhook_path": "superbot-collect",
-            "node_name": "SuperBot Data Collect",
+            "node_name": "HydrogenBot Data Collect",
             "script": os.path.join(BASE_DIR, "legacy", "data_collector.py"),
             "args": "--series KXBTC15M KXETH15M KXSOL15M KXXRP15M KXDOGE15M --limit 100"
         },
         {
-            "name": "SuperBot Trade",
+            "name": "HydrogenBot Trade",
             "webhook_path": "superbot-trade",
-            "node_name": "SuperBot Trade",
+            "node_name": "HydrogenBot Trade",
             "workflow_type": "settlement_processor",
             "supabase_url": os.environ.get("SUPABASE_URL", ""),
             "supabase_key": os.environ.get("SUPABASE_SERVICE_KEY", ""),
         },
         {
-            "name": "SuperBot Monitor",
+            "name": "HydrogenBot Monitor",
             "webhook_path": "superbot-monitor",
-            "node_name": "SuperBot Monitor",
+            "node_name": "HydrogenBot Monitor",
             # Acknowledge alerts only. Spawning trader.py here would run a
             # second cycle that can place orders once DRY_RUN is false.
             "workflow_type": "ack_only",
         },
         {
-            "name": "SuperBot Coordinate",
+            "name": "HydrogenBot Coordinate",
             "webhook_path": "superbot-coordinate",
-            "node_name": "SuperBot Coordinate",
+            "node_name": "HydrogenBot Coordinate",
             # Coordination webhook: HMAC-verified receiver before any side effect.
             "workflow_type": "signed_command",
             "script": os.path.join(BASE_DIR, "n8n_coordination.py"),
@@ -356,7 +391,7 @@ def _upsert_workflow(client: N8nClient, definition: dict, label: str = "") -> No
 def _prune_removed_workflows(client, keep_names) -> None:
     """H5: delete SuperBot workflows that this run no longer defines.
 
-    Only names managed here (``SuperBot ...``) are considered, and a failure
+    Only managed SuperBot/HydrogenBot display names are considered; a failure
     to delete is reported rather than fatal: a stale copy is a reason to
     clean up, not to abort the rest of the install.
     """
@@ -367,7 +402,7 @@ def _prune_removed_workflows(client, keep_names) -> None:
         return
     for wf in existing:
         name = wf.get("name") or ""
-        if name.startswith("SuperBot ") and name not in keep_names:
+        if name.startswith(("SuperBot ", "HydrogenBot ")) and name not in keep_names:
             try:
                 client.delete_workflow(wf["id"])
                 print("Deleted stale workflow: %s (id=%s)" % (name, wf["id"]))
@@ -386,6 +421,12 @@ def main():
         print("ERROR: SUPERBOT_WEBHOOK_SECRET is not set and "
               "~/.secrets/superbot_webhook_secret is unreadable. "
               "Webhooks cannot be authenticated without it.")
+        return 1
+
+    ok, reason = n8n_webhook_auth.preflight_control_secrets(
+        control.allowed_senders())
+    if not ok:
+        print("ERROR: control identity preflight failed: " + reason)
         return 1
 
     client = N8nClient(api_key=api_key)

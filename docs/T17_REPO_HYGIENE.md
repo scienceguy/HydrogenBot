@@ -19,7 +19,7 @@ not mutate Git, install tools, call venue endpoints, or edit source/config/tests
 | No secret-looking defaults in tracked config/source | PARTIAL | The redacted default scan found a non-placeholder project-ID-shaped literal in tracked `.env.example:38` (30 characters, 12 digits). The value was not printed. A second literal is a generic test fixture in `test_env_var_wins_over_file`, not a runtime default. |
 | Named paths contain no unpublishable balances/IDs/keys | PARTIAL | All 28 named local files are ignored and untracked. Gitleaks found zero leaks, and the redacted regex check found zero keys, account/project IDs, or JWTs. It found two balance-value fields in the ignored paper snapshot at lines 3 and 4. Values were not inspected or printed, so publication approval is unresolved. |
 | Rotate anything found | PASS | No credential, key, or token finding requires rotation. A project identifier and paper balance fields are not rotatable credentials. |
-| Decide intentionally whether the repo stays public | PASS | The operator decision is already recorded: "Operator Q2 (repo visibility) answered: repo is public by design for open-source bot; no action to flip to private." It is also in `docs/T16_HISTORICAL_RECONCILIATION.md:88`. No fresh visibility endpoint was called. |
+| Decide intentionally whether the repo stays public | PASS | The operator decision is already recorded: "Operator Q2 (repo visibility) answered: repo is public by design for open-source bot; no action to flip to private." It is also carried in `docs/CURRENT_STATUS.md`. No fresh visibility endpoint was called. |
 
 T17-02 therefore remains PARTIAL, not DONE: the current tracked template value
 and the two local paper balance fields still need explicit disposition.
@@ -121,7 +121,7 @@ mempalace search 'T17-02 public repo hygiene VERTEX_PROJECT_ID gitleaks operator
 # Returned the verbatim operator decision quoted in the acceptance table.
 ```
 
-`docs/SECRET_HYGIENE_2026-11-22.md:45-48` still lists visibility as a remaining
+The retired secret-hygiene report still listed visibility as a remaining
 human decision, but the later reconciliation and MemPalace decision record show
 that this question has already been answered.
 

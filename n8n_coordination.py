@@ -27,14 +27,16 @@ A message body looks like:
      "topic": "optional-lane",
      "correlation_id": "task_..."}
 
-Escape hatch: set INSECURE_COORDINATION_UNVERIFIED=1 to run without
-signature material (local dev only; logs a warning).
+Unsigned payloads are always refused; there is no insecure override.
 """
 
 import json
+import math
 import os
 import sys
 import fcntl
+import tempfile
+import threading
 import agent_identity
 from datetime import datetime, timezone
 from collections import OrderedDict
@@ -66,52 +68,93 @@ class _NonceStore:
         self._path = Path(os.environ.get(
             "SUPERBOT_NONCE_STORE_FILE",
             os.path.expanduser("~/.secrets/coordination_nonces.json")))
+        self._lock_path = self._path.with_name(self._path.name + ".lock")
+        self._mutex = threading.RLock()
         self._seen: "OrderedDict[str, int]" = OrderedDict()
-        self._load()
+        self._load_failed = False
 
-    def _load(self):
+    def _load(self, now_ms: int) -> bool:
+        self._seen.clear()
         try:
             if self._path.exists():
                 data = json.loads(self._path.read_text())
-                now = int(time.time() * 1000)
-                cutoff = now - self._ttl_ms
-                for k, v in data.items():
-                    if v >= cutoff:
-                        self._seen[k] = v
+                if not isinstance(data, dict):
+                    raise ValueError("nonce store must be an object")
+                cutoff = now_ms - self._ttl_ms
+                for key, value in data.items():
+                    if (not isinstance(key, str) or isinstance(value, bool) or
+                            not isinstance(value, (int, float)) or
+                            not math.isfinite(value)):
+                        raise ValueError("invalid nonce store entry")
+                    if value >= cutoff:
+                        self._seen[key] = int(value)
+            self._load_failed = False
+            return True
         except Exception:
-            pass
+            self._load_failed = True
+            return False
 
     def _save(self):
+        """Atomically persist while the caller holds the stable lock."""
+        tmp_path = None
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            # Open r+ to avoid truncate-before-lock race; truncate after lock.
-            with open(self._path, "a+") as f:
-                fcntl.flock(f.fileno(), fcntl.LOCK_EX)
-                f.seek(0)
-                f.truncate()
-                json.dump(self._seen, f)
-                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+            with tempfile.NamedTemporaryFile(
+                    "w", dir=self._path.parent,
+                    prefix=self._path.name + ".", suffix=".tmp",
+                    delete=False) as tmp:
+                tmp_path = Path(tmp.name)
+                json.dump(self._seen, tmp)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            os.replace(tmp_path, self._path)
+            tmp_path = None
+            dir_fd = os.open(self._path.parent,
+                             os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+            return True
         except Exception:
-            pass
+            return False
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     def check_and_mark(self, nonce: str, now_ms: Optional[int] = None) -> bool:
         """True when the nonce is fresh; False if replayed or malformed."""
         if not nonce or len(nonce) > 256 or any(c not in "0123456789abcdefABCDEF" for c in nonce):
             return False
         now_ms = int(now_ms if now_ms is not None else time.time() * 1000)
-        cutoff = now_ms - self._ttl_ms
-        while self._seen:
-            oldest_ts = next(iter(self._seen.values()))
-            if oldest_ts >= cutoff:
-                break
-            self._seen.popitem(last=False)
-        if nonce in self._seen:
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            with self._mutex:
+                lock_fd = os.open(self._lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+                with os.fdopen(lock_fd, "r+") as lock_file:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+                    if not self._load(now_ms):
+                        return False
+                    cutoff = now_ms - self._ttl_ms
+                    while self._seen:
+                        oldest_ts = next(iter(self._seen.values()))
+                        if oldest_ts >= cutoff:
+                            break
+                        self._seen.popitem(last=False)
+                    if nonce in self._seen:
+                        return False
+                    previous = self._seen.copy()
+                    self._seen[nonce] = now_ms
+                    while len(self._seen) > self._max:
+                        self._seen.popitem(last=False)
+                    if not self._save():
+                        self._seen = previous
+                        return False
+                    return True
+        except Exception:
             return False
-        self._seen[nonce] = now_ms
-        while len(self._seen) > self._max:
-            self._seen.popitem(last=False)
-        self._save()
-        return True
 
 
 _NONCE_STORE = _NonceStore()
@@ -120,6 +163,7 @@ _NONCE_STORE = _NonceStore()
 def _clear_nonce_store_for_test():
     """Clear the nonce store and its sidecar file (test helper)."""
     _NONCE_STORE._seen.clear()
+    _NONCE_STORE._load_failed = False
     try:
         _NONCE_STORE._path.unlink(missing_ok=True)
     except Exception:
@@ -133,8 +177,8 @@ def _verify_payload(payload):
     in the Verify Signature node) — this handler is spawned per call, so a
     process-local nonce store would enforce nothing. B3: a sidecar file
     persists nonces across invocations so replays are caught.
-    It checks freshness and authenticity only, with both body canonicalizations
-    the sender and the JS mirror can produce.
+    It checks freshness and authenticity before marking a persisted nonce,
+    with both body canonicalizations the sender and JS mirror can produce.
     """
     headers = payload.get("headers")
     low = {}
@@ -144,17 +188,9 @@ def _verify_payload(payload):
     nonce = low.get("x-superbot-nonce")
     sig = low.get("x-superbot-signature")
     if not (ts and nonce and sig):
-        if os.environ.get("INSECURE_COORDINATION_UNVERIFIED") == "1":
-            log("WARNING: INSECURE_COORDINATION_UNVERIFIED=1 — skipping signature checks")
-            return True, "verification skipped (INSECURE_COORDINATION_UNVERIFIED=1)"
         return False, "no signature material in payload"
     if n8n_webhook_auth is None:
         return False, "n8n_webhook_auth unavailable"
-    # B3: nonce check before signature so a flood of unsigned junk cannot
-    # evict valid nonces from the sidecar store.
-    now_ms = int(time.time() * 1000)
-    if not _NONCE_STORE.check_and_mark(nonce, now_ms):
-        return False, "replayed or malformed nonce"
     body = payload.get("body")
     candidates = []
     if isinstance(body, str):
@@ -162,7 +198,8 @@ def _verify_payload(payload):
     candidates.append(json.dumps(body, separators=(",", ":"), ensure_ascii=False))
     candidates.append(json.dumps(body, separators=(",", ":")))
     for cand in candidates:
-        ok, reason = n8n_webhook_auth.verify_request(ts, nonce, cand, sig)
+        ok, reason = n8n_webhook_auth.verify_request(
+            ts, nonce, cand, sig, store=_NONCE_STORE)
         if ok:
             return True, "ok"
     return False, "signature mismatch"

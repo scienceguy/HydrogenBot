@@ -1,0 +1,42 @@
+[Unit]
+Description=HydrogenBot dry-run async supervisor (Kalshi + Polymarket.US)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=ubuntu
+Group=superbot
+WorkingDirectory=/opt/HydrogenBot
+EnvironmentFile=-/etc/hydrogenbot/hydrogenbot.env
+Environment=PYTHONUNBUFFERED=1
+Environment=DRY_RUN=true
+Environment=KALSHI_MODE=momentum_maker
+Environment=POLY_MODE=poly_us_paper
+Environment=KALSHI_CONFIRM_LIVE=false
+Environment=POLY_CONFIRM_LIVE=false
+Environment=SUPERBOT_DATA_DIR=/var/lib/hydrogenbot
+Environment=SUPERBOT_LOCAL_DB_DIR=/var/lib/hydrogenbot
+Environment=SUPERBOT_SHARED_EXPOSURE_DB_PATH=/var/lib/hydrogenbot/shared_exposure.db
+Environment=DRY_LOG_FILE=/var/log/hydrogenbot/supervisor-dry.log
+Environment=KALSHI_DRY_SERVICE=hydrogenbot-kalshi-dry.service
+Environment=POLY_DRY_SERVICE=hydrogenbot-poly-us-dry.service
+Environment=SUPERVISOR_RUNNING=true
+# No MemoryMax/CPUQuota — dry async supervisor
+ExecStart=/opt/HydrogenBot/.venv/bin/python /opt/HydrogenBot/scripts/supervisor_dry.py
+TimeoutStartSec=600
+TimeoutStopSec=90
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/hydrogenbot /var/log/hydrogenbot /var/lib/superbot/mempalace
+PrivateTmp=true
+LimitNOFILE=65536
+UMask=0007
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

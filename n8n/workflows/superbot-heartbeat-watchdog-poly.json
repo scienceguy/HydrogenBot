@@ -1,5 +1,5 @@
 {
-  "name": "SuperBot Heartbeat Watchdog Polymarket",
+  "name": "HydrogenBot Heartbeat Watchdog Polymarket",
   "nodes": [
     {
       "id": "node_cron",

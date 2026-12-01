@@ -1,5 +1,5 @@
 {
-  "name": "SuperBot Retrain ML",
+  "name": "HydrogenBot Retrain ML",
   "nodes": [
     {
       "id": "node_cron",

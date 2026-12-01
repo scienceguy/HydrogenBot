@@ -6,6 +6,19 @@ PARTIAL overall.
 - backtest_engine.py synthetic 45c fallback: **REMOVED** (PASS) - already absent at HEAD; missing quote => market skipped, never invented.
 - Remaining synthetic/invented fallbacks still present in disabled or gated paths: signals.py maker win-probability and price fallbacks; gates.py fixed 0.003 sigma fallback. Documented below as gaps; not removed here because they live in money-path files (signals.py, gates.py) that require independent review per R3, and the task instructs read-only-first unless a minimal removal is clearly needed.
 
+## Current backtest evidence update (2026-11-28)
+
+Tested code HEAD: `9fb03f3cdd6ef95aa5deaeba3e856ff934abdbb5` on `feat/backtest-evidence`.
+
+- `_valid_quote` now accepts only finite, non-bool numeric quotes with `1 <= bid < ask <= 99` (`backtest_engine.py:60-70`). Invalid entries are rejected rather than clamped (`backtest_engine.py:214-218`).
+- Eligible entry minutes are bounded by both the configured window and `minutes_in` (`backtest_engine.py:124-130`). Maker evidence is strictly after entry and no later than `minutes_in` (`backtest_engine.py:73-85`).
+- Momentum history uses only `_valid_quote` points (`backtest_engine.py:142-144`). Settlement value and strike must both be finite (`backtest_engine.py:296-308`).
+- Final-taker fallback compares actual YES/NO asks; present minute quotes never substitute top-level summary values (`backtest_engine.py:168-193`). Every maker branch requires later valid trade-through evidence.
+- Focused: `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_backtest_engine.py tests/test_forecast14.py -q` -> **70 passed in 1.30s, exit 0**.
+- Full suite: `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/ -q --tb=short` -> **30 failed, 1696 passed, 10 skipped, 41 warnings in 222.57s, exit 1**. The clean base had the same 30 failing tests (1648 passed, 10 skipped); no new failing test was introduced.
+- Four gates: `verify_source.py --all` exit 0; `verify_compiles.py --all` exit 0; `verify_operators.py` exit 0; `verify_undefined.py --all` exit 1 for pre-existing `trader.py:2573` undefined `e` and `trader.py:2188` undefined `kill_switch`, outside this lane.
+- T17-07 remains **PARTIAL**: local evidence handling is tested, but venue/production provenance, unrelated money-path gaps, and the baseline failures remain open.
+
 ## Method
 Read-only audit. No venue network calls, no live orders/balances/secrets, no git mutations, no source/config/test edits.
 Searched tree for: `0.45`, `45c`, `fallback`, `synthetic`, `hardcoded price`, `DEFAULT_PRICE`, `mock price`, `interpolat`.
@@ -21,14 +34,13 @@ This document serves as the T17-07 data-provenance record (v17 acceptance names 
 
 Target: "Remove the synthetic 45c fallback ... a market without a real quote is skipped and counted."
 
-Evidence (HEAD, backtest_engine.py):
-- Line 74 docstring: "the engine never invents an entry price, because a synthetic fill price makes every downstream number a fiction."
-- Lines 125-128 (early_maker path): no quote for the entry minute => `return None`. Comment: "No quote for this minute: skip the market. A made-up entry price (previously a fixed 45c) would turn a data gap into a fake result."
-- Lines 137-139: `ep = entry_price_proxy; if ep is None or ep <= 0: return None`. The `ep = ya if ya else 0` path (lines 114-115) yields `ep = 0` when no market ask exists, which is then skipped at line 138. Missing data => no fill, never a fabricated price.
-- `grep` for `45\|0.45\|DEFAULT_PRICE\|mock\|synthetic` in backtest_engine.py returns only lines 74 and 127, both removal comments. No executable synthetic price remains.
-- tests/test_backtest_engine.py: 22 passed.
+Evidence (code HEAD `9fb03f3cdd6ef95aa5deaeba3e856ff934abdbb5`):
+- No executable 45c or substitute-entry fallback remains. Entry eligibility is at `backtest_engine.py:124-130`; invalid entry rejection is at `backtest_engine.py:214-218`.
+- With `minute_quotes` present, at-entry data comes only from the first eligible real quote. Missing quote/side evidence and all post-lifetime entries return `None`.
+- Early and momentum maker branches both require later valid trade-through evidence (`backtest_engine.py:73-85`); no later quote, invalid quote, or post-expiry quote means no fill.
+- `tests/test_backtest_engine.py` and `tests/test_forecast14.py`: 70 focused tests pass, including invalid quote boundaries, NO side, no-later evidence, post-expiry evidence, and forecast fail-closed behavior.
 
-Verdict: PASS. The 45c fallback is gone and missing quotes are skipped.
+Verdict: PASS for the scoped backtest engine. The 45c fallback is gone and missing or invalid evidence is rejected.
 
 ---
 
@@ -62,7 +74,7 @@ Verdict: PASS. The 45c fallback is gone and missing quotes are skipped.
 
 | File | Finding | Line(s) | Status |
 |------|---------|---------|--------|
-| backtest_engine.py | 45c fallback removed; missing quote => skip | 125-128, 137-139 | PASS |
+| backtest_engine.py | 45c fallback removed; finite 1-99 quote validation, lifetime-bounded entry/fill evidence, valid-only momentum history, finite settlement inputs | 60-85, 124-130, 142-144, 214-218, 296-308 | PASS (scoped) |
 | gates.py | fixed sigma fallback `sigma = 0.003` when ATR missing but spot present ("fixed_fallback") | 588-590 | GAP - invented vol on decision path |
 | gates.py | sigma_per_min falls back to binance_feed.composite_sigma (OKX fallback) - real venue data | 224-243 | OK (venue fallback) |
 | gates.py | spot cache GATES_SPOT_CACHE_SECONDS=30s stale-ok; fails closed beyond window (F-08 tension with 1.0s rule) | 103-128, 167-182 | NOTE |
@@ -95,13 +107,15 @@ Provenance summary:
 
 ---
 
-## 5. Focused tests & source gates - PASS
+## 5. Focused tests & source gates - CURRENT EVIDENCE
 
-- tests/test_backtest_engine.py: 22 passed (includes minute-quote entry, stop-loss, no-trades-zero, settlement).
-- tests/test_brti_tracker.py + tests/test_gates_sigma_v2.py: 24 passed (benign thread teardown CancelledError warning only).
-- tests/test_binance_feed_ws.py + tests/test_gates.py + tests/test_signals.py + tests/test_fair_value.py + tests/test_quote_freshness.py: 125 passed.
-- scripts/verify_source.py --all: all clean, exit 0.
-- py_compile on backtest_engine.py, signals.py, gates.py, binance_feed.py, coinbase_feed.py, brti_tracker.py, crossvenue.py, kalshi_client.py, polymarket_us_client.py, poly_us_trader.py, trader.py: all OK.
+At code HEAD `9fb03f3cdd6ef95aa5deaeba3e856ff934abdbb5`:
+- Focused backtest + forecast: 70 passed in 1.30s, exit 0.
+- Full suite: 30 failed, 1696 passed, 10 skipped, 41 warnings in 222.57s, exit 1. These are the same 30 failures present at clean base (1648 passed, 10 skipped), not new integration regressions.
+- `verify_source.py --all`: all clean, exit 0.
+- `verify_compiles.py --all`: all clean, exit 0.
+- `verify_operators.py`: all clean, exit 0.
+- `verify_undefined.py --all`: exit 1 only for the pre-existing trader findings named in the current evidence update above.
 
 ASCII check on this document: clean (run `LC_ALL=C grep -n '[^ -~]'`).
 
@@ -114,4 +128,4 @@ ASCII check on this document: clean (run `LC_ALL=C grep -n '[^ -~]'`).
 3. **gates.py:588-590** - `sigma = 0.003 if spot else None` fixed_fallback volatility used in gate 3 (time-decay cushion) when ATR is missing but spot exists. Invented constant on the decision path; R8 says missing data means no fill. Recommend failing closed (no cushion_z => block) instead. gates.py is a money-path file; needs a different agent's review before any edit.
 4. **Data provenance doc** - v17 acceptance names docs/DATA_PROVENANCE.md. This file (docs/T17_07_REAL_DATA_AUDIT.md) contains the provenance record; consider committing docs/DATA_PROVENANCE.md as the canonical home with a pointer here.
 
-No source/config/test edits were made in this audit; the backtest_engine 45c removal was already present at HEAD and is verified by tests and grep.
+The original 45c removal was already present at base. The current evidence hardening is a scoped change to backtest_engine.py, its direct tests, forecast14.py, and this audit; no live or venue claims are made.

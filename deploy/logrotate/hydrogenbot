@@ -1,0 +1,11 @@
+/opt/HydrogenBot/logs/*.jsonl /opt/HydrogenBot/logs/*.txt /var/log/hydrogenbot/supervisor-dry.log {
+    daily
+    rotate 30
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+    su hydrogenbot hydrogenbot
+    create 0600 hydrogenbot hydrogenbot
+}
