@@ -1,14 +1,31 @@
 """Focused regressions for Kalshi maker-order lifecycle and guard wiring."""
 from datetime import datetime, timedelta, timezone
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 import config
 import control
+import local_db
 import trader
 from market_finder import MarketInfo
 from signals import TradeSignal
+
+
+@pytest.fixture(autouse=True)
+def _reservation_db(monkeypatch, tmp_path):
+    """Keep control and shared-exposure state real and isolated per test."""
+    db = local_db.LocalDB(db_path=str(tmp_path / "shared_exposure.db"),
+                          auto_sync=False)
+    now = time.time()
+    for venue in local_db.LocalDB.SHARED_EXPOSURE_VENUES:
+        db.upsert_venue_snapshot(venue=venue, mode="dry", cash=100.0,
+                                 exposure=0.0, exposures={"BTC": 0.0},
+                                 source_ts=now, written_at=now)
+    monkeypatch.setattr(trader, "get_local_db", lambda: db)
+    monkeypatch.setattr(control.STATE, "pause_entries", False)
+    return db
 
 
 def _market(ticker="KXBTC15M-TEST", yes_ask=95, minutes_left=8.0):
@@ -68,7 +85,6 @@ def _cycle_harness(monkeypatch, market, sig):
     monkeypatch.setattr(trader.paper_mode, "cash", lambda *a: 100.0)
     monkeypatch.setattr(trader.paper_mode, "start_balance", lambda: 100.0)
     monkeypatch.setattr(trader.paper_mode, "pnl", lambda: 0.0)
-    monkeypatch.setattr(trader, "get_local_db", lambda: MagicMock())
     monkeypatch.setattr(trader, "get_n8n_client", lambda: MagicMock())
     monkeypatch.setattr(trader, "_save_paper_positions", lambda positions: None)
     monkeypatch.setattr(trader, "find_active_markets",
