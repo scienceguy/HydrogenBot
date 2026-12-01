@@ -101,15 +101,18 @@ def extract_kalshi_snapshot(market_data: dict) -> Optional[MarketSnapshot]:
         elif no_ask is not None:
             no_mid = no_ask
 
-        # Complement check: if one side missing, derive from other
-        if yes_mid is not None and no_mid is None:
-            no_mid = 1.0 - yes_mid
-            no_bid = 1.0 - yes_ask if yes_ask else None
-            no_ask = 1.0 - yes_bid if yes_bid else None
-        elif no_mid is not None and yes_mid is None:
-            yes_mid = 1.0 - no_mid
-            yes_bid = 1.0 - no_ask if no_ask else None
-            yes_ask = 1.0 - no_bid if no_bid else None
+        # Complement check: only when the venue genuinely quotes a single side.
+        # Kalshi supplies NO prices directly (NO_PRICE_IS_COMPLEMENT=False), so
+        # a missing side must stay None instead of becoming a synthetic book.
+        if getattr(config, "NO_PRICE_IS_COMPLEMENT", False):
+            if yes_mid is not None and no_mid is None:
+                no_mid = 1.0 - yes_mid
+                no_bid = 1.0 - yes_ask if yes_ask else None
+                no_ask = 1.0 - yes_bid if yes_bid else None
+            elif no_mid is not None and yes_mid is None:
+                yes_mid = 1.0 - no_mid
+                yes_bid = 1.0 - no_ask if no_ask else None
+                yes_ask = 1.0 - no_bid if no_bid else None
 
         asset = ""
         t_up = ticker.upper()
