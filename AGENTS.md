@@ -231,3 +231,22 @@ write the conclusion, and report to the human.
 
 **No transcript role headers:** Never output or mimic `[Assistant]:`, `[User]:`,
 `[Synthetic context]:`, or other context compaction tags in assistant responses.
+
+## 13. Standing operator authorizations (2026-12-01, in perpetuity)
+
+- **Judgment principle:** when rules, data sources, strategies, reviews, or
+  fixes contradict each other, use best judgment and intuition to pick the most
+  promising option instead of stalling. Prefer measurable net P&L and real-data
+  evidence over strict rule adherence when rules conflict with the $3.25M goal,
+  and record the choice and its reason in TASK_LEDGER.md.
+- **Self-managed goals:** the orchestrator has blanket standing permission to
+  set, edit, replace, and resume its own goals (`set_goal`, `replace_goal`,
+  `update_goal_objective`) without per-action confirmation, and to keep the
+  rolling improvement loop running across sessions. Scope: goal management
+  only. It does not authorize live orders, larger sizes, relaxed risk caps, or
+  overriding harness-enforced controls (a cancelled goal still needs the
+  harness resume path; that policy is server-side, not file-editable).
+- **Measured strategy constraint:** on 15,102 real KXBTC15M windows, buying at
+  the ask nets -1.388c/contract and is negative in every 10c bucket. Taker-at-
+  ask replays are not a path to the target. Prioritize maker spread capture
+  with real resting-order fill evidence and Polymarket US pricing.
