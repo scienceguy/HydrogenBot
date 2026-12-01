@@ -93,20 +93,10 @@ def _mp_git_commit() -> str:
 
 
 def _mp_config_hash() -> str:
+    # Canonical hash, so Kalshi and Polymarket are checked against the same
+    # dry-validated reference rather than two different definitions.
     try:
-        import hashlib
-        items = []
-        for k in sorted(vars(config)):
-            if k.startswith("_"):
-                continue
-            # Never fold credential values into the hash input — the hash
-            # is identical for identical effective config without them.
-            if any(s in k.upper() for s in ("KEY", "SECRET", "TOKEN", "PASSWORD")):
-                continue
-            v = getattr(config, k)
-            if v is None or isinstance(v, (str, int, float, bool)):
-                items.append(f"{k}={v}")
-        return hashlib.sha256("|".join(items).encode()).hexdigest()[:16]
+        return config.config_hash()
     except Exception:
         return ""
 
@@ -588,11 +578,12 @@ class PolyUSPaperTrader:
             log.warning("ML_MODEL_PATH set but ml_model/torch unavailable; ML gate disabled")
 
         # A3: paper fill model — refuse to mix models in one state epoch.
-        self.paper_fill_model = getattr(config, "PM_PAPER_FILL_MODEL", "taker")
+        self.paper_fill_model = getattr(config, "PM_PAPER_FILL_MODEL", "maker")
         if self.paper_fill_model not in ("taker", "maker"):
-            log.warning("PM_PAPER_FILL_MODEL=%r is not 'taker' or 'maker'; defaulting to 'taker'",
+            # Parity: an invalid value must not silently select the taker model.
+            log.warning("PM_PAPER_FILL_MODEL=%r is not 'taker' or 'maker'; defaulting to 'maker'",
                         self.paper_fill_model)
-            self.paper_fill_model = "taker"
+            self.paper_fill_model = "maker"
         # If the persisted state already has positions/orders booked under a
         # different model, refuse to mix — the operator must --reset first.
         existing_models = set()
@@ -3945,6 +3936,11 @@ def main():
             mode="live" if args.live else "dry")
         print(json.dumps(counts, indent=2, sort_keys=True))
         return
+
+    # Parity: a live start must not run a config that was never dry-validated.
+    # Dry runs only warn so the reference can be established.
+    if not config.validate_config_parity():
+        raise SystemExit("Config hash parity check failed: refusing live start")
 
     # A9: take the single-instance lock BEFORE constructing the trader, whose
     # constructor loads, reconciles and saves the state file. A second instance

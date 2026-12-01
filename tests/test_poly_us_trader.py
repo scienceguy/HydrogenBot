@@ -3117,3 +3117,18 @@ class TestDepthAtPrice:
         monkeypatch.setattr(put.polymarket_us_client, "get_market_book",
                             lambda slug: (_ for _ in ()).throw(RuntimeError("down")))
         assert put._depth_at_price("s", "yes", 0.5) == 0.0
+
+
+def test_production_default_fill_model_is_maker(monkeypatch):
+    """Beta gap: the taker-pinned suite must still cover the real default."""
+    import importlib
+    monkeypatch.delenv("PM_PAPER_FILL_MODEL", raising=False)
+    reloaded = importlib.reload(config)
+    assert reloaded.PM_PAPER_FILL_MODEL == "maker"
+
+
+def test_invalid_fill_model_falls_back_to_maker_not_taker(monkeypatch):
+    import poly_us_trader as put
+    monkeypatch.setattr(config, "PM_PAPER_FILL_MODEL", "bogus")
+    t = put.PolyUSPaperTrader(initial_cash=35.0, reset=True, live_mode=False)
+    assert t.paper_fill_model == "maker"

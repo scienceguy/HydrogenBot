@@ -960,6 +960,7 @@ _CONFIG_HASH_EXCLUDED = frozenset({
     "DRY_RUN",  # execution adapter selector
     "DRY_REFERENCE_HASH",  # self-reference
     "DRY_STARTING_BALANCE",  # paper state, not a trading decision
+    "PAPER_TAKER_EXIT_FEE",  # no-op: exits are always taker in both modes
     "SUPERBOT_DATA_DIR",
     "SUPERBOT_LOCAL_DB_PATH",
     "STATE_FILE",
