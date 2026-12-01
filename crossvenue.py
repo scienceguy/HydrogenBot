@@ -154,6 +154,9 @@ _LADDER_CACHE: dict = {}
 # Entries consume this CDF, so the cache must stay inside the entry freshness
 # budget (15s cycle, sub-minute markets). 30s would let stale quotes drive EV.
 _LADDER_CACHE_TTL = 5.0  # seconds
+_LADDER_FETCH_BUDGET = 2.0  # seconds of REST allowed per TTL window
+_ladder_window_start = -1
+_ladder_fetch_spent = 0.0
 
 
 def fetch_kalshi_ladder(event_ticker: str, timeout: int = 20) -> Optional[Ladder]:
@@ -166,7 +169,25 @@ def fetch_kalshi_ladder(event_ticker: str, timeout: int = 20) -> Optional[Ladder
     hit = _LADDER_CACHE.get(event_ticker)
     if hit and now - hit[0] < _LADDER_CACHE_TTL:
         return hit[1]
+    # Bound TOTAL blocking per TTL window, not just per call: six candidates
+    # must not be able to stretch a 15s cycle. Past the budget we reuse the
+    # cached ladder (or return None) instead of waiting on the venue again.
+    global _ladder_window_start, _ladder_fetch_spent
+    window = int(now // _LADDER_CACHE_TTL)
+    if window != _ladder_window_start:
+        _ladder_window_start = window
+        _ladder_fetch_spent = 0.0
+    if _ladder_fetch_spent >= _LADDER_FETCH_BUDGET:
+        return hit[1] if hit else None
     timeout = min(timeout, 3.0)
+    _fetch_started = time.monotonic()
+    try:
+        return _fetch_kalshi_ladder_http(event_ticker, timeout)
+    finally:
+        _ladder_fetch_spent += time.monotonic() - _fetch_started
+
+
+def _fetch_kalshi_ladder_http(event_ticker: str, timeout: float) -> Optional[Ladder]:
     parsed = parse_kalshi_event(event_ticker)
     if not parsed:
         return None
@@ -200,7 +221,7 @@ def fetch_kalshi_ladder(event_ticker: str, timeout: int = 20) -> Optional[Ladder
             continue
         ladder.rungs.append(Rung(float(m["floor_strike"]), mid, bid, ask,
                                  m.get("ticker", ""), (m.get("rules_primary") or "")[:400]))
-    _LADDER_CACHE[event_ticker] = (now, ladder)
+    _LADDER_CACHE[event_ticker] = (time.time(), ladder)
     return ladder
 
 def fetch_pm_ladder_us(slug: str, timeout: int = 20) -> Optional[Ladder]:

@@ -561,3 +561,16 @@ def test_three_way_single_market_strike_mismatch_is_no_pair():
 def test_utc_to_naive_et_round_trips_both_dst_halves():
     for naive_et in (datetime(2026, 7, 15, 12, 0), datetime(2026, 11, 21, 12, 0)):
         assert _utc_to_naive_et(to_utc(naive_et)) == naive_et
+
+
+def test_ladder_fetch_budget_stops_blocking(monkeypatch):
+    """Past the per-window budget, reuse the cache instead of calling REST."""
+    import crossvenue
+    ladder = object()
+    crossvenue._LADDER_CACHE["EV"] = (0.0, ladder)  # stale but present
+    crossvenue._ladder_fetch_spent = crossvenue._LADDER_FETCH_BUDGET
+    called = []
+    monkeypatch.setattr(crossvenue, "requests",
+                        type("R", (), {"get": staticmethod(lambda *a, **k: called.append(1))}))
+    assert crossvenue.fetch_kalshi_ladder("EV") is ladder
+    assert not called  # no new HTTP call was made

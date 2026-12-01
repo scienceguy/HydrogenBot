@@ -1956,3 +1956,13 @@ def test_place_poly_order_incomplete_identity_places_nothing(monkeypatch):
 
     assert placed == [], "enabled Poly leg must place no order with incomplete identity"
     assert client.place_order.call_count == 0
+
+
+def test_paper_positions_non_object_root_is_refused(tmp_path, monkeypatch):
+    """Valid JSON with a non-object root is corrupt state, not an empty book."""
+    positions = tmp_path / "paper_positions.json"
+    positions.write_text("[1, 2, 3]")
+    monkeypatch.setattr(trader, "PAPER_POSITIONS_FILE", positions)
+    monkeypatch.setattr(trader.config, "DRY_RUN", True)
+    with pytest.raises(ValueError):
+        trader._load_paper_positions()

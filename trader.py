@@ -197,7 +197,10 @@ def _load_paper_positions() -> dict:
         # An unreadable positions file must not silently become an empty book.
         log.error("Could not read %s (%s) - refusing to reseed", PAPER_POSITIONS_FILE, e)
         raise
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        # Valid JSON with a non-object root is corrupt state, not an empty book.
+        raise ValueError("paper positions root is not an object")
+    return data
 
 def _save_paper_positions(positions: dict) -> None:
     """Persist paper positions atomically (no-op outside dry runs)."""
