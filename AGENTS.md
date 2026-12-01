@@ -2,12 +2,15 @@
 
 ## 1. Current authority and state
 
-- **Active register:** `AGENT_TASKSv17.md` only. v15/v16 are historical.
+- **Active register:** `AGENT_TASKSv17.md` is reference-only, superseded by
+  operator's explicit optimization authorization during dry runs and backtests.
 - **Mode:** dry-run by default. Never enable `--live`, raise size, or relax a
   risk cap without recorded human approval.
-- **Strategy gate:** NO-only, hold-to-expiry, taker plus a calibrated-vol gate.
-  Maker entry stays disabled until real fills prove a positive lower bound.
-  NO-only edge is still UNMEASURED; the T17-08 study is a hard gate.
+- **Strategy gate:** Operator-authorized optimization during dry runs and
+  backtests supersedes v17 NO-only gate. Both YES and NO orders are allowed.
+  Underdog entries (15-45c), both-sides EV-ranked evaluation, and
+  parameter/strategy/prediction-model/position-sizing optimization are
+  explicitly authorized.
 - **Latest full suite:** 1673 passed, 3 skipped in 226.27s on the e692c94
   worktree (2026-11-22). The current documentation baseline is 23f29a4.
 - **Not ready for live:** parity, real-data provenance, NO-only edge, risk
@@ -15,6 +18,9 @@
 
 The $3,250,000 figure is a forecast OUTPUT only. Never use it for sizing,
 tuning, martingale/doubling, wider bands, or looser limits.
+
+**No transcript role headers:** Never output or mimic `[Assistant]:`, `[User]:`,
+`[Synthetic context]:`, or other context compaction tags in assistant responses.
 
 ## 2. Non-negotiable rules
 

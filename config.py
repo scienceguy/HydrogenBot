@@ -582,11 +582,12 @@ MIN_NO_ENTRY_CENTS = _env_int("MIN_NO_ENTRY_CENTS", 95)
 # YES favourites enabled; NO favourites disabled by default to prevent mean-reversion short traps (opt-in via ALLOW_NO_BUYS=true)
 ALLOW_YES_BUYS = _env_bool("ALLOW_YES_BUYS", True)
 ALLOW_NO_BUYS = _env_bool("ALLOW_NO_BUYS", False)
-# Strategy override (operator directive, 2026-11-22): NO ONLY, HOLD TO EXPIRY.
-# NO_ONLY blocks every YES entry at TradeSignal.is_trade (signals.py) and
-# stops _manage_exits from ever selling (trader.py), so every position settles.
-# Default ON is the operator's standing strategy, not a tuning choice.
-NO_ONLY = _env_bool("NO_ONLY", True)
+# Strategy override (operator directive, 2026-12-01): BOTH YES AND NO allowed.
+# Operator has authorized both YES and NO orders during dry runs and backtests,
+# superseding the v17 NO-only gate. NO_ONLY blocks every YES entry at
+# TradeSignal.is_trade (signals.py) and stops _manage_exits from ever selling
+# (trader.py), so every position settles. Default OFF allows both sides.
+NO_ONLY = _env_bool("NO_ONLY", False)
 
 # NO *market data* format only: Kalshi returns NO prices directly (not
 # complemented), so this stays False. It does NOT affect order pricing —

@@ -69,9 +69,11 @@ class TradeSignal:
     def is_trade(self) -> bool:
         """True when the signal is a real trade (not PASS, valid side/price/size).
 
-        NO_ONLY (strategy override, default on) makes every YES signal
+        NO_ONLY (strategy override, default off) makes every YES signal
         untradeable here rather than at each call site, so no YES entry can
         slip through a path that forgets to check (signals -> LLM -> order).
+        Operator has authorized both YES and NO orders during dry runs and
+        backtests, superseding the v17 NO-only gate.
         """
         if config.NO_ONLY and self.side == "yes":  # reviewed: operator strategy NO ONLY -- is_trade is the single entry choke point
             return False
@@ -740,11 +742,16 @@ def _evaluate_common(
     # accounting for regime-appropriate risk tolerance
     
     # Entry band check (allow 1c inside spread for maker orders resting below ask)
-    min_allowed = (regime_min_allowed - 1) if not taker else regime_min_allowed
-    # reviewed: allow maker price within band including 1c spread buffer
-    if ep < min_allowed or ep > entry_max:
+    # Underdog entries (15-45c) where EV positive are allowed below regime_min_allowed
+    underdog_min = getattr(config, "UNDERDOG_ENTRY_MIN", 15)
+    underdog_max = getattr(config, "UNDERDOG_ENTRY_MAX", regime_min_allowed - 1)
+    is_underdog = ep < regime_min_allowed
+    if is_underdog and (ep < underdog_min or ep > underdog_max):
         direction = "YES" if bullish else "NO"
-        return _pass(f"{direction} price {ep}c outside regime-{regime} band {min_allowed}-{entry_max}c")
+        return _pass(f"{direction} price {ep}c outside regime-{regime} band {underdog_min}-{entry_max}c (underdog)")
+    if not is_underdog and ep > entry_max:
+        direction = "YES" if bullish else "NO"
+        return _pass(f"{direction} price {ep}c outside regime-{regime} band {regime_min_allowed}-{entry_max}c")
 
     # ── Size ────────────────────────────────────────────────────────────
     n = _size(ep, max_dollars, max_contracts, aggressive_fill=taker, series=series)
@@ -1068,7 +1075,9 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
             
             # High-EV hurdle for taker: model prob >= 0.96
             # reviewed: MODEL_PROB_MIN gate prevents EV collapse per backtest evidence
-            if trade_prob < config.MODEL_PROB_MIN:
+            # Underdog entries (15-45c) where EV positive are allowed below MODEL_PROB_MIN
+            is_underdog = entry_c < getattr(config, "UNDERDOG_ENTRY_MAX", entry_min - 1) + 1
+            if not is_underdog and trade_prob < config.MODEL_PROB_MIN:
                 n_cands = _size(entry_c, max_dollars, max_contracts, win_prob=trade_prob, 
                                 total_balance=max_dollars / config.BALANCE_PCT_PER_TRADE if config.BALANCE_PCT_PER_TRADE > 0 else 0,
                                 aggressive_fill=True)
