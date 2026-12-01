@@ -1096,20 +1096,18 @@ class PolyUSPaperTrader:
         thread never touches the ledger file."""
         self._enqueue_ledger(("ledger", record))
 
+    def _ledger_has_entry_capacity(self) -> bool:
+        """Reserve room for the position snapshot and ledger record of one entry."""
+        with self._ledger_count_lock:
+            return self._ledger_pending <= self._ledger_q.maxsize - 2
+
     def _enqueue_ledger(self, op: tuple):
         self._ensure_ledger_thread()
         with self._ledger_count_lock:
             self._ledger_pending += 1
-        try:
-            self._ledger_q.put_nowait(op)
-        except queue.Full:
-            # Bounded queue: never block the trading thread on a slow disk.
-            # Dropping is loud (error log + counter) so the operator sees it.
-            with self._ledger_count_lock:
-                self._ledger_pending -= 1
-            self._ledger_dropped += 1
-            log.error("Ledger queue full (%d) — dropped record %s",
-                      self._ledger_q.maxsize, op)
+        # Entry backpressure leaves headroom. If another producer wins the race,
+        # wait for the writer rather than discard an accepted financial record.
+        self._ledger_q.put(op)
 
     def _ensure_ledger_thread(self):
         with self._ledger_lock:
@@ -2389,6 +2387,9 @@ class PolyUSPaperTrader:
 
     def execute_paper_trade(self, opp: dict, probe_size_fraction: float = 1.0) -> bool:
         """Size and execute a paper trade from the bankroll."""
+        if not self._ledger_has_entry_capacity():
+            log.warning("Ledger backlog full - refusing new entries")
+            return False
         slug = opp["slug"]
         side = opp["side"]
         price = opp["price"]

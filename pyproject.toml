@@ -11,24 +11,24 @@ requires-python = ">=3.10"
 license = "Apache-2.0"
 classifiers = [
     "Development Status :: 4 - Beta",
-    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
 ]
 
-[project.dependencies]
-requests = ">=2.31.0"
-cryptography = ">=41.0.0"
-numpy = ">=1.24"
-pandas = ">=2.1"
-polymarket-us = ">=2.4.1"
-python-dateutil = ">=2.9"
-polars = ">=1.0"
-pyarrow = ">=14.0.1"
-scipy = ">=1.11"
-cryptofeed = "==2.5.0"
-mempalace = ">=0.1.0"
+dependencies = [
+    "requests>=2.31.0",
+    "cryptography>=41.0.0",
+    "numpy>=1.24",
+    "pandas>=2.1",
+    "polymarket-us>=2.4.1",
+    "python-dateutil>=2.9",
+    "polars>=1.0",
+    "pyarrow>=14.0.1",
+    "scipy>=1.11",
+    "cryptofeed==2.5.0",
+    "mempalace>=0.1.0",
+]
 
 [project.optional-dependencies]
 ml = [
@@ -40,11 +40,9 @@ stream = ["websockets>=12"]
 legacy = ["kalshi-price-data"]
 test = ["pytest>=7.4", "pyflakes>=3.1"]
 
-[project.entry-points]
-console_scripts = [
-    "hydrogenbot=trader:main",
-    "hydrogenbot-poly=poly_us_trader:main",
-]
+[project.entry-points.console_scripts]
+hydrogenbot = "trader:main"
+hydrogenbot-poly = "poly_us_trader:main"
 
 [tool.setuptools]
 py-modules = [
@@ -69,12 +67,35 @@ py-modules = [
     "ml_model",
     "fund_tracker",
     "crossvenue",
-    "cfb_monitor",
     "ladder_strategy",
     "polymarket_us_client",
     "backtest_engine",
     "backtest",
     "parallel_backtest",
+    "agent_bus",
+    "agent_identity",
+    "box_arbitrage",
+    "brti_tracker",
+    "control",
+    "crossvenue_edge",
+    "crossvenue_history",
+    "emit",
+    "events",
+    "expiry_core",
+    "gbm",
+    "kalshi_ws",
+    "kl_tools",
+    "latency",
+    "mempalace_bridge",
+    "n8n_webhook_auth",
+    "pnl_reconcile",
+    "poly_us_stream",
+    "poly_us_trader",
+    "rate_limit",
+    "report_state",
+    "resting_guard",
+    "sizing",
+    "tick_bus",
 ]
 
 [tool.setuptools.packages.find]
@@ -99,7 +120,6 @@ include = [
     "ml_model",
     "fund_tracker",
     "crossvenue",
-    "cfb_monitor",
     "ladder_strategy",
     "polymarket_us_client",
     "backtest_engine",

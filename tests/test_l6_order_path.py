@@ -8,10 +8,11 @@ Covers the four L6 mechanisms against the spec's acceptance tests:
    before any disk I/O; execute_paper_trade returns while the writer drains).
 3. L1 stage vocabulary unchanged; order_sent actually lands in the recorder.
 4. Fixed 0.05s sleeps gone from settlement/missing-slug fetch loops.
-5. Prewarm + per-slug static memo + bounded ledger queue drop-not-block.
+5. Prewarm + per-slug static memo + bounded ledger backpressure without loss.
 """
 
 import queue
+import threading
 import time
 from unittest.mock import MagicMock, patch
 
@@ -204,17 +205,39 @@ def test_check_settlements_has_no_fixed_sleep(temp_trader, tmp_path):
             assert not (isinstance(arg, (int, float)) and abs(arg - 0.05) < 1e-9)
 
 
-# ── 5. bounded ledger queue: drop, never block ──────────────────────
+# -- 5. bounded ledger queue: backpressure, never drop ----------------
 
-def test_ledger_queue_full_drops_loudly(temp_trader):
+def test_ledger_queue_full_waits_for_drain_without_dropping(temp_trader):
     temp_trader._ledger_q = queue.Queue(maxsize=1)
-    temp_trader._ensure_ledger_thread = lambda: None  # no drain: pure queue test
-    temp_trader._ledger_pending = 0
+    temp_trader._ensure_ledger_thread = lambda: None  # manual drain: pure queue test
+    temp_trader._ledger_pending = 1
     temp_trader._ledger_dropped = 0
-    temp_trader._enqueue_ledger(("ledger", {"event": "open"}))
-    temp_trader._enqueue_ledger(("ledger", {"event": "open"}))  # queue is full
-    assert temp_trader._ledger_dropped == 1
-    assert temp_trader._ledger_pending == 1  # dropped op never counted pending
+    temp_trader._ledger_q.put(("ledger", {"event": "existing"}))
+    op = ("ledger", {"event": "overflow"})
+    worker = threading.Thread(
+        target=temp_trader._enqueue_ledger, args=(op,), daemon=True)
+    worker.start()
+    time.sleep(0.05)
+    assert worker.is_alive()  # full queue waits instead of discarding op
+    assert temp_trader._ledger_q.get() == ("ledger", {"event": "existing"})
+    worker.join(timeout=1.0)
+    assert not worker.is_alive()
+    assert temp_trader._ledger_q.get() == op
+    assert temp_trader._ledger_dropped == 0
+
+
+def test_ledger_backlog_rejects_entry_before_venue_preview(temp_trader):
+    temp_trader._ledger_pending = temp_trader._ledger_q.maxsize
+    opp = dict(_opp("btc-l6-market"), depth_at_price=100.0)
+    with _venue_preview_ok(), _book_ok(), \
+            patch("poly_us_trader._shared_exposure_db") as db, \
+            patch.object(temp_trader, "_publish_exposure_snapshot", return_value=True), \
+            patch.object(temp_trader, "preview_order", wraps=temp_trader.preview_order) as preview:
+        db.reconcile_correlated_reservations.return_value = []
+        db.record_order_intent.return_value = True
+        assert temp_trader.execute_paper_trade(opp) is False
+        preview.assert_not_called()
+    assert temp_trader._ledger_dropped == 0
 
 
 def test_flush_ledger_drains_writer(temp_trader):
