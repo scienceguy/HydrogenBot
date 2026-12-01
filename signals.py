@@ -954,13 +954,21 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
     # for regime-appropriate risk tolerance
     
     cands = []
-    # reviewed: check ALLOW_NO_BUYS flag to prevent mean-reversion short traps on crypto
+    # Allow both favorite (>= entry_min) and underdog (< entry_min) entries
+    # when net EV is positive after fees. Underdog entries (15-45c) where
+    # model_prob * 100 > entry_price + fees provide asymmetric positive EV.
+    underdog_min = getattr(config, "UNDERDOG_ENTRY_MIN", 15)
+    underdog_max = getattr(config, "UNDERDOG_ENTRY_MAX", entry_min - 1)
     if config.ALLOW_NO_BUYS and no_ask and entry_min <= no_ask <= entry_max:
-        # NO is the favourite (NO ask >= 75c means YES is <= 25c)
         cands.append(("NO", "no", no_ask))
     if config.ALLOW_YES_BUYS and yes_ask and entry_min <= yes_ask <= entry_max:
-        # YES is the favourite (YES ask >= 75c)
         cands.append(("YES", "yes", yes_ask))
+    # Underdog YES: low price, high GBM prob = asymmetric positive EV
+    if config.ALLOW_YES_BUYS and yes_ask and underdog_min <= yes_ask <= underdog_max:
+        cands.append(("YES", "yes", yes_ask))
+    # Underdog NO: low price, high GBM prob for NO = asymmetric positive EV
+    if config.ALLOW_NO_BUYS and no_ask and underdog_min <= no_ask <= underdog_max:
+        cands.append(("NO", "no", no_ask))
 
     if not cands:
         _pass(f"No favourite in {entry_min}-{entry_max}c (no_ask={no_ask} yes_ask={yes_ask})")
