@@ -174,3 +174,6 @@ wt_probe*.txt
 
 # CRSI generated notes (memory JSONL stays tracked)
 .opencode/config-notes/
+
+# generated parameter sweep output
+sweep_alpha_results.json
