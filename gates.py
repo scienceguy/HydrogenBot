@@ -203,7 +203,9 @@ def spot_with_age(asset: str) -> tuple[float | None, float | None]:
     price = spot_for(asset)
     hit = _spot_cache.get(asset)
     if hit and hit[2] is not None:
-        return hit[2], max(0.0, time.time() - hit[0])
+        # Price comes from spot_for (TTL/mocks respected); the cache entry only
+        # supplies the age. Never substitute the cached price for it.
+        return price, max(0.0, time.time() - hit[0])
     return price, None
 
 
