@@ -966,13 +966,49 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
         _pass(f"No favourite in {entry_min}-{entry_max}c (no_ask={no_ask} yes_ask={yes_ask})")
         return results
 
-    # If both sides in range (rare at 75-99c), keep the more extreme favourite
-    if len(cands) == 2:
-        # More extreme = further from 50c
-        if abs(cands[0][2] - 50) >= abs(cands[1][2] - 50):
-            cands = [cands[0]]
+    # EV-ranked: compute net EV for each candidate, trade highest EV
+    # Net EV (cents/contract) = model_prob*100 - entry_price - taker_fee_cents
+    # Use regime-min entry (not just favorites): entry_min from regime detection
+    best_cand = None
+    best_ev = -999.0
+    for direction, side, entry_c in cands:
+        bullish = (direction == "YES")
+        if config.AGGRESSIVE_FILL:
+            fee_cents = fees.taker_fee_cents(1.0, entry_c / 100.0)
+            series = market.ticker.split("-")[0] if "-" in market.ticker else market.ticker
+            asset = series[2:] if series.startswith("KX") else series
+            if asset.endswith("15M"):
+                asset = asset[:-3]
+            spot_price = gates.spot_for(asset)
+            strike = float(market.strike) if market.strike else None
+            model_prob = model_probability_from_market(
+                market, model_type=config.MODEL_TYPE,
+                spot_price=spot_price, strike=strike,
+                minutes_left=market.minutes_left,
+                volatility=_model_volatility(asset),
+                momentum_cents_per_min=0.0,
+            )
+            trade_prob = model_prob if direction == "YES" else (1.0 - model_prob)
+            ev_cents = trade_prob * 100 - entry_c - fee_cents
         else:
-            cands = [cands[1]]
+            # Maker: edge from time decay, use base prob from mid
+            mid = market.mid_yes or entry_c
+            trade_prob = (mid / 100.0) if direction == "YES" else (1.0 - mid / 100.0)
+            fee_cents = fees.maker_fee_dollars(1.0, entry_c / 100.0, series=fees.series_from_ticker(market.ticker)) * 100.0
+            ev_cents = trade_prob * 100 - entry_c - fee_cents
+        if ev_cents > best_ev:
+            best_ev = ev_cents
+            best_cand = (direction, side, entry_c, trade_prob, ev_cents, fee_cents)
+
+    # Only trade if net EV positive after fees
+    min_ev = float(getattr(config, "MODEL_MIN_EDGE_CENTS", 0.0))
+    if best_cand is None or best_ev < min_ev:
+        _pass(f"No positive EV: best EV={best_ev:+.1f}c < min={min_ev}c")
+        return results
+
+    direction, side, entry_c, trade_prob, ev_cents, fee_cents = best_cand
+    cands = [(direction, side, entry_c)]
+    strength = abs(entry_c - 50)
 
     for direction, side, entry_c in cands:
         bullish = (direction == "YES")
@@ -1002,9 +1038,10 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
             strike = float(market.strike) if market.strike else None
             # Allow spot_price=None for historical backtesting — model falls
             # back to base_prob = mid/100 when spot is unavailable.
-            if spot_price is not None and (
-                    not math.isfinite(spot_price) or spot_price <= 0):
-                _pass("TAKER invalid spot/strike")
+            if (spot_price is None or strike is None
+                    or not math.isfinite(spot_price) or spot_price <= 0
+                    or not math.isfinite(strike) or strike <= 0):
+                _pass("TAKER missing or invalid spot/strike")
                 continue
             if strike is None or not math.isfinite(strike) or strike <= 0:
                 _pass("TAKER missing strike")

@@ -2,8 +2,10 @@
 """Enrich HF Kalshi 15m parquet with contemporaneous spot & sigma_per_min.
 
 Downloads the HF parquet for each day (reusing the dryrun cache), fetches
-1-minute spot candles from Coinbase Exchange, and backward-asof joins spot to
-each HF row at or before its minute timestamp (zero look-ahead bias).
+1-minute spot candles from Coinbase Exchange with Kraken's public ticker as
+the fallback spot source, and backward-asof joins spot to each HF row at or
+before its minute timestamp (zero look-ahead bias). Missing minutes are
+forward-filled so a missed Coinbase minute never leaves a row unpriced.
 
 Output: one enriched parquet per day under ENRICHED_DIR
 (default $TMPDIR/enriched, alongside the HF cache), named
@@ -41,6 +43,9 @@ ENRICHED_DIR = Path(os.environ.get("ENRICHED_DIR") or SCRATCH / "enriched")
 COINS = ("BTC", "ETH", "SOL", "XRP", "DOGE")
 COINBASE_PRODUCT = {"BTC": "BTC-USD", "ETH": "ETH-USD", "SOL": "SOL-USD",
                     "XRP": "XRP-USD", "DOGE": "DOGE-USD"}
+# Kraken fallback pairs (traditional pair names, e.g. XBTUSD for BTC).
+KRAKEN_PAIR = {"BTC": "XBTUSD", "ETH": "ETHUSD", "SOL": "SOLUSD",
+               "XRP": "XRPUSD", "DOGE": "XDGUSD"}
 
 # Coinbase Exchange caps 1-min (granularity=60) candles at 300 per request
 # (= 5 hours), so a day is fetched in 5-hour chunks.
@@ -100,6 +105,40 @@ def fetch_coinbase_candles(product: str, start_s: int, end_s: int) -> pd.DataFra
     return out.dropna(subset=["close"]).drop_duplicates("ts").sort_values("ts")
 
 
+def fetch_kraken_price(coin: str) -> float | None:
+    """Last trade price from Kraken's public ticker (fallback spot source).
+
+    Kraken keys the result by asset-pair name (XXBTZUSD ...) with the
+    tradable pair in ``altname``; ``c`` is [last trade price, volume].
+    Never synthesises a price: returns None and logs when Kraken is
+    unreachable or the pair is missing.
+    """
+    pair = KRAKEN_PAIR.get(coin)
+    if not pair:
+        return None
+    try:
+        r = requests.get("https://api.kraken.com/0/public/Ticker",
+                         params={"pair": pair}, timeout=30)
+        r.raise_for_status()
+        data = r.json()
+        if data.get("error"):
+            log.warning("kraken %s (%s) API error: %s", coin, pair, data["error"])
+            return None
+        result = data.get("result") or {}
+        # Kraken keys each ticker by its canonical asset-pair name
+        # (e.g. requesting XBTUSD returns key XXBTZUSD); altname/wsname are
+        # null when a specific pair is requested, so match on any returned
+        # entry for the pair we asked for.
+        for info in result.values():
+            if isinstance(info, dict) and info.get("c"):
+                return float(info["c"][0])
+        log.warning("kraken %s (%s): no ticker in result keys %s",
+                    coin, pair, list(result.keys()))
+    except Exception as e:
+        log.warning("kraken %s (%s) failed: %s", coin, pair, e)
+    return None
+
+
 def _sigma(close: pd.Series) -> pd.Series:
     """Per-minute log-vol: rolling 60-min std of log returns, filled."""
     logret = (close / close.shift(1)).apply(
@@ -132,8 +171,33 @@ def enrich_day(day: str) -> pd.DataFrame:
         product = COINBASE_PRODUCT[coin]
         candles = fetch_coinbase_candles(product, day_start, day_end)
         if candles.empty:
-            log.warning("no candles for %s on %s", coin, day)
-            continue
+            kraken = fetch_kraken_price(coin)
+            if kraken is None:
+                log.warning("no spot source for %s on %s", coin, day)
+                continue
+            log.warning("%s %s: no Coinbase candles - using Kraken last price %.2f for the whole day",
+                        coin, day, kraken)
+            candles = pd.DataFrame({"ts": range(day_start, day_end, 60),
+                                    "close": kraken})
+        else:
+            # Forward-fill every minute of the day so a missed Coinbase minute
+            # never leaves a row unpriced (zero look-ahead: only past prices
+            # are carried forward). Minutes before the first candle fall back
+            # to Kraken's last price; with neither source they stay unpriced.
+            full = pd.DataFrame({"ts": range(day_start, day_end, 60)})
+            candles = full.merge(candles[["ts", "close"]], on="ts",
+                                 how="left").sort_values("ts")
+            candles["close"] = candles["close"].ffill()
+            missing = candles["close"].isna()
+            if missing.any():
+                kraken = fetch_kraken_price(coin)
+                if kraken is not None:
+                    candles.loc[missing, "close"] = kraken
+                    log.warning("%s %s: %d leading minutes filled from Kraken %.2f",
+                                coin, day, int(missing.sum()), kraken)
+                else:
+                    log.warning("%s %s: %d leading minutes have no spot",
+                                coin, day, int(missing.sum()))
         candles = candles.copy()
         candles["sigma_per_min"] = _sigma(candles["close"])
         right = candles[["ts", "close", "sigma_per_min"]].copy()
@@ -172,9 +236,12 @@ def main():
             out = enrich_day(day)
             out_path = ENRICHED_DIR / f"quote_history_{day}.enriched.parquet"
             out.to_parquet(out_path, index=False)
-            n_spot = int((out["spot"] > 0).sum())
-            print(f"{day}: {len(out)} rows, spot>0 for {n_spot} "
-                  f"({100.0 * n_spot / len(out):.1f}%) -> {out_path}")
+            model_rows = out[out["coin"].isin(COINS)]
+            n_model = len(model_rows)
+            n_spot = int((model_rows["spot"] > 0).sum())
+            pct = 100.0 * n_spot / n_model if n_model else 0.0
+            print(f"{day}: {len(out)} rows, spot>0 for {n_spot}/{n_model} "
+                  f"model-coin rows ({pct:.1f}%) -> {out_path}")
         except Exception as e:
             log.error("failed to enrich %s: %s", day, e)
             return 1

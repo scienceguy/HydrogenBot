@@ -101,15 +101,14 @@ def test_model_probability_from_market_returns_default():
     assert model.model_probability_from_market(FakeMarket()) == 0.5
 
 
-def test_model_probability_gbm_falls_back_to_raw_mid():
-    """GBM without spot/strike falls back to raw mid probability without phantom edge."""
+def test_model_probability_gbm_missing_spot_raises():
+    """GBM without spot/strike must not silently fall back to raw mid (phantom edge)."""
     class FakeMarket:
         mid_yes = 80.0
-    p = model.model_probability_from_market(
-        FakeMarket(), model_type="gbm", minutes_left=1.0, momentum_cents_per_min=1.0,
-    )
-    # Should use raw mid fallback: 80% (0.80)
-    assert p == 0.80
+    with pytest.raises(ValueError, match="gbm requires spot_price and strike"):
+        model.model_probability_from_market(
+            FakeMarket(), model_type="gbm", minutes_left=1.0, momentum_cents_per_min=1.0,
+        )
 
 
 def test_raw_mid_returns_mid():

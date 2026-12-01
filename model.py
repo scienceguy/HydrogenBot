@@ -214,19 +214,26 @@ def model_probability_from_market(market, model_type: str = "gbm",
             base_prob * 100.0, seconds_into_final_minute)
 
     if model_type == "gbm":
-        if spot_price is not None and strike is not None and minutes_left > 0:
-            independent = gbm_probability_yes_wins(
-                spot_price, strike, minutes_left, volatility,
-                index_bias_bps=index_bias_bps,
-                index_dispersion=index_dispersion)
-            if seconds_into_final_minute > 0:
-                return locked_share_probability(
-                    independent * 100.0, seconds_into_final_minute)
-            return independent
-        # If spot or strike is unavailable, return base_prob (market mid) so no phantom edge is minted
-        log.warning("gbm missing spot/strike for %s (spot=%s, strike=%s) — returning raw mid probability",
-                    getattr(market, "ticker", "?"), spot_price, strike)
-        return base_prob
+        if spot_price is None or strike is None:
+            # No silent base_prob = mid/100 fallback: a GBM price without spot
+            # mints phantom edge (raw mid is not a model probability). Fail
+            # loud so the calling cycle skips the market instead of trading it.
+            log.error("gbm missing spot/strike for %s (spot=%s, strike=%s, minutes_left=%s) - refusing raw-mid fallback",
+                      getattr(market, "ticker", "?"), spot_price, strike, minutes_left)
+            raise ValueError(
+                "gbm requires spot_price and strike "
+                f"(got spot={spot_price!r}, strike={strike!r})")
+        if minutes_left <= 0:
+            index_spot = spot_price * (1.0 + (index_bias_bps or 0.0) / 10_000.0)
+            return 1.0 if index_spot >= strike else 0.0
+        independent = gbm_probability_yes_wins(
+            spot_price, strike, minutes_left, volatility,
+            index_bias_bps=index_bias_bps,
+            index_dispersion=index_dispersion)
+        if seconds_into_final_minute > 0:
+            return locked_share_probability(
+                independent * 100.0, seconds_into_final_minute)
+        return independent
 
     elif model_type == "momentum":
         return momentum_adjusted_probability(
