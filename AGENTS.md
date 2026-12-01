@@ -52,6 +52,12 @@ tuning, martingale/doubling, wider bands, or looser limits.
    Never print or store keys, tokens, raw balances, account IDs, or connection
    strings in logs, docs, MemPalace, n8n, or git.
 10. **Cross-venue pairs are basis deviation, not arbitrage.**
+11. **CRSI/RSI on money-path files.** The bounded self-improvement loop is
+    explicitly permitted to propose, apply, and verify patches to money-path
+    files when those patches are exercised only in backtests and dry runs.
+    Such patches still require independent review (rule 7), must not enable
+    live orders, raise size, or relax a risk cap, and may only reach live
+    execution through the full live-readiness gates.
 
 Stop and ask the human for a money-path/spec contradiction, discovered secret,
 unclear production API status or venue rule, negative NO-only result,

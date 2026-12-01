@@ -25,6 +25,7 @@ Usage:
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -52,11 +53,35 @@ MONEY_PATH_PATTERNS = [
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
+# Safety net: never echo transcript role headers / compaction tags. The
+# authoritative fix is upstream (opencode session compaction), but CRSI output
+# must not reproduce them either.
+_CONTEXT_MARKER_RE = re.compile(r"(?im)^\s*\[(?:Assistant|Synthetic Context)\]\s*[:\-]?\s*$")
+
+
+def _sanitize_output(text: str) -> str:
+    return _CONTEXT_MARKER_RE.sub("", text)
+
+
+import builtins as _builtins
+_orig_print = _builtins.print
+
+
+def _sanitized_print(*args, **kwargs):
+    cleaned = tuple(_sanitize_output(a) if isinstance(a, str) else a for a in args)
+    return _orig_print(*cleaned, **kwargs)
+
+
+_builtins.print = _sanitized_print
+
 
 class CRSILoop:
     """Continuous Recursive Self-Improvement Loop."""
 
-    def __init__(self, max_rounds: int = MAX_ROUNDS, max_edits_per_round: int = MAX_EDITS_PER_ROUND):
+    def __init__(self, max_rounds: int = MAX_ROUNDS, max_edits_per_round: int = MAX_EDITS_PER_ROUND,
+                 test_paths: Optional[List[str]] = None,
+                 holdout_paths: Optional[List[str]] = None,
+                 pytest_cmd: Optional[List[str]] = None):
         self.max_rounds = max_rounds
         self.max_edits_per_round = max_edits_per_round
         self.round_num = 0
@@ -64,6 +89,12 @@ class CRSILoop:
         self.kept_patches: List[Dict] = []
         self.reverted_patches: List[Dict] = []
         self.patch_id_counter = 0
+        # Real verification (opt-in): when test_paths is set, re-verify runs
+        # pytest instead of assuming success.
+        self.test_paths = list(test_paths or [])
+        self.holdout_paths = list(holdout_paths or [])
+        self.pytest_cmd = list(pytest_cmd or [sys.executable, "-m", "pytest", "-q"])
+        self.last_test_result: Optional[Dict] = None
 
         # Ensure allowed directories exist
         SKILL_DIR.mkdir(parents=True, exist_ok=True)
