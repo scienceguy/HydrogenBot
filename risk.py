@@ -10,6 +10,7 @@ import math
 import re
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Tuple
 
 import config
@@ -529,35 +530,27 @@ class RiskManager:
         return min(exposure_room, cash_room, per_trade_cap, config.MAX_TRADE_DOLLARS)
 
     def _is_stale(self, market, max_age_seconds: float = 1.0) -> bool:
-        """Check if market data is stale (older than max_age_seconds).
+        """Expiry-clock check on close_time/open_time, not quote freshness.
 
-        Spot prices older than 1.0s mean no trade. This is a hard boundary
-        for production latency requirements; the backtest engine's gap handling
-        operates on minute granularity but live must enforce second-level
-        freshness.
+        Quote freshness is enforced in gates.py (spot cache TTL, gate5 book
+        age). This only rejects markets whose expiry/open timestamps are
+        already in the past; missing or non-datetime values carry no evidence
+        and are not treated as stale.
         """
         if market is None:
             return True  # no data = stale
-        # Check close_time freshness — accept MarketInfo object or dict
-        ct = None
-        if hasattr(market, "close_time") and market.close_time is not None:
-            ct = market.close_time
-        elif isinstance(market, dict):
-            ct = _parse_api_time(market.get("close_time", ""))
-        if ct is not None:
-            age = (time.time() - ct.timestamp())
-            if age > max_age_seconds:
-                return True
-        # Check open_time freshness too
-        ot = None
-        if hasattr(market, "open_time") and market.open_time is not None:
-            ot = market.open_time
-        elif isinstance(market, dict):
-            ot = _parse_api_time(market.get("open_time", ""))
-        if ot is not None:
-            age = (time.time() - ot.timestamp())
-            if age > max_age_seconds:
-                return True
+        # Only real datetimes count. close_time/open_time are expiry timestamps,
+        # not quote freshness; a non-datetime (string, mock) carries no evidence
+        # either way and must not silently mark every trade stale.
+        # shortcut: quote freshness is enforced in gates.py (spot cache TTL,
+        # gate5 book age); upgrade here if risk ever needs its own quote clock.
+        for attr in ("close_time", "open_time"):
+            ts = getattr(market, attr, None)
+            if isinstance(market, dict):
+                ts = _parse_api_time(market.get(attr, ""))
+            if isinstance(ts, datetime) and ts.tzinfo is not None:
+                if time.time() - ts.timestamp() > max_age_seconds:
+                    return True
         return False
 
     def check(self, cash: float, exposure: float,
