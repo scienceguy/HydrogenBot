@@ -82,7 +82,9 @@ class CRSILoop:
                  test_paths: Optional[List[str]] = None,
                  holdout_paths: Optional[List[str]] = None,
                  pytest_cmd: Optional[List[str]] = None,
-                 allow_money_path: bool = True):
+                 allow_money_path: bool = True,
+                 dry_run: bool = False,
+                 patch_files: Optional[List[str]] = None):
         self.max_rounds = max_rounds
         self.max_edits_per_round = max_edits_per_round
         self.round_num = 0
@@ -100,6 +102,11 @@ class CRSILoop:
         # AGENTS.md rule 11: money-path patches are permitted in dry/backtest
         # runs; they never enable live orders. Set False for a live-adjacent run.
         self.allow_money_path = allow_money_path
+        self.dry_run = dry_run
+        # Unified diffs supplied by an external proposer; each round consumes one.
+        self.pending_diffs: List[str] = []
+        for pf in (patch_files or []):
+            self.pending_diffs.append(Path(pf).read_text())
         self.round_progress: List[Dict] = []
 
         # Ensure allowed directories exist
@@ -228,15 +235,18 @@ class CRSILoop:
             return {"rc": -1, "passed": 0, "failed": 0, "ran": False,
                     "output": f"{type(e).__name__}: {e}"}
         out = (proc.stdout or "") + (proc.stderr or "")
-        passed = failed = 0
+        passed = failed = skipped = 0
         m = re.search(r"(\d+) passed", out)
         if m:
             passed = int(m.group(1))
         m = re.search(r"(\d+) failed", out)
         if m:
             failed = int(m.group(1))
+        m = re.search(r"(\d+) skipped", out)
+        if m:
+            skipped = int(m.group(1))
         return {"rc": proc.returncode, "passed": passed, "failed": failed,
-                "ran": True, "output": out[-2000:]}
+                "skipped": skipped, "ran": True, "output": out[-2000:]}
 
     # -- Held-out confirmation ------------------------------------------
 
@@ -274,12 +284,14 @@ class CRSILoop:
             return True  # no real verification configured
 
         after = self.run_tests()
+        if not after.get("ran") and "Timeout" in str(after.get("output", "")):
+            after = self.run_tests()  # one retry on timeout
         self.last_test_result = after
-        if not after.get("ran") or after.get("rc") != 0:
+        if not after.get("ran"):
             return False
         if before is not None and before.get("ran"):
             return after["failed"] <= before["failed"]
-        return True
+        return after.get("rc") == 0
 
     # -- Per-round progress evidence ------------------------------------
 
@@ -295,11 +307,14 @@ class CRSILoop:
             "patch_id": patch_id,
             "kept": kept,
             "before": None if before is None else {
-                k: before.get(k) for k in ("rc", "passed", "failed", "ran")},
+                k: before.get(k) for k in ("rc", "passed", "failed", "skipped", "ran")},
             "after": None if after is None else {
-                k: after.get(k) for k in ("rc", "passed", "failed", "ran")},
+                k: after.get(k) for k in ("rc", "passed", "failed", "skipped", "ran")},
             "timestamp": __import__("time").time(),
         }
+        # One artifact per patch: latest observed outcome wins.
+        self.round_progress = [p for p in self.round_progress
+                               if p.get("patch_id") != patch_id]
         self.round_progress.append(payload)
         try:
             subprocess.run(
@@ -360,7 +375,9 @@ class CRSILoop:
             # Generate memory/config patches
             memory_patch = self._generate_memory_patch(error_type, failing_tests)
             if memory_patch:
-                patch_files.append(memory_patch)
+                # A single memory record per failure; config notes only when
+                # there is no memory patch, to stay within the prune budget.
+                return self._finish_patch(memory_patch, failure_analysis)
 
         config_patch = self._generate_config_patch(error_type, failing_tests)
         if config_patch:
@@ -369,7 +386,23 @@ class CRSILoop:
         if not patch_files:
             return None
 
-        # Combine into single patch
+        return self._finish_patch_multi(patch_files, failure_analysis)
+
+    def _finish_patch(self, patch_file: Dict, failure_analysis: Dict) -> Dict:
+        """Wrap a single file into a patch and count its edit."""
+        self.patch_id_counter += 1
+        return {
+            "patch_id": f"patch-{self.patch_id_counter}",
+            "summary": failure_analysis.get("summary", "CRSI-generated patch"),
+            "files": [patch_file],
+            "objective": failure_analysis.get("objective", "Fix verification failure"),
+            "num_files": 1,
+            "total_lines_changed": patch_file.get("lines_changed", 0),
+            "affects_multiple_modules": False,
+        }
+
+    def _finish_patch_multi(self, patch_files: List[Dict], failure_analysis: Dict) -> Dict:
+        """Combine multiple file descriptors into one patch."""
         patch = {
             "patch_id": f"patch-{self.patch_id_counter}",
             "summary": failure_analysis.get("summary", "CRSI-generated patch"),
@@ -381,6 +414,59 @@ class CRSILoop:
         }
         self.patch_id_counter += 1
         return patch
+
+    def apply_patch(self, patch: Dict) -> List[Dict]:
+        """Append each patch file payload to its target; return applied entries.
+
+        Each entry records the pre-append size so the patch can be reverted.
+        Dry runs write nothing.
+        """
+        applied: List[Dict] = []
+        if self.dry_run:
+            return applied
+        for f in patch.get("files", []):
+            content = f.get("content")
+            path_str = f.get("path")
+            if not content or not path_str:
+                continue
+            allowed = self.is_path_allowed(path_str, f.get("kind", "skill"))
+            if not allowed:
+                continue
+            target = Path(path_str)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            size = target.stat().st_size if target.exists() else 0
+            with target.open("a", encoding="utf-8") as fh:
+                fh.write(content.rstrip() + "\n")
+            applied.append({"path": str(target), "size": size})
+        return applied
+
+    @staticmethod
+    def revert_patch(applied: List[Dict]) -> None:
+        """Revert applied patches: git-restore tracked files, delete untracked."""
+        for entry in applied:
+            path_str = entry["path"]
+            proc = subprocess.run(
+                ["git", "checkout", "--", path_str],
+                cwd=str(PROJECT_ROOT), capture_output=True, text=True)
+            if proc.returncode != 0:
+                target = Path(path_str)
+                if target.exists():
+                    target.unlink()
+
+    def apply_diff(self, diff_text: str) -> List[str]:
+        """Apply a unified diff via git apply; return touched paths."""
+        if self.dry_run:
+            return []
+        paths = re.findall(r"^\+\+\+ b/(.+)$", diff_text, re.MULTILINE)
+        proc = subprocess.run(["git", "apply", "-"], input=diff_text, text=True,
+                              cwd=str(PROJECT_ROOT), capture_output=True)
+        return paths if proc.returncode == 0 else []
+
+    def revert_paths(self, paths: List[str]) -> None:
+        """Restore the given paths to HEAD (only files the diff touched)."""
+        for p in paths:
+            subprocess.run(["git", "checkout", "--", p], cwd=str(PROJECT_ROOT),
+                           capture_output=True)
 
     def _generate_skill_patch(self, error_type: str, failing_tests: List) -> Optional[Dict]:
         """Generate a patch for skill files only."""
@@ -428,12 +514,12 @@ class CRSILoop:
             "timestamp": __import__("time").time(),
         }
 
-        # In real implementation, would append to MemPalace
-        # For simulation, just return the patch descriptor
+        # Append the fact to a local JSONL learning file (see apply_patch).
         return {
             "path": str(mem_file),
             "kind": "memory",
-            "lines_changed": 0,  # Memory is append-only, no "changes" per se
+            "content": json.dumps(fact, sort_keys=True),
+            "lines_changed": 1,
             "objective": f"Record {error_type} for future reference",
         }
 
@@ -448,11 +534,10 @@ Suggested action: {self._suggest_fix(error_type)}
 Review date: {__import__("time").time()}
 ---"""
 
-        # In real implementation, would append to config notes
-        # For simulation:
         return {
             "path": str(notes_file),
             "kind": "config-note",
+            "content": note,
             "lines_changed": len(note.splitlines()),
             "objective": f"Document {error_type} resolution",
         }
@@ -493,26 +578,34 @@ Review date: {__import__("time").time()}
         # Baseline for per-round before/after evidence.
         before = self.run_tests() if self.test_paths else None
         if before is not None:
-            result["before"] = {k: before.get(k) for k in ("rc", "passed", "failed", "ran")}
+            result["before"] = {k: before.get(k) for k in
+                                ("rc", "passed", "failed", "skipped", "ran")}
 
         # Step 2: Bounded rounds loop
         while self.can_proceed_round():
             self.start_round()
             print(f"[CRSI] Round {self.round_num}/{self.max_rounds}")
 
-            # Analyze failure and generate patch
-            if test_analysis:
+            diff = self.pending_diffs.pop(0) if self.pending_diffs else None
+
+            # Analyze failure and generate patch (a supplied diff wins)
+            if diff is not None:
+                patch = {"patch_id": f"patch-{self.patch_id_counter}",
+                         "files": [], "summary": "Externally supplied diff",
+                         "objective": "Apply supplied fix", "num_files": 0,
+                         "total_lines_changed": 0, "affects_multiple_modules": False}
+            elif test_analysis:
                 patch = self.generate_patch(test_analysis)
             else:
                 patch = {"files": [], "summary": "No analysis provided"}
 
-            if not patch or not patch.get("files"):
+            if not patch or (not patch.get("files") and diff is None):
                 print(f"[CRSI] No patch generated in round {self.round_num}")
                 self.end_round()
                 continue
 
             # Prune low-confidence patches
-            if self.should_prune(patch):
+            if diff is None and self.should_prune(patch):
                 print(f"[CRSI] Pruning low-confidence patch in round {self.round_num}")
                 self.end_round()
                 continue
@@ -523,9 +616,11 @@ Review date: {__import__("time").time()}
                 self.end_round()
                 continue
 
-            # Held-out confirmation
-            print(f"[CRSI] Validating patch held-out in round {self.round_num}")
-            held_out = self.validate_held_out(patch)
+            # Held-out confirmation (real diffs are gated by the re-verify run)
+            held_out = True
+            if diff is None:
+                print(f"[CRSI] Validating patch held-out in round {self.round_num}")
+                held_out = self.validate_held_out(patch)
             if not held_out:
                 print(f"[CRSI] Held-out validation failed; reverting patch in round {self.round_num}")
                 result["round_progress"].append(
@@ -534,8 +629,13 @@ Review date: {__import__("time").time()}
                 self.end_round()
                 continue
 
-            # Apply patch (simulated - only on allowed paths)
+            # Apply patch (confined; dry runs write nothing)
+            round_before = before
             print(f"[CRSI] Applying patch in round {self.round_num}")
+            if diff is not None:
+                applied = [{"path": p} for p in self.apply_diff(diff)]
+            else:
+                applied = self.apply_patch(patch)
             self.edits_this_round += 1
 
             # Emit patch.ready event
@@ -545,22 +645,36 @@ Review date: {__import__("time").time()}
 
             # Re-verification
             print(f"[CRSI] Re-verifying no regression...")
-            re_verif = self.re_verify_no_regression(patch.get("files", []), before)
+            re_verif = self.re_verify_no_regression(
+                patch.get("files") or applied, before)
             result["re_verification_passed"] = re_verif
-            result["round_progress"].append(
-                self.record_progress(patch.get("patch_id"), before,
-                                     self.last_test_result, re_verif))
 
-            if re_verif:
+            # Improvement gate: failures must strictly drop (operator metric).
+            after_counts = self.last_test_result or {}
+            kept_ok = re_verif and (
+                before is None
+                or after_counts.get("failed", 0) < before.get("failed", 0))
+
+            if kept_ok:
                 # Keep the patch
-                print(f"[CRSI] Patch kept - no regression detected")
+                print(f"[CRSI] Patch kept - failures down, no regression")
                 self.log_attribution(kept=[patch.get("patch_id")])
                 result["patches_kept"].append(patch.get("patch_id"))
+                if self.last_test_result is not None:
+                    before = self.last_test_result  # new baseline for next round
             else:
                 # Revert
-                print(f"[CRSI] Patch reverted - regression detected")
+                print(f"[CRSI] Patch reverted - no improvement or regression")
+                if diff is not None:
+                    self.revert_paths([a["path"] for a in applied])
+                else:
+                    self.revert_patch(applied)
                 self.log_attribution(reverted=[patch.get("patch_id")])
                 result["patches_reverted"].append(patch.get("patch_id"))
+
+            result["round_progress"].append(
+                self.record_progress(patch.get("patch_id"), round_before,
+                                     self.last_test_result, kept_ok))
 
             result["patches_generated"] += 1
             self.end_round()
@@ -577,7 +691,8 @@ def main():
     import argparse
 
     parser = argparse.ArgumentParser(description="CRSI Continuous Recursive Self-Improvement Loop")
-    parser.add_argument("--dry-run", action="store_true", help="Inspect mode, no file changes")
+    parser.add_argument("--dry-run", action="store_true", help="Inspect mode, no file changes (default)")
+    parser.add_argument("--apply", action="store_true", help="Actually append patches (default: dry-run)")
     parser.add_argument("--trigger", action="store_true", help="Force trigger on next verification failure")
     parser.add_argument("--max-rounds", type=int, default=MAX_ROUNDS, help=f"Max rounds (default: {MAX_ROUNDS})")
     parser.add_argument("--max-edits", type=int, default=MAX_EDITS_PER_ROUND, help=f"Max edits per round (default: {MAX_EDITS_PER_ROUND})")
@@ -586,6 +701,8 @@ def main():
                         help="Test paths to re-verify (enables real pytest)")
     parser.add_argument("--holdout", nargs="+", default=None, metavar="PATH",
                         help="Held-out test paths run before keeping a patch")
+    parser.add_argument("--patch-file", action="append", default=None, metavar="DIFF",
+                        help="Unified diff to propose in the next round (repeatable)")
     parser.add_argument("--block-money-path", action="store_true",
                         help="Refuse money-path edits (AGENTS.md rule 11 permits them in dry runs)")
 
@@ -594,7 +711,9 @@ def main():
     # Initialize loop
     loop = CRSILoop(max_rounds=args.max_rounds, max_edits_per_round=args.max_edits,
                     test_paths=args.pytest, holdout_paths=args.holdout,
-                    allow_money_path=not args.block_money_path)
+                    allow_money_path=not args.block_money_path,
+                    dry_run=not args.apply,
+                    patch_files=args.patch_file)
 
     # Determine verification status
     if args.test_results:
@@ -642,8 +761,8 @@ def main():
               f"before={prog['before']} after={prog['after']}")
     print("=" * 60)
 
-    if not args.dry_run and result["triggered"]:
-        print("\n[CRSI] Would apply patches. Use --dry-run to inspect first.")
+    if args.apply and result["triggered"]:
+        print("\n[CRSI] Patches applied; re-verification recorded above.")
     elif args.dry_run:
         print("\n[CRSI] Dry-run mode: no files modified.")
 

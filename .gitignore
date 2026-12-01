@@ -171,3 +171,6 @@ secrets/
 # Backup files from prior lanes
 original_*.py
 wt_probe*.txt
+
+# CRSI generated notes (memory JSONL stays tracked)
+.opencode/config-notes/

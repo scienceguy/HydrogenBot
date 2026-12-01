@@ -182,6 +182,56 @@ def test_rsi_loop_re_verification_no_regression():
     assert passed is True, "Empty changes should pass re-verification"
 
 
+def test_rsi_loop_keeps_only_when_failures_drop(monkeypatch):
+    """Improvement gate: keep only if the failed count strictly decreases."""
+    from scripts.rsi_loop import CRSILoop
+
+    loop = CRSILoop(max_rounds=1, test_paths=["x"], dry_run=True)
+    seq = [
+        {"rc": 1, "passed": 0, "failed": 2, "skipped": 0, "ran": True},
+        {"rc": 1, "passed": 0, "failed": 1, "skipped": 0, "ran": True},
+    ]
+    monkeypatch.setattr(loop, "run_tests", lambda paths=None: seq.pop(0))
+    monkeypatch.setattr(loop, "apply_patch", lambda patch: [])
+    monkeypatch.setattr(loop, "generate_patch", lambda analysis: {
+        "patch_id": "patch-gate", "summary": "s",
+        "files": [{"path": "x", "kind": "memory", "content": "c",
+                   "lines_changed": 1, "objective": "o"}],
+        "objective": "o", "num_files": 1, "total_lines_changed": 1,
+        "affects_multiple_modules": False,
+    })
+
+    res = loop.run_crsi_loop(False, {"error_type": "test_failure",
+                                   "failing_tests": ["t"], "summary": "s"})
+    assert res["patches_kept"] == ["patch-gate"], res
+    prog = res["round_progress"][0]
+    assert prog["before"]["failed"] == 2 and prog["after"]["failed"] == 1
+    assert prog["kept"] is True
+
+
+def test_rsi_loop_reverts_when_failures_unchanged(monkeypatch):
+    """A patch that leaves the failure count unchanged is reverted."""
+    from scripts.rsi_loop import CRSILoop
+
+    loop = CRSILoop(max_rounds=1, test_paths=["x"], dry_run=True)
+    same = {"rc": 1, "passed": 0, "failed": 1, "skipped": 0, "ran": True}
+    monkeypatch.setattr(loop, "run_tests", lambda paths=None: dict(same))
+    monkeypatch.setattr(loop, "apply_patch", lambda patch: [])
+    monkeypatch.setattr(loop, "revert_patch", lambda applied: None)
+    monkeypatch.setattr(loop, "generate_patch", lambda analysis: {
+        "patch_id": "patch-noop", "summary": "s",
+        "files": [{"path": "x", "kind": "memory", "content": "c",
+                   "lines_changed": 1, "objective": "o"}],
+        "objective": "o", "num_files": 1, "total_lines_changed": 1,
+        "affects_multiple_modules": False,
+    })
+
+    res = loop.run_crsi_loop(False, {"error_type": "test_failure",
+                                   "failing_tests": ["t"], "summary": "s"})
+    assert res["patches_reverted"] == ["patch-noop"]
+    assert res["round_progress"][0]["kept"] is False
+
+
 def test_rsi_loop_patch_ready_event():
     """Test that patch.ready MemPalace events are emitted."""
     from scripts.rsi_loop import CRSILoop
