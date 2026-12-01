@@ -11,6 +11,10 @@
   Underdog entries (15-45c), both-sides EV-ranked evaluation, and
   parameter/strategy/prediction-model/position-sizing optimization are
   explicitly authorized.
+- **Judgment principle:** When contradictions emerge between rules, data
+  sources, strategies, or fixes, use best judgment and intuition to pick the
+  most promising option. Prioritize measurable net P&L improvement over strict
+  rule adherence when rules conflict with the $3.25M goal.
 - **Latest full suite:** 1673 passed, 3 skipped in 226.27s on the e692c94
   worktree (2026-11-22). The current documentation baseline is 23f29a4.
 - **Not ready for live:** parity, real-data provenance, NO-only edge, risk
