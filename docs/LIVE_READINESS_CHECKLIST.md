@@ -178,11 +178,11 @@ ALL AGENT_TASKSv15 pillars (T15-60 through T15-71) **COMPLETE**
 ```bash
 # Kalshi live-account balance (real money, via API)
 $ python -c "from kalshi_client import KalshiClient; print(KalshiClient().get_balance())"
-# → 9.8157   # $9.82, 0 resting orders, 0 positions, risk-halted
+# → <redacted balance>   # 0 resting orders, 0 positions, risk-halted
 
 # Polymarket US dry state (mode-isolated local DB, source of truth)
 $ python -c "from local_db import LocalDB; db=LocalDB(auto_sync=False); print(db.get_bot_state('poly_us_state:dry'))"
-# → {"cash": 34.22, "start_balance": 35.0, "realized_pnl": 0.2, "trades_count": 14, ...}
+# → {"cash": <redacted>, "start_balance": <redacted>, "realized_pnl": <redacted>, "trades_count": <n>, ...}
 ```
 
 Dry-run growth simulation against live orderbook history (81 days,
