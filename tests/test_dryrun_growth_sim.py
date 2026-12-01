@@ -200,7 +200,19 @@ def _taker_collected(tmp_path, with_spot=True):
     return str(p)
 
 
+_REAL_LOAD_DAYS = MOD.load_days
+
+
+def _days_without_spot(days):
+    """Real recorded days with the feed columns blanked, for refusal tests."""
+    df = _REAL_LOAD_DAYS(days)
+    df["spot"] = 0.0
+    df["sigma_per_min"] = 0.0
+    return df
+
+
 def test_paper_experiment_flag_does_not_relax_guards(monkeypatch, capsys):
+    monkeypatch.setattr(MOD, "load_days", _days_without_spot)
     monkeypatch.setattr(config, "PAPER_GUARDS_ENABLED", True)
     saved_aggressive = config.AGGRESSIVE_FILL
     import sys
@@ -231,9 +243,10 @@ def test_taker_mode_refuses_when_no_spot_was_recorded(tmp_path, capsys):
     assert "--taker needs spot recorded per minute" in capsys.readouterr().out
 
 
-def test_taker_mode_refuses_on_hf_history(tmp_path, capsys):
-    # The HF parquet carries no underlying spot, so --taker --days must also
-    # refuse (build_tickers has nothing to pin the gate to).
+def test_taker_mode_refuses_on_hf_history(tmp_path, capsys, monkeypatch):
+    # When the recorded days carry no underlying spot, --taker --days must
+    # refuse rather than price the gate off a mid-price fallback.
+    monkeypatch.setattr(MOD, "load_days", _days_without_spot)
     saved_aggr = config.AGGRESSIVE_FILL
     import sys
     argv = sys.argv
@@ -245,7 +258,22 @@ def test_taker_mode_refuses_on_hf_history(tmp_path, capsys):
         config.AGGRESSIVE_FILL = saved_aggr
     assert rc == 2
     out = capsys.readouterr().out
-    assert "--taker needs --collected" in out
+    assert "--taker needs spot recorded per minute" in out
+
+
+def test_taker_days_allowed_when_spot_was_recorded(tmp_path, capsys):
+    # Spot-bearing enriched days are a legitimate taker replay, not a refusal.
+    saved_aggr = config.AGGRESSIVE_FILL
+    import sys
+    argv = sys.argv
+    try:
+        sys.argv = ["dryrun_growth_sim.py", "--taker", "--days", "2026-09-29"]
+        rc = MOD.main()
+    finally:
+        sys.argv = argv
+        config.AGGRESSIVE_FILL = saved_aggr
+    assert rc == 0
+    assert "needs spot recorded" not in capsys.readouterr().out
 
 
 def test_recorded_feed_pins_gates_and_restores_them():

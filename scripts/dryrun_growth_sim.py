@@ -165,9 +165,9 @@ def build_tickers(df):
                 # parquet has none). signals.evaluate calls gates.spot_for /
                 # gates.sigma_per_min, so these are what the model gate must
                 # price against — 0.0 means "not recorded", never a guess.
-                # HF parquet has no `spot` column; use `last` (last trade price)
-                # as the contemporaneous spot proxy — real data, not invented.
-                "spot": _finite(r.get("spot") or r.get("last")),
+                # The contract's own `last` trade price is NOT the underlying
+                # spot and is never substituted for it.
+                "spot": _finite(r.get("spot")),
                 "sigma_per_min": _finite(r.get("sigma_per_min")),
             }
         # The settlement row is appended last (minute 15); prefer it over the
@@ -647,6 +647,19 @@ def main():
     else:
         df = load_days(args.days)
         tickers = build_tickers(df)
+        if args.taker:
+            # Same honesty gate as --collected: a taker replay without recorded
+            # spot must refuse rather than price off a mid-price fallback.
+            with_spot = {t: m for t, m in tickers.items()
+                         if any(b.get("spot") for b in m["book"].values())}
+            if not with_spot:
+                print("--taker needs spot recorded per minute; none of the "
+                      "%d replayed windows carries it" % len(tickers))
+                return 2
+            skipped = len(tickers) - len(with_spot)
+            if skipped:
+                print("Skipped %d windows without recorded spot" % skipped)
+            tickers = with_spot
         days_n = len(args.days)
         print(f"Loaded {len(tickers)} market windows from {len(args.days)} days "
               f"({df['series'].nunique()} series)")
