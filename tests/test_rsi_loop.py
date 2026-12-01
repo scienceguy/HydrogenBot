@@ -232,6 +232,16 @@ def test_rsi_loop_reverts_when_failures_unchanged(monkeypatch):
     assert res["round_progress"][0]["kept"] is False
 
 
+def test_rsi_loop_strips_role_headers():
+    """Output sanitizer removes role/compaction tags whole-line and inline."""
+    from scripts.rsi_loop import _sanitize_output
+
+    assert _sanitize_output("[Assistant]: hi") == "hi"
+    assert _sanitize_output("[Synthetic context]: ctx\n[User]: q") == "ctx\nq"
+    assert _sanitize_output("[Assistant tool call]: edit({})") == "edit({})"
+    assert "[User]:" not in _sanitize_output("line one\n[User]: line two")
+
+
 def test_rsi_loop_patch_ready_event():
     """Test that patch.ready MemPalace events are emitted."""
     from scripts.rsi_loop import CRSILoop

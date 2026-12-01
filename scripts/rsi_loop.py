@@ -53,10 +53,13 @@ MONEY_PATH_PATTERNS = [
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-# Safety net: never echo transcript role headers / compaction tags. The
-# authoritative fix is upstream (opencode session compaction), but CRSI output
-# must not reproduce them either.
-_CONTEXT_MARKER_RE = re.compile(r"(?im)^\s*\[(?:Assistant|Synthetic Context)\]\s*[:\-]?\s*$")
+# Safety net: never echo transcript role headers / compaction tags. Output-only
+# fix (the running harness binary is not this source tree); role prefixes are
+# stripped inline and bare markers vanish, content is kept.
+_CONTEXT_MARKER_RE = re.compile(
+    r"(?im)^[ \t]*\[(?:assistant(?: tool call)?|user|synthetic[ _]context)\]"
+    r"[ \t]*[:\-]?[ \t]*"
+)
 
 
 def _sanitize_output(text: str) -> str:
