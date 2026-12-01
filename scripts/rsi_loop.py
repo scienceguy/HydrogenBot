@@ -13,13 +13,14 @@ Wires verification-failure-triggered bounded improvement loops with:
 
 CRSI MUST ONLY operate on:
   - Skill files (.opencode/skills/)
-  - Memory files (MemPalace artifacts)
+  - Memory files (MemPalace artifacts + local JSONL)
   - Config notes (.opencode/config-notes/)
-NEVER money-path or hot-path files.
+  - Money-path files are permitted in backtests/dry runs only (AGENTS.md
+    rule 11) and require independent review before live promotion.
 
 Usage:
     python scripts/rsi_loop.py --dry-run    # inspect, no file changes
-    python scripts/rsi_loop.py              # run loop on current failures
+    python scripts/rsi_loop.py --auto --topic hydrogenbot --json
 """
 
 import json
@@ -719,10 +720,17 @@ def main():
                         help="Detect failure by running the test scope (default: tests/)")
     parser.add_argument("--topic", default="delta-crsi",
                         help="MemPalace topic for patch.ready events")
+    parser.add_argument("--json", action="store_true",
+                        help="Emit only the result JSON on stdout (logs go to stderr)")
     parser.add_argument("--block-money-path", action="store_true",
                         help="Refuse money-path edits (AGENTS.md rule 11 permits them in dry runs)")
 
     args = parser.parse_args()
+
+    json_out = None
+    if args.json:
+        json_out = sys.stdout
+        sys.stdout = sys.stderr  # logs must not pollute the JSON contract
 
     # Initialize loop
     test_paths = args.pytest or (["tests"] if args.auto else None)
@@ -736,7 +744,6 @@ def main():
     # Determine verification status
     probe = None
     if args.test_results:
-        import json
         with open(args.test_results) as f:
             test_results = json.load(f)
         verification_passed = test_results.get("passed", True)
@@ -792,6 +799,10 @@ def main():
         print("\n[CRSI] Patches applied; re-verification recorded above.")
     elif args.dry_run:
         print("\n[CRSI] Dry-run mode: no files modified.")
+
+    if json_out is not None:
+        sys.stdout = json_out
+        print(json.dumps(result, default=str))
 
 
 if __name__ == "__main__":

@@ -264,6 +264,25 @@ def test_rsi_loop_green_baseline_recorded(tmp_path):
     assert res["round_progress"][0]["patch_id"] == "baseline"
 
 
+def test_rsi_loop_json_contract(tmp_path):
+    """--json prints only the result JSON on stdout (job runner contract)."""
+    import json
+    import subprocess
+    import sys
+
+    test_file = tmp_path / "test_json_ok.py"
+    test_file.write_text("def test_ok():\n    assert True\n")
+    root = Path(__file__).resolve().parents[1]
+    proc = subprocess.run(
+        [sys.executable, str(root / "scripts" / "rsi_loop.py"),
+         "--auto", "--json", "--pytest", str(test_file)],
+        cwd=str(root), capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 0, proc.stderr[-500:]
+    parsed = json.loads(proc.stdout)
+    assert parsed["triggered"] is False
+    assert parsed["before"]["failed"] == 0
+
+
 def test_rsi_loop_patch_ready_event():
     """Test that patch.ready MemPalace events are emitted."""
     from scripts.rsi_loop import CRSILoop
