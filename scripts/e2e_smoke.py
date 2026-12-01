@@ -781,6 +781,17 @@ def check_pillar_7_poly_e2e(db) -> tuple:
         trader_obj.scan_markets = fake_scan
         trader_obj.preview_order = lambda slug, side, price, qty, good_till_time=None: True
 
+        # Correlated reservation fails closed without fresh snapshots for every
+        # shared venue carrying the asset; seed both dry venues for BTC on the
+        # cross-venue reservation DB (separate from the trader state DB).
+        from local_db import get_shared_exposure_db
+        reservation_db = get_shared_exposure_db()
+        now = time.time()
+        for venue in ("kalshi", "polymarket_us"):
+            reservation_db.upsert_venue_snapshot(
+                venue=venue, mode="dry", cash=100.0, exposure=0.0,
+                exposures={"BTC": 0.0}, source_ts=now, written_at=now)
+
         with _MockN8n() as mock:
             trader_obj.cycle()  # cycle 1: place + fill
             pos_slugs = [p["slug"] for p in trader_obj.state.get("positions", [])]
