@@ -3171,3 +3171,21 @@ def test_day0_rejects_missing_or_non_finite_numeric_cash(
     put._record_day0_snapshot()
     assert db.get_day0_balance("polymarket") is None
     db.close()
+
+
+def test_fill_model_epoch_isolation_fires_on_single_existing_model(tmp_path, monkeypatch):
+    """Gamma: len(existing_models)>1 let a taker->maker switch through."""
+    import json
+    import poly_us_trader as put
+    monkeypatch.setattr(config, "PM_PAPER_FILL_MODEL", "maker")
+    state_file = tmp_path / "state.json"
+    state_file.write_text(json.dumps({
+        "cash": 30.0, "start_balance": 35.0, "realized_pnl": 0.0,
+        "trades_count": 0,
+        "positions": [{"slug": "s", "paper_fill_model": "taker"}],
+        "resting_orders": [],
+    }))
+    monkeypatch.setattr(put, "STATE_FILE", state_file)
+    t = put.PolyUSPaperTrader(initial_cash=35.0, reset=False, live_mode=False)
+    # New entries must be disabled until the operator resets the epoch.
+    assert t.paper_fill_model is None

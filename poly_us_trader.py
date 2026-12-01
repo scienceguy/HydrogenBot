@@ -593,7 +593,7 @@ class PolyUSPaperTrader:
         for o in self.state.get("resting_orders") or []:
             m = o.get("paper_fill_model", "taker" if o.get("state") != "resting" else "taker")
             existing_models.add(m)
-        if existing_models and self.paper_fill_model not in existing_models and len(existing_models) > 1:
+        if existing_models and self.paper_fill_model not in existing_models:
             log.warning("State already mixes fill models %s; refusing to switch to %s — run --reset first",
                         sorted(existing_models), self.paper_fill_model)
             self.paper_fill_model = None  # disable new entries until reset

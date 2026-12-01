@@ -7,6 +7,7 @@ making real network calls.
 from __future__ import annotations
 
 import sys
+import time
 from datetime import datetime, timezone
 
 
@@ -566,7 +567,8 @@ def test_utc_to_naive_et_round_trips_both_dst_halves():
 def test_ladder_fetch_budget_stops_blocking(monkeypatch):
     """Past the per-window budget, reuse the cache instead of calling REST."""
     import crossvenue
-    ladder = object()
+    from datetime import timedelta
+    ladder = crossvenue.Ladder("kalshi", "BTC", datetime.now(timezone.utc) + timedelta(hours=1))
     crossvenue._LADDER_CACHE["EV"] = (0.0, ladder)  # stale but present
     crossvenue._ladder_fetch_spent = crossvenue._LADDER_FETCH_BUDGET
     called = []
@@ -574,3 +576,17 @@ def test_ladder_fetch_budget_stops_blocking(monkeypatch):
                         type("R", (), {"get": staticmethod(lambda *a, **k: called.append(1))}))
     assert crossvenue.fetch_kalshi_ladder("EV") is ladder
     assert not called  # no new HTTP call was made
+
+
+def test_expired_ladder_is_never_returned(monkeypatch):
+    """Gamma: an expired event must not drive entries from any cache path."""
+    import crossvenue
+    from datetime import timedelta
+    expired = crossvenue.Ladder("kalshi", "BTC",
+                                datetime.now(timezone.utc) - timedelta(minutes=1))
+    crossvenue._LADDER_CACHE["OLD"] = (time.time(), expired)
+    # Fresh-enough cache entry, but the event is already over.
+    assert crossvenue.fetch_kalshi_ladder("OLD") is None
+    # And the budget-exhausted fallback cannot return it either.
+    crossvenue._ladder_fetch_spent = crossvenue._LADDER_FETCH_BUDGET
+    assert crossvenue.fetch_kalshi_ladder("OLD") is None

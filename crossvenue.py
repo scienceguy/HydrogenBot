@@ -168,7 +168,10 @@ def fetch_kalshi_ladder(event_ticker: str, timeout: int = 20) -> Optional[Ladder
     now = time.time()
     hit = _LADDER_CACHE.get(event_ticker)
     if hit and now - hit[0] < _LADDER_CACHE_TTL:
-        return hit[1]
+        expiry = getattr(hit[1], "expiry_et", None)
+        if expiry is None or expiry > datetime.now(timezone.utc):
+            return hit[1]
+        return None  # expired event: never drive an entry from it
     # Bound TOTAL blocking per TTL window, not just per call: six candidates
     # must not be able to stretch a 15s cycle. Past the budget we reuse the
     # cached ladder (or return None) instead of waiting on the venue again.
@@ -178,7 +181,11 @@ def fetch_kalshi_ladder(event_ticker: str, timeout: int = 20) -> Optional[Ladder
         _ladder_window_start = window
         _ladder_fetch_spent = 0.0
     if _ladder_fetch_spent >= _LADDER_FETCH_BUDGET:
-        return hit[1] if hit else None
+        # Reuse only an unexpired ladder: an expired event must not drive entries.
+        expiry = getattr(hit[1], "expiry_et", None) if hit else None
+        if expiry is not None and expiry > datetime.now(timezone.utc):
+            return hit[1]
+        return None
     timeout = min(timeout, 3.0)
     _fetch_started = time.monotonic()
     try:
