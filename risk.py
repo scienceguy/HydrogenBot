@@ -538,14 +538,22 @@ class RiskManager:
         """
         if market is None:
             return True  # no data = stale
-        # Check close_time freshness
-        ct = _parse_api_time(market.get("close_time", ""))
+        # Check close_time freshness — accept MarketInfo object or dict
+        ct = None
+        if hasattr(market, "close_time") and market.close_time is not None:
+            ct = market.close_time
+        elif isinstance(market, dict):
+            ct = _parse_api_time(market.get("close_time", ""))
         if ct is not None:
             age = (time.time() - ct.timestamp())
             if age > max_age_seconds:
                 return True
         # Check open_time freshness too
-        ot = _parse_api_time(market.get("open_time", ""))
+        ot = None
+        if hasattr(market, "open_time") and market.open_time is not None:
+            ot = market.open_time
+        elif isinstance(market, dict):
+            ot = _parse_api_time(market.get("open_time", ""))
         if ot is not None:
             age = (time.time() - ot.timestamp())
             if age > max_age_seconds:
