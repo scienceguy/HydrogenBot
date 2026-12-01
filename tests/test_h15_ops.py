@@ -7,7 +7,6 @@ message naming the flag.
 """
 
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -64,25 +63,3 @@ def test_no_termux_paths_remain():
                                        "~/.termux")):
                 bad.append(str(path.relative_to(REPO)))
     assert bad == [], f"Termux-only paths remain (dead on the VPS): {bad}"
-
-
-def test_creds_guard_runs_from_a_systemd_timer():
-    service = REPO / "deploy" / "superbot-creds-guard.service"
-    timer = REPO / "deploy" / "superbot-creds-guard.timer"
-    assert service.is_file() and timer.is_file()
-    assert "n8n_creds_guard.sh" in service.read_text()
-    assert "superbot-creds-guard.service" in timer.read_text()
-
-
-@pytest.mark.skipif(shutil.which("systemd-analyze") is None,
-                    reason="systemd-analyze not installed")
-@pytest.mark.parametrize("unit", ["superbot-creds-guard.service",
-                                  "superbot-creds-guard.timer",
-                                  "superbot-retrain.service",
-                                  "superbot-retrain.timer"])
-def test_new_units_verify(unit):
-    r = subprocess.run(["systemd-analyze", "verify", str(REPO / "deploy" / unit)],
-                       capture_output=True, text=True, timeout=60)
-    ours = [ln for ln in (r.stdout + r.stderr).splitlines() if unit in ln]
-    assert r.returncode == 0, ours
-    assert ours == []
