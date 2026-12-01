@@ -514,3 +514,28 @@ def test_check_calls_check_halt_and_reset(monkeypatch):
     assert reason == "ok"
 
 
+
+
+def test_replay_clock_accepts_history_but_wall_clock_refuses():
+    """Alpha should-fix: the replay exception must not leak into production."""
+    from datetime import datetime, timezone
+    from market_finder import MarketInfo
+    rm = RiskManager()
+    event_ts = 1_700_000_000.0
+    market = MarketInfo(
+        ticker="KXBTC15M-TEST", series="KXBTC15M",
+        close_time=datetime.fromtimestamp(event_ts + 900, tz=timezone.utc),
+        strike=100.0, strike_type="greater", yes_bid=90, yes_ask=91,
+        no_bid=9, no_ask=10, yes_liquidity=100, no_liquidity=100,
+        minutes_left=5.0)
+    # Judged at the event time the market is fresh, so no stale-data refusal.
+    allowed, reason = rm.check(cash=100.0, exposure=0.0, trade_cost=1.0,
+                               ticker="KXBTC15M-TEST", market=market,
+                               side="yes", now=event_ts)
+    assert "stale" not in reason.lower()
+    # Judged at today's wall clock the same market is ancient and must refuse.
+    allowed_live, reason_live = rm.check(cash=100.0, exposure=0.0, trade_cost=1.0,
+                                         ticker="KXBTC15M-TEST", market=market,
+                                         side="yes")
+    assert allowed_live is False
+    assert "stale" in reason_live.lower()
