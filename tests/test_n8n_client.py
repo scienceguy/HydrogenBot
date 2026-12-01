@@ -259,9 +259,9 @@ class TestN8nHealthCheck:
         """n8n_health_check returns True when webhook succeeds."""
         from n8n_client import n8n_health_check, get_client
 
-        # Get the global client instance and mock its execute_webhook
+        # Get the global client instance and mock its signed webhook call.
         client = get_client()
-        with patch.object(client, "execute_webhook", return_value={}):
+        with patch.object(client, "_execute_webhook_signed", return_value={}):
             assert n8n_health_check() is True
 
     def test_n8n_health_check_returns_false_on_error(self, monkeypatch):
@@ -269,7 +269,8 @@ class TestN8nHealthCheck:
         from n8n_client import n8n_health_check, get_client
 
         client = get_client()
-        with patch.object(client, "execute_webhook", side_effect=Exception("Connection error")):
+        with patch.object(client, "_execute_webhook_signed",
+                          side_effect=Exception("Connection error")):
             assert n8n_health_check() is False
 
 def test_load_api_key_parses_kv_file(monkeypatch, tmp_path):
@@ -1416,11 +1417,36 @@ class TestOutboxMetrics:
 class TestHealthCheckDetails:
     def test_health_check_uses_monitor_webhook_synchronously(self, monkeypatch):
         client = N8nClient(api_key="k")
-        with patch.object(client, "execute_webhook", return_value={"ok": True}) as mock_exec:
+        with patch.object(client, "_execute_webhook_signed",
+                          return_value={"ok": True}) as mock_exec:
             monkeypatch.setattr(n8n_client, "_client", client)
             assert n8n_client.n8n_health_check() is True
             mock_exec.assert_called_once_with(
-                "superbot-monitor", {"action": "health_check"}, fire_and_forget=False)
+                "superbot-monitor", {"action": "health_check"}, "POST",
+                TELEMETRY_WEBHOOK_TIMEOUT, 1)
+
+    def test_health_check_passes_header_auth_with_signed_webhook(self, monkeypatch):
+        """The n8n API credential cannot satisfy the webhook's headerAuth."""
+        monkeypatch.setattr(config, "SUPERBOT_WEBHOOK_SECRET", "health-secret")
+        monkeypatch.setattr(config, "SUPERBOT_GATE_KEY", "health-gate")
+        client = N8nClient(api_key="api-key-is-not-webhook-auth")
+        monkeypatch.setattr(client.session, "request",
+                            lambda *a, **k: _err_resp(403))
+
+        def webhook_request(method, url, data=None, headers=None, timeout=None):
+            body = data.decode("utf-8")
+            ok, _ = n8n_webhook_auth.verify_request(
+                headers.get("X-Superbot-Timestamp"),
+                headers.get("X-Superbot-Nonce"), body,
+                headers.get("X-Superbot-Signature"))
+            if not ok or headers.get("X-Superbot-Key") != "health-gate":
+                return _err_resp(403)
+            return _ok_resp({"ok": True})
+
+        monkeypatch.setattr(client._webhook_session, "request", webhook_request)
+        monkeypatch.setattr(n8n_client, "_client", client)
+
+        assert n8n_client.n8n_health_check() is True
 
 
 class TestGetClientSingleton:

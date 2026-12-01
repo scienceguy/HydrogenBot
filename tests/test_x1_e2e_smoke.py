@@ -67,6 +67,7 @@ def test_smoke_subprocess_ignores_hostile_env(tmp_path):
     env = {**os.environ,
            "SUPERBOT_DATA_DIR": str(decoy_dir),
            "SUPERBOT_LOCAL_DB_PATH": str(decoy_db)}
+    env.pop("SUPERBOT_WEBHOOK_SECRET_OPERATOR", None)
 
     proc = subprocess.run([sys.executable, "scripts/e2e_smoke.py"],
                           cwd=REPO, env=env,

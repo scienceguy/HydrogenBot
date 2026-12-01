@@ -778,9 +778,11 @@ def n8n_health_check() -> bool:
     """
     try:
         client = get_client()
-        # Use the monitor webhook for health checks - it's ack-only by design.
-        # Use fire_and_forget=False for synchronous execution to get actual response.
-        _ = client.execute_webhook("superbot-monitor", {"action": "health_check"}, fire_and_forget=False)
+        # The monitor's headerAuth requires the signed webhook session, not the
+        # n8n REST API session (whose X-N8N-API-KEY is rejected with 403).
+        _ = client._execute_webhook_signed(
+            "superbot-monitor", {"action": "health_check"}, "POST",
+            TELEMETRY_WEBHOOK_TIMEOUT, 1)
         # If we get here without exception, the webhook succeeded
         return True
     except Exception:

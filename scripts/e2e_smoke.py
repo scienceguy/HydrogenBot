@@ -850,6 +850,9 @@ def run_all() -> list:
     Returns a list of (pillar, ok, detail) tuples. Never raises."""
     saved_secret = config.SUPERBOT_WEBHOOK_SECRET
     config.SUPERBOT_WEBHOOK_SECRET = WEBHOOK_SECRET
+    operator_key = "SUPERBOT_WEBHOOK_SECRET_OPERATOR"
+    saved_operator_secret = os.environ.get(operator_key)
+    os.environ[operator_key] = WEBHOOK_SECRET
     pinned = {
         "AGGRESSIVE_FILL": True,
         "PM_PAPER_FILL_MODEL": "taker",
@@ -921,6 +924,10 @@ def run_all() -> list:
         results.append(("setup", False, f"temporary LocalDB failed: {e}"))
     finally:
         config.SUPERBOT_WEBHOOK_SECRET = saved_secret
+        if saved_operator_secret is None:
+            os.environ.pop(operator_key, None)
+        else:
+            os.environ[operator_key] = saved_operator_secret
         for key, value in saved_config.items():
             setattr(config, key, value)
         # Restore the caller's env so embedded/pytest use doesn't clobber the

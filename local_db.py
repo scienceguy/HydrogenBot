@@ -1117,7 +1117,8 @@ class LocalDB:
                 return rows
             except sqlite3.OperationalError as e:
                 conn.rollback()
-                if attempt or e.sqlite_errorcode != sqlite3.SQLITE_BUSY_SNAPSHOT:
+                if attempt or e.sqlite_errorcode not in (
+                        sqlite3.SQLITE_BUSY, sqlite3.SQLITE_BUSY_SNAPSHOT):
                     raise
             except Exception:
                 conn.rollback()

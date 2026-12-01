@@ -399,3 +399,42 @@ def test_mark_sent_recovers_from_stale_snapshot(tmp_path):
         check.close()
     assert status == "sent"
     assert delivered_at
+
+
+def test_outbox_write_retries_sqlite_busy(tmp_path):
+    """A generic SQLITE_BUSY from a competing writer is retryable too."""
+    db = _db(tmp_path)
+    row_id = db.insert_outbox_event(
+        "risk.halt", '{}', "critical", "kalshi", "dry", "busy-claim"
+    )
+    conn = db._get_conn()
+    conn.execute("PRAGMA busy_timeout=0")
+    blocker = sqlite3.connect(db.db_path)
+    blocker.execute("BEGIN IMMEDIATE")
+
+    class UnlockOnRollback:
+        def execute(self, sql, params=()):
+            return conn.execute(sql, params)
+
+        def commit(self):
+            return conn.commit()
+
+        def rollback(self):
+            blocker.rollback()
+            return conn.rollback()
+
+    try:
+        rows = db._execute_outbox_write(
+            UnlockOnRollback(),
+            "UPDATE event_outbox SET status = 'sending' WHERE id = ? RETURNING id",
+            (row_id,),
+        )
+    finally:
+        if blocker.in_transaction:
+            blocker.rollback()
+        blocker.close()
+
+    assert [tuple(row) for row in rows] == [(row_id,)]
+    assert conn.execute(
+        "SELECT status FROM event_outbox WHERE id = ?", (row_id,)
+    ).fetchone()[0] == "sending"
