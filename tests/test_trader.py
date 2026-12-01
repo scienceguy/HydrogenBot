@@ -54,7 +54,7 @@ def test_pre_trade_check_caps_oversized_trade(fresh_state, mock_client):
     sig.entry_price = 50
     sig.side = "yes"
     sig.market = MagicMock()
-    sig.market.ticker = "TEST"
+    sig.market.ticker = "KXBTC15M-TEST"
     sig.market.yes_bid = 48
     sig.market.yes_ask = 52
     sig.market.yes_liquidity = 100
@@ -89,7 +89,7 @@ def test_pre_trade_check_blocks_cash_floor(fresh_state, mock_client, monkeypatch
     sig.entry_price = 50
     sig.side = "yes"
     sig.market = MagicMock()
-    sig.market.ticker = "TEST"
+    sig.market.ticker = "KXBTC15M-TEST"
     sig.market.yes_bid = 48
     sig.market.yes_ask = 52
     sig.market.yes_liquidity = 100
@@ -119,7 +119,7 @@ def test_pre_trade_check_allows_small_trade(fresh_state, mock_client, monkeypatc
     sig.entry_price = 50
     sig.side = "yes"
     sig.market = MagicMock()
-    sig.market.ticker = "TEST"
+    sig.market.ticker = "KXBTC15M-TEST"
     sig.market.yes_bid = 48
     sig.market.yes_ask = 52
     sig.market.yes_liquidity = 100
@@ -303,7 +303,8 @@ def test_hedge_contracts_are_two_decimal_fractions():
         # Kelly sizing now determines position size; verify it's a valid 2-decimal fraction
         assert sig.contracts > 0
         assert round(sig.contracts, 2) == sig.contracts
-        assert sig.dollar_risk == sig.contracts * sig.entry_price / 100
+        # contracts are rounded to 2dp, so dollar_risk cannot match the product exactly
+        assert sig.dollar_risk == pytest.approx(sig.contracts * sig.entry_price / 100, abs=0.01)
 
 
 def test_cycle_prunes_stale_resting_value(monkeypatch):

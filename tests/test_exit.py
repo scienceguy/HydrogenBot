@@ -42,6 +42,7 @@ def paper_fills(monkeypatch):
 def exits_on(monkeypatch):
     monkeypatch.setattr(trader.config, "EXIT_ENABLED", True)
     monkeypatch.setattr(trader.config, "EXIT_TAKE_PROFIT_CENTS", 20)
+    monkeypatch.setattr(trader.config, "EXIT_MAKER_TAKE_PROFIT", False)
     monkeypatch.setattr(trader.config, "EXIT_STOP_LOSS_CENTS", 10)
     monkeypatch.setattr(trader.config, "EXIT_MIN_MINUTES_LEFT", 1.0)
     saved = dict(trader.state.positions)

@@ -765,7 +765,8 @@ class TestEntryFee:
         """Gate 4 denies when momentum opposes trade and GATES_MOMENTUM_DENY_MISALIGNED=True."""
         market = MockMarket(strike=95000.0, minutes_left=8.0)
         gates._momentum_cache.clear()
-        with patch.object(config, 'GATES_MOMENTUM_ENABLED', True):
+        with patch.object(config, 'GATES_SHADOW_MODE', False):
+          with patch.object(config, 'GATES_MOMENTUM_ENABLED', True):
             with patch.object(config, 'GATES_TIME_DECAY_ENABLED', True):
                 with patch.object(config, 'GATES_MOMENTUM_DENY_MISALIGNED', True):
                     with patch.object(config, 'GATES_ATR_ENABLED', False):
