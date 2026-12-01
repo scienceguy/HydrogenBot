@@ -230,6 +230,8 @@ class KalshiWebSocket:
         self._position_cache: Dict[str, Dict] = {}
         # CF Benchmarks index cache: index_id -> (value, receive_timestamp)
         self._cfb_cache: Dict[str, Tuple[float, float]] = {}
+        # index_id -> {"avg_60s_data": {...}, "last_60s_windowed_average_15min": {...}}
+        self._cfb_avg_cache: Dict[str, Dict[str, Dict]] = {}
 
     def _load_private_key(self) -> rsa.RSAPrivateKey:
         """Load RSA private key from file or inline content."""
@@ -473,6 +475,12 @@ class KalshiWebSocket:
         value, receive_ts = entry
         age = max(0.0, time.time() - receive_ts)
         return value, age
+
+    def get_cfb_averages(self, index_id: str) -> Dict[str, Dict]:
+        """Latest received settlement windows (avg_60s_data and the 15-min
+        last_60s windowed average), each with value/window_size/window bounds
+        and receive time. Empty dict if none has arrived."""
+        return dict(self._cfb_avg_cache.get(index_id, {}))
 
     def get_cfb_index_ids(self) -> List[str]:
         """Get list of CF Benchmarks index IDs currently cached."""
@@ -825,13 +833,25 @@ class KalshiWebSocket:
             payload = await self._parse_cfb_frame(data)
             if payload is None:
                 return
-            index_id = payload.get("index_id") or payload.get("symbol")
+            msg = data.get("msg", data) if isinstance(data, dict) else {}
+            index_id = (payload.get("index_id") or payload.get("symbol")
+                        or msg.get("index_id"))
             if not index_id:
                 return
             value = payload.get("current") or payload.get("value") or payload.get("price")
             if value is not None:
                 self._cfb_cache[index_id] = (float(value), time.time())
                 log.debug("CFB value updated: %s = %f", index_id, float(value))
+            # msg.avg_60s_data / msg.last_60s_windowed_average_15min are siblings
+            # of msg.data, not fields inside it; they are the exact settlement
+            # inputs Kalshi uses. Keep the last received window intact.
+            for key in ("avg_60s_data", "last_60s_windowed_average_15min"):
+                window = msg.get(key)
+                if isinstance(window, dict) and "value" in window:
+                    self._cfb_avg_cache.setdefault(index_id, {})[key] = {
+                        **window,
+                        "received_ts": time.time(),
+                    }
         except json.JSONDecodeError as e:
             log.warning("Failed to parse cfbenchmarks_value data: %s", e)
         except Exception as e:

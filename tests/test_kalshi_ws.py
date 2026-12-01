@@ -305,6 +305,40 @@ class TestKalshiWebSocketCFBMessageHandling:
         assert value == 62000.0
         assert age is not None and age < 1.0
 
+    def test_handle_cfb_value_stores_settlement_windows(self, ws_client):
+        """The documented frame carries averages as siblings of msg.data."""
+        import asyncio
+
+        raw_frame = json.dumps({"id": "BRTI", "time": 1710000000123,
+                                "value": 68000.12})
+        message = {
+            "type": WS_MSG_CFB_VALUE,
+            "msg": {
+                "index_id": "BRTI",
+                "received_at": 1710000000123,
+                "data": raw_frame,
+                "avg_60s_data": {
+                    "value": "68000.12000000", "window_size": 3,
+                    "window_start_ts_ms": 1709999940123,
+                    "window_end_ts_exclusive": 1710000000123,
+                },
+                "last_60s_windowed_average_15min": {
+                    "value": "68000.23000000", "window_size": 14,
+                    "window_start_ts_ms": 1709999980000,
+                    "window_end_ts_exclusive": 1710000000123,
+                },
+            },
+        }
+
+        asyncio.run(ws_client._handle_message(json.dumps(message)))
+
+        averages = ws_client.get_cfb_averages("BRTI")
+        assert averages["avg_60s_data"]["window_size"] == 3
+        assert averages["avg_60s_data"]["value"] == "68000.12000000"
+        assert averages["last_60s_windowed_average_15min"]["window_size"] == 14
+        assert averages["avg_60s_data"]["received_ts"] > 0
+        assert ws_client.get_cfb_value("BRTI") == 68000.12
+
     def test_handle_cfb_value_5hz_lean_frame(self, ws_client):
         """Parse a lean cfbenchmarks_value_5hz frame (no averages)."""
         import asyncio
