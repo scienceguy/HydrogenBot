@@ -78,6 +78,7 @@ HF_REPO = "papylove/kalshi-15m-data"
 # shared scratch dir is the fallback (AGENTS.md: never bare /tmp).
 SCRATCH = Path(os.environ.get("TMPDIR") or "/tmp/opencode")
 HF_CACHE = SCRATCH / "hf_cache"
+ENRICHED_DIR = SCRATCH / "enriched"
 
 # Keep the sim offline: KL divergence hits Polymarket and is a veto metric,
 # not an edge; the historical parquet has no venue ladder for it.
@@ -96,11 +97,20 @@ from signals import floor_contracts  # noqa: E402
 # ═════════════════════════════════════════════════════════════════════
 
 def load_days(days):
-    """Load quote_history parquet for each day (cached under HF_CACHE)."""
+    """Load quote_history parquet for each day (cached under HF_CACHE).
+
+    Uses an enriched parquet (``quote_history_{day}.enriched.parquet`` with
+    `spot` and `sigma_per_min` columns from scripts/enrich_spot.py) when
+    available, otherwise falls back to the raw HF parquet.
+    """
     import pandas as pd
     HF_CACHE.mkdir(parents=True, exist_ok=True)
     frames = []
     for day in days:
+        enriched = ENRICHED_DIR / f"quote_history_{day}.enriched.parquet"
+        if enriched.exists():
+            frames.append(pd.read_parquet(enriched))
+            continue
         local = HF_CACHE / f"quote_history_{day}.parquet"
         if not local.exists():
             from huggingface_hub import hf_hub_download
