@@ -2171,6 +2171,7 @@ class PolyUSPaperTrader:
                     "source": "crossvenue_kalshi_cdf" if kalshi_cdf_edge else "crossvenue",
                     "kalshi_cdf_comparison": kalshi_cdf_edge is not None,
                 }
+                return result
         # Fallback branch has no model of its own: only trade markets a model can
         # score (crypto with strike + spot), unless PM_ALLOW_UNMODELLED=true (R6).
         modelable = bool(strike_val and spot and spot > 0)
