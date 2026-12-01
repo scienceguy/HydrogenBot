@@ -513,16 +513,6 @@ def get_regime_threshold(regime: str = None) -> int:
     return _regime_entry_threshold(regime)
 
 
-def _measured_q_floor():
-    """Return the measured Wilson 95% holdout lower bound q floor.
-    
-    This is used in gate3 to floor the Brownian q at a measured win rate
-    rather than the theoretical 0.9928, preventing the model from modelling
-    away genuine tail edges.
-    """
-    # This would integrate with the test data, for now return None
-    return None
-
 def _write_log(rec: dict) -> None:
     """Append one line, but only when a candidate's decision changes.
 
