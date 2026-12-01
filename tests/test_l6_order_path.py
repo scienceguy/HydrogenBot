@@ -46,9 +46,25 @@ def _book_ok():
     return patch("polymarket_us_client.get_market_book", return_value=book)
 
 
-def _opp(slug="l6-market"):
+def _opp(slug="l6-btc-market"):
     return {"slug": slug, "question": "Q", "side": "yes", "price": 0.90,
-            "ref_prob": 0.98}
+            "ref_prob": 0.98, "depth_at_price": 100.0}
+
+
+@pytest.fixture(autouse=True)
+def _reservation_db(monkeypatch, tmp_path):
+    """Correlated reservation fails closed without fresh venue snapshots;
+    give these order-path tests an isolated pre-seeded reservation DB."""
+    import local_db
+    db = local_db.LocalDB(db_path=str(tmp_path / "shared_exposure.db"),
+                          auto_sync=False)
+    now = time.time()
+    for venue in local_db.LocalDB.SHARED_EXPOSURE_VENUES:
+        db.upsert_venue_snapshot(venue=venue, mode="dry", cash=100.0,
+                                 exposure=0.0, exposures={"BTC": 0.0},
+                                 source_ts=now, written_at=now)
+    monkeypatch.setattr("poly_us_trader.get_shared_exposure_db", lambda: db)
+    yield db
 
 
 @pytest.fixture(autouse=True)
@@ -57,9 +73,12 @@ def _machinery_pins(monkeypatch):
     # ledger batching) with YES-side opportunities; the NO_ONLY strategy gate
     # is pinned off here (its own coverage lives in test_poly_us_trader.py).
     monkeypatch.setattr(config, "NO_ONLY", False)
+    # .env enables shadow mode, which deliberately re-previews every order;
+    # these tests assert the production once-per-(slug, side) cache.
+    monkeypatch.setattr(config, "GATES_SHADOW_MODE", False)
 
 
-def _run_paper_buy(trader, slug="l6-market"):
+def _run_paper_buy(trader, slug="l6-btc-market"):
     """One full paper-taker order flow with the venue mocked at the HTTP edge."""
     with _venue_preview_ok(), _book_ok():
         return trader.execute_paper_trade(_opp(slug))

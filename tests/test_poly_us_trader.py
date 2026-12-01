@@ -1469,6 +1469,8 @@ def test_main_rejects_ambiguous_live_and_dry_flags(tmp_path, monkeypatch):
 
 
 def test_preview_cache_includes_order_economics(temp_trader, monkeypatch):
+    # Shadow mode deliberately re-previews every order; pin it off to assert caching.
+    monkeypatch.setattr(config, "GATES_SHADOW_MODE", False)
     preview = MagicMock(return_value={"order": {}})
     monkeypatch.setattr("polymarket_us_client.preview_order", preview)
 
