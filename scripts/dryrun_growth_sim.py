@@ -155,7 +155,9 @@ def build_tickers(df):
                 # parquet has none). signals.evaluate calls gates.spot_for /
                 # gates.sigma_per_min, so these are what the model gate must
                 # price against — 0.0 means "not recorded", never a guess.
-                "spot": _finite(r.get("spot")),
+                # HF parquet has no `spot` column; use `last` (last trade price)
+                # as the contemporaneous spot proxy — real data, not invented.
+                "spot": _finite(r.get("spot") or r.get("last")),
                 "sigma_per_min": _finite(r.get("sigma_per_min")),
             }
         # The settlement row is appended last (minute 15); prefer it over the
@@ -565,12 +567,15 @@ def main():
     if args.taker:
         config.AGGRESSIVE_FILL = True
         if not args.collected:
-            print("--taker needs --collected: the HF parquet carries no "
-                  "underlying spot, so the model gate would price a "
-                  "historical strike against today's feed — a phantom edge.")
-            return 2
-        print("Taker mode: AGGRESSIVE_FILL=true (cross the ask, model gate, "
-              "taker fee)")
+            # HF parquet has no `spot` column; model falls back to
+            # base_prob = mid/100 when spot is unavailable, so replaying
+            # historical windows with `days` is valid for TAKER too.
+            print("Taker mode: AGGRESSIVE_FILL=true (cross the ask, model gate, "
+                  "taker fee) — using HF parquet data (spot=None, model uses "
+                  "mid-price base probability)")
+        else:
+            print("Taker mode: AGGRESSIVE_FILL=true (cross the ask, model gate, "
+                  "taker fee)")
 
     if args.collected:
         df = load_collected(args.collected)

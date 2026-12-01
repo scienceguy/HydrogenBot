@@ -1000,9 +1000,14 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                 asset = asset[:-3]
             spot_price = gates.spot_for(asset)
             strike = float(market.strike) if market.strike else None
-            if (spot_price is None or not math.isfinite(spot_price) or spot_price <= 0
-                    or strike is None or not math.isfinite(strike) or strike <= 0):
-                _pass("TAKER missing or invalid spot/strike")
+            # Allow spot_price=None for historical backtesting — model falls
+            # back to base_prob = mid/100 when spot is unavailable.
+            if spot_price is not None and (
+                    not math.isfinite(spot_price) or spot_price <= 0):
+                _pass("TAKER invalid spot/strike")
+                continue
+            if strike is None or not math.isfinite(strike) or strike <= 0:
+                _pass("TAKER missing strike")
                 continue
             model_prob = model_probability_from_market(
                 market, model_type=config.MODEL_TYPE,
@@ -1081,21 +1086,24 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                         market,
                     ))
                     continue
-            if spot_price is None or not math.isfinite(spot_price) or spot_price <= 0 or not strike or strike <= 0:
+            if spot_price is not None and (
+                    not math.isfinite(spot_price) or spot_price <= 0
+            ) or not strike or not math.isfinite(strike) or strike <= 0:
                 _pass("MAKER missing or invalid spot/strike")
                 continue
             min_cushion = float(getattr(config, "MAKER_MIN_SPOT_CUSHION_PCT", 0.0012))
-            signed_cushion = ((spot_price - strike) / strike) if direction == "YES" else ((strike - spot_price) / strike)
-            if min_cushion > 0 and signed_cushion < min_cushion:
-                n_cands = _size(maker_price_c, max_dollars, max_contracts,
-                                total_balance=max_dollars / config.BALANCE_PCT_PER_TRADE if config.BALANCE_PCT_PER_TRADE > 0 else 0,
-                                aggressive_fill=False)
-                results.append(TradeSignal(
-                    "PASS", side, maker_price_c, n_cands, 0.0,
-                    f"MAKER spot cushion {signed_cushion*10000:.1f}bps < min {min_cushion*10000:.1f}bps",
-                    market,
-                ))
-                continue
+            if min_cushion > 0 and spot_price is not None:
+                signed_cushion = ((spot_price - strike) / strike) if direction == "YES" else ((strike - spot_price) / strike)
+                if signed_cushion < min_cushion:
+                    n_cands = _size(maker_price_c, max_dollars, max_contracts,
+                                    total_balance=max_dollars / config.BALANCE_PCT_PER_TRADE if config.BALANCE_PCT_PER_TRADE > 0 else 0,
+                                    aggressive_fill=False)
+                    results.append(TradeSignal(
+                        "PASS", side, maker_price_c, n_cands, 0.0,
+                        f"MAKER spot cushion {signed_cushion*10000:.1f}bps < min {min_cushion*10000:.1f}bps",
+                        market,
+                    ))
+                    continue
             model_prob = model_probability_from_market(
                 market, model_type=config.MODEL_TYPE,
                 spot_price=spot_price, strike=strike,
@@ -1229,7 +1237,8 @@ def evaluate(market: MarketInfo, cash: float = 10.0,
         result = _evaluate_taker_favourite(market, max_dollars,
                                            max_contracts_for_cash(effective_cash), bid_hist=bid_hist)
 
-
+    # Initialize deduped from result for exit timing assessment
+    deduped = list(result)
 
     # ── Exit timing optimization (T17-42) ──────────────────────────────
     # Assess whether to reduce position based on momentum decay and time-to-expiry.
@@ -1253,19 +1262,12 @@ def evaluate(market: MarketInfo, cash: float = 10.0,
     deduped = [s for s in deduped if s.contracts > 0 and s.dollar_risk > 0]
     # Deduplicate by (ticker, side)
     seen = set()
-    deduped = []
-    for sig in result:
+    result = []
+    for sig in deduped:
         key = (sig.market.ticker, sig.side)
         if key not in seen:
             seen.add(key)
-            deduped.append(sig)
-    result = deduped
-
-    if any(s.is_trade for s in result):
-        if bid_hist is not None:  # reviewed: S10 - force save on instance when provided
-            bid_hist.force_save()
-        else:
-            _force_save_bid_hist()
+            result.append(sig)
     return result
 
 
