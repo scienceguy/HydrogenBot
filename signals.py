@@ -1229,6 +1229,28 @@ def evaluate(market: MarketInfo, cash: float = 10.0,
         result = _evaluate_taker_favourite(market, max_dollars,
                                            max_contracts_for_cash(effective_cash), bid_hist=bid_hist)
 
+
+
+    # ── Exit timing optimization (T17-42) ──────────────────────────────
+    # Assess whether to reduce position based on momentum decay and time-to-expiry.
+    # This integrated assessment helps avoid holding losing positions into expiry.
+    if result:
+        our_side = result[0].side  # Assume first signal's side for exit assessment
+        exit_assessment = _exit_timing_assessment(market, our_side)
+        
+        # Apply exit urgency to position sizing
+        if exit_assessment["should_exit"] and exit_assessment["exit_urgency"] > 0.5:
+            # Reduce size for positions with weak momentum
+            for sig in deduped:
+                if sig.side == our_side:
+                    # Scale down contracts based on urgency
+                    urgency_factor = 1.0 - exit_assessment["exit_urgency"] * 0.5
+                    sig.contracts = max(0.1, sig.contracts * urgency_factor)
+                    sig.dollar_risk = sig.contracts * sig.entry_price / 100.0
+                    sig.reason = f"{sig.reason} (exit: {exit_assessment['exit_reason']})"
+    
+    # Remove signals with zero or negative contract size
+    deduped = [s for s in deduped if s.contracts > 0 and s.dollar_risk > 0]
     # Deduplicate by (ticker, side)
     seen = set()
     deduped = []
