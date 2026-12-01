@@ -42,13 +42,14 @@ def test_forced_taker_signal_is_resized_with_taker_economics(monkeypatch):
         minutes_left=0.45)
     result = signals._evaluate_taker_favourite(
         market, 5.0, 10, bid_hist=signals.BidHistory())[0]
-    # EV-ranked entry refuses this candidate: maker EV uses the book mid, and
-    # mid(94.5) - ask(95) is negative before fees. The hybrid taker fallback
-    # sits behind that gate, so with mid-based EV it cannot fire on a two-sided
-    # book (mid - ask is at most half the spread, below the taker edge floor).
-    assert not result.is_trade
-    assert not result.force_taker
-    assert "No positive EV" in result.reason
+    # The maker guard chain now runs before the EV-ranked early return, so a
+    # maker entry with mid above the bid is allowed and the hybrid taker
+    # fallback engages with taker economics.
+    expected = signals._size(95, 5.0, 10, aggressive_fill=True)
+    assert result.force_taker
+    assert result.aggressive_fill
+    assert result.contracts == expected
+    assert result.dollar_risk == fees.buy_cash_out(expected, 0.95, taker=True)
 
 
 def test_signal_size_uses_explicit_taker_economics_when_global_is_maker(monkeypatch):

@@ -755,7 +755,7 @@ def _evaluate_common(
     # ── Size ────────────────────────────────────────────────────────────
     n = _size(ep, max_dollars, max_contracts, aggressive_fill=taker, series=series)
     avail = market.yes_liquidity if bullish else market.no_liquidity
-    if avail and n > avail:
+    if isinstance(avail, (int, float)) and avail and n > avail:
         n = min(n, float(avail))
     if n <= 0:
         return _pass(f"Budget ${max_dollars:.2f} too low for {ep}c entry")
@@ -994,7 +994,16 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
             if asset.endswith("15M"):
                 asset = asset[:-3]
             spot_price = gates.spot_for(asset)
-            strike = float(market.strike) if market.strike else None
+            try:
+                strike = float(market.strike) if market.strike else None
+            except (TypeError, ValueError):
+                strike = None
+            # Validate before the model call: missing data must produce a PASS
+            # with the guard reason, never an exception from the GBM.
+            if (spot_price is None or not math.isfinite(spot_price) or spot_price <= 0
+                    or strike is None or not math.isfinite(strike) or strike <= 0):
+                _pass("TAKER missing or invalid spot/strike")
+                return results
             model_prob = model_probability_from_market(
                 market, model_type=config.MODEL_TYPE,
                 spot_price=spot_price, strike=strike,
@@ -1014,9 +1023,11 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
             best_ev = ev_cents
             best_cand = (direction, side, entry_c, trade_prob, ev_cents, fee_cents)
 
-    # Only trade if net EV positive after fees
+    # Only trade if net EV positive after fees. For MAKER the per-candidate
+    # guard chain below owns the refusal reasons (spot/strike, cushion, model
+    # probability, momentum); rejecting here would pre-empt those guards.
     min_ev = float(getattr(config, "MODEL_MIN_EDGE_CENTS", 0.0))
-    if best_cand is None or best_ev < min_ev:
+    if best_cand is None or (config.AGGRESSIVE_FILL and best_ev < min_ev):
         _pass(f"No positive EV: best EV={best_ev:+.1f}c < min={min_ev}c")
         return results
 
@@ -1049,12 +1060,12 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
             if asset.endswith("15M"):
                 asset = asset[:-3]
             spot_price = gates.spot_for(asset)
-            strike = float(market.strike) if market.strike else None
-            # Allow spot_price=None for historical backtesting — model falls
-            # back to base_prob = mid/100 when spot is unavailable.
-            if (spot_price is None or strike is None
-                    or not math.isfinite(spot_price) or spot_price <= 0
-                    or not math.isfinite(strike) or strike <= 0):
+            try:
+                strike = float(market.strike) if market.strike else None
+            except (TypeError, ValueError):
+                strike = None
+            if (spot_price is None or not math.isfinite(spot_price) or spot_price <= 0
+                    or strike is None or not math.isfinite(strike) or strike <= 0):
                 _pass("TAKER missing or invalid spot/strike")
                 continue
             if strike is None or not math.isfinite(strike) or strike <= 0:
@@ -1118,7 +1129,14 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
             if asset.endswith("15M"):
                 asset = asset[:-3]
             spot_price = gates.spot_for(asset)
-            strike = float(market.strike) if market.strike else None
+            try:
+                strike = float(market.strike) if market.strike else None
+            except (TypeError, ValueError):
+                strike = None
+            if (spot_price is None or not math.isfinite(spot_price) or spot_price <= 0
+                    or strike is None or not math.isfinite(strike) or strike <= 0):
+                _pass("MAKER missing or invalid spot/strike")
+                continue
             lookback_min = getattr(config, "MAKER_MOMENTUM_LOOKBACK_MIN", 2.0)
             bh = bid_hist if bid_hist is not None else _default_bid_hist
             pts_in_win = [p for p in bh.get_history(market.ticker) if p[0] >= time.time() - lookback_min * 60]
@@ -1139,11 +1157,6 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                         market,
                     ))
                     continue
-            if spot_price is not None and (
-                    not math.isfinite(spot_price) or spot_price <= 0
-            ) or not strike or not math.isfinite(strike) or strike <= 0:
-                _pass("MAKER missing or invalid spot/strike")
-                continue
             min_cushion = float(getattr(config, "MAKER_MIN_SPOT_CUSHION_PCT", 0.0012))
             if min_cushion > 0 and spot_price is not None:
                 signed_cushion = ((spot_price - strike) / strike) if direction == "YES" else ((strike - spot_price) / strike)
