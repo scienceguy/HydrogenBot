@@ -61,8 +61,11 @@ def check_file(filename, lines):
     """Return list of (lineno, content) violations."""
     violations = []
     for i, content in enumerate(lines, 1):
+        # /tmp/opencode is the approved scratch root on this host; a redirect
+        # into it is not a bare-/tmp write. Other /tmp paths stay flagged.
+        candidate = content.replace("/tmp/opencode", "")
         for rx in COMPILED:
-            if rx.search(content):
+            if rx.search(candidate):
                 violations.append((i, content))
                 break
     return violations
