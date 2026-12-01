@@ -118,3 +118,23 @@ def test_dry_compound_default_uses_live_per_trade_cap(monkeypatch):
     monkeypatch.setattr(module, "run", fake_run)
     assert module.main(["--days", "1"]) == 0
     assert seen["pct"] == 0.05
+
+
+def test_validate_all_raises_system_exit_on_live_mismatch(monkeypatch):
+    """Gamma: the parity verdict must abort startup, not just log."""
+    monkeypatch.setattr(config, "DRY_RUN", False)
+    monkeypatch.setattr(config, "DRY_REFERENCE_HASH", "definitely-wrong")
+    with pytest.raises(SystemExit):
+        config.validate_all(silent=True)
+
+
+def test_validate_all_allows_dry_run_with_missing_reference(monkeypatch):
+    monkeypatch.setattr(config, "DRY_RUN", True)
+    monkeypatch.setattr(config, "DRY_REFERENCE_HASH", "")
+    config.validate_all(silent=True)  # must not raise
+
+
+def test_hash_covers_series_lists(monkeypatch):
+    before = config.config_hash()
+    monkeypatch.setattr(config, "TARGET_SERIES", ["KXBTC15M", "KXETH15M"])
+    assert config.config_hash() != before

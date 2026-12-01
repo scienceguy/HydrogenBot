@@ -1725,11 +1725,13 @@ def _exit_pnl_math(filled: float, entry_cents: float, exit_cents: int,
     One definition shared by _book_exit and the settlement-queue replay, so a
     failed exit books exactly what the live path would have booked. The entry
     pays a taker fee only when it crossed the ask (AGGRESSIVE_FILL); the exit
-    always takes live, and paper follows PAPER_TAKER_EXIT_FEE. Series
+    always takes, in paper and live alike. Series
     multipliers apply to both legs (B6).
     """
     exit_price = exit_cents / 100.0
-    exit_taker = bool(config.PAPER_TAKER_EXIT_FEE) if is_paper else True
+    # Parity: paper and live both pay the taker exit fee. The old
+    # PAPER_TAKER_EXIT_FEE knob let paper exits be free, which inflated dry PnL.
+    exit_taker = True
     mult = fees.taker_multiplier(series) if series else 1.0
     buy_cost = _buy_cash_out(
         filled, entry_cents / 100.0,

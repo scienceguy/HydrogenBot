@@ -172,7 +172,7 @@ PM_ALLOW_UNMODELLED = _env_bool("PM_ALLOW_UNMODELLED", False)
 # and charges no fee. Live orders always use price_for_maker_entry (best bid
 # + 1 tick, capped at ask - 1 tick) regardless of this setting, so paper and
 # live models are deliberately distinct. Do not mix models in one state epoch.
-PM_PAPER_FILL_MODEL = _env_str("PM_PAPER_FILL_MODEL", "taker")
+PM_PAPER_FILL_MODEL = _env_str("PM_PAPER_FILL_MODEL", "maker")
 
 # A8: per-cycle Polymarket request budget. The cycle logs its request count at
 # DEBUG and raises a WARNING above this number; it never blocks trading by
@@ -820,6 +820,9 @@ ZERO_TRADEABLE_ALERT_CYCLES = _env_int("ZERO_TRADEABLE_ALERT_CYCLES", 10)
 # verify DRY_RUN before running from a directory whose .env you did not write.
 # ══════════════════════════════════════════════════════════════════════
 DRY_RUN = _env_bool("DRY_RUN", True)
+# Hash recorded from the dry-validated configuration. Live refuses to start
+# without a match; dry runs only warn so the reference can be established.
+DRY_REFERENCE_HASH = _env_str("DRY_REFERENCE_HASH", "")
 ALLOW_NO_BUYS = _default_allow_no_buys(
     NO_ONLY, DRY_RUN, os.environ.get("ALLOW_NO_BUYS", ""))
 DRY_STARTING_BALANCE = _env_float("DRY_STARTING_BALANCE", 100.0)
@@ -953,36 +956,55 @@ LOG_BACKUP_COUNT = _env_int("LOG_BACKUP_COUNT", 3)
 __version__ = "2.0.0-superbot"
 
 
+_CONFIG_HASH_EXCLUDED = frozenset({
+    "DRY_RUN",  # execution adapter selector
+    "DRY_REFERENCE_HASH",  # self-reference
+    "DRY_STARTING_BALANCE",  # paper state, not a trading decision
+    "SUPERBOT_DATA_DIR",
+    "SUPERBOT_LOCAL_DB_PATH",
+    "STATE_FILE",
+    "LEDGER_FILE",
+    "LOCK_FILE",
+})
+
+
 def config_hash() -> str:
-    """Deterministic sha256 hash of resolved config (excluding credentials).
-
-    Hashes all uppercase config attributes whose names do not contain
-    credential-sensitive substrings (KEY, SECRET, TOKEN, PASSWORD, FILE),
-    producing a short hex digest used for parity enforcement between
-    dry-run and live startups.
-    """
+    """Hash resolved trading config, excluding adapters, secrets and state paths."""
     import hashlib
-    import sys
 
-    skip_prefixes = ("KALSHI_", "N8N_", "SUPABASE_", "SUPERBOT_",
-                     "VERTEX_", "GROQ_", "NVIDIA_", "BW_")
     items = []
-    for key in sorted(dir()):
-        if not key.isupper() or key.startswith("_"):
+    for key in sorted(globals()):
+        if not key.isupper() or key.startswith("_") or key in _CONFIG_HASH_EXCLUDED:
             continue
-        if any(key.startswith(p) for p in skip_prefixes):
+        if key.endswith("_LOG_FILE") or any(
+                part in key for part in ("KEY", "SECRET", "TOKEN", "PASSWORD", "CREDENTIAL")):
             continue
-        try:
-            val = getattr(sys.modules[__name__], key)
-            # Skip truly sensitive values but include their presence
-            items.append((key, str(val)))
-        except Exception:
-            items.append((key, "<error>"))
+        value = globals()[key]
+        if value is None or isinstance(value, (str, int, float, bool)):
+            items.append(f"{key}={value}")
+        elif isinstance(value, (list, tuple, dict, set, frozenset)):
+            # List/dict settings (TARGET_SERIES, bands, venue maps) are trading
+            # decisions too; a live start must not drift from the dry reference.
+            import json
+            items.append(f"{key}={json.dumps(value, sort_keys=True, default=str)}")
+    return hashlib.sha256("|".join(items).encode()).hexdigest()[:16]
 
-    h = hashlib.sha256()
-    for key, val in items:
-        h.update(f"{key}={val}".encode("utf-8"))
-    return h.hexdigest()[:16]
+
+def validate_config_parity() -> bool:
+    """Refuse a live start unless the resolved config matches its dry reference."""
+    actual = config_hash()
+    reference = DRY_REFERENCE_HASH.strip()
+    if reference == actual:
+        log.info("Config hash %s matches dry reference", actual)
+        return True
+    reason = "missing" if not reference else f"expected {reference}, actual {actual}"
+    message = f"Config hash dry reference {reason}"
+    if DRY_RUN:
+        log.warning("%s; dry run continues", message)
+        return True
+    log.error("%s; refusing live start", message)
+    return False
+
 
 def validate_credentials():
     """Validate that Kalshi credentials are present and non-empty.
@@ -1252,35 +1274,16 @@ def validate_kalshi_base_url() -> None:
                 KALSHI_BASE_URL,
             )
 
-def config_hash() -> str:
-    """Return a short sha256 hash of the resolved config (excluding credentials).
-
-    Used by live mode to refuse startup if the resolved config hash differs
-    from the dry-validated reference hash, ensuring dry/live parity.
-    """
-    import hashlib
-    import sys
-    mod = sys.modules[__name__]
-    items = []
-    for k in sorted(vars(mod)):
-        if k.startswith("_"):
-            continue
-        # Never fold credential values into the hash input — the hash
-        # is identical for identical effective config without them.
-        if any(s in k.upper() for s in ("KEY", "SECRET", "TOKEN", "PASSWORD")):
-            continue
-        v = getattr(mod, k)
-        if v is None or isinstance(v, (str, int, float, bool)):
-            items.append(f"{k}={v}")
-    return hashlib.sha256("|".join(items).encode()).hexdigest()[:16]
-
-
 def validate_all(silent: bool = False):
     """Run all validation checks. Called at module import for early failure detection."""
     validate_credentials()
     validate_bands()
     validate_pnl_reconcile()  # Issue #15
     validate_kalshi_base_url()  # S16
+    # Live refuses to start when the resolved config differs from the dry
+    # reference; dry runs only warn so the reference can be established.
+    if not validate_config_parity():
+        raise SystemExit("Config hash parity check failed: refusing live start")
     # validate_dry_run not called here — requires live_explicit context
     import fees
     fees.validate_fee_rate()

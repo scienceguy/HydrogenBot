@@ -1057,10 +1057,9 @@ def test_paper_exit_charges_taker_exit_fee_when_config_on(monkeypatch):
     assert trader.state.session_pnl == pytest.approx(expected_pnl, abs=0.02)
 
 
-def test_paper_exit_fee_config_off_restores_entry_fee(monkeypatch):
-    """The entry fee follows how the order was placed (AGGRESSIVE_FILL = taker),
-    while PAPER_TAKER_EXIT_FEE controls only the exit. With the exit fee off and
-    a taker entry, paper books the entry fee and a free exit."""
+def test_exit_fee_is_taker_even_with_legacy_knob_off(monkeypatch):
+    """Parity: PAPER_TAKER_EXIT_FEE no longer makes paper exits free. The entry
+    fee still follows how the order was placed (AGGRESSIVE_FILL = taker)."""
     import config as _cfg
     from fees import buy_cash_out, sell_cash_in
     monkeypatch.setattr(_cfg, "PAPER_TAKER_EXIT_FEE", False)
@@ -1082,7 +1081,7 @@ def test_paper_exit_fee_config_off_restores_entry_fee(monkeypatch):
                       reason="test-exit", exit_order_id="exit1")
 
     expected_buy = buy_cash_out(filled, entry_cents / 100.0, taker=True)
-    expected_sell = sell_cash_in(filled, exit_cents / 100.0, taker=False)
+    expected_sell = sell_cash_in(filled, exit_cents / 100.0, taker=True)
     expected_pnl = expected_sell - expected_buy
     assert trader.state.session_pnl == pytest.approx(expected_pnl, abs=0.02)
 

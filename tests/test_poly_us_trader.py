@@ -20,6 +20,13 @@ import pytest
 pytest.importorskip("polymarket_us")
 
 from poly_us_trader import PolyUSPaperTrader, _taker_fee
+
+
+@pytest.fixture(autouse=True)
+def _paper_model_default(monkeypatch):
+    # Production default is now maker for dry/live parity; these tests choose
+    # their execution model explicitly. Maker-specific tests override below.
+    monkeypatch.setattr(config, "PM_PAPER_FILL_MODEL", "taker")
 from local_db import get_local_db  # D1: settlement ledger lives in SQLite pnl_ledger
 
 import config

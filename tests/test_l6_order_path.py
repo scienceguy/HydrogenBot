@@ -76,6 +76,9 @@ def _machinery_pins(monkeypatch):
     # .env enables shadow mode, which deliberately re-previews every order;
     # these tests assert the production once-per-(slug, side) cache.
     monkeypatch.setattr(config, "GATES_SHADOW_MODE", False)
+    # Production default is now maker for dry/live parity; the order hot path
+    # tests here exercise the taker path explicitly.
+    monkeypatch.setattr(config, "PM_PAPER_FILL_MODEL", "taker")
 
 
 def _run_paper_buy(trader, slug="l6-btc-market"):
