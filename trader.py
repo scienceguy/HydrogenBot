@@ -673,7 +673,8 @@ class BotState:
         # only one resting entry per ticker is allowed, so it is unambiguous)
         try:
             get_local_db().confirm_order_intent_by_ticker(
-                ticker, sig.side, venue_order_id=oid, venue_status=status)
+                ticker, sig.side, venue_order_id=oid, venue_status=status,
+                venue="kalshi", mode="dry" if config.DRY_RUN else "live")
         except Exception as e:
             log.warning("confirm_order_intent failed for %s: %s", ticker, e)
 
