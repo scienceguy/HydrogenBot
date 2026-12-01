@@ -24,7 +24,7 @@ the releases root. The deploy:
   8. waits for a healthy heartbeat (reported_state:<key> in the local bot_state
      with ts >= restart time — the same signal the watchdog reads),
   9. if the heartbeat never appears (or the restart fails), ALSO rolls
-     `current` back to the previous release and restarts again.
+     `current` and the installed unit bytes back, daemon-reloads, and restarts.
 
 Exit codes: 0 healthy, 2 lease refused, 3 heartbeat/restart failed and rolled
 back (or nothing to roll back to), 4 verify failed (current untouched),
@@ -260,9 +260,10 @@ def _deploy_release(args) -> int:
 
     # Install the unit from the release, reload, restart.
     unit_src = release_dir / "deploy" / unit
+    dest = unit_dir / unit
+    previous_unit = dest.read_bytes() if dest.exists() else None
     if unit_src.exists():
         unit_dir.mkdir(parents=True, exist_ok=True)
-        dest = unit_dir / unit
         shutil.copy2(unit_src, dest)
         text = dest.read_text()
         rendered = _render_unit(text, releases)
@@ -270,11 +271,13 @@ def _deploy_release(args) -> int:
             dest.write_text(rendered)
     r = _run([systemctl, "daemon-reload"])
     if r.returncode != 0:
-        return _rollback(systemctl, current, previous, releases, unit, args, "daemon-reload failed")
+        return _rollback(systemctl, current, previous, releases, unit, args,
+                         "daemon-reload failed", dest, previous_unit)
     restart_wall = datetime.now(timezone.utc)
     r = _run([systemctl, "restart", unit])
     if r.returncode != 0:
-        return _rollback(systemctl, current, previous, releases, unit, args, "restart failed")
+        return _rollback(systemctl, current, previous, releases, unit, args,
+                         "restart failed", dest, previous_unit)
 
     # Wait for a healthy heartbeat: ts at/after the restart, fresh within the timeout.
     import time as _time
@@ -287,13 +290,20 @@ def _deploy_release(args) -> int:
             return 0
         _time.sleep(poll)
     return _rollback(systemctl, current, previous, releases, unit, args,
-                     f"no healthy heartbeat on {key} within timeout")
+                     f"no healthy heartbeat on {key} within timeout",
+                     dest, previous_unit)
 
 
-def _rollback(systemctl, current, previous, releases, unit, args, reason):
-    """Re-point current at the previous release and restart. Returns 3."""
+def _rollback(systemctl, current, previous, releases, unit, args, reason,
+              unit_dest, previous_unit):
+    """Restore the previous release and unit, reload, and restart. Returns 3."""
     if previous and Path(previous).exists():
         _swap_current(releases, Path(previous))
+        if previous_unit is None:
+            unit_dest.unlink(missing_ok=True)
+        else:
+            unit_dest.write_bytes(previous_unit)
+        _run([systemctl, "daemon-reload"])
         _run([systemctl, "restart", unit])
         print(json.dumps({"ok": False, "rolled_back_to": previous, "reason": reason}),
               file=sys.stderr)

@@ -1768,17 +1768,16 @@ def test_import_creates_no_files(tmp_path):
     assert list(tmp_path.iterdir()) == [], list(tmp_path.iterdir())
 
 
-def test_corrupt_state_file_is_quarantined(tmp_path):
-    """A corrupt state file is renamed *.corrupt-<ts> and a fresh bankroll starts."""
+def test_corrupt_state_file_refuses_reseed(tmp_path):
+    """A corrupt state file must not be replaced by a fresh bankroll."""
     state_file = tmp_path / "state.json"
     state_file.write_text("{not valid json")
     ledger_file = tmp_path / "ledger.jsonl"
     with patch("poly_us_trader.STATE_FILE", state_file), patch("poly_us_trader.LEDGER_FILE", ledger_file):
-        trader = PolyUSPaperTrader(initial_cash=35.0)
-    assert trader.state["cash"] == 35.0
-    quarantined = list(tmp_path.glob("state.json.corrupt-*"))
-    assert len(quarantined) == 1, list(tmp_path.iterdir())
-    assert quarantined[0].read_text() == "{not valid json"
+        with pytest.raises(Exception):
+            PolyUSPaperTrader(initial_cash=35.0)
+    # The corrupt evidence is left in place for recovery.
+    assert state_file.read_text() == "{not valid json"
 
 
 def test_instance_lock_second_instance_exits(tmp_path):
@@ -3132,3 +3131,43 @@ def test_invalid_fill_model_falls_back_to_maker_not_taker(monkeypatch):
     monkeypatch.setattr(config, "PM_PAPER_FILL_MODEL", "bogus")
     t = put.PolyUSPaperTrader(initial_cash=35.0, reset=True, live_mode=False)
     assert t.paper_fill_model == "maker"
+
+
+def test_day0_failed_read_cannot_create_baseline_and_next_start_retries(
+        tmp_path, monkeypatch):
+    import local_db
+    import poly_us_trader as put
+
+    db = local_db.LocalDB(db_path=str(tmp_path / "day0.db"), auto_sync=False)
+    monkeypatch.setattr(local_db, "get_local_db", lambda path=None: db)
+    monkeypatch.setattr(put, "_get_trader_state", lambda: {})
+    monkeypatch.setattr(sys, "argv", ["poly_us_trader.py", "--dry"])
+    monkeypatch.delenv("POLY_CONFIRM_LIVE", raising=False)
+
+    put._record_day0_snapshot()
+    assert db.get_day0_balance("polymarket") is None
+
+    monkeypatch.setattr(put, "_get_trader_state", lambda: {"cash": 23.75})
+    put._record_day0_snapshot()
+    assert db.get_day0_balance("polymarket")["balance"] == 23.75
+    db.close()
+
+
+@pytest.mark.parametrize("state", [
+    {"cash": None}, {"cash": "23.75"}, {"cash": True},
+    {"cash": float("nan")}, {"cash": float("inf")},
+])
+def test_day0_rejects_missing_or_non_finite_numeric_cash(
+        state, tmp_path, monkeypatch):
+    import local_db
+    import poly_us_trader as put
+
+    db = local_db.LocalDB(db_path=str(tmp_path / "day0.db"), auto_sync=False)
+    monkeypatch.setattr(local_db, "get_local_db", lambda path=None: db)
+    monkeypatch.setattr(put, "_get_trader_state", lambda: state)
+    monkeypatch.setattr(sys, "argv", ["poly_us_trader.py", "--dry"])
+    monkeypatch.delenv("POLY_CONFIRM_LIVE", raising=False)
+
+    put._record_day0_snapshot()
+    assert db.get_day0_balance("polymarket") is None
+    db.close()

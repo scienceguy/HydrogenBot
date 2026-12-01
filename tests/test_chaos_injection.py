@@ -34,6 +34,9 @@ def _make_market(ticker="KXBTC15M-TEST", close_minutes=10, yes_won=True,
         14: (mid_cents, mid_cents + 2),
         15: (mid_cents - 1, mid_cents),
     }
+    market["minute_depth"] = {
+        m: {"yes_vol": 100, "no_vol": 100} for m in market["minute_quotes"]
+    }
     return market
 
 

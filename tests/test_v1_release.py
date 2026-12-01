@@ -44,11 +44,13 @@ def repo(tmp_path):
     (repo / "marker.txt").write_text("base\n")
     (repo / "deploy").mkdir()
     (repo / "deploy" / "poly-us-dry.service").write_text(
-        "[Unit]\nDescription=test\n[Service]\nType=notify\n")
+        "[Unit]\nDescription=v1\n[Service]\nType=notify\n")
     _git(repo, "add", ".")
     _git(repo, "commit", "-q", "-m", "base")
     sha1 = _git(repo, "rev-parse", "HEAD")
     (repo / "marker.txt").write_text("v2\n")
+    (repo / "deploy" / "poly-us-dry.service").write_text(
+        "[Unit]\nDescription=v2\n[Service]\nType=notify\n")
     _git(repo, "add", ".")
     _git(repo, "commit", "-q", "-m", "v2")
     sha2 = _git(repo, "rev-parse", "HEAD")
@@ -172,6 +174,10 @@ def test_heartbeat_never_appears_rolls_back(repo, fakes, monkeypatch, tmp_path):
     assert Path(os.readlink(current)) == Path(fakes["env"]["SUPERBOT_RELEASES_DIR"]) / sha1
     restarts = [c for c in _ctl_calls(fakes) if c[0] == "restart"]
     assert len(restarts) == 3  # sha1 deploy + failed sha2 deploy + rollback restart
+    unit_copy = fakes["unit_dir"] / "poly-us-dry.service"
+    assert unit_copy.read_text() == "[Unit]\nDescription=v1\n[Service]\nType=notify\n"
+    reloads = [c for c in _ctl_calls(fakes) if c[0] == "daemon-reload"]
+    assert len(reloads) == 3  # rollback also reloads the restored unit
 
 
 def test_uncommitted_dev_tree_changes_never_ship(repo, fakes, monkeypatch, tmp_path):

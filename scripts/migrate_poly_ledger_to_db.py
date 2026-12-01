@@ -3,8 +3,9 @@
 
 Reads the legacy Polymarket paper ledger (poly_us_paper_ledger.jsonl) and
 imports each "settlement" event row into the local SQLite pnl_ledger via
-apply_settlement_pnl, which is idempotent by idempotency key (INSERT ... ON
-CONFLICT DO NOTHING). Safe to re-run: duplicates are silently skipped.
+apply_settlement_pnl, which is idempotent by the production settle_key
+(INSERT ... ON CONFLICT DO NOTHING). Safe to re-run: duplicates are silently
+skipped, and rows without their production key are quarantined.
 
 Usage:
     python scripts/migrate_poly_ledger_to_db.py [ledger_file]
@@ -47,6 +48,21 @@ def main(ledger_file: Path | None = None) -> int:
         if rec.get("event") != "settlement":
             continue
 
+        key = rec.get("settle_key")
+        if not isinstance(key, str) or not key.strip():
+            conn = db._get_conn()
+            with db._lock:
+                conn.execute(
+                    "INSERT INTO sync_quarantine "
+                    "(table_name, pk, row_json, last_error) "
+                    "VALUES ('pnl_ledger', ?, ?, 'missing settle_key') "
+                    "ON CONFLICT(table_name, pk) DO NOTHING",
+                    (f"{ledger_file.resolve()}:{line_no}", line))
+                conn.commit()
+            print(f"  quarantine line {line_no}: settlement with no settle_key")
+            errors += 1
+            continue
+
         slug = rec.get("slug") or rec.get("market_ticker") or ""
         if not slug:
             print(f"  skip line {line_no}: settlement with no slug")
@@ -55,11 +71,6 @@ def main(ledger_file: Path | None = None) -> int:
 
         pnl = float(rec.get("pnl", 0.0) or 0.0)
         fee = float(rec.get("fee_dollars", 0.0) or 0.0)
-        qty = float(rec.get("qty", 0.0) or 0.0)
-        entry = float(rec.get("entry_price", 0.0) or 0.0)
-
-        # Idempotency key mirrors poly_us_trader.check_settlements' key format.
-        key = f"poly_settle:{slug}:{rec.get('order_id') or slug}:{qty}:{entry}"
 
         applied = db.apply_settlement_pnl(
             key, slug, pnl,

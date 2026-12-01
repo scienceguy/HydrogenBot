@@ -3610,7 +3610,14 @@ def _record_day0_snapshot() -> None:
             balance = polymarket_us_client.usd_cash_balance(data)
             source = "polymarket_us /v1/account/balances (live)"
         else:
-            balance = float(_get_trader_state().get("cash", 0.0) or 0.0)
+            # A failed or non-numeric read must not create a false day-0
+            # baseline: the first write wins forever, so skip and retry later.
+            raw_cash = (_get_trader_state() or {}).get("cash")
+            if (not isinstance(raw_cash, (int, float)) or isinstance(raw_cash, bool)
+                    or not math.isfinite(raw_cash)):
+                log.warning("T13-32: day-0 snapshot skipped: cash missing or non-finite")
+                return
+            balance = float(raw_cash)
             source = "poly_us_trader paper state cash"
         db.record_day0_balance("polymarket", balance, source)
         log.info("T13-32: day-0 balance snapshot recorded locally")

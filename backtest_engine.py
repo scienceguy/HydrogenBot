@@ -18,7 +18,7 @@ from numbers import Number
 from datetime import datetime
 from multiprocessing import Pool
 from fees import buy_cash_out, sell_cash_in
-from market_finder import _parse_api_time, _parse_market_prices
+from market_finder import _parse_api_time
 
 log = logging.getLogger("backtest_engine")
 
@@ -150,46 +150,38 @@ def _maker_filled(quotes, entry_minute_key, entry_price, side_bullish,
     return False
 
 
-def _partial_fill_info(quotes, entry_minute_key, entry_price, side_bullish,
-                       minutes_in) -> tuple[bool, int, int]:
-    """Determine partial fill info based on available liquidity and queue position.
-    
-    Returns (filled, fill_count, fill_price_cents):
-    - filled: whether the order filled at all
-    - fill_count: number of contracts that filled (proportional to liquidity)
-    - fill_price_cents: the price at which the fill occurred
-    """
-    if quotes is None:
-        return False, 0, entry_price
-    later_minutes = sorted(m for m in quotes if entry_minute_key < m <= minutes_in)
-    fill_count = 0
-    fill_price = entry_price
-    filled = False
-    
-    for minute in later_minutes:
+def _fill_from_depth(quotes, depths, entry_minute_key, entry_price,
+                     side_bullish, minutes_in, requested, taker):
+    """Fill only against depth recorded with the quote that proves execution."""
+    if not quotes or not isinstance(depths, dict) or entry_minute_key is None:
+        return False, 0.0, entry_price, None
+    minutes = ([entry_minute_key] if taker else
+               sorted(m for m in quotes if entry_minute_key < m <= minutes_in))
+    for minute in minutes:
         bid, ask = quotes[minute]
         if not _valid_quote((bid, ask)):
             continue
-        
-        if side_bullish:
-            # Bullish order: fills at ask price if quote trades through
-            if ask <= entry_price:
-                filled = True
-                # Partial fill: proportional to spread and distance from mid
-                spread = ask - bid
-                fill_count = min(1, 1.0 / (1.0 + spread / 2.0))
-                fill_price = ask
-                break
-        else:
-            # Bearish order: fills at bid-derived price (100 - bid is the NO "ask")
-            if 100 - bid <= entry_price:
-                filled = True
-                spread = ask - bid
-                fill_count = min(1, 1.0 / (1.0 + spread / 2.0))
-                fill_price = 100 - bid
-                break
-    
-    return filled, fill_count, fill_price
+        side_ask = ask if side_bullish else 100 - bid
+        if not taker and side_ask > entry_price:
+            continue
+        book_depth = depths.get(minute)
+        if not isinstance(book_depth, dict):
+            return False, 0.0, entry_price, None
+        depth = book_depth.get("no_vol" if side_bullish else "yes_vol")
+        if isinstance(depth, bool) or not isinstance(depth, Number):
+            return False, 0.0, entry_price, None
+        try:
+            depth = float(depth)
+        except (TypeError, ValueError):
+            return False, 0.0, entry_price, None
+        if not math.isfinite(depth) or depth <= 0:
+            return False, 0.0, entry_price, None
+        filled = min(requested, depth)
+        if filled < 0.01:
+            return False, 0.0, entry_price, None
+        fill_price = side_ask if taker else entry_price
+        return True, filled, fill_price, minute
+    return False, 0.0, entry_price, None
 
 
 def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
@@ -209,7 +201,8 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
     Entry uses the first real quote inside the configured window. A present
     minute_quotes mapping is the only valid entry source; top-level summary
     prices never fill gaps in it. Entry minutes cannot exceed minutes_in.
-    Quotes must be finite, non-bool numbers with 1 <= bid < ask <= 99. Maker
+    Quotes must be finite, non-bool numbers with 1 <= bid < ask <= 99. Fills
+    also require same-minute yes_vol/no_vol depth in minute_depth. Maker
     entries need a valid trade-through after entry and no later than
     minutes_in. Missing or post-expiry evidence means no trade.
     """
@@ -227,9 +220,8 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
     if entry_minute < 0 or entry_minute > 15.0:
         return None
 
-    yb, ya, nb, na, yq, nq = _parse_market_prices(market)
-
     quotes = market.get("minute_quotes")
+    depths = market.get("minute_depth")
     eligible_minutes = sorted(
         m for m in (quotes or {})
         if params.ENTRY_WINDOW_START_MIN <= m <= min(params.ENTRY_WINDOW_END_MIN, minutes_in)
@@ -303,17 +295,13 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
     elif params.STRATEGY_MODE == "final_taker":
         # Final-minute taker: enter at the ASK price at the start of the
         # entry window (14-15 min). Taker pays the ask, holds to BRTI settle.
-        if quotes:
-            if entry_minute_key is None:
-                return None
-            bid_at_entry, ask_at_entry = quotes[entry_minute_key]
-            if not _valid_quote((bid_at_entry, ask_at_entry)):
-                return None
-            yes_ask_entry = ask_at_entry
-            no_ask_entry = 100 - bid_at_entry
-        else:
-            yes_ask_entry = ya
-            no_ask_entry = na
+        if not quotes or entry_minute_key is None:
+            return None
+        bid_at_entry, ask_at_entry = quotes[entry_minute_key]
+        if not _valid_quote((bid_at_entry, ask_at_entry)):
+            return None
+        yes_ask_entry = ask_at_entry
+        no_ask_entry = 100 - bid_at_entry
         if not yes_ask_entry or not no_ask_entry:
             return None
         yes_in_band = params.ENTRY_BAND_MIN <= yes_ask_entry <= params.ENTRY_BAND_MAX
@@ -348,8 +336,6 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
     if ep is None or not 1 <= ep <= 99:
         return None
 
-    ep = int(ep)
-
     # Band check: entry price must be within the configured band
     if not (params.ENTRY_BAND_MIN <= ep <= params.ENTRY_BAND_MAX):
         return None
@@ -363,13 +349,18 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
     )
     cost = ep / 100.0
     # Fractional contracts.
-    n = max_dollars / cost if cost > 0 else 0.0
-    if n < 0.01:
+    requested = max_dollars / cost if cost > 0 else 0.0
+    if requested < 0.01:
         return None
 
-    dollar_risk = n * ep / 100.0
+    fill_filled, n, fill_price_cents, fill_minute = _fill_from_depth(
+        quotes, depths, entry_minute_key, ep, side_bullish, minutes_in,
+        requested, params.STRATEGY_MODE == "final_taker")
+    if not fill_filled:
+        return None
 
-    entry_price_dollars = ep / 100.0
+    dollar_risk = n * fill_price_cents / 100.0
+    entry_price_dollars = fill_price_cents / 100.0
     exit_price_dollars = (
         1.0 if yes_won else 0.0
     ) if side_bullish else (
@@ -388,8 +379,8 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
         if quotes and params.EXIT_STOP_LOSS_CENTS > 0:
             limit = ep - params.EXIT_STOP_LOSS_CENTS
             for minute in sorted(quotes):
-                if minute <= entry_minute_key:
-                    continue  # only the entry minute and later
+                if minute <= fill_minute:
+                    continue  # exits can only follow the actual fill
                 if minute > minutes_in:
                     break  # post-expiry quotes cannot prove a stop or fill
                 bid, ask = quotes[minute]
@@ -424,13 +415,6 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
                                            proxy_notional, raw_spread)
         effective_entry_cents = ep + raw_spread + slippage_cents
 
-    # Partial fill simulation (Pillar B).
-    # Models order fill based on available liquidity at entry price and
-    # queue position (earlier orders fill first). Fill probability
-    # depends on distance from mid price and spread.
-    fill_filled, fill_count, fill_price_cents = _partial_fill_info(
-        quotes, entry_minute_key, ep, side_bullish, minutes_in)
-
     # Latency simulation metadata (Pillar C).
     # Production-shaped latency metadata (Pillar C).
     # Classification based on trade complexity (minutes_in):
@@ -449,7 +433,7 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
     return {
         "ticker": ticker,
         "direction": "YES" if side_bullish else "NO",
-        "entry_price": ep,
+        "entry_price": fill_price_cents,
         "contracts": n,
         "dollar_risk": dollar_risk,
         "buy_cost": buy_cost,
@@ -464,7 +448,7 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
         "entry_slippage_cents": slippage_cents,
         "effective_entry_cents": effective_entry_cents,
         "fill_filled": fill_filled,
-        "fill_count": fill_count,
+        "fill_count": n,
         "fill_price_cents": fill_price_cents,
         "latency_bucket": latency_bucket,
         "gap_counts": gap_counts,

@@ -578,6 +578,9 @@ class TestMomentumMakerE2E(unittest.TestCase):
                 14: (93, 94),    # ask drops to 94c -> realistic maker fill!
             },
         }
+        market["minute_depth"] = {
+            m: {"yes_vol": 100, "no_vol": 100} for m in market["minute_quotes"]
+        }
         res = be.simulate_trade(market, params, balance=100.0)
         self.assertIsNotNone(res)
         self.assertTrue(res["won"])

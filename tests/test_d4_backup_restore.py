@@ -10,6 +10,7 @@ Acceptance (AGENT_TASKS_v7.md §D4):
 """
 import os
 import sqlite3
+import pytest
 import threading
 import time
 from pathlib import Path
@@ -167,7 +168,7 @@ def test_subtly_corrupt_db_restored_via_startup_integrity_gate(tmp_path, monkeyp
     assert rows == ["oid-keep"]
 
 
-def test_unrecoverable_corrupt_db_emits_critical_and_recreates(tmp_path, monkeypatch):
+def test_unrecoverable_corrupt_db_refuses_instead_of_recreating(tmp_path, monkeypatch):
     (tmp_path / "t.db").write_bytes(b"\xab" * 8192)
     events = []
     monkeypatch.setattr(
@@ -175,9 +176,10 @@ def test_unrecoverable_corrupt_db_emits_critical_and_recreates(tmp_path, monkeyp
         lambda source, event_type, payload=None, **kw: events.append(
             {"event_type": event_type, "payload": payload,
              "severity": kw.get("severity")}))
-    db = local_db.LocalDB(db_path=str(tmp_path / "t.db"), auto_sync=False,
-                          backup_dir=str(tmp_path / "backups"))
-    assert db is not None  # recreated empty, trader must start
+    # An unrecoverable image must NOT be replaced with an empty financial store.
+    with pytest.raises(sqlite3.DatabaseError):
+        local_db.LocalDB(db_path=str(tmp_path / "t.db"), auto_sync=False,
+                         backup_dir=str(tmp_path / "backups"))
     assert any(e["severity"] == "critical" for e in events), events
 
 

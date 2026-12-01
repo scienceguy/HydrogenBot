@@ -1,6 +1,6 @@
 """Tests for order fill simulation and latency modeling in backtest_engine."""
 import pytest
-from backtest_engine import simulate_trade, StratParams, _partial_fill_info
+from backtest_engine import simulate_trade, StratParams
 from tests.test_backtest_engine import _make_market
 
 
@@ -18,14 +18,14 @@ class TestPartialFill:
         assert "fill_count" in result
         assert "latency_bucket" in result
 
-    def test_fill_proportional_to_liquidity(self):
-        """Fill count is proportional to available liquidity."""
+    def test_fill_count_is_actual_contract_quantity(self):
+        """Fill metadata and accounting use the same actual quantity."""
         market = _make_market(mid_cents=85, yes_won=True, last_price=85)
         params = StratParams(STRATEGY_MODE="early_maker", ENTRY_BAND_MIN=82, ENTRY_BAND_MAX=93)
         result = simulate_trade(market, params, balance=10.0)
-        assert result["fill_filled"] in (True, False)
-        assert 0.0 <= result["fill_count"] <= 1.0
-        assert result["fill_price_cents"] is not None
+        assert result["fill_filled"] is True
+        assert result["fill_count"] == result["contracts"] > 0
+        assert result["fill_price_cents"] == result["entry_price"]
 
     def test_latency_bucket_present(self):
         """Latency bucket is one of the expected values."""

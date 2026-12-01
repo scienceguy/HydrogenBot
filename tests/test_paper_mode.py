@@ -83,14 +83,11 @@ class TestPaperModeLedger:
         assert paper_mode.start_balance() == 100.0
 
     def test_recovery_from_corrupted_file(self):
-        """Should handle corrupted JSON gracefully and reseed."""
-        # Write corrupted JSON
+        """An unreadable financial store must refuse, not silently reseed."""
         Path(paper_mode.STATE_FILE).write_text("{invalid json")
-        
-        # Should not crash, should reseed
         paper_mode._state = None
-        assert paper_mode.start_balance() == 100.0
-        assert paper_mode.pnl() == 0.0
+        with pytest.raises(Exception):
+            paper_mode.start_balance()
 
     def test_recovery_from_missing_file(self):
         """Should reseed when file doesn't exist."""

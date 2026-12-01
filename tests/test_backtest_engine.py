@@ -9,6 +9,11 @@ from backtest_engine import (
     _default_settlement_yes_won,
     _valid_quote,
 )
+from fees import buy_cash_out, sell_cash_in
+
+
+def _recorded_depth(*minutes):
+    return {m: {"yes_vol": 100, "no_vol": 100} for m in minutes}
 
 
 def _make_market(ticker="KXBTC15M-TEST", close_minutes=10, yes_won=True,
@@ -39,6 +44,7 @@ def _make_market(ticker="KXBTC15M-TEST", close_minutes=10, yes_won=True,
         14: (mid_cents, mid_cents + 2),
         15: (mid_cents - 1, mid_cents),
     }
+    market["minute_depth"] = _recorded_depth(14, 15)
     return market
 
 
@@ -110,6 +116,7 @@ class TestRunBacktest:
                 "no_ask_dollars": "0.17",
                 "last_price_dollars": "0.85",
                 "minute_quotes": {14: (83, 87), 15: (84, 85)},
+                "minute_depth": _recorded_depth(14, 15),
             }
             markets.append(market)
         # Shuffle order — run_backtest should sort by close_time
@@ -165,6 +172,7 @@ class TestMinuteQuotes:
             "open_time": (close - timedelta(minutes=15)).isoformat(),
             "close_time": close.isoformat(),
             "minute_quotes": quotes,
+            "minute_depth": _recorded_depth(*quotes),
             "result": result,
         }
 
@@ -339,8 +347,8 @@ class TestEntryEvidence:
         assert r["dollar_risk"] == pytest.approx(5.0)
 
 
-class TestFinalTakerFallback:
-    def test_no_favourite_without_minute_quotes_buys_no(self):
+class TestFinalTakerEvidence:
+    def test_no_favourite_without_minute_quotes_means_no_trade(self):
         m = _make_market(mid_cents=3, yes_won=False)
         m["yes_ask_dollars"] = "0.0300"
         m["yes_bid_dollars"] = "0.0100"
@@ -350,10 +358,7 @@ class TestFinalTakerFallback:
         params = StratParams(
             STRATEGY_MODE="final_taker", ENTRY_BAND_MIN=95, ENTRY_BAND_MAX=99,
         )
-        r = simulate_trade(m, params, balance=100.0)
-        assert r["direction"] == "NO"
-        assert r["entry_price"] == 97
-        assert r["won"] is True
+        assert simulate_trade(m, params, balance=100.0) is None
 
     def test_minute_quotes_do_not_use_top_level_for_missing_entry(self):
         m = _make_market(mid_cents=95, yes_won=True)
@@ -363,17 +368,14 @@ class TestFinalTakerFallback:
             STRATEGY_MODE="final_taker", ENTRY_BAND_MIN=95, ENTRY_BAND_MAX=99,
         )
         assert simulate_trade(m, params, balance=100.0) is None
-    def test_high_yes_ask_without_minute_quotes_buys_yes(self):
+    def test_high_yes_ask_without_minute_quotes_means_no_trade(self):
         m = _make_market(mid_cents=95, yes_won=True)
         m["yes_ask_dollars"] = "0.9700"
         m.pop("minute_quotes", None)
         params = StratParams(
             STRATEGY_MODE="final_taker", ENTRY_BAND_MIN=95, ENTRY_BAND_MAX=99,
         )
-        r = simulate_trade(m, params, balance=100.0)
-        assert r["direction"] == "YES"
-        assert r["entry_price"] == 97
-        assert r["won"] is True
+        assert simulate_trade(m, params, balance=100.0) is None
 
     def test_missing_opposite_ask_without_minute_quotes_means_no_trade(self):
         m = _make_market(mid_cents=95, yes_won=True)
@@ -386,6 +388,55 @@ class TestFinalTakerFallback:
             STRATEGY_MODE="final_taker", ENTRY_BAND_MIN=95, ENTRY_BAND_MAX=99,
         )
         assert simulate_trade(m, params, balance=100.0) is None
+
+    def test_taker_without_synchronized_depth_means_no_trade(self):
+        m = _make_market(mid_cents=95, yes_won=True)
+        m.pop("minute_depth")
+        params = StratParams(
+            STRATEGY_MODE="final_taker", ENTRY_BAND_MIN=95, ENTRY_BAND_MAX=99,
+        )
+        assert simulate_trade(m, params, balance=100.0) is None
+
+    def test_taker_partial_depth_limits_contracts_fees_and_pnl(self):
+        m = _make_market(mid_cents=95, yes_won=True)
+        m["minute_depth"] = {14: {"yes_vol": 100, "no_vol": 2}}
+        params = StratParams(
+            STRATEGY_MODE="final_taker", ENTRY_BAND_MIN=95, ENTRY_BAND_MAX=99,
+            PER_TRADE_PCT=1.0, BALANCE_PCT_PER_TRADE=1.0,
+            MAX_TRADE_DOLLARS=100.0,
+        )
+        r = simulate_trade(m, params, balance=100.0)
+        expected_cost = buy_cash_out(2, 0.97, taker=True)
+        expected_revenue = sell_cash_in(2, 1.0, taker=False)
+        assert r["contracts"] == r["fill_count"] == 2
+        assert r["entry_price"] == r["fill_price_cents"] == 97
+        assert r["dollar_risk"] == pytest.approx(1.94)
+        assert r["buy_cost"] == pytest.approx(expected_cost)
+        assert r["sell_revenue"] == pytest.approx(expected_revenue)
+        assert r["pnl"] == pytest.approx(expected_revenue - expected_cost)
+
+    def test_maker_partial_depth_limits_contracts_and_pnl(self):
+        m = _make_market(mid_cents=85, yes_won=True)
+        m["minute_depth"] = {15: {"yes_vol": 100, "no_vol": 0.5}}
+        params = StratParams(
+            STRATEGY_MODE="early_maker", ENTRY_BAND_MIN=82, ENTRY_BAND_MAX=93,
+        )
+        r = simulate_trade(m, params, balance=10.0)
+        expected_cost = buy_cash_out(0.5, 0.86, taker=False)
+        expected_revenue = sell_cash_in(0.5, 1.0, taker=False)
+        assert r["contracts"] == r["fill_count"] == 0.5
+        assert r["entry_price"] == r["fill_price_cents"] == 86
+        assert r["buy_cost"] == pytest.approx(expected_cost)
+        assert r["sell_revenue"] == pytest.approx(expected_revenue)
+        assert r["pnl"] == pytest.approx(expected_revenue - expected_cost)
+
+    def test_maker_without_depth_at_trade_through_means_no_trade(self):
+        m = _make_market(mid_cents=85, yes_won=True)
+        m.pop("minute_depth")
+        params = StratParams(
+            STRATEGY_MODE="early_maker", ENTRY_BAND_MIN=82, ENTRY_BAND_MAX=93,
+        )
+        assert simulate_trade(m, params, balance=10.0) is None
 
 
 class TestParameterGrid:
@@ -436,6 +487,7 @@ class TestProfitFactorAndMetrics:
                 "no_ask_dollars": "0.17",
                 "last_price_dollars": "0.85",
                 "minute_quotes": {14: (83, 87), 15: (84, 85)},
+                "minute_depth": _recorded_depth(14, 15),
             }
             markets.append(market)
 
@@ -467,6 +519,7 @@ class TestProfitFactorAndMetrics:
                 "no_ask_dollars": "0.17",
                 "last_price_dollars": "0.85",
                 "minute_quotes": {14: (83, 87), 15: (84, 85)},
+                "minute_depth": _recorded_depth(14, 15),
             }
             markets.append(market)
 
@@ -530,6 +583,7 @@ class TestProfitFactorAndMetrics:
                 "no_ask_dollars": "0.17",
                 "last_price_dollars": "0.85",
                 "minute_quotes": {14: (83, 87), 15: (84, 85)},
+                "minute_depth": _recorded_depth(14, 15),
             }
             markets.append(market)
 
@@ -551,6 +605,7 @@ class TestStopLoss:
             "open_time": (close - timedelta(minutes=15)).isoformat(),
             "close_time": close.isoformat(),
             "minute_quotes": quotes,
+            "minute_depth": _recorded_depth(*quotes),
             "result": result,
         }
 
@@ -588,7 +643,8 @@ class TestStopLoss:
     def test_no_stop_uses_no_bid_derived_from_yes_ask(self):
         # NO enters at 90c with an 80c stop. At minute 7, YES 85/86 means
         # NO bid 14c; the YES bid of 85c must not be used as the NO exit.
-        m = self._market({5: (12, 14), 6: (9, 11), 7: (85, 86)}, "no")
+        m = self._market({5: (12, 14), 6: (9, 11), 7: (85, 86),
+                          8: (85, 86)}, "no")
         params = StratParams(
             STRATEGY_MODE="momentum_maker", ENTRY_WINDOW_START_MIN=6.0,
             ENTRY_BAND_MIN=85, ENTRY_BAND_MAX=99, EXIT_STOP_LOSS_CENTS=10,
