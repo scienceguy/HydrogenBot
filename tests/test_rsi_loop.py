@@ -18,6 +18,13 @@ import os
 sys.path.insert(0, os.path.dirname(__file__))
 
 
+@pytest.fixture(autouse=True)
+def isolate_rsi_journal(tmp_path, monkeypatch):
+    """Keep persistent round history from leaking between tests."""
+    import scripts.rsi_loop as rsi_loop
+    monkeypatch.setattr(rsi_loop, "MEMORY_DIR", tmp_path / ".mempalace_memory")
+
+
 def test_rsi_loop_imports():
     """Test that the RSI loop module can be imported."""
     from scripts.rsi_loop import CRSILoop
@@ -141,7 +148,8 @@ def test_rsi_loop_progress_evidence_recorded(tmp_path, monkeypatch):
         "patch_id": "patch-progress",
         "summary": "single-file progress patch",
         "files": [{"path": str(tmp_path / "note.md"), "kind": "config-note",
-                   "lines_changed": 1, "objective": "record failure"}],
+                   "content": "progress", "lines_changed": 1,
+                   "objective": "record failure"}],
         "objective": "Fix synthetic failure",
         "num_files": 1,
         "total_lines_changed": 1,
@@ -339,3 +347,92 @@ def test_rsi_loop_max_rounds_enforced():
 
     # Should enforce 1 round max
     assert loop.max_rounds == 1
+
+
+def test_duplicate_reverted_diff_skips_round(tmp_path, monkeypatch):
+    """A previously reverted diff is journaled as skipped, not reapplied."""
+    import hashlib
+    import json
+    from scripts.rsi_loop import CRSILoop
+
+    diff = "diff --git a/note.md b/note.md\n+++ b/note.md\n"
+    digest = hashlib.sha256(diff.encode()).hexdigest()
+    journal = tmp_path / "rounds.jsonl"
+    journal.write_text(json.dumps({
+        "file": ["note.md"], "test": ["test_x"], "diff_sha256": digest,
+        "verdict": "reverted", "evidence_artifact_id": "artifact-1",
+    }) + "\n")
+    loop = CRSILoop(max_rounds=1, journal_path=journal)
+    loop.pending_diffs = [diff]
+    monkeypatch.setattr(loop, "apply_diff", lambda text: (_ for _ in ()).throw(
+        AssertionError("duplicate diff must not be applied")))
+
+    result = loop.run_crsi_loop(False, {"failing_tests": ["test_x"]})
+
+    assert result["skipped"][0]["reason"] == "duplicate_reverted_diff"
+    assert result["events_emitted"] == []
+    skipped = [json.loads(line) for line in journal.read_text().splitlines()]
+    assert skipped[-1]["verdict"] == "skipped"
+    assert skipped[-1]["reason"] == "duplicate_reverted_diff"
+
+
+def test_unchanged_tree_skips_reverification(tmp_path, monkeypatch):
+    """A no-op apply reuses baseline evidence instead of rerunning pytest."""
+    import json
+    from scripts.rsi_loop import CRSILoop
+
+    loop = CRSILoop(max_rounds=1, test_paths=["x"], dry_run=False,
+                    journal_path=tmp_path / "rounds.jsonl")
+    calls = []
+    baseline = {"rc": 1, "passed": 0, "failed": 1, "skipped": 0, "ran": True}
+    monkeypatch.setattr(loop, "run_tests",
+                        lambda paths=None: calls.append(paths) or dict(baseline))
+    monkeypatch.setattr(loop, "generate_patch", lambda analysis: {
+        "patch_id": "patch-noop-tree", "summary": "s",
+        "files": [{"path": str(tmp_path / "note.md"), "kind": "memory",
+                   "content": "c", "lines_changed": 1, "objective": "o"}],
+        "objective": "o", "num_files": 1, "total_lines_changed": 1,
+        "affects_multiple_modules": False,
+    })
+    monkeypatch.setattr(loop, "apply_patch", lambda patch: [])
+    monkeypatch.setattr(loop, "re_verify_no_regression",
+                        lambda *args: (_ for _ in ()).throw(
+                            AssertionError("unchanged tree must not re-verify")))
+
+    result = loop.run_crsi_loop(False, {"failing_tests": ["test_x"]})
+
+    assert calls == [None]
+    assert result["skipped"][0]["reason"] == "unchanged_tree"
+    skipped = [json.loads(line) for line in
+               (tmp_path / "rounds.jsonl").read_text().splitlines()]
+    assert skipped[-1]["verdict"] == "skipped"
+
+
+def test_prior_journal_verdicts_reach_proposer(tmp_path, monkeypatch):
+    """Local and MemPalace evidence for a failing test enters patch context."""
+    import json
+    from types import SimpleNamespace
+    from scripts.rsi_loop import CRSILoop
+
+    test_name = "tests/test_x.py::test_bad"
+    journal = tmp_path / "rounds.jsonl"
+    journal.write_text(json.dumps({
+        "file": ["scripts/example.py"], "test": [test_name],
+        "diff_sha256": "abc123", "verdict": "reverted",
+        "evidence_artifact_id": "artifact-7",
+    }) + "\n")
+    loop = CRSILoop(journal_path=journal)
+    monkeypatch.setattr("scripts.rsi_loop.subprocess.run", lambda *args, **kwargs:
+                        SimpleNamespace(returncode=0, stdout="palace kept verdict"))
+    seen = {}
+
+    def finish(patch_file, analysis):
+        seen.update(analysis)
+        return {"patch_id": "p", "files": [patch_file]}
+
+    monkeypatch.setattr(loop, "_finish_patch", finish)
+    loop.generate_patch({"error_type": "test_failure", "failing_tests": [test_name]})
+
+    assert '"verdict": "reverted"' in seen["prior_evidence"]
+    assert "artifact-7" in seen["prior_evidence"]
+    assert "palace kept verdict" in seen["prior_evidence"]

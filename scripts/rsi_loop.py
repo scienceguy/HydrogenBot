@@ -23,6 +23,7 @@ Usage:
     python scripts/rsi_loop.py --auto --topic hydrogenbot --json
 """
 
+import hashlib
 import json
 import os
 import re
@@ -89,7 +90,8 @@ class CRSILoop:
                  allow_money_path: bool = True,
                  dry_run: bool = False,
                  patch_files: Optional[List[str]] = None,
-                 topic: str = "delta-crsi"):
+                 topic: str = "delta-crsi",
+                 journal_path: Optional[Path] = None):
         self.max_rounds = max_rounds
         self.max_edits_per_round = max_edits_per_round
         self.round_num = 0
@@ -114,6 +116,7 @@ class CRSILoop:
         for pf in (patch_files or []):
             self.pending_diffs.append(Path(pf).read_text())
         self.round_progress: List[Dict] = []
+        self.journal_path = Path(journal_path or MEMORY_DIR / "round_journal.jsonl")
 
         # Ensure allowed directories exist
         SKILL_DIR.mkdir(parents=True, exist_ok=True)
@@ -363,13 +366,81 @@ class CRSILoop:
         if reverted:
             self.reverted_patches.extend(reverted)
 
+    # -- Cross-round evidence and no-op traversal skips -------------------
+
+    def _journal_entries(self) -> List[Dict]:
+        try:
+            return [json.loads(line) for line in
+                    self.journal_path.read_text().splitlines() if line.strip()]
+        except (FileNotFoundError, json.JSONDecodeError):
+            return []
+
+    def record_journal(self, files: List[str], tests: List[str], diff_sha256: str,
+                       verdict: str, evidence_artifact_id: Optional[str] = None,
+                       reason: Optional[str] = None) -> Dict:
+        entry = {
+            "round": self.round_num, "file": files, "test": tests,
+            "diff_sha256": diff_sha256, "verdict": verdict,
+            "evidence_artifact_id": evidence_artifact_id,
+        }
+        if reason:
+            entry["reason"] = reason
+        self.journal_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.journal_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, sort_keys=True) + "\n")
+        return entry
+
+    def recall_prior_evidence(self, failing_tests: List[str]) -> str:
+        """Recall matching local verdicts and MemPalace evidence for a proposer."""
+        local = [entry for entry in self._journal_entries()
+                 if any(test in entry.get("test", []) for test in failing_tests)]
+        lines = ["Prior CRSI evidence; do not retry reverted ideas blindly:"]
+        lines.extend(json.dumps(entry, sort_keys=True) for entry in local[-10:])
+        query = "CRSI " + " ".join(failing_tests[:3])
+        try:
+            proc = subprocess.run(["mempalace", "search", query, "--limit", "5", "--json"],
+                                  capture_output=True, text=True, timeout=10)
+            if proc.returncode == 0 and proc.stdout.strip():
+                lines.append("MemPalace: " + proc.stdout.strip()[-4000:])
+        except Exception:
+            pass
+        return "\n".join(lines)
+
+    @staticmethod
+    def diff_digest(diff_text: str) -> str:
+        return hashlib.sha256(diff_text.encode()).hexdigest()
+
+    @staticmethod
+    def tree_digest(paths: List[str]) -> str:
+        digest = hashlib.sha256()
+        for path_str in sorted(paths):
+            path = Path(path_str)
+            if not path.is_absolute():
+                path = PROJECT_ROOT / path
+            digest.update(str(path).encode())
+            try:
+                digest.update(path.read_bytes())
+            except FileNotFoundError:
+                digest.update(b"<missing>")
+        return digest.hexdigest()
+
+    def skip_round(self, result: Dict, reason: str, files: List[str],
+                   tests: List[str], diff_sha256: str) -> None:
+        skipped = {"round": self.round_num, "reason": reason,
+                   "diff_sha256": diff_sha256}
+        result["skipped"].append(skipped)
+        self.record_journal(files, tests, diff_sha256, "skipped", reason=reason)
+        print(f"[CRSI] Skipped round {self.round_num}: {reason}")
+
     # ── Patch generation (confined to allowed paths) ──────────────────────
 
     def generate_patch(self, failure_analysis: Dict) -> Optional[Dict]:
         """Generate a patch confined to allowed file paths only."""
         # Analyze the failure to determine what kind of patch is needed
-        error_type = failure_analysis.get("error_type", "unknown")
+        failure_analysis = dict(failure_analysis)
         failing_tests = failure_analysis.get("failing_tests", [])
+        failure_analysis["prior_evidence"] = self.recall_prior_evidence(failing_tests)
+        error_type = failure_analysis.get("error_type", "unknown")
 
         patch_files = []
 
@@ -575,6 +646,7 @@ Review date: {__import__("time").time()}
             "re_verification_passed": False,
             "events_emitted": [],
             "round_progress": [],
+            "skipped": [],
         }
 
         # Step 1: Check if we should trigger
@@ -620,6 +692,21 @@ Review date: {__import__("time").time()}
                 self.end_round()
                 continue
 
+            files = (re.findall(r"^\+\+\+ b/(.+)$", diff, re.MULTILINE)
+                     if diff is not None else
+                     [f.get("path", "") for f in patch.get("files", [])])
+            tests = list((test_analysis or {}).get("failing_tests", []))
+            proposed = diff if diff is not None else json.dumps(
+                patch, sort_keys=True, default=str)
+            diff_sha256 = self.diff_digest(proposed)
+            if any(entry.get("diff_sha256") == diff_sha256 and
+                   entry.get("verdict") == "reverted"
+                   for entry in self._journal_entries()):
+                self.skip_round(result, "duplicate_reverted_diff", files, tests,
+                                diff_sha256)
+                self.end_round()
+                continue
+
             # Prune low-confidence patches
             if diff is None and self.should_prune(patch):
                 print(f"[CRSI] Pruning low-confidence patch in round {self.round_num}")
@@ -639,19 +726,26 @@ Review date: {__import__("time").time()}
                 held_out = self.validate_held_out(patch)
             if not held_out:
                 print(f"[CRSI] Held-out validation failed; reverting patch in round {self.round_num}")
-                result["round_progress"].append(
-                    self.record_progress(patch.get("patch_id"), before, None, False))
+                progress = self.record_progress(patch.get("patch_id"), before, None, False)
+                result["round_progress"].append(progress)
+                self.record_journal(files, tests, diff_sha256, "reverted",
+                                    progress.get("artifact_id"), "held_out_failed")
                 self.log_attribution(reverted=[patch.get("patch_id")])
                 self.end_round()
                 continue
 
             # Apply patch (confined; dry runs write nothing)
             round_before = before
+            tree_before = self.tree_digest(files)
             print(f"[CRSI] Applying patch in round {self.round_num}")
             if diff is not None:
                 applied = [{"path": p} for p in self.apply_diff(diff)]
             else:
                 applied = self.apply_patch(patch)
+            if not self.dry_run and tree_before == self.tree_digest(files):
+                self.skip_round(result, "unchanged_tree", files, tests, diff_sha256)
+                self.end_round()
+                continue
             self.edits_this_round += 1
 
             # Emit patch.ready event
@@ -688,9 +782,12 @@ Review date: {__import__("time").time()}
                 self.log_attribution(reverted=[patch.get("patch_id")])
                 result["patches_reverted"].append(patch.get("patch_id"))
 
-            result["round_progress"].append(
-                self.record_progress(patch.get("patch_id"), round_before,
-                                     self.last_test_result, kept_ok))
+            progress = self.record_progress(patch.get("patch_id"), round_before,
+                                            self.last_test_result, kept_ok)
+            result["round_progress"].append(progress)
+            self.record_journal(files, tests, diff_sha256,
+                                "kept" if kept_ok else "reverted",
+                                progress.get("artifact_id"))
 
             result["patches_generated"] += 1
             self.end_round()
