@@ -730,7 +730,6 @@ def _evaluate_common(
     # ── Market regime detection ──────────────────────────────────────────
     # Classify market regime for per-regime entry thresholds
     regime = _classify_regime(market, time.time())
-    _last_regime = regime  # cache for _regime_entry_threshold
     threshold = _regime_entry_threshold(regime)
     # Adjust entry band based on regime:
     # - Trending: lower bar (70c) - momentum continuation
@@ -1354,19 +1353,6 @@ class SignalEngine:
         """Rank tradeable signals by strength × confidence (HEDGE_NO boosted ×1.2), ticker as tiebreak."""
         return rank_signals(signals)
 
-
-def get_regime_threshold(regime: str = None) -> int:
-    """Public API: get the entry threshold for a given regime.
-
-    Args:
-        regime: "trending", "ranging", "volatile", or "unknown"
-
-    Returns:
-        Minimum favourite price in cents for entry qualification
-    """
-    if regime is None:
-        regime = "unknown"
-    return REGIME_ENTRY_THRESHOLDS.get(regime, REGIME_ENTRY_THRESHOLDS["unknown"])
 
 def _regime_entry_threshold(regime: str = None) -> int:
     """Get the entry price threshold for the given regime.
