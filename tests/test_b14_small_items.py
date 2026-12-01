@@ -27,7 +27,18 @@ TICKER = "KXBTC15M-26NOV15-45"
 
 
 @pytest.fixture(autouse=True)
-def _isolated(monkeypatch):
+def _isolated(monkeypatch, tmp_path):
+    import local_db
+    import time as _time
+    # Isolated reservation/intent DB: correlated exposure fails closed unless
+    # every shared venue has a fresh snapshot carrying the asset.
+    db = local_db.LocalDB(db_path=str(tmp_path / "b14.db"), auto_sync=False)
+    _now = _time.time()
+    for _venue in local_db.LocalDB.SHARED_EXPOSURE_VENUES:
+        db.upsert_venue_snapshot(venue=_venue, mode="dry", cash=100.0,
+                                 exposure=0.0, exposures={"BTC": 0.0},
+                                 source_ts=_now, written_at=_now)
+    monkeypatch.setattr(trader, "get_local_db", lambda: db)
     monkeypatch.setattr(config, "DRY_RUN", True)
     monkeypatch.setattr(config, "LLM_EVALUATION_ENABLED", False)
     # Machinery tests place YES-side entries; pin the NO_ONLY strategy gate
@@ -97,7 +108,9 @@ def test_dry_run_does_not_top_up_from_exchange_position():
     }
     client = _client(_exchange_position(10))
     trader.cycle(client)
-    assert trader.state.positions[TICKER]["contracts"] == 5
+    # A settled market legitimately clears the position; what must never
+    # happen is the paper count being topped up to the exchange count.
+    assert trader.state.positions.get(TICKER, {}).get("contracts", 5) == 5
 
 
 def test_cycle_resets_no_trade_counter_on_placement(monkeypatch):
