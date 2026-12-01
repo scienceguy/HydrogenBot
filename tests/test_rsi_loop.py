@@ -269,6 +269,7 @@ def test_rsi_loop_json_contract(tmp_path):
     import json
     import subprocess
     import sys
+    from pathlib import Path
 
     test_file = tmp_path / "test_json_ok.py"
     test_file.write_text("def test_ok():\n    assert True\n")
@@ -281,6 +282,21 @@ def test_rsi_loop_json_contract(tmp_path):
     parsed = json.loads(proc.stdout)
     assert parsed["triggered"] is False
     assert parsed["before"]["failed"] == 0
+
+
+def test_held_out_uses_supplied_or_real_results(tmp_path):
+    """Held-out gate consumes supplied results and runs configured paths."""
+    from scripts.rsi_loop import CRSILoop
+
+    loop = CRSILoop()
+    patch = {"num_files": 1, "objective": "o", "affects_multiple_modules": False}
+    assert loop.validate_held_out(patch, {"passed": True, "failed": 0}) is True
+    assert loop.validate_held_out(patch, {"passed": False, "failed": 1}) is False
+
+    bad = tmp_path / "test_holdout_bad.py"
+    bad.write_text("def test_bad():\n    assert False\n")
+    loop = CRSILoop(holdout_paths=[str(bad)])
+    assert loop.validate_held_out(patch) is False
 
 
 def test_rsi_loop_patch_ready_event():
