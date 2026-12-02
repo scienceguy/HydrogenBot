@@ -130,3 +130,11 @@ resting-bid fill feasibility instead of assuming it:
 - Since taker-at-ask measures -1.388c on 15,102 windows, capturing 1c of spread
   does not make that strategy positive either. No new edge has been
   demonstrated by having real prints; the data eliminated a hopeful story.
+
+## Addendum 3: near-flat check
+
+The only reason spread capture could carry a strategy is flat conditions. In
+the one near-flat window in the print sample (<0.05% spot move), resting NO
+bids lost -41.539c per contract and taker lost -42.539c: the 1c spread is real
+but irrelevant when there is no directional return to add it to. Every win in
+the earlier, larger sample came from trend, not from making.
