@@ -93,3 +93,24 @@ correctness (green suite, parity, audit closure) does not change that.
 - `alpha-options-implied-feasibility.md` (options-implied gap)
 - MemPalace: art_20261201T053225_29c7cb5d9421, art_20261201T062134_ab1b5e7443e3,
   art_20261201T160213_022118364b63, art_20261201T230240_a56d39956ba1
+
+## Addendum: maker-path OOS validation and audit closure
+
+- Walk-forward OOS validation of the maker path (21 NO trades) is **not
+  validated**: the Wilson-95% EV lower bound is -19.7119c, the last-two-day
+  split is -$0.0800/trade, and the NO 80-89c subgroup that drove the gains has
+  a -11.1472c lower bound. No subgroup has 100+ trades with a positive lower
+  bound. The harness showed no look-ahead (0/21 same-print fills).
+- Beta's entry-frequency replay of the production config produced 84 signals,
+  27 risk-approved orders and 21 fills over five days (4-5 orders/day), so the
+  isolated soak's zero orders after 7+ hours is a runtime mismatch, not normal
+  selectivity. Root cause is being investigated; the soak runs fe12df1, which
+  predates the 1s spot rule.
+- ponytail-audit: all 13 findings resolved. Alpha's final money-path review
+  found 1 must-fix (non-object JSON root), already fixed in 7d6e74f with a
+  regression test. Gamma's final review added 2 more (expired ladders,
+  fill-model epoch isolation), both fixed in e5e596c. Suite 2148 passed,
+  0 failed, 10 skipped.
+- Next evidence: real trade prints and queue position, since BBO snapshots
+  cannot resolve maker fill feasibility. The settlement recorder is being
+  extended to capture the Kalshi trade channel.
