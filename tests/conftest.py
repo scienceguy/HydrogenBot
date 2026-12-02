@@ -6,8 +6,13 @@ monkeypatch.setattr(trader.state, ...) and wholesale
 monkeypatch.setattr(trader, "state", ...) working as before.
 """
 import sys
+import tracemalloc
 
 import pytest
+
+# Enable tracemalloc so pytest captures the allocation traceback for
+# PytestUnhandledThreadExceptionWarning (asyncio loop-cleanup warnings).
+tracemalloc.start(10)
 
 sys.argv = ["trader.py"]
 
