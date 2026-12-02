@@ -109,32 +109,6 @@ def _classify_gap(minute_a: float, minute_b: float) -> str:
         return 'long'
 
 
-def _interpolate_quote(bid_a: float, ask_a: float, bid_b: float, ask_b: float,
-                       gap_type: str) -> tuple[float, float]:
-    """Interpolate a quote across a gap based on gap type.
-
-    Micro: forward-fill ask_a (last price holds)
-    Short: linear interpolation of both bid and ask
-    Medium: return (0, 0) to signal 'no trade'
-    Long: return None to signal segment split
-    """
-    if gap_type == 'micro':
-        # Forward-fill: the last known quote remains valid
-        return (bid_a, ask_a)
-    elif gap_type == 'short':
-        # Linear interpolation
-        t = 0.5  # midpoint of the gap
-        bid = (bid_a + bid_b) / 2.0
-        ask = (ask_a + ask_b) / 2.0
-        return (bid, ask)
-    elif gap_type == 'medium':
-        # No trade during medium gaps
-        return (0.0, 0.0)
-    else:  # long
-        # Segment split needed
-        return None
-
-
 def _maker_filled(quotes, entry_minute_key, entry_price, side_bullish,
                   minutes_in) -> bool:
     """Require a valid trade-through after entry and before market expiry."""
@@ -230,7 +204,6 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
     # --- Gap detection and classification ---
     gap_types: list[str] = []
     gap_counts: dict[str, int] = {"micro": 0, "short": 0, "medium": 0, "long": 0}
-    interpolated_quotes: dict[int, tuple[float, float]] = {}
 
     if len(eligible_minutes) > 1:
         for i in range(1, len(eligible_minutes)):
@@ -239,15 +212,6 @@ def simulate_trade(market, params, balance=100.0, settlement_yes_won=None):
             gap_types.append(gap_type)
             gap_counts[gap_type] = gap_counts.get(gap_type, 0) + 1
 
-            # Interpolate if possible; for medium/long gaps we note but don't fill
-            if gap_type in ("micro", "short") and a in (quotes or {}) and b in (quotes or {}):
-                inter = _interpolate_quote(quotes[a][0], quotes[a][1],
-                                           quotes[b][0], quotes[b][1], gap_type)
-                if inter is not None:
-                    interpolated_quotes[b] = inter
-                # For micro gaps, also forward-fill the earlier minute
-                if gap_type == "micro" and a not in interpolated_quotes:
-                    interpolated_quotes[a] = quotes[a]
     elif len(eligible_minutes) == 1:
         # Single minute - no gaps within the window
         pass

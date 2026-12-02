@@ -4,6 +4,8 @@ Validates the core deploy path: lease, verification, smoke, symlink swap,
 daemon-reload, restart, and heartbeat wait. Uses fakes so no real systemd
 or network calls are needed.
 """
+from pathlib import Path
+DEPLOY_PATH = str(Path(__file__).resolve().parents[1] / "scripts" / "deploy.py")
 import json
 import subprocess
 import sys
@@ -15,7 +17,7 @@ def test_deploy_shell_invocations():
     """deploy.py should be callable via its shebang wrapper."""
     result = subprocess.run(
         ["python3", "-c",
-         "import importlib.util; spec = importlib.util.spec_from_file_location('deploy', '/tmp/opencode/HydrogenBot-worktrees/eta/scripts/deploy.py'); mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)"],
+         f"import importlib.util; spec = importlib.util.spec_from_file_location('deploy', {DEPLOY_PATH!r}); mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)"],
         capture_output=True, text=True,
     )
     # The module should at least compile/load without import errors for its top-level definitions
@@ -25,7 +27,7 @@ def test_deploy_shell_invocations():
 def test_deploy_argparse_help():
     """deploy.py --help should exit 0."""
     result = subprocess.run(
-        ["python3", "/tmp/opencode/HydrogenBot-worktrees/eta/scripts/deploy.py", "--help"],
+        ["python3", DEPLOY_PATH, "--help"],
         capture_output=True, text=True,
     )
     assert result.returncode == 0, f"--help failed: {result.stderr}"
@@ -35,7 +37,7 @@ def test_deploy_argparse_help():
 def test_deploy_lease_mechanism():
     """deploy.py should use leases guard and announce via logstream."""
     import importlib.util
-    spec = importlib.util.spec_from_file_location("deploy", "/tmp/opencode/HydrogenBot-worktrees/eta/scripts/deploy.py")
+    spec = importlib.util.spec_from_file_location("deploy", DEPLOY_PATH)
     mod = importlib.util.module_from_spec(spec)
     try:
         spec.loader.exec_module(mod)
@@ -56,7 +58,7 @@ def test_render_unit_points_to_releases():
     from pathlib import Path
     import tempfile
     import shutil
-    spec = importlib.util.spec_from_file_location("deploy", "/tmp/opencode/HydrogenBot-worktrees/eta/scripts/deploy.py")
+    spec = importlib.util.spec_from_file_location("deploy", DEPLOY_PATH)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
@@ -83,7 +85,7 @@ def test_swap_current_atomic():
     from pathlib import Path
     import tempfile
     import shutil
-    spec = importlib.util.spec_from_file_location("deploy", "/tmp/opencode/HydrogenBot-worktrees/eta/scripts/deploy.py")
+    spec = importlib.util.spec_from_file_location("deploy", DEPLOY_PATH)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
