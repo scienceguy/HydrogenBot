@@ -70,6 +70,23 @@ def make_row(ws, market, recv_ts=None):
     }
 
 
+def _on_trade(msg):
+    """Append one real venue trade print. Nothing is written when there is no trade."""
+    try:
+        append_row(_output_path(time.time()), {
+            "recv_ts": time.time(),
+            "record_type": "trade",
+            "ticker": msg.get("market_ticker") or msg.get("ticker"),
+            "trade_id": msg.get("trade_id") or msg.get("id"),
+            "price": msg.get("price") or msg.get("yes_price"),
+            "size": msg.get("size") or msg.get("count"),
+            "side": msg.get("side") or msg.get("taker_side"),
+            "ts": msg.get("ts") or msg.get("timestamp"),
+        })
+    except Exception as exc:
+        log.warning("trade row write failed: %s", exc)
+
+
 def append_row(path, row):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
@@ -93,6 +110,8 @@ def contested_summary(asks):
 def record(client, ws, minutes=20.0, once=False, startup_seconds=10.0):
     markets = {m["ticker"]: m for m in _active_markets(client, time.time())}
     ws.subscribe_ticker(list(markets))
+    ws.subscribe_trade(list(markets))
+    ws.set_trade_callback(_on_trade)
     log.info("Ticker subscription sent for active markets: %s", sorted(markets))
     ws.subscribe_cfb_value([INDEX_ID])
     ws.subscribe_cfb_value_5hz([INDEX_ID])
@@ -119,6 +138,7 @@ def record(client, ws, minutes=20.0, once=False, startup_seconds=10.0):
                     markets.update({m["ticker"]: m for m in fresh})
                     if new:
                         ws.subscribe_ticker(new)
+                        ws.subscribe_trade(new)
                         log.info("Ticker subscription sent for new active window: %s", new)
                 except Exception as exc:
                     log.error("Market discovery failed: %s", exc)

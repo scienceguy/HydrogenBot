@@ -89,3 +89,15 @@ def test_missing_feed_fields_stay_null():
         "yes_bid", "yes_ask", "no_bid", "no_ask", "brti_value", "brti_age",
         "avg_60s_data", "last_60s_windowed_average_15min",
     ))
+
+
+def test_trade_row_is_written(tmp_path):
+    import scripts.settlement_recorder as sr
+    out = tmp_path / "2026-12-02.jsonl"
+    sr.OUT_DIR = tmp_path
+    sr._on_trade({"market_ticker": "KXBTC15M-X", "price": 0.95,
+                  "size": 12, "side": "yes", "trade_id": "t1"})
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    assert rows[0]["record_type"] == "trade"
+    assert rows[0]["ticker"] == "KXBTC15M-X"
+    assert rows[0]["size"] == 12
