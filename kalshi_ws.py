@@ -200,6 +200,10 @@ class KalshiWebSocket:
         self._ticker_callback: Optional[Callable[[MarketData], None]] = None
         self._orderbook_snapshot_callback: Optional[Callable[[OrderbookSnapshot], None]] = None
         self._orderbook_delta_callback: Optional[Callable[[OrderbookDelta], None]] = None
+        # Kalshi docs: seq counts messages on one orderbook_delta subscription
+        # and must be contiguous on one connection. A gap means the local book
+        # is unreliable and must be dropped until a fresh snapshot arrives.
+        self._orderbook_last_seq: Optional[int] = None
         self._trade_callback: Optional[Callable[[Dict], None]] = None
         self._market_lifecycle_callback: Optional[Callable[[Dict], None]] = None
         self._fill_callback: Optional[Callable[[FillData], None]] = None
@@ -709,6 +713,11 @@ class KalshiWebSocket:
                 no_levels=msg.get("no", []),
             )
             self._orderbook_cache[ticker] = snapshot
+            # Kalshi docs: a snapshot replaces any unsent held changes and
+            # carries every change at or below its clock. The seq counter is
+            # per subscription and stays contiguous; a snapshot is always a
+            # valid resynchronization point for the delta stream.
+            self._orderbook_last_seq = msg.get("seq")
 
             if self._orderbook_snapshot_callback:
                 try:
@@ -725,6 +734,21 @@ class KalshiWebSocket:
             ticker = msg.get("market_ticker")
             if not ticker:
                 return
+
+            # Kalshi docs: seq must be contiguous on one connection. A gap
+            # means the local book is unreliable; drop it and wait for a
+            # fresh snapshot rather than guessing what changed.
+            seq = msg.get("seq")
+            if seq is not None and self._orderbook_last_seq is not None:
+                if seq != self._orderbook_last_seq + 1:
+                    log.warning(
+                        "orderbook_delta seq gap for %s (expected %s, got %s) — "
+                        "dropping cached book, waiting for snapshot",
+                        ticker, self._orderbook_last_seq + 1, seq)
+                    self._orderbook_last_seq = None
+                    self._orderbook_cache.pop(ticker, None)
+                    return
+            self._orderbook_last_seq = seq if seq is not None else self._orderbook_last_seq
 
             delta = OrderbookDelta(
                 ticker=ticker,

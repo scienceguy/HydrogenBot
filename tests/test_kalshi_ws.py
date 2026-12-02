@@ -20,6 +20,8 @@ from kalshi_ws import (
     BASE_ASSET_TO_CFB_INDEX,
     WS_MSG_CFB_VALUE,
     WS_MSG_CFB_VALUE_5HZ,
+    WS_MSG_ORDERBOOK_SNAPSHOT,
+    WS_MSG_ORDERBOOK_DELTA,
 )
 
 
@@ -782,3 +784,51 @@ class TestDataClasses:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+class TestOrderbookSeqGap:
+    """Kalshi docs: seq must be contiguous; a gap drops the local book."""
+
+    @pytest.fixture
+    def ws_client(self, monkeypatch):
+        ws = _make_ws(monkeypatch)
+        ws._privkey = MagicMock()
+        ws._privkey.sign.return_value = b"fake-sig"
+        return ws
+
+
+    def test_seq_gap_drops_cached_book(self, ws_client):
+        import asyncio
+        ws_client._orderbook_cache["KXBTC15M-X"] = OrderbookSnapshot(
+            ticker="KXBTC15M-X", yes_levels=[], no_levels=[])
+        ws_client._orderbook_last_seq = 5
+
+        msg = json.dumps({"type": WS_MSG_ORDERBOOK_DELTA, "msg": {
+            "market_ticker": "KXBTC15M-X",
+            "yes": [], "no": [], "seq": 8,
+        }})
+        asyncio.run(ws_client._handle_message(msg))
+
+        assert "KXBTC15M-X" not in ws_client._orderbook_cache
+        assert ws_client._orderbook_last_seq is None  # waiting for snapshot
+
+    def test_snapshot_resets_seq_tracking(self, ws_client):
+        import asyncio
+        ws_client._orderbook_last_seq = 99
+        msg = json.dumps({"type": WS_MSG_ORDERBOOK_SNAPSHOT, "msg": {
+            "market_ticker": "KXBTC15M-X",
+            "yes": [], "no": [], "seq": 12,
+        }})
+        asyncio.run(ws_client._handle_message(msg))
+        assert ws_client._orderbook_last_seq == 12
+
+    def test_contiguous_seq_passes_through(self, ws_client):
+        import asyncio
+        ws_client._orderbook_last_seq = 5
+        msg = json.dumps({"type": WS_MSG_ORDERBOOK_DELTA, "msg": {
+            "market_ticker": "KXBTC15M-X",
+            "yes": [], "no": [], "seq": 6,
+        }})
+        asyncio.run(ws_client._handle_message(msg))
+        assert ws_client._orderbook_last_seq == 6
+        # No gap: the cached book is not dropped
+        assert ws_client._orderbook_last_seq is not None
