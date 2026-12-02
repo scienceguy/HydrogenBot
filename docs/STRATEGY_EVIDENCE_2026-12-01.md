@@ -138,3 +138,23 @@ the one near-flat window in the print sample (<0.05% spot move), resting NO
 bids lost -41.539c per contract and taker lost -42.539c: the 1c spread is real
 but irrelevant when there is no directional return to add it to. Every win in
 the earlier, larger sample came from trend, not from making.
+
+## Addendum 4: order flow
+
+The last untried information source was the trade stream itself. Across 350
+flow buckets with forward mid data, the correlation between signed order-flow
+imbalance and the next 15 seconds of mid-price movement is **+0.0350** — no
+usable relationship. A large-|flow| threshold rule produced one test trade,
+which is not a sample. Order flow does not predict the Kalshi 15-minute book
+either.
+
+## Final conclusion
+
+Every candidate has been measured and rejected on real data: taker at ask,
+naive maker at bid, the final-minute GBM pricer, Polymarket lead-lag, locked
+settlement, options-implied fair value, maker fill feasibility, and order flow.
+There is no demonstrated positive-EV strategy here, and $3.25M of dry-run P&L
+is not a credible near-term outcome. Continued work should be limited to
+evidence collection (the 24h soak and recorders) and to a genuinely new
+information source if one becomes available, not to re-parameterizing these
+rejected approaches.
