@@ -1250,6 +1250,12 @@ class PolyUSPaperTrader:
                     if key:
                         exposures[key] = exposures.get(key, 0.0) + float(
                             order.get("cost", 0.0) or 0.0)
+            # Zero-fill every configured asset for the same reason as the
+            # Kalshi publisher: absent means zero exposure, not missing data.
+            for series in getattr(config, "TARGET_SERIES", []) or []:
+                configured = _poly_asset(series)
+                if configured:
+                    exposures.setdefault(configured, 0.0)
             if asset:
                 exposures.setdefault(asset, 0.0)
             return bool(db.upsert_venue_snapshot(

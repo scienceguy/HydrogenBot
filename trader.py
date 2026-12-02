@@ -267,6 +267,13 @@ def _publish_kalshi_snapshot(cash: float, exposure: float, ticker: str) -> bool:
     asset = _canonical_asset(ticker)
     if asset is None:
         return False
+    # Zero-fill every configured asset: an absent asset means zero exposure,
+    # not missing evidence. Without this the reservation interlock cannot tell
+    # "no position" from "no snapshot" and refuses every entry.
+    for series in getattr(config, "TARGET_SERIES", []) or []:
+        configured = _canonical_asset(series)
+        if configured:
+            exposures.setdefault(configured, 0.0)
     exposures.setdefault(asset, 0.0)
     result = publish(
         venue="kalshi",

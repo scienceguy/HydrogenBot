@@ -1966,3 +1966,21 @@ def test_paper_positions_non_object_root_is_refused(tmp_path, monkeypatch):
     monkeypatch.setattr(trader.config, "DRY_RUN", True)
     with pytest.raises(ValueError):
         trader._load_paper_positions()
+
+
+def test_snapshot_zero_fills_configured_assets(monkeypatch):
+    """Absent assets must read as zero exposure, not missing evidence."""
+    from unittest.mock import MagicMock
+    st = trader.BotState()
+    st.positions = {}
+    st.position_risk = {}
+    st.resting_value = {}
+    monkeypatch.setattr(trader, "state", st, raising=False)
+    monkeypatch.setattr(trader, "get_state", lambda: st)
+    db = MagicMock()
+    db.upsert_venue_snapshot.return_value = True
+    monkeypatch.setattr(trader, "get_local_db", lambda: db)
+    monkeypatch.setattr(config, "TARGET_SERIES", ["KXBTC15M", "KXETH15M"])
+    assert trader._publish_kalshi_snapshot(100.0, 0.0, "KXBTC15M-TEST") is True
+    exposures = db.upsert_venue_snapshot.call_args.kwargs["exposures"]
+    assert exposures == {"BTC": 0.0, "ETH": 0.0}
