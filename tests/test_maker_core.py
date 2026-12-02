@@ -313,7 +313,11 @@ def test_snapshot_includes_positions_and_working_order_exposure(monkeypatch):
     monkeypatch.setattr(trader, "get_local_db", lambda: db)
     assert trader._publish_kalshi_snapshot(100.0, 1.0, ticker) is True
     exposures = db.upsert_venue_snapshot.call_args.kwargs["exposures"]
-    assert exposures == {"BTC": 1.75}
+    # Real exposure is preserved; other configured assets are zero-filled so an
+    # absent asset reads as zero exposure rather than missing evidence.
+    assert exposures["BTC"] == 1.75
+    assert set(exposures) >= {"BTC", "ETH", "SOL"}
+    assert all(value == 0.0 for key, value in exposures.items() if key != "BTC")
 
 
 def test_startup_retains_unresolved_reservations_without_cancelling(monkeypatch):
