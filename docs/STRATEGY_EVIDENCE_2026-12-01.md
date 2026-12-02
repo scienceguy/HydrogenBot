@@ -114,3 +114,19 @@ correctness (green suite, parity, audit closure) does not change that.
 - Next evidence: real trade prints and queue position, since BBO snapshots
   cannot resolve maker fill feasibility. The settlement recorder is being
   extended to capture the Kalshi trade channel.
+
+## Addendum 2: real trade prints and what they actually show
+
+With real Kalshi trade prints (137k unique ids over 2026-12-02) I measured
+resting-bid fill feasibility instead of assuming it:
+- Resting NO bids at the mirror of the YES ask filled 45-80% of the time within
+  30 seconds, depending on bucket.
+- The captured spread is almost exactly 1c per contract (the bid-ask spread),
+  so maker PnL equals taker PnL plus that spread.
+- This sample's positive PnL is DIRECTIONAL, not a maker edge: BTC fell during
+  the window and buying NO at the ask was also profitable in several buckets
+  (NO 60-69c: taker +13.363c, maker +14.365c). Maker-minus-taker is just the 1c
+  spread, not a new return source.
+- Since taker-at-ask measures -1.388c on 15,102 windows, capturing 1c of spread
+  does not make that strategy positive either. No new edge has been
+  demonstrated by having real prints; the data eliminated a hopeful story.
