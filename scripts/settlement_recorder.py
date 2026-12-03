@@ -70,19 +70,40 @@ def make_row(ws, market, recv_ts=None):
     }
 
 
+def _trade_number(msg, keys):
+    """First parseable numeric field; yes_price is cents, the rest as-is."""
+    for key, scale in keys:
+        value = msg.get(key)
+        if value is None:
+            continue
+        try:
+            return round(float(value) * scale, 6)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
 def _on_trade(msg):
-    """Append one real venue trade print. Nothing is written when there is no trade."""
+    """Append one real venue trade print; unparseable prices are marked, never fatal."""
+    price = _trade_number(msg, (
+        ("price", 1.0), ("yes_price_dollars", 1.0), ("px", 1.0),
+        ("yes_price", 0.01),
+    ))
+    size = _trade_number(msg, (("size", 1.0), ("count", 1.0), ("count_fp", 1.0)))
     try:
-        append_row(_output_path(time.time()), {
+        row = {
             "recv_ts": time.time(),
             "record_type": "trade",
             "ticker": msg.get("market_ticker") or msg.get("ticker"),
             "trade_id": msg.get("trade_id") or msg.get("id"),
-            "price": msg.get("price") or msg.get("yes_price"),
-            "size": msg.get("size") or msg.get("count"),
+            "price": price,
+            "size": size,
             "side": msg.get("side") or msg.get("taker_side"),
             "ts": msg.get("ts") or msg.get("timestamp"),
-        })
+        }
+        if price is None:
+            row["parse_error"] = "price"
+        append_row(_output_path(time.time()), row)
     except Exception as exc:
         log.warning("trade row write failed: %s", exc)
 

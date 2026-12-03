@@ -1,6 +1,7 @@
 """Focused schema test for the read-only settlement recorder."""
 import importlib.util
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 from kalshi_ws import MarketData
@@ -93,7 +94,7 @@ def test_missing_feed_fields_stay_null():
 
 def test_trade_row_is_written(tmp_path):
     import scripts.settlement_recorder as sr
-    out = tmp_path / "2026-12-02.jsonl"
+    out = tmp_path / (datetime.now(timezone.utc).date().isoformat() + ".jsonl")
     sr.OUT_DIR = tmp_path
     sr._on_trade({"market_ticker": "KXBTC15M-X", "price": 0.95,
                   "size": 12, "side": "yes", "trade_id": "t1"})
@@ -101,3 +102,19 @@ def test_trade_row_is_written(tmp_path):
     assert rows[0]["record_type"] == "trade"
     assert rows[0]["ticker"] == "KXBTC15M-X"
     assert rows[0]["size"] == 12
+
+
+def test_trade_row_key_fallbacks_and_parse_error(tmp_path):
+    import scripts.settlement_recorder as sr
+    sr.OUT_DIR = tmp_path
+    sr._on_trade({"market_ticker": "KXBTC15M-X", "yes_price_dollars": 0.57,
+                  "count_fp": 3.5, "side": "yes", "ts": 1})
+    sr._on_trade({"market_ticker": "KXBTC15M-X", "yes_price": 57})
+    sr._on_trade({"market_ticker": "KXBTC15M-X", "side": "yes"})
+    rows = [json.loads(line) for line in
+            (tmp_path / (datetime.now(timezone.utc).date().isoformat()
+                         + ".jsonl")).read_text().splitlines()]
+    assert rows[0]["price"] == 0.57 and rows[0]["size"] == 3.5
+    assert rows[1]["price"] == 0.57
+    assert rows[2]["price"] is None and rows[2]["parse_error"] == "price"
+    assert all("parse_error" not in row for row in rows[:2])
