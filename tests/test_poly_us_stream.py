@@ -366,3 +366,84 @@ def test_orderbook_levels_sorted_correctly():
     assert [lvl.price for lvl in ob.yes_bids] == [0.93, 0.92, 0.91]
     # Asks: 0.93, 0.94, 0.95 (ascending)
     assert [lvl.price for lvl in ob.yes_asks] == [0.93, 0.94, 0.95]
+
+
+# ── Public trade tape capture ───────────────────────────────────────
+# Polymarket US has no historical trade REST endpoint, so the live
+# SUBSCRIPTION_TYPE_TRADE feed is the only source of a backfill tape.
+
+
+def test_resubscribe_requests_trade_subscription():
+    """Resubscribe must include SUBSCRIPTION_TYPE_TRADE, else no tape exists."""
+    import asyncio
+
+    class _Markets:
+        def __init__(self):
+            self.calls = []
+
+        async def subscribe_market_data_lite(self, rid, slugs):
+            self.calls.append(("lite", list(slugs)))
+
+        async def subscribe_market_data(self, rid, slugs):
+            self.calls.append(("full", list(slugs)))
+
+        async def subscribe_trades(self, rid, slugs):
+            self.calls.append(("trades", list(slugs)))
+
+    class _Private:
+        async def subscribe_orders(self, *a):
+            pass
+
+        async def subscribe_positions(self, *a):
+            pass
+
+        async def subscribe_account_balance(self, *a):
+            pass
+
+    s = _FakePolyStream(key_id="kid", secret_key="secret")
+    s.track("slug-a")
+    markets, private = _Markets(), _Private()
+    asyncio.run(s._resubscribe(markets, private))
+
+    assert ("trades", ["slug-a"]) in markets.calls
+    assert ("full", ["slug-a"]) in markets.calls
+
+
+def test_on_trade_persists_record(tmp_path):
+    """A trade message is flattened and appended to the tape file."""
+    import json as _json
+
+    tape = tmp_path / "sub" / "trades.jsonl"
+    s = _FakePolyStream(key_id="kid", secret_key="secret", trade_log=str(tape))
+    s._on_trade(
+        {
+            "trade": {
+                "marketSlug": "slug-a",
+                "price": {"value": "0.555", "currency": "USD"},
+                "quantity": {"value": "0.50", "currency": "USD"},
+                "tradeTime": "2026-12-03T10:30:00Z",
+                "maker": {"side": "ORDER_SIDE_BUY", "intent": "ORDER_INTENT_BUY_LONG"},
+                "taker": {"side": "ORDER_SIDE_SELL", "intent": "ORDER_INTENT_SELL_LONG"},
+            }
+        }
+    )
+    s.stop()
+
+    lines = tape.read_text().strip().splitlines()
+    assert len(lines) == 1
+    rec = _json.loads(lines[0])
+    assert rec["slug"] == "slug-a"
+    assert rec["price"] == 0.555
+    assert rec["qty"] == 0.50
+    assert rec["maker_intent"] == "ORDER_INTENT_BUY_LONG"
+    assert rec["taker_side"] == "ORDER_SIDE_SELL"
+    assert rec["trade_time"] == "2026-12-03T10:30:00Z"
+    assert s.trades_written == 1
+
+
+def test_on_trade_without_sink_does_not_raise_or_write():
+    """No tape path configured: the handler must stay a no-op."""
+    s = _FakePolyStream(key_id="kid", secret_key="secret")
+    s._on_trade({"trade": {"marketSlug": "slug-a", "price": {"value": "0.5"}}})
+    assert s.trades_written == 0
+    assert s._trade_fp is None

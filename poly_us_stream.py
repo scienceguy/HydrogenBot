@@ -21,7 +21,9 @@ Usage:
 """
 
 import asyncio
+import json
 import logging
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -77,10 +79,24 @@ class PolyStream:
     get_bbo()/get_orderbook() always return None, so callers fall back to REST polling.
     """
 
-    def __init__(self, key_id: str = "", secret_key: str = "", auto_start: bool = False):
+    def __init__(
+        self,
+        key_id: str = "",
+        secret_key: str = "",
+        auto_start: bool = False,
+        trade_log: str = "",
+    ):
         self.key_id = key_id
         self.secret_key = secret_key
         self._has_creds = bool(key_id and secret_key)
+
+        # Optional public trade tape sink. Polymarket US has no historical
+        # trade REST endpoint, so the only way to obtain a tape for fill
+        # realism is to record the live SUBSCRIPTION_TYPE_TRADE feed.
+        self._trade_log_path = trade_log
+        self._trade_fp = None
+        self._trade_lock = threading.Lock()
+        self.trades_written = 0
 
         # Thread-safe caches
         self._bbo: dict[str, BBO] = {}
@@ -138,6 +154,13 @@ class PolyStream:
             self._thread.join(timeout=5)
         self._thread = None
         self._connected.clear()
+        with self._trade_lock:
+            if self._trade_fp is not None:
+                try:
+                    self._trade_fp.close()
+                except Exception:
+                    pass
+                self._trade_fp = None
 
     def _run_loop(self) -> None:
         """Background thread entry: runs asyncio event loop with reconnect."""
@@ -206,6 +229,7 @@ class PolyStream:
             # Subscribe to both lite (BBO) and full orderbook
             await markets_ws.subscribe_market_data_lite(req_id, batch)
             await markets_ws.subscribe_market_data(f"{req_id}-full", batch)
+            await markets_ws.subscribe_trades(f"{req_id}-trd", batch)
             await private_ws.subscribe_orders(req_id, batch)
             await private_ws.subscribe_positions(req_id, batch)
         await private_ws.subscribe_account_balance(f"stream-balance-{int(time.time() * 1000)}")
@@ -226,6 +250,7 @@ class PolyStream:
         req_id = f"stream-single-{int(time.time() * 1000)}"
         await self._markets_ws.subscribe_market_data_lite(req_id, [slug])
         await self._markets_ws.subscribe_market_data(f"{req_id}-full", [slug])
+        await self._markets_ws.subscribe_trades(f"{req_id}-trd", [slug])
         await self._private_ws.subscribe_orders(req_id, [slug])
         await self._private_ws.subscribe_positions(req_id, [slug])
 
@@ -330,13 +355,36 @@ class PolyStream:
         self._mark_message()
         trade = message.get("trade") or {}
         slug = trade.get("marketSlug")
-        if slug:
-            log.debug(
-                "PolyStream trade %s: %s @ %s",
-                slug,
-                trade.get("quantity"),
-                trade.get("price"),
-            )
+        if not slug:
+            return
+        if not self._trade_log_path:
+            log.debug("PolyStream trade %s: %s @ %s", slug, trade.get("quantity"), trade.get("price"))
+            return
+        maker = trade.get("maker") or {}
+        taker = trade.get("taker") or {}
+        record = {
+            "slug": slug,
+            "trade_time": trade.get("tradeTime"),
+            "recv_ts": time.time(),
+            "price": self._amount_float(trade.get("price")),
+            "qty": self._amount_float(trade.get("quantity")),
+            "maker_side": maker.get("side"),
+            "maker_intent": maker.get("intent"),
+            "taker_side": taker.get("side"),
+            "taker_intent": taker.get("intent"),
+        }
+        try:
+            with self._trade_lock:
+                if self._trade_fp is None:
+                    parent = os.path.dirname(os.path.abspath(self._trade_log_path))
+                    os.makedirs(parent, exist_ok=True)
+                    self._trade_fp = open(self._trade_log_path, "a", encoding="utf-8")
+                self._trade_fp.write(json.dumps(record, ensure_ascii=True) + "\n")
+                self._trade_fp.flush()
+                self.trades_written += 1
+        except Exception as e:
+            # Never let a disk problem kill the market-data stream.
+            log.debug("PolyStream trade log write failed: %s", e)
 
     def _on_order_update(self, message: dict) -> None:
         """Handle order update messages from PrivateWebSocket.
@@ -547,5 +595,9 @@ def get_poly_stream() -> Optional[PolyStream]:
     if _poly_stream is None:
         key_id = polymarket_us_client._load_key_id()
         secret_key = polymarket_us_client._load_secret_key()
-        _poly_stream = PolyStream(key_id=key_id, secret_key=secret_key)
+        _poly_stream = PolyStream(
+            key_id=key_id,
+            secret_key=secret_key,
+            trade_log=os.environ.get("POLY_US_TRADE_LOG", ""),
+        )
     return _poly_stream
