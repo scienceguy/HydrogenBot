@@ -129,6 +129,99 @@ def touch_fill_baseline(bbo_df, trades_by_ticker, band=(0.75, 0.85)):
     return pd.DataFrame(rows, columns=RESULT_COLUMNS)
 
 
+def scan_real_depth_books(paths, band=(0.75, 0.85)):
+    """Stream recorded real-depth book logs into coverage + in-band rows.
+
+    Accepts a directory, .jsonl, or .jsonl.zst files (.zst is streamed via
+    the zstd CLI; never decompressed to disk). Recorder row shape:
+    {"ts","ticker","yes_bid","yes_bid_size","yes_ask","yes_ask_size",
+     "bid_l1","bid_s1","ask_l1","ask_s1"} with ts in ms and prices in cents.
+
+    Returns (inband_df, coverage_df). inband_df has one row per book
+    observation with yes_bid inside band: market_id, timestamp_ms,
+    yes_bid_p1 (cents), yes_bid_s1 (contracts or NaN). coverage_df has
+    per-ticker first/last book ts (market_id, first_ts_ms, last_ts_ms,
+    n_rows); first/last are NaN when the ticker is absent from the logs.
+    """
+    import os
+    import subprocess
+
+    if isinstance(paths, str) and os.path.isdir(paths):
+        found = []
+        for name in sorted(os.listdir(paths)):
+            if name.endswith(".jsonl") or name.endswith(".jsonl.zst"):
+                found.append(os.path.join(paths, name))
+        paths = found
+    elif isinstance(paths, str):
+        paths = [paths]
+
+    # cent prices inside band for the fast prefilter
+    lo, hi = int(round(band[0] * 100)), int(round(band[1] * 100))
+
+    coverage = {}
+    inband = []
+    for path in paths:
+        if str(path).endswith(".zst"):
+            proc = subprocess.Popen(["zstd", "-dc", str(path)],
+                                    stdout=subprocess.PIPE)
+            fh = proc.stdout
+        else:
+            fh = open(path, "rb")
+        try:
+            for raw in fh:
+                i = raw.find(b'"ticker":"')
+                if i < 0:
+                    continue
+                i += 10
+                j = raw.find(b'"', i)
+                ticker = raw[i:j].decode()
+                k = raw.find(b'"ts":')
+                if k < 0:
+                    continue
+                k += 5
+                m = raw.find(b",", k)
+                ts = int(raw[k:m])
+                cov = coverage.get(ticker)
+                if cov is None:
+                    coverage[ticker] = [ts, ts, 1]
+                else:
+                    if ts < cov[0]:
+                        cov[0] = ts
+                    if ts > cov[1]:
+                        cov[1] = ts
+                    cov[2] += 1
+                yb = raw.find(b'"yes_bid":')
+                if yb >= 0:
+                    yb += 10
+                    yb_end = yb
+                    while yb_end < len(raw) and 48 <= raw[yb_end] <= 57:
+                        yb_end += 1
+                    if yb_end == yb or not (lo <= int(raw[yb:yb_end]) <= hi):
+                        continue
+                r = json.loads(raw)
+                bid = r.get("yes_bid")
+                if bid is None:
+                    continue
+                bid = float(bid)
+                if bid < lo or bid > hi:
+                    continue
+                size = r.get("yes_bid_size")
+                inband.append((ticker, int(r["ts"]), bid,
+                               float(size) if size is not None else np.nan))
+        finally:
+            if str(path).endswith(".zst"):
+                proc.wait()
+            fh.close()
+
+    inband_df = pd.DataFrame(
+        inband, columns=["market_id", "timestamp_ms", "yes_bid_p1",
+                         "yes_bid_s1"])
+    coverage_df = pd.DataFrame(
+        [(t, c[0], c[1], c[2]) for t, c in sorted(coverage.items())],
+        columns=["market_id", "first_ts_ms", "last_ts_ms", "n_rows"])
+    return inband_df, coverage_df
+
+
 def _markout(results, trades_by_ticker, seconds):
     """Mean (mark_price - entry_price) using the first print at or after
     fill_ts + seconds. Print-based diagnostic only, never the primary metric.
