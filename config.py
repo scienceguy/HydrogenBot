@@ -92,13 +92,13 @@ def _env_str(name, default):
 
 
 def _default_allow_no_buys(no_only: bool, dry_run: bool, configured: str) -> bool:
-    """NO buys are off unless explicitly configured; v17 keeps ALLOW_NO_BUYS off
-    until T17-03 verifies the NO-side floor (F-04) with recorded human approval.
-    NO_ONLY and dry_run must not turn ALLOW_NO_BUYS on by default.
+    """Operator authorization (2026-12-03): both YES and NO hold-to-expiry
+    positions are permitted, so NO buys are on whenever NO_ONLY is off.
+    An explicit ALLOW_NO_BUYS env value still wins.
     """
     if configured:
-        return _env_bool("ALLOW_NO_BUYS", False)
-    return False
+        return str(configured).strip().lower() in ("1", "true", "yes", "on")
+    return not no_only
 
 # ═════════════════════════════════════════════════════════════════════
 # DATA DIRECTORY (V1: SUPERBOT_DATA_DIR isolation)
@@ -296,8 +296,8 @@ SKEW_ENTRY_MAX = _env_int("SKEW_ENTRY_MAX", 97)
 ENTRY_WINDOW_START_MIN = _env_float("ENTRY_WINDOW_START_MIN", 6.0)
 ENTRY_WINDOW_END_MIN = _env_float("ENTRY_WINDOW_END_MIN", 11.0)
 # Favourite-maker price band: 95-99c (validated on HF data; 15-55c is negative EV)
-MIN_YES_PRICE_CENTS = _env_int("MIN_YES_PRICE_CENTS", 95)
-MAX_YES_PRICE_CENTS = _env_int("MAX_YES_PRICE_CENTS", 99)
+MIN_YES_PRICE_CENTS = _env_int("MIN_YES_PRICE_CENTS", 70)
+MAX_YES_PRICE_CENTS = _env_int("MAX_YES_PRICE_CENTS", 85)
 MID_TARGET_CENTS = _env_int("MID_TARGET_CENTS", 50)
 MID_TOLERANCE_CENTS = _env_int("MID_TOLERANCE_CENTS", 2)
 
@@ -576,11 +576,14 @@ ORDER_TIME_IN_FORCE = _env_str("ORDER_TIME_IN_FORCE", "immediate_or_cancel")
 # do not widen this one to "look better" without re-running scripts/measure_edge.py
 # and reporting per-DISTINCT-MARKET numbers. The 15-55c AGENTS.md "Optimal
 # Parameters" band is significantly NEGATIVE on this larger sample.
-# Favourite-maker price band: 95-99c (validated on HF data; 15-55c is negative EV)
-ENTRY_BAND_MIN = _env_int("ENTRY_BAND_MIN", 95)
-ENTRY_BAND_MAX = _env_int("ENTRY_BAND_MAX", 99)
-MAX_NO_ENTRY_CENTS = _env_int("MAX_NO_ENTRY_CENTS", 99)
-MIN_NO_ENTRY_CENTS = _env_int("MIN_NO_ENTRY_CENTS", 95)
+# Favourite-maker price band: 70-85c (operator pivot 2026-12-03, replacing the
+# legacy 95-99c favourite band and the 15-45c underdog range; captures the
+# favourite-longshot behavioural surplus while capping entries below the
+# 88-90c+ toxic tail)
+ENTRY_BAND_MIN = _env_int("ENTRY_BAND_MIN", 70)
+ENTRY_BAND_MAX = _env_int("ENTRY_BAND_MAX", 85)
+MAX_NO_ENTRY_CENTS = _env_int("MAX_NO_ENTRY_CENTS", 85)
+MIN_NO_ENTRY_CENTS = _env_int("MIN_NO_ENTRY_CENTS", 70)
 # YES favourites enabled; NO favourites disabled by default to prevent mean-reversion short traps (opt-in via ALLOW_NO_BUYS=true)
 ALLOW_YES_BUYS = _env_bool("ALLOW_YES_BUYS", True)
 ALLOW_NO_BUYS = _env_bool("ALLOW_NO_BUYS", False)

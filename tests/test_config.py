@@ -135,12 +135,12 @@ def test_pnl_reconcile_validation(monkeypatch):
 
 def test_exit_take_profit_unreachable_warns(monkeypatch, caplog):
     """Acceptance: default config with EXIT_ENABLED=true warns when the
-    take-profit can never trigger (92c entry + 20c target > 99c bid ceiling).
+    take-profit can never trigger (82c entry + 20c target > 99c bid ceiling).
     The only live exit would be the stop loss."""
     cfg = _reload_with(monkeypatch,
                        EXIT_ENABLED="true",
-                       MIN_YES_PRICE_CENTS="92",
-                       ENTRY_BAND_MIN="92",
+                       MIN_YES_PRICE_CENTS="82",
+                       ENTRY_BAND_MIN="82",
                        EXIT_TAKE_PROFIT_CENTS="20")
     with caplog.at_level(logging.WARNING, logger="config"):
         cfg.validate_bands()
@@ -149,13 +149,13 @@ def test_exit_take_profit_unreachable_warns(monkeypatch, caplog):
 
 
 def test_exit_take_profit_in_range_passes_silently(monkeypatch, caplog):
-    """Acceptance: an in-range take-profit (92c + 7c = 99c, exactly reachable)
+    """Acceptance: an in-range take-profit (82c + 17c = 99c, exactly reachable)
     validates without the unreachable warning."""
     cfg = _reload_with(monkeypatch,
                        EXIT_ENABLED="true",
-                       MIN_YES_PRICE_CENTS="92",
-                       ENTRY_BAND_MIN="92",
-                       EXIT_TAKE_PROFIT_CENTS="7")
+                       MIN_YES_PRICE_CENTS="82",
+                       ENTRY_BAND_MIN="82",
+                       EXIT_TAKE_PROFIT_CENTS="17")
     with caplog.at_level(logging.WARNING, logger="config"):
         cfg.validate_bands()
     messages = [r.getMessage() for r in caplog.records]
@@ -167,8 +167,8 @@ def test_exit_take_profit_warning_fires_even_when_disabled(monkeypatch, caplog):
     the operator opts into a silently capped exit without knowing."""
     cfg = _reload_with(monkeypatch,
                        EXIT_ENABLED="false",
-                       MIN_YES_PRICE_CENTS="92",
-                       ENTRY_BAND_MIN="92",
+                       MIN_YES_PRICE_CENTS="82",
+                       ENTRY_BAND_MIN="82",
                        EXIT_TAKE_PROFIT_CENTS="20")
     with caplog.at_level(logging.WARNING, logger="config"):
         cfg.validate_bands()
@@ -236,26 +236,26 @@ def test_entry_window_consistent_with_band_evidence(monkeypatch):
     # Default window should be 6.0-11.0 min elapsed (the tested config)
     assert cfg.ENTRY_WINDOW_START_MIN == 6.0
     assert cfg.ENTRY_WINDOW_END_MIN == 11.0
-    # Band should be 95-99c
-    assert cfg.MIN_YES_PRICE_CENTS == 95
-    assert cfg.ENTRY_BAND_MIN == 95
-    assert cfg.MAX_YES_PRICE_CENTS == 99
-    assert cfg.ENTRY_BAND_MAX == 99
+    # Band should be 70-85c (operator pivot 2026-12-03: favourite-maker band)
+    assert cfg.MIN_YES_PRICE_CENTS == 70
+    assert cfg.ENTRY_BAND_MIN == 70
+    assert cfg.MAX_YES_PRICE_CENTS == 85
+    assert cfg.ENTRY_BAND_MAX == 85
 
 
-def test_allow_no_buys_defaults_off_until_approved():
-    """v17 policy: ALLOW_NO_BUYS stays OFF when unset until T17-03 passes.
-
-    NO buys are off unless explicitly configured. NO_ONLY and dry_run must not
-    turn ALLOW_NO_BUYS on by default, because NO-side entry must remain gated
-    until T17-03 verifies the NO-side floor (F-04) with recorded human
-    approval. An explicit setting always wins.
+def test_allow_no_buys_defaults_on_when_no_only_off():
+    """Operator authorization (2026-12-03): both YES and NO hold-to-expiry
+    positions are permitted, so with NO_ONLY off, NO buys are on by default.
+    NO_ONLY=True still forbids them, and an explicit env value wins.
     """
     from config import _default_allow_no_buys
     assert _default_allow_no_buys(True, True, "") is False
     assert _default_allow_no_buys(True, False, "") is False
-    assert _default_allow_no_buys(False, True, "") is False
+    assert _default_allow_no_buys(False, True, "") is True
+    assert _default_allow_no_buys(False, False, "") is True
     assert _default_allow_no_buys(True, True, "false") is False
+    assert _default_allow_no_buys(False, True, "false") is False
+    assert _default_allow_no_buys(True, True, "true") is True
 
 
 def test_no_stale_15_55_band_comments_in_config():
