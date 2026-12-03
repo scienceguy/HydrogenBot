@@ -42,16 +42,33 @@ tuning, martingale/doubling, wider bands, or looser limits.
    the v17 status table. Do not copy prose claims without checking them.
 5. **ASCII only.** Run a non-ASCII check after every edit. Existing non-ASCII
    text is not permission to add more.
-6. **One logical change per commit.** Run all four source gates and tests,
-   review the diff, commit, and push. Do not bundle unrelated files.
-7. **Independent review.** A different agent identity must review every
-   money-path diff (`gates.py`, `risk.py`, `trader.py`, `poly_us_trader.py`,
-   `fees.py`, `signals.py`, and venue clients). Source gates do not catch all
-   semantic substitutions or deleted branches.
-8. **Delegation.** The coordinating session keeps at least two delegated
-   subagents actively completing disjoint tasks at all times until v17 is done
-   (maximum five). Replace completed/failed/idle agents immediately and do not
-   duplicate completed work.
+6. **One logical change per commit and verified publication.** Run all four
+   source gates and tests, review the exact diff, and do not bundle unrelated
+   files. The Orchestrator may commit and push verified edits to the private
+   repository after independent review where required, explicit Orchestrator
+   approval, a clean candidate, a fresh remote read, strict fast-forward
+   publication, and remote/local equality verification. Operator grant
+   (2026-12-03, in perpetuity): Orchestrator git authorization is
+   self-approved after independent review plus Orchestrator approval plus
+   all gates - no external operator sign-off required per push. The grant is
+   recorded per push as a scripts/money_approval.py --kind git-auth record
+   bound to the exact commit sha, diff hash, review verdict, and tests. Never force-push or
+   rewrite published history.
+7. **Independent review and Orchestrator approval.** A different agent identity
+   must review every money-path diff (`gates.py`, `risk.py`, `trader.py`,
+   `poly_us_trader.py`, `fees.py`, `signals.py`, and venue clients), and the
+   Orchestrator must explicitly approve every money-path commit. Approval binds
+   the exact diff/content hash, base HEAD, independent review verdict, test
+   evidence, and expiration; stale or mismatched approval fails closed. No
+   subagent may approve its own work. Actual commits and pushes also require
+   any applicable explicit operator authorization. Source gates do not catch
+   all semantic substitutions or deleted branches.
+8. **Delegation and fresh replacement.** Keep exactly three active role lanes
+   (Alpha, Beta, Gamma) on disjoint tasks. The Orchestrator may spawn fresh
+   subagent contexts as needed to replace failed, stale, repetitive, or
+   completed lanes. Preserve role ownership, model configuration,
+   heartbeat/coordination, and independent review; do not duplicate completed
+   work or use replacements to evade review, goal, risk, or approval controls.
 9. **Secrets and balances.** Read balances from venue APIs only when required.
    Never print or store keys, tokens, raw balances, account IDs, or connection
    strings in logs, docs, MemPalace, n8n, or git.
@@ -170,6 +187,16 @@ network-down drill still need evidence.
   `mempalace logstream list --to-agent <id>`, `mempalace artifact put`.
   Older `mempalace event list` examples are stale.
 
+### Web research fallback
+
+Use built-in `websearch` with `provider=random` and `webfetch`. Never select
+Firecrawl directly. On HTTP 402/429 or repeated failure, do not retry identical
+calls or issue another parallel burst. Continue sequentially with `webfetch`
+against `https://lite.duckduckgo.com/lite/?q=<url-encoded-query>`, then fetch
+official result URLs; known documentation and GitHub sources may be fetched
+directly. Scheduled research must use prompt-type built-in search/fetch actions,
+not Firecrawl tools, and return actionable diagnostics.
+
 ## 9. Inter-agent and shared-tree protocol
 
 1. Sweep the logstream inbox, read this file and v17, and query MemPalace.
@@ -180,8 +207,12 @@ network-down drill still need evidence.
 4. Never run destructive git commands on the shared tree: no `reset --hard`,
    `checkout -- <path>`, `clean`, `stash`, published-history rebase, or force
    push. Probe experiments in a throwaway clone.
-5. Before pushing: `git fetch origin main`; integrate remote changes safely,
-   then push. Never claim a commit/push without command output and exit status.
+5. Before pushing: take a fresh remote reading with `git ls-remote`, integrate
+   remote changes safely, then push only a strict fast-forward. Never claim a
+   commit/push without command output and exit status.
+6. Worktree cleanup is allowed only for confirmed stale, clean worktrees.
+   Inventory first, preserve every active lane and all uncommitted/generated
+   evidence, and never remove a dirty or active worktree.
 
 ## 10. n8n
 
@@ -250,3 +281,11 @@ write the conclusion, and report to the human.
   the ask nets -1.388c/contract and is negative in every 10c bucket. Taker-at-
   ask replays are not a path to the target. Prioritize maker spread capture
   with real resting-order fill evidence and Polymarket US pricing.
+- **Wild and iterative experimentation:** Alpha is assigned to aggressively
+  explore novel strategies, sizing, parameters, and prediction-model behavior
+  in dry runs and parallel backtests across all available 5m/15m/1h/1d crypto
+  markets on Kalshi and Polymarket US. Continue iterating until positive net
+  P&L and EV are found, then expand proven winners on untouched OOS and real
+  execution evidence. A flat/reject wave is not a stop signal, but never force
+  results, fabricate data, rerun identical rejected configurations without new
+  evidence, tune on final OOS, or relax risk caps.
