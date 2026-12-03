@@ -6,6 +6,8 @@ import pytest
 from tools.fill_model import (simulate_fills, touch_fill_baseline,
                               summarize, RESULT_COLUMNS)
 
+pytestmark = pytest.mark.data  # scans the recorded real-depth archives
+
 
 def make_bbo():
     # Market A: bid enters band at 0.80 (ts 2.0), recorded s1 = 25, WIN.
