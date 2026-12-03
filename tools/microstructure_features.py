@@ -95,6 +95,15 @@ def compute_fast_hurst(prices: np.ndarray) -> float:
     return float(np.clip(hurst, 0.15, 0.85))
 
 
+# Instantaneous (bar-close) order-book imbalance coefficient for p_model.
+# Measured (aperiodic.io, Dec 2026: 2 years BTC-ETH-SOL perps, 210k bars):
+# D10-D1 next-5m spread ~1.3bps, hit rate 52.6% vs 49.7% - real but below
+# taker round-trip fees; bar-AVERAGE imbalance carries zero signal. The
+# original 0.025 (2.5c) coefficient was ~20x the measured effect and made
+# ob_weight dominate entry decisions.
+OBI_COEFF = 0.002
+
+
 def _norm_cdf(z: float) -> float:
     """Fast standard normal CDF via math.erf."""
     return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
@@ -221,7 +230,7 @@ class RollingMicrostructureTracker:
             strike_z = 0.0
 
         base_prob = _norm_cdf(strike_z)
-        micro_adj = (0.025 * aligned_obi) - (0.35 * max(vwm_drift, 0.0))
+        micro_adj = (OBI_COEFF * aligned_obi) - (0.35 * max(vwm_drift, 0.0))
         regime_adj = -0.015 if hurst > 0.55 else (0.005 if hurst < 0.45 else 0.0)
         p_model = float(np.clip(base_prob + micro_adj + regime_adj, 0.01, 0.99))
 

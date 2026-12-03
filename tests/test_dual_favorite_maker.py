@@ -202,3 +202,13 @@ def test_strike_z_is_dimensionless() -> None:
     assert 0.5 < z < 3.0, f"z={z} not gate-scale"
     assert compute_strike_z_score("NO", 95000.0, 95950.0, 0.0003, 600.0) == pytest.approx(z)
     assert compute_strike_z_score("YES", 94000.0, 95000.0, 0.0003, 600.0) < 0
+
+
+def test_obi_magnitude_matches_measured_effect() -> None:
+    """aperiodic.io (Dec 2026, 210k bars, 2y BTC/ETH/SOL perps): bar-close
+    imbalance predicts next-5m returns with a D10-D1 spread of ~1.3bps
+    (hit 52.6% vs 49.7%), real but below taker fees; bar-average has zero
+    power. The p_model coefficient must stay at the measured scale, not the
+    original 2.5c."""
+    from tools.microstructure_features import OBI_COEFF
+    assert 0.0005 <= OBI_COEFF <= 0.005, OBI_COEFF

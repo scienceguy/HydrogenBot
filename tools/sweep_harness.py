@@ -12,6 +12,8 @@ from typing import Iterable, Sequence
 import numpy as np
 import pandas as pd
 
+from tools.microstructure_features import OBI_COEFF
+
 
 @dataclass(frozen=True)
 class SweepConfig:
@@ -195,7 +197,7 @@ def run_single_backtest(
         # Re-center the OBI term around the configured weight: the loader's
         # p_model embeds +0.025*obi, so this leaves the default unchanged
         # and lets the sweep test neutral / contrarian signs.
-        p_used = max(0.01, min(0.99, ev.p_model + (cfg.ob_weight - 0.025) * ev.obi_l3))
+        p_used = max(0.01, min(0.99, ev.p_model + (cfg.ob_weight - OBI_COEFF) * ev.obi_l3))
         net_edge_cents = (p_used - implied_prob) * 100.0
         if net_edge_cents < (cfg.min_net_edge_cents + edge_buffer):
             continue
@@ -339,7 +341,7 @@ def build_bankroll_sweep_grid() -> list[SweepConfig]:
         [0.015, 0.025],
         [0.45, 0.50],
         [1.0, 1.25],
-        [0.025, 0.0],
+        [OBI_COEFF, 0.0],
     ):
         grid.append(
             SweepConfig(
@@ -366,7 +368,7 @@ def build_bankroll_sweep_grid() -> list[SweepConfig]:
         [0.020, 0.030],
         [0.48, 0.52],
         [0.75, 1.0, 1.25],
-        [0.025, 0.0, -0.025],
+        [OBI_COEFF, 0.0, -OBI_COEFF],
     ):
         grid.append(
             SweepConfig(
