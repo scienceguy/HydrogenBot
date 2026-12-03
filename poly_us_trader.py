@@ -488,22 +488,19 @@ def _round_cents_half_even(dollars: float) -> float:
 
 
 def _taker_fee(qty: float, price_dollars: float) -> float:
-    """Polymarket US taker fee per docs.polymarket.us/fees (eff. 2026-11-14).
-
-    fee = Theta x C x p x (1 - p), Theta by trailing-30-day taker tier
-    (Tier 1 = 0.095 ... Tier 4 = 0.0695; days 1-7 of a new account = 0.0695),
-    rounded to the cent, banker's rounding. Makers pay nothing; paper fills at
-    the ask are taker fills, so the taker fee is the honest model.
+    """Polymarket US taker fee. Single source of truth: expiry_core, which
+    models the API schedule (flat theta 0.0695) plus the 70% taker rebate
+    while POLYMARKET_US_PROMO_TAKER_REBATE is active (auto-reverts at
+    POLYMARKET_US_PROMO_EXPIRES_AT = 2026-12-30T00:00:00Z; post-promo the
+    effective coefficient is 0.0695). Makers pay nothing; paper fills at the
+    ask are taker fills, so the taker fee is the honest model.
     legacy_rate keeps the old international constant via PM_FEE_RATE.
     """
     model = getattr(config, "PM_FEE_MODEL", "us_tier")
     if model == "legacy_rate":
         rate = float(getattr(config, "PM_FEE_RATE", 0.07))
         return round(qty * rate * price_dollars * (1.0 - price_dollars), 5)
-    theta = float(getattr(config, "PM_TAKER_COEFFICIENT", 0.095))
-    return _round_cents_half_even(
-        qty * theta * price_dollars * (1.0 - price_dollars)
-    )
+    return polymarket_us_taker_fee(qty, price_dollars, datetime.now(timezone.utc))
 
 
 class PolyUSPaperTrader:
@@ -534,10 +531,11 @@ class PolyUSPaperTrader:
             self._seed_live_from_venue()
         self.client = polymarket_us_client._get_client()
         log.info(
-            "Fee model: %s (source: docs.polymarket.us/fees, effective 2026-11-14); "
-            "Theta=%.4f (Tier 1). Makers pay no fee.",
+            "Fee model: %s (source: docs.polymarket.us/fees, API flat theta 0.0695, "
+            "70%% taker rebate through 2026-12-31, auto-revert 2026-12-30T00:00Z); "
+            "effective Theta=%.5f. Makers pay no fee.",
             getattr(config, "PM_FEE_MODEL", "us_tier"),
-            float(getattr(config, "PM_TAKER_COEFFICIENT", 0.095)),
+            get_polymarket_us_taker_coeff(datetime.now(timezone.utc)),
         )
         self.auth_client = None
         try:
@@ -2466,10 +2464,18 @@ class PolyUSPaperTrader:
         available_cash = max(0.0, self.state["cash"] - min_cash_floor)
         max_trade_dollars = self.compute_tier_size(total_balance)
         max_trade_dollars = min(max_trade_dollars, available_window_budget, available_cash, round(total_balance * 0.03, 2))
+        full_size_dollars = max_trade_dollars
         # Apply probe size fraction when calibrating after a halt (A1).
         max_trade_dollars = round(max_trade_dollars * probe_size_fraction, 4)
         if max_trade_dollars < 0.90:  # Allow 1 contract at 92-99c on starting $35 bankrolls
-            return False
+            # A1 probe deadlock: probing halves size, so on a small bankroll the
+            # halved budget sits under one contract forever and no probe outcome
+            # can ever settle the halt. One contract is the minimum expressible
+            # unit; use it only when the un-probed size was affordable.
+            if probe_size_fraction < 1.0 and int(full_size_dollars / price) >= 1:
+                max_trade_dollars = round(price, 4)
+            else:
+                return False
 
         # Initial qty calculation (may be adjusted by sizing module later)
         qty = int(max_trade_dollars / price)

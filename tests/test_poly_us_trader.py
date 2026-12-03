@@ -2174,17 +2174,38 @@ def test_startup_reconciles_state_against_ledger(tmp_path):
     assert again.state["ledger_realized_gap"] == pytest.approx(0.0)
 
 
-def test_taker_fee_matches_us_tier_table():
-    """Polymarket US taker fee: Theta x C x p x (1-p), Tier 1 Theta=0.095
-    (docs.polymarket.us/fees, effective 2026-11-14), rounded to the cent."""
-    assert _taker_fee(100, 0.95) == 0.45
-    assert _taker_fee(100, 0.50) == 2.38
-    assert _taker_fee(100, 0.99) == 0.09
+def test_taker_fee_matches_us_api_schedule(monkeypatch):
+    """Polymarket US taker fee via the single source of truth (expiry_core):
+    API flat theta 0.0695 with the 70% taker rebate while the promo is active
+    (effective 0.02085), rounded to the cent, banker's rounding.
+    The promo window is pinned so the test does not depend on the wall clock.
+    """
+    import datetime as _dt
+    import expiry_core
+    far_future = _dt.datetime(2999, 1, 1, tzinfo=_dt.timezone.utc)
+    monkeypatch.setattr(expiry_core, "POLYMARKET_US_PROMO_EXPIRES_AT", far_future)
+    assert _taker_fee(100, 0.95) == 0.10
+    assert _taker_fee(100, 0.50) == 0.52
+    assert _taker_fee(100, 0.99) == 0.02
     # Tiny trades can round to $0.00 per the venue schedule.
     assert _taker_fee(1, 0.95) == 0.0
     # No fee at the extremes, none at zero size.
     assert _taker_fee(100, 1.0) == 0.0
     assert _taker_fee(0, 0.95) == 0.0
+
+
+def test_taker_fee_reverts_after_promo(monkeypatch):
+    """After POLYMARKET_US_PROMO_EXPIRES_AT the 70% rebate ends: the effective
+    coefficient returns to the flat API 0.0695, not the old 0.095 app/web tier.
+    """
+    import datetime as _dt
+    import expiry_core
+    past = _dt.datetime(2020, 1, 1, tzinfo=_dt.timezone.utc)
+    monkeypatch.setattr(expiry_core, "POLYMARKET_US_PROMO_EXPIRES_AT", past)
+    # 100 @ 0.50: 0.0695 x 100 x 0.25 = 1.7375 -> 1.74
+    assert _taker_fee(100, 0.50) == 1.74
+    # 1 @ 0.95: 0.0695 x 0.0475 = 0.0033 -> 0.00
+    assert _taker_fee(1, 0.95) == 0.0
 
 
 def test_fee_rounding_is_bankers_to_the_cent():
@@ -2206,9 +2227,17 @@ def test_legacy_rate_model_keeps_old_constant(monkeypatch):
 
 
 def test_us_taker_coefficient_override(monkeypatch):
-    """PM_TAKER_COEFFICIENT picks the trailing-30d tier."""
+    """The base coefficient is overridable via expiry_core (env
+    POLYMARKET_US_TAKER_BASE_COEFF); with the promo expired the override is
+    the full effective rate, here the flat API 0.0695."""
+    import datetime as _dt
+    import expiry_core
     monkeypatch.setattr(config, "PM_FEE_MODEL", "us_tier")
-    monkeypatch.setattr(config, "PM_TAKER_COEFFICIENT", 0.0695)  # Tier 4 / days 1-7
+    monkeypatch.setattr(expiry_core, "POLYMARKET_US_TAKER_BASE_COEFF", 0.0695)
+    monkeypatch.setattr(
+        expiry_core, "POLYMARKET_US_PROMO_EXPIRES_AT",
+        _dt.datetime(2020, 1, 1, tzinfo=_dt.timezone.utc),
+    )
     assert _taker_fee(100, 0.50) == round(100 * 0.0695 * 0.25, 2)
 
 
@@ -3189,3 +3218,37 @@ def test_fill_model_epoch_isolation_fires_on_single_existing_model(tmp_path, mon
     t = put.PolyUSPaperTrader(initial_cash=35.0, reset=False, live_mode=False)
     # New entries must be disabled until the operator resets the epoch.
     assert t.paper_fill_model is None
+
+
+def test_probe_size_fraction_places_one_contract_instead_of_deadlocking(
+        temp_trader, monkeypatch):
+    """A1 probe halves size; on a $35 bankroll that must not fall under 1 contract.
+
+    Regression: 0.5 x 3% of $35 = $0.53, which is below the one-contract floor.
+    The trade was silently dropped, so no probe outcome could ever settle the
+    halt and the bot stayed at probe size forever with zero trades. The EV gate
+    is zeroed here so this test isolates the probe-size branch.
+    """
+    monkeypatch.setattr(config, "MIN_EV_EDGE_PCT", 0.0)
+    temp_trader.preview_order = MagicMock(return_value=True)
+    opp = {"slug": "probe-deadlock", "question": "Q", "side": "no", "price": 0.95,
+           "ref_prob": 0.98, "depth_at_price": 1000.0, "symbol": "BTC"}
+    book = {"bbo": {"yes_bid": "0.05", "yes_ask": "0.07"}}
+    with patch("poly_us_trader.polymarket_us_client.get_market_book",
+               return_value=book):
+        assert temp_trader.execute_paper_trade(opp, probe_size_fraction=0.5) is True
+    assert len(temp_trader.state["positions"]) == 1
+
+
+def test_probe_refuses_when_one_contract_exceeds_window_budget(temp_trader):
+    """The probe fallback must not buy a contract the window budget cannot cover."""
+    temp_trader.preview_order = MagicMock(return_value=True)
+    temp_trader.state["window_budget"] = 0.90
+    temp_trader.state["window_spent"] = 0.0
+    opp = {"slug": "probe-too-small", "question": "Q", "side": "no", "price": 0.95,
+           "ref_prob": 0.98, "depth_at_price": 1000.0, "symbol": "BTC"}
+    book = {"bbo": {"yes_bid": "0.05", "yes_ask": "0.07"}}
+    with patch("poly_us_trader.polymarket_us_client.get_market_book",
+               return_value=book):
+        assert temp_trader.execute_paper_trade(opp, probe_size_fraction=0.5) is False
+    assert temp_trader.state["positions"] == []
