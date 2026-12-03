@@ -155,6 +155,10 @@ _telemetry_dropped = 0
 _telemetry_dropped_lock = threading.Lock()
 _outbox_sender_started = False
 _outbox_sender_lock = threading.Lock()
+# Stop gate for the background sender threads. Set = senders should exit at
+# their next loop check (test isolation holds rogue senders; never set in
+# production except at interpreter shutdown).
+_outbox_stop = threading.Event()
 
 def _telemetry_dropped_inc() -> None:
     """Increment the dropped-telemetry counter (thread-safe)."""
@@ -206,24 +210,24 @@ def _outbox_sender(db=None, lane: str = "normal"):
         from local_db import get_local_db
         db = get_local_db()
 
-    while True:
+    while not _outbox_stop.is_set():
         try:
             if not _outbox_breaker.allow():
-                time.sleep(5.0)
+                _outbox_stop.wait(5.0)
                 continue
             rows = db.claim_pending_outbox_events(limit=50, lane=lane)
             if not rows:
                 if lane == "normal":
                     _drain_telemetry()
-                time.sleep(1.0)
+                _outbox_stop.wait(1.0)
                 continue
             for row in rows:
-                if not _outbox_breaker.allow():
+                if _outbox_stop.is_set() or not _outbox_breaker.allow():
                     break
                 _deliver_outbox_row(db, row)
         except Exception as e:  # pragma: no cover - defensive
             log.error("Outbox sender error: %s", e)
-            time.sleep(2.0)
+            _outbox_stop.wait(2.0)
 
 def _lane_timeout(delivery_class: str) -> Tuple[float, float]:
     """Return the bounded (connect, read) timeout for a delivery lane; unknown lanes get the normal timeout."""

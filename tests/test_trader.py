@@ -231,8 +231,13 @@ def test_resting_value_kept_for_resting_order(fresh_state, mock_client):
 
 # ── cycle() regression tests (money path) ───────────────────────────────────
 
-def _reset_cycle_state(monkeypatch):
-    """Give the module-level trader.state a clean, isolated snapshot."""
+def _reset_cycle_state(monkeypatch, tmp_path=None):
+    """Give the module-level trader.state a clean, isolated snapshot.
+
+    With tmp_path, the settled-since / settlement-queue state files are
+    redirected into the test's tmp dir so no test can read or write the real
+    shared local_data/ files (cross-process settled_since poison regression).
+    """
     from risk import RiskManager
     from datetime import datetime, timezone
     monkeypatch.setattr(trader.state, "positions", {})
@@ -243,10 +248,16 @@ def _reset_cycle_state(monkeypatch):
         "reserved_cash": 0.0, "entered": set(),
     })
     monkeypatch.setattr(trader.state, "risk", RiskManager())
+    monkeypatch.setattr(trader.state, "settled_since", {})
     monkeypatch.setattr(trader.state, "cycles", 0)
     monkeypatch.setattr(trader.state, "orders_today", 0)
     monkeypatch.setattr(trader.state, "trades_placed", 0)
     monkeypatch.setattr(trader.state, "last_order_time", 0.0)
+    if tmp_path is not None:
+        monkeypatch.setattr(trader, "SETTLED_SINCE_FILE",
+                            tmp_path / "settled_since.json")
+        monkeypatch.setattr(trader, "SETTLEMENT_QUEUE_FILE",
+                            tmp_path / "settlement_queue.json")
     # Don't reset today to empty string — use today's date so reset_daily isn't
     # called on first cycle, which would clear market_daily_losses.
     monkeypatch.setattr(trader.state, "today", datetime.now(timezone.utc).date().isoformat())
@@ -263,7 +274,42 @@ def _mkts():
     )]
 
 
-def test_cycle_does_not_crash_on_unknown_balance(monkeypatch):
+def test_reset_cycle_state_isolates_settled_state_files(monkeypatch, tmp_path):
+    """Poison regression: a stale now-4000 settled_since entry left on the real
+    shared file by an earlier pytest process must not reach cycle().
+
+    _reset_cycle_state must reset trader.state.settled_since and redirect
+    SETTLED_SINCE_FILE / SETTLEMENT_QUEUE_FILE into tmp_path so tests never
+    read or write the real local_data/ state files.
+    """
+    import json
+    import time
+    real_file = config.SUPERBOT_DATA_DIR / "settled_since.json"
+    original = real_file.read_text() if real_file.exists() else None
+    try:
+        # Cross-process poison, exactly as diagnosed: a 4000s-stale timestamp.
+        real_file.write_text(json.dumps({"KXBTC15M-TEST": time.time() - 4000}))
+
+        _reset_cycle_state(monkeypatch, tmp_path)
+
+        assert trader.state.settled_since == {}
+        assert trader.SETTLED_SINCE_FILE == tmp_path / "settled_since.json"
+        assert trader.SETTLEMENT_QUEUE_FILE == tmp_path / "settlement_queue.json"
+
+        # Test-side writes land in the tmp file; the real shared file keeps its
+        # (stale) poison untouched by this process.
+        trader._save_settled_since({"KXBTC15M-TEST": 123.0})
+        assert trader._load_settled_since() == {"KXBTC15M-TEST": 123.0}
+        on_disk = json.loads(real_file.read_text())
+        assert on_disk["KXBTC15M-TEST"] <= time.time() - 3999
+    finally:
+        if original is None:
+            real_file.unlink(missing_ok=True)
+        else:
+            real_file.write_text(original)
+
+
+def test_cycle_does_not_crash_on_unknown_balance(monkeypatch, tmp_path):
     """cycle() must not crash when the balance fetch fails (cash=None).
 
     Regression: update_balance(None, ...) and _touch_window(..., None) raised
@@ -275,7 +321,7 @@ def test_cycle_does_not_crash_on_unknown_balance(monkeypatch):
     client.invalidate_markets.return_value = None
 
     monkeypatch.setattr(trader, "find_active_markets", lambda c: _mkts())
-    _reset_cycle_state(monkeypatch)
+    _reset_cycle_state(monkeypatch, tmp_path)
 
     trader.cycle(client)  # must not raise
 
@@ -307,7 +353,7 @@ def test_hedge_contracts_are_two_decimal_fractions():
         assert sig.dollar_risk == pytest.approx(sig.contracts * sig.entry_price / 100, abs=0.01)
 
 
-def test_cycle_prunes_stale_resting_value(monkeypatch):
+def test_cycle_prunes_stale_resting_value(monkeypatch, tmp_path):
     """resting_value entries for orders no longer resting are pruned."""
     client = MagicMock()
     client.get_balance.return_value = 100.0
@@ -317,7 +363,7 @@ def test_cycle_prunes_stale_resting_value(monkeypatch):
     client.place_order.return_value = None
 
     monkeypatch.setattr(trader, "find_active_markets", lambda c: _mkts())
-    _reset_cycle_state(monkeypatch)
+    _reset_cycle_state(monkeypatch, tmp_path)
     trader.state.resting_value["stale_oid"] = 5.0
 
     trader.cycle(client)
@@ -325,7 +371,7 @@ def test_cycle_prunes_stale_resting_value(monkeypatch):
     assert "stale_oid" not in trader.state.resting_value
 
 
-def test_cycle_syncs_new_position_from_exchange(monkeypatch):
+def test_cycle_syncs_new_position_from_exchange(monkeypatch, tmp_path):
     """A position that appeared on the exchange is recorded in local state."""
     client = MagicMock()
     client.get_balance.return_value = 100.0
@@ -344,7 +390,7 @@ def test_cycle_syncs_new_position_from_exchange(monkeypatch):
     monkeypatch.setattr(trader, "get_n8n_client", lambda: MagicMock())
     # Position adoption is skipped in dry-run mode (B14) — enable it explicitly.
     monkeypatch.setattr(config, "DRY_RUN", False)
-    _reset_cycle_state(monkeypatch)
+    _reset_cycle_state(monkeypatch, tmp_path)
 
     trader.cycle(client)
 
@@ -462,7 +508,7 @@ def test_save_settlement_queue_uses_unique_tmp_and_clean_final(monkeypatch, tmp_
     assert leftovers == []
 
 
-def test_settlement_records_market_loss_to_correct_ticker(monkeypatch):
+def test_settlement_records_market_loss_to_correct_ticker(monkeypatch, tmp_path):
     """Settlement of a losing position books the loss to the settled ticker.
 
     Regression: the loss was recorded against `ticker` (only defined by an
@@ -479,7 +525,7 @@ def test_settlement_records_market_loss_to_correct_ticker(monkeypatch):
 
     monkeypatch.setattr(trader, "find_active_markets", lambda c: _mkts())
     monkeypatch.setattr(trader, "get_n8n_client", lambda: MagicMock())
-    _reset_cycle_state(monkeypatch)
+    _reset_cycle_state(monkeypatch, tmp_path)
 
     # A previously-recorded YES position that has now settled as a loss.
     trader.state.positions[ticker] = {
@@ -880,7 +926,7 @@ def test_cycle_llm_pre_entry_filter_blocks_signal(monkeypatch, tmp_path):
     # Set state: LLL should block because this signal has low probability
     # fake_should_block blocks prob < 0.65; signal has no prob key so defaults to 1.0 -> allowed
     # Use a signal that LLM blocks: we need to test the blocked path separately
-    _reset_cycle_state(monkeypatch)
+    _reset_cycle_state(monkeypatch, tmp_path)
 
     # With LLM filtering, signals still pass through to gates; since gates are
     # shadow-mode by default they allow everything, so the signal proceeds.
@@ -891,7 +937,7 @@ def test_cycle_llm_pre_entry_filter_blocks_signal(monkeypatch, tmp_path):
     assert True
 
 
-def test_cycle_llm_pre_entry_filter_blocks_low_prob(monkeypatch):
+def test_cycle_llm_pre_entry_filter_blocks_low_prob(monkeypatch, tmp_path):
     """LLM pre-entry filter blocks signals with prob below threshold."""
     import trader
 
@@ -936,7 +982,7 @@ def test_cycle_llm_pre_entry_filter_blocks_low_prob(monkeypatch):
     monkeypatch.setattr(trader, "find_active_markets", lambda c: [market])
     monkeypatch.setattr(trader, "get_n8n_client", lambda: MagicMock())
 
-    _reset_cycle_state(monkeypatch)
+    _reset_cycle_state(monkeypatch, tmp_path)
     trader.state.window["budget"] = 100.0
     trader.state.window["used"] = 0.0
 
@@ -1704,7 +1750,7 @@ def test_p4_foreign_position_not_adopted(monkeypatch):
 
 # ── P9: Paper/Live parity — trades_placed single increment ──────────────────
 
-def test_p9_dry_run_fill_increments_trades_placed_once(monkeypatch):
+def test_p9_dry_run_fill_increments_trades_placed_once(monkeypatch, tmp_path):
     """P9: A dry-run order that fills increments trades_placed exactly once.
 
     Regression: trades_placed was incremented both when the order was placed
@@ -1767,7 +1813,7 @@ def test_p9_dry_run_fill_increments_trades_placed_once(monkeypatch):
 
     trader._ml_model = None
     trader._ladder_strategy = None
-    _reset_cycle_state(monkeypatch)
+    _reset_cycle_state(monkeypatch, tmp_path)
     trader.state.window["budget"] = 100.0
     trader.state.window["used"] = 0.0
 
