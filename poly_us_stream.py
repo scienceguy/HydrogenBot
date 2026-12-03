@@ -97,6 +97,13 @@ class PolyStream:
         self._trade_fp = None
         self._trade_lock = threading.Lock()
         self.trades_written = 0
+        self.trades_deduped = 0
+        # Reviewer condition C2: WS delivery is at-least-once, so reconnects
+        # re-deliver prints. A bounded seen-key set drops duplicates instead of
+        # corrupting the tape; the key is venue-side (recv_ts excluded).
+        self._trade_seen: set = set()
+        self._trade_seen_order: list = []
+        self._trade_seen_cap = 200_000
 
         # Thread-safe caches
         self._bbo: dict[str, BBO] = {}
@@ -375,6 +382,18 @@ class PolyStream:
         }
         try:
             with self._trade_lock:
+                key = (record.get("slug"), record.get("trade_time"),
+                       record.get("price"), record.get("qty"),
+                       record.get("maker_side"), record.get("maker_intent"),
+                       record.get("taker_side"), record.get("taker_intent"))
+                if key in self._trade_seen:
+                    self.trades_deduped += 1
+                    return
+                self._trade_seen.add(key)
+                self._trade_seen_order.append(key)
+                if len(self._trade_seen_order) > self._trade_seen_cap:
+                    oldest = self._trade_seen_order.pop(0)
+                    self._trade_seen.discard(oldest)
                 if self._trade_fp is None:
                     parent = os.path.dirname(os.path.abspath(self._trade_log_path))
                     os.makedirs(parent, exist_ok=True)

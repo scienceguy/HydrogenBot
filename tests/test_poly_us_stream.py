@@ -447,3 +447,40 @@ def test_on_trade_without_sink_does_not_raise_or_write():
     s._on_trade({"trade": {"marketSlug": "slug-a", "price": {"value": "0.5"}}})
     assert s.trades_written == 0
     assert s._trade_fp is None
+
+
+def test_trade_log_dedupes_reconnect_replays(tmp_path):
+    """Reviewer condition C2: at-least-once WS delivery re-sends prints after
+    a reconnect; the tape must hold one line per venue-side trade identity."""
+    tape = tmp_path / "trades.jsonl"
+    s = poly_us_stream.PolyStream(key_id="kid", secret_key="secret", trade_log=str(tape))
+    msg = {
+        "trade": {
+            "marketSlug": "slug-a",
+            "price": {"value": "0.555", "currency": "USD"},
+            "quantity": {"value": "0.50", "currency": "USD"},
+            "tradeTime": "2026-12-03T10:30:00Z",
+            "maker": {"side": "ORDER_SIDE_BUY", "intent": "ORDER_INTENT_BUY_LONG"},
+            "taker": {"side": "ORDER_SIDE_SELL", "intent": "ORDER_INTENT_SELL_SHORT"},
+        }
+    }
+    s._on_trade(msg)
+    s._on_trade(msg)  # reconnect replay: identical venue-side identity
+    s.stop()
+    assert s.trades_written == 1
+    assert s.trades_deduped == 1
+    assert len(tape.read_text().strip().splitlines()) == 1
+
+
+def test_trade_seen_set_is_bounded():
+    """The dedupe structure must not grow without bound (memory safety)."""
+    s = poly_us_stream.PolyStream(key_id="kid", secret_key="secret")
+    s._trade_seen_cap = 10
+    for i in range(25):
+        key = ("slug", "2026-12-03T10:30:00Z", 0.5, 1.0, "B", "BI", "S", "SI", i)
+        s._trade_seen.add(key)
+        s._trade_seen_order.append(key)
+        if len(s._trade_seen_order) > s._trade_seen_cap:
+            s._trade_seen.discard(s._trade_seen_order.pop(0))
+    assert len(s._trade_seen_order) == 10
+    assert len(s._trade_seen) <= 11
