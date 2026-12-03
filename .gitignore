@@ -177,3 +177,4 @@ wt_probe*.txt
 
 # generated parameter sweep output
 sweep_alpha_results.json
+artifacts/
