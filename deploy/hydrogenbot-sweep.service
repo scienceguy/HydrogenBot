@@ -1,0 +1,15 @@
+[Unit]
+Description=HydrogenBot Daily Walk-Forward Parameter Recalibration Sweep
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/hydrogenbot
+ExecStart=/opt/hydrogenbot/.venv/bin/python -m tools.sweep_harness --dry-run --parquet-glob "/opt/hydrogenbot/data/l2/**/*.parquet" --output "/opt/hydrogenbot/artifacts/sweep_best_configs.json"
+Nice=15
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+CPUQuota=50%
+MemoryMax=2G
+StandardOutput=journal
+StandardError=journal
