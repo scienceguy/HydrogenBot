@@ -118,3 +118,20 @@ Consequences recorded here (T15-01, T15-31 inputs):
   cannot confirm the tier; the market's feeCoefficient field is the evidence.
 - Windows roll on :00/:15/:30/:45 UTC and purge within minutes of closing, so
   a matcher must resolve the live slug per instant; hardcoded slugs go stale.
+
+## Fee schedule (2026-12-03)
+
+- **API traders pay a flat theta of 0.0695.** The tiered ladder
+  (0.11 / 0.10 / 0.09 / 0.0695) applies to app/web traders only.
+- **Taker promo:** a 70% rebate on API taker fees runs through 2026-12-31,
+  so the effective taker coefficient is 0.0695 * (1 - 0.70) = 0.02085 while
+  the promo is active.
+- The repo reverts automatically at
+  `POLYMARKET_US_PROMO_EXPIRES_AT = 2026-12-30T00:00:00Z` -- one day
+  conservative vs the published 2026-12-31 promo end.
+- **Revert/verify the fee schedule on December 30th. Post-promo the
+  effective taker coefficient is 0.0695, NOT 0.095.** The Tier-1 0.095
+  figures earlier in this file describe the retired app/web schedule.
+- Maker rebate, tier 1 (<$10M trailing 30d volume): none.
+- The Liquidity Incentive Program (LIP) pays for resting orders independent
+  of fills; scoring model in `poly_us_incentives.py`.
