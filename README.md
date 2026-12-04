@@ -117,6 +117,20 @@ sudo systemctl daemon-reload
 **MemoryMax=1G** in both dry services (matches the installed /etc/systemd/system
 units, verified 2026-12-05; `tests/test_v2_units.py` pins the directive); no CPUQuota.
 
+User-unit drop-ins (recorders run as `--user` units; install with no `sudo`):
+
+```bash
+# Install user-unit drop-ins: deploy/dropins-user/<unit>.service/<name>.conf
+# templates land in ~/.config/systemd/user/<unit>.service.d/ (a live-side edit
+# without the matching template edit fails tests/test_hydrogenbot_units.py).
+# Harness (opencode-*) user drop-ins are out of scope; only evidence-plane
+# (hydrogenbot-*) ones ship in the repo.
+install -d -m 0755 ~/.config/systemd/user/hydrogenbot-recorder-kalshi-depth.service.d
+install -m 0644 deploy/dropins-user/hydrogenbot-recorder-kalshi-depth.service/retention.conf ~/.config/systemd/user/hydrogenbot-recorder-kalshi-depth.service.d/
+systemctl --user daemon-reload
+systemctl --user restart hydrogenbot-recorder-kalshi-depth.service
+```
+
 **Rollback**: restore the previous standalone service files.
 
 ## n8n Workflows (injected via `inject_n8n_workflows.py`)

@@ -219,6 +219,54 @@ def test_every_dropin_template_has_a_live_counterpart():
             f"deploy template {template} no longer mirrors live drop-in {live}"
 
 
+# User-unit drop-in parity (Gamma lane 2026-12-05): user-manager drop-ins live
+# under ~/.config/systemd/user and the .control variant, and the same silent-loss
+# class applies (RECORDER_KEEP_SEGMENTS=6 is a live tuning knob). Only
+# evidence-plane (hydrogenbot-*) drop-ins are mirrored into deploy/dropins-user/;
+# harness drop-ins (opencode-*) are out of scope by convention.
+USER_DROPINS = DEPLOY / "dropins-user"
+LIVE_USER_DROPINS = (
+    Path.home() / ".config/systemd/user",
+    Path.home() / ".config/systemd/user.control",
+)
+
+
+def test_every_live_user_dropin_has_a_matching_template():
+    unreadable = []
+    for root in LIVE_USER_DROPINS:
+        for directory in sorted(root.glob("hydrogenbot-*.service.d")):
+            for live in sorted(directory.glob("*.conf")):
+                template = USER_DROPINS / directory.name[:-len(".d")] / live.name
+                try:
+                    live_text = live.read_text()
+                except OSError as error:
+                    unreadable.append(f"{live}: {error}")
+                    continue
+                assert template.is_file(), \
+                    f"live user drop-in {live} has no deploy template {template}"
+                assert _effective(live_text) == _effective(template.read_text()), \
+                    f"deploy template {template} no longer mirrors live drop-in {live}"
+    if unreadable:
+        # unblock: run the suite as a user that can read the drop-in files
+        pytest.skip("live user drop-ins unreadable as this user: " + "; ".join(unreadable))
+
+
+def test_every_user_dropin_template_has_a_live_counterpart():
+    if not USER_DROPINS.is_dir():
+        return
+    for template in sorted(USER_DROPINS.rglob("*.conf")):
+        unit = template.parent.name
+        assert unit.endswith(".service"), \
+            f"template is not in a <unit>.service directory: {template}"
+        live_candidates = [
+            root / f"{unit}.d" / template.name for root in LIVE_USER_DROPINS]
+        live = next((path for path in live_candidates if path.is_file()), None)
+        assert live is not None, \
+            f"deploy template {template} has no live counterpart in {LIVE_USER_DROPINS}"
+        assert _effective(live.read_text()) == _effective(template.read_text()), \
+            f"deploy template {template} no longer mirrors live drop-in {live}"
+
+
 def test_readme_documents_every_dropin_template_install():
     # Install is manual per the README (no in-repo installer exists), so the
     # documented commands must reference every deploy/dropins template or a
@@ -239,3 +287,19 @@ def test_readme_documents_every_dropin_template_install():
         assert any(
             PurePosixPath(relative).match(token) for token in documented
         ), f"README install commands do not cover drop-in template {template}"
+    # Same contract for the user-manager templates under deploy/dropins-user/
+    # (Gamma lane 2026-12-05).
+    assert "systemctl --user daemon-reload" in readme, \
+        "README install steps must include systemctl --user daemon-reload"
+    user_documented = [
+        token
+        for line in readme.splitlines()
+        for token in line.split()
+        if token.startswith("deploy/dropins-user/")
+    ]
+    assert user_documented, "README documents no deploy/dropins-user install commands"
+    for template in sorted(USER_DROPINS.rglob("*.conf")):
+        relative = template.relative_to(REPO).as_posix()
+        assert any(
+            PurePosixPath(relative).match(token) for token in user_documented
+        ), f"README install commands do not cover user drop-in template {template}"
