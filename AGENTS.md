@@ -12,7 +12,7 @@
   their data is preserved under `local_data/migrated_superbot_20261204/` and
   four units are stopped). `AGENT_TASKSv17.md` and the T17-* tables are
   reference-only.
-- **HEAD:** `4337a56` published with remote/local equality (verify with
+- **HEAD:** `c38789c` published with remote/local equality (verify with
   `git rev-parse HEAD` and `git ls-remote origin main`). Uncommitted lane work
   may exist in the tree; never commit another lane's files.
 - **Suite:** the fast gate is `pytest tests/ -q -m "not data"` and takes
@@ -133,8 +133,14 @@ After each edit: the relevant ASCII check and focused tests. Before each commit:
 - No blocking I/O, LLM, REST, DB, n8n or MemPalace calls on the hot path.
 - The LLM consensus has a 25s deadline; three working layers cost 1.30s. The
   dead Lightning layer alone consumed 24.1s (96%) in one retry loop, so a
-  per-layer budget and an unparseable-response failure count are proposed and
-  not yet applied.
+  per-layer budget (LLM_LAYER_BUDGET_SECONDS=5.0) and an unparseable-response
+  failure count LANDED in 5be8cfd: a 200-with-unparseable now breaks the retry
+  loop and counts as a layer failure, so the dead layer cannot eat the budget.
+- Since 338a4aa the consensus VERDICT is advisory, not a hard gate: a low
+  consensus no longer blocks a gate-passed candidate, it sizes it
+  (LLM_MODEL_OVERRIDE_ENABLED=false restores the hard veto). An eval FAILURE
+  (every layer down) still blocks fail-safe. The advisory veto is recorded per
+  trade so the hard veto can be re-armed on measured evidence.
 
 ## 7. SQLite and backups
 
@@ -228,7 +234,7 @@ After each edit: the relevant ASCII check and focused tests. Before each commit:
 | G7 24h stability, zero crashes | UNPROVEN | unit restarts moved the clock; soak not yet counted |
 | G8 risk gates all pass | PASS | 86 green risk/parity/killswitch tests |
 | G9 chaos tests all pass | PASS | stale feeds, wide spread, documented rejection, API timeout |
-| G10 dry/live config-hash parity | FAIL | hash differs per environment by design; per-env pin pending |
+| G10 dry/live config-hash parity | FAIL (root-caused, pin landing) | drift = stale 12-01 DRY_REFERENCE_HASH vs three config-changing commits; per-env pin + drift-detection proof in flight (DELTA round 2026-12-04) |
 
 Kalshi Perps BTC carry is the one measured survivor (watch-only, pre-registered
 promotion line 5.0% net-of-fee; trailing-30d +9.9% on n=3). An external
@@ -294,11 +300,12 @@ Orchestrator and all four lanes:
 - KXBTC15M/KXETH15M maker fee is ZERO (fee_type=quadratic, multiplier 1), so
   maker breakeven at price p is exactly p. Fill realism, not fees, is the
   binding constraint on the maker path.
-- `probability_of_net_profit` in the veto is NOT COMPUTED: it is parsed free
-  text from the LLM's JSON (llm_eval.py:404-405) and averaged over <=3 layers.
-  It measured LOW by 41.3 points against realized outcomes on 49 settled
-  windows. Replacing it with the repo's GBM fee-inclusive breakeven is the
-  proposed next money-path change (not yet applied).
+- `probability_of_net_profit` in the consensus is NOT COMPUTED: it is parsed
+  free text from the LLM's JSON (llm_eval.py:404-405) and averaged over <=3
+  layers. It measured LOW by 41.3 points against realized outcomes on 49
+  settled windows, which is why 338a4aa demoted the verdict to advisory.
+  Replacing the quantity with the repo's GBM fee-inclusive breakeven remains
+  the proposed next money-path change (not yet applied).
 - A maker fill model that fills 98-100% of everything is a price-touch model,
   not a queue model. Any fill model must reproduce a loser/winner asymmetry
   before its P&L is reported.
