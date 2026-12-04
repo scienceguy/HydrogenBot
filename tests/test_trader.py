@@ -1071,7 +1071,13 @@ class TestLLMVetoAdvisoryVsEnforced:
 
         trader.cycle(client)
 
-        assert spy.inserted == []  # no "LLM blocked" row, no executed=0 row
+        # no "LLM blocked" row on the advisory path (hb-beta-llm-veto-20261204).
+        # The 2026-12-04 RECORD change adds a type="llm_consensus" telemetry row
+        # for gate-passed candidates so PICK/SELL calibration can be computed;
+        # it carries no blocked_reason and no executed flag, so the veto label
+        # still cannot appear here.
+        assert [r for r in spy.inserted if r.get("blocked_reason")] == []
+        assert [r for r in spy.inserted if r.get("executed") == 0] == []
         assert trader.state.llm_trade_insights  # advisory telemetry kept
 
     def test_enforced_disagree_records_block_with_prob_and_conf(self, monkeypatch, tmp_path):

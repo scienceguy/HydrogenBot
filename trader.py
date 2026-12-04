@@ -99,7 +99,7 @@ import sizing  # noqa: E402
 import box_arbitrage  # noqa: E402  — T15-30: cross-venue box arbitrage detection
 import resting_guard  # noqa: E402  — J6/A1: resting-order protection + latency baseline
 from resilience import CycleSupervisor, systemd_notify  # noqa: E402
-from llm_eval import should_block_trade, record_outcome as _llm_record_outcome, calibration_beats_chance as _llm_calibration_beats_chance  # noqa: E402
+from llm_eval import should_block_trade, record_outcome as _llm_record_outcome, calibration_beats_chance as _llm_calibration_beats_chance, calibration_class_ok as _llm_class_ok, consensus_modifier as _llm_consensus_modifier, model_overrides_consensus as _llm_model_overrides_consensus  # noqa: E402
 from emit import emit_event  # noqa: E402
 from pnl_reconcile import maybe_reconcile_session_pnl, reconcile_due  # noqa: E402
 import control  # noqa: E402  — N4 signed control inbox (pause/resume/caps)
@@ -1809,6 +1809,10 @@ def _book_exit(client, ticker: str, pos: dict, exit_cents: int, filled: float, r
         state.risk.record_market_loss(ticker, abs(realized_pnl))
     if is_paper:
         paper_mode.add_pnl(realized_pnl, pnl_type="exit", reason=reason)
+    # LLM SELL power evidence (LLM_CONSENSUS POWERS, 2026-12-04): record the
+    # recommendation and its realized P&L against both hold-to-expiry branches.
+    if pos.get("llm_sell_reason"):
+        _llm_record_sell(ticker, pos, reason, exit_cents, realized_pnl, fees_dollars)
 
     # Use exit_order_id in key to distinguish partial exits (different exit orders)
     # If no exit_order_id provided, fall back to entry order_id for backward compat
@@ -2077,7 +2081,16 @@ def _manage_exits(client):
                 continue
             reason = f"take profit +{delta}c"
         else:
-            continue
+            # LLM SELL power (LLM CONSENSUS POWERS, 2026-12-04). Dry-run only by
+            # construction (see _llm_sell_recommendation's DRY_RUN guard); the
+            # recommendation rides the SAME exit path as take profit above -
+            # one code path, only the dry/live adapter differs.
+            llm_sell_reason = _llm_sell_recommendation(ticker, pos)
+            if not llm_sell_reason:
+                continue
+            reason = llm_sell_reason
+            pos["llm_sell_reason"] = reason
+            log.info("LLM SELL %s: %s (bid %dc, entry %dc)", ticker, reason, bid, entry)
 
         # Kalshi blocks an early-exit sell while ANY resting order exists on the
         # market, so clear every resting order for this ticker first: any
@@ -2196,6 +2209,197 @@ def _manage_exits(client):
                 "exit_reason": reason,
             })
         client.invalidate_markets(series_ticker=ticker.split("-")[0])
+
+def _llm_candidate_class(sig) -> str:
+    """Candidate class for the PICK/SELL calibration gate (2026-12-04).
+
+    Coarse on purpose - side plus a 10c entry-price bucket. The gate only needs
+    enough grouping to compare like candidates, and a finer class would demand
+    more settled rows than the calibration ledger will ever hold.
+    """
+    band = int(float(sig.entry_price) // 10 * 10)
+    return f"{sig.side}-{band}c"
+
+
+def _llm_pick_rerank(signals: list, blocked: set) -> list:
+    """LLM PICK power: re-rank WITHIN the already-gate-passed candidate set.
+
+    Constraints enforced here, from the operator's LLM CONSENSUS POWERS clause:
+    - never promote a candidate that failed a gate: anything in `blocked`
+      (LLM-vetoed or gate-denied this cycle) is dropped, not re-ranked;
+    - only when a calibrated-accuracy measurement for that candidate's class is
+      on file: without it the power is inert and logs why (LLM_PICK_ENABLED
+      default OFF is the first reason it stays inert).
+
+    Ordering is the consensus probability, descending, applied only to the
+    candidates this function was given; candidates with no recorded consensus
+    keep their input order after the ranked ones.
+    """
+    if not getattr(config, "LLM_PICK_ENABLED", False):
+        log.info("LLM PICK inert: LLM_PICK_ENABLED is off")
+        return signals
+    out = []
+    ranked, unranked = [], []
+    for sig in signals:
+        ticker = sig.market.ticker
+        if ticker in blocked:
+            log.info("LLM PICK excluding %s: it failed a gate this cycle", ticker)
+            continue
+        insight = state.llm_trade_insights.get(ticker.upper(), {})
+        prob = insight.get("probability")
+        cls = insight.get("candidate_class")
+        if prob is None:
+            unranked.append(sig)
+            continue
+        if not _llm_class_ok(cls, min_n=config.LLM_CALIBRATION_MIN_N):
+            log.info("LLM PICK inert for %s: no calibrated record for class %s "
+                     "(needs n>=%d with accuracy above chance)", ticker, cls,
+                     config.LLM_CALIBRATION_MIN_N)
+            unranked.append(sig)
+            continue
+        ranked.append((float(prob), sig))
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    out.extend(sig for _, sig in ranked)
+    out.extend(unranked)
+    if ranked:
+        log.info("LLM PICK re-ranked %d calibrated candidate(s): %s", len(ranked),
+                 ", ".join(f"{s.market.ticker}@{p:.2f}" for p, s in ranked))
+    return out
+
+
+def _llm_sell_recommendation(ticker: str, pos: dict) -> str | None:
+    """LLM SELL power: recommend an exit, dry-run only, calibration-gated.
+
+    Returns the reason string the existing exit path books, or None (no
+    recommendation / power inert). Cannot reach live: see the DRY_RUN guard
+    and the test that asserts it. Rule 3 of AGENTS.md - "every position
+    settles; never sell or stop out" - is untouched for LIVE; this power is
+    paper-only by construction, not by configuration.
+    """
+    if not getattr(config, "LLM_SELL_ENABLED", False):
+        return None
+    if not config.DRY_RUN:
+        # Reviewed: rule 3 is absolute in live. A sell recommendation here is
+        # not a live capability at all, so live never even evaluates one.
+        log.info("LLM SELL inert for %s: live mode (rule 3 - every position "
+                 "settles; never sell or stop out)", ticker)
+        return None
+    insight = state.llm_trade_insights.get(ticker.upper(), {})
+    prob = insight.get("probability")
+    cls = insight.get("candidate_class")
+    if prob is None:
+        return None
+    if not _llm_class_ok(cls, min_n=config.LLM_CALIBRATION_MIN_N):
+        log.info("LLM SELL inert for %s: no calibrated record for class %s "
+                 "(needs n>=%d with accuracy above chance)", ticker, cls,
+                 config.LLM_CALIBRATION_MIN_N)
+        return None
+    threshold = float(getattr(config, "LLM_SELL_MAX_PROBABILITY", 0.50))
+    if float(prob) >= threshold:
+        return None
+    return f"llm consensus sell: prob {float(prob):.2f} < {threshold:.2f} (class {cls})"
+
+
+def _llm_model_overrules(sig) -> bool:
+    """True when the repo's own model evidence overrules a low consensus.
+
+    The model-side confidence signal is the candidate's win probability
+    (sig.win_prob, built from model.model_probability_from_market on the same
+    GBM/spot inputs the maker/taker gates use) against
+    config.LLM_MODEL_OVERRIDE_PROB. Per the operator's LLM CONSENSUS POWERS
+    clause the LLM consensus is a modifier, not a gate: when the model is this
+    confident a low consensus cannot block the trade. The converse is not
+    granted - a high consensus never creates a trade the gates did not pass.
+    """
+    if not getattr(config, "LLM_MODEL_OVERRIDE_ENABLED", False):
+        return False
+    prob = getattr(sig, "win_prob", None)
+    if prob is None:
+        return False
+    threshold = float(getattr(config, "LLM_MODEL_OVERRIDE_PROB", 0.90))
+    return _llm_model_overrides_consensus(prob, threshold)
+
+
+def _llm_apply_consensus_modifier(sig, insight: dict) -> None:
+    """Apply the consensus confidence delta to size and rank (never permission).
+
+    Size: contracts and dollar_risk scale by (1 + modifier). The existing
+    sizing cap and risk.check still bound the order, so an up-modifier can
+    only materialise when the repo's own sizing allows it; a down-modifier
+    reduces the request immediately (floor: one contract).
+    Rank: sig.confidence scales by the same factor, so rank_signals ranks a
+    consensus-approved candidate above an otherwise identical one.
+
+    Neither branch changes whether the trade may happen - that stays with the
+    gates. Dry/live parity is preserved by construction: this function has no
+    mode branch and reads only config knobs that exist in both modes.
+    """
+    if not insight or not getattr(config, "LLM_MODIFIER_ENABLED", False):
+        return
+    mod = _llm_consensus_modifier(
+        insight.get("probability"),
+        [l.get("prob") for l in (insight.get("layers") or [])
+         if isinstance(l, dict) and l.get("prob") is not None],
+    )
+    insight["modifier"] = mod["modifier"]
+    insight["spread"] = mod["spread"]
+    insight["low_information"] = mod["low_information"]
+    if mod["modifier"] == 0.0:
+        return  # neutral, or low-information (layers disagree): recorded only
+    factor = 1.0 + mod["modifier"]
+    if sig.contracts:
+        sig.contracts = max(1, int(round(float(sig.contracts) * factor)))
+    if sig.dollar_risk:
+        sig.dollar_risk = float(sig.dollar_risk) * factor
+    if getattr(sig, "confidence", None):
+        sig.confidence = max(1e-6, float(sig.confidence) * factor)
+    log.info("LLM MODIFIER %s prob=%.2f spread=%.2f -> %+.2f "
+             "(contracts now %s, confidence now %.4f)",
+             sig.market.ticker, mod["avg_prob"] or 0.0, mod["spread"],
+             mod["modifier"], sig.contracts, sig.confidence)
+
+
+def _llm_record_sell(ticker: str, pos: dict, reason: str, exit_cents: int,
+                     realized_pnl: float, fees_dollars: float) -> None:
+    """Append one SELL-power row (JSONL) so the power is judged on evidence.
+
+    Holds both hold-to-expiry payoff branches (hold_pnl_win / hold_pnl_lose)
+    from the repo's own settlement math on real entry/exit prices, plus the
+    realized exit P&L the existing path booked. The settlement row for the
+    same ticker then picks the branch - no invented data either way.
+    """
+    try:
+        side = pos.get("side", "")
+        entry = float(pos.get("entry_price", 0) or 0)
+        contracts = float(pos.get("contracts", 0) or 0)
+        entry_taker = bool(pos.get("entry_taker", config.AGGRESSIVE_FILL))
+        series = fees.series_from_ticker(ticker)
+        hold_pnl_win, _ = _settle_pnl(contracts, entry, 1.0 if side == "yes" else 0.0,
+                                      entry_taker, series=series)
+        hold_pnl_lose, _ = _settle_pnl(contracts, entry, 0.0 if side == "yes" else 1.0,
+                                       entry_taker, series=series)
+        row = {
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "ticker": ticker, "side": side, "contracts": contracts,
+            "entry_price_cents": int(entry), "exit_cents": int(exit_cents),
+            "reason": reason,
+            "exit_realized_pnl_dollars": round(float(realized_pnl), 6),
+            "exit_fees_dollars": round(float(fees_dollars), 6),
+            "hold_pnl_win_dollars": round(float(hold_pnl_win), 6),
+            "hold_pnl_lose_dollars": round(float(hold_pnl_lose), 6),
+            "candidate_class": state.llm_trade_insights.get(
+                ticker.upper(), {}).get("candidate_class"),
+        }
+        path = Path(getattr(config, "LLM_SELL_LOG_FILE",
+                            config.SUPERBOT_DATA_DIR / "llm_sell_log.jsonl"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a") as f:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+            f.write(json.dumps(row) + "\n")
+            f.flush()
+    except Exception as e:
+        log.warning("Could not write LLM sell record for %s: %s", ticker, e)
+
 
 def _ml_filter_signals(signals: list, markets: list, ml_model) -> list:
     """Filter signals through ML fair-value model.
@@ -3137,7 +3341,12 @@ def cycle(client: KalshiClient) -> None:
             if _insight:  # reviewed: no prior LLM eval for this ticker — nothing to record for calibration (B9)
                 try:
                     _llm_record_outcome(t, _insight.get("probability"),
-                                        _insight.get("hold_confidence"), won)
+                                        _insight.get("hold_confidence"), won,
+                                        layers=_insight.get("layers"),
+                                        candidate_class=_insight.get("candidate_class"),
+                                        modifier=_insight.get("modifier"),
+                                        spread=_insight.get("spread"),
+                                        override_taken=_insight.get("override_taken"))
                 except Exception:
                     log.debug("LLM calibration record failed for %s", t)
 
@@ -3608,6 +3817,9 @@ def cycle(client: KalshiClient) -> None:
     signals = se.rank_signals(signals)
     max_llm_candidates = max(1, config.MAX_OPEN_POSITIONS - len(state.positions))
     signals = signals[:max_llm_candidates]
+    # Tickers denied by the LLM veto this cycle. Pre-entry gate denials are
+    # filtered out before PICK runs, so only the veto needs excluding here.
+    llm_blocked: set = set()
     if config.LLM_EVALUATION_ENABLED and (
             config.LLM_EVAL_ENFORCE
             or getattr(config, "LLM_EVAL_ADVISORY", False)):
@@ -3656,7 +3868,23 @@ def cycle(client: KalshiClient) -> None:
                         eval_result["probability_of_net_profit"] if eval_result else "N/A",
                     )
                     should_block = False
+                # MODEL-SIDE OVERRIDE (LLM CONSENSUS POWERS, 2026-12-04): a
+                # low consensus must not block a trade whose own model evidence
+                # passes its gate. Reversible: LLM_MODEL_OVERRIDE_ENABLED=false
+                # restores the old hard veto behaviour.
+                override_taken = bool(
+                    should_block and _llm_model_overrules(sig))
+                if override_taken:
+                    log.info(
+                        "LLM VETO OVERRULED %s - model win_prob %.3f >= %.2f "
+                        "overrules consensus prob=%.2f",
+                        sig.market.ticker, float(sig.win_prob),
+                        float(config.LLM_MODEL_OVERRIDE_PROB),
+                        eval_result["probability_of_net_profit"],
+                    )
+                    should_block = False
                 if should_block:
+                    llm_blocked.add(sig.market.ticker)
                     prob = eval_result["probability_of_net_profit"] if eval_result else "N/A"
                     layer = eval_result["layer"] if eval_result else "unavailable"
                     log.info(
@@ -3696,8 +3924,48 @@ def cycle(client: KalshiClient) -> None:
                         "probability": eval_result["probability_of_net_profit"],
                         "hold_confidence": eval_result["confidence_hold_to_expiry"],
                         "layer": eval_result.get("layer", ""),
+                        "layers": eval_result.get("layers") or [],
+                        "candidate_class": _llm_candidate_class(sig),
                         "timestamp": time.time(),
+                        "override_taken": override_taken,
                     }
+                    # Apply the consensus as a CONFIDENCE MODIFIER (size + rank,
+                    # never permission) and record what was applied on the
+                    # insight so the settlement row can pair it with the outcome.
+                    _mod_insight = state.llm_trade_insights[sig.market.ticker.upper()]
+                    _llm_apply_consensus_modifier(sig, _mod_insight)
+                    # RECORD (LLM CONSENSUS POWERS, 2026-12-04): a gate-passed
+                    # candidate's per-layer consensus values land in the signals
+                    # table (existing columns only - model_prob = consensus prob,
+                    # edge = hold confidence, reason = the per-layer JSON), so the
+                    # calibration that gates PICK/SELL can be computed from rows
+                    # that already exist instead of a new table.
+                    try:
+                        get_local_db().insert_signal({
+                            "ts": datetime.now(timezone.utc).isoformat(),
+                            "type": "llm_consensus",
+                            "ticker": sig.market.ticker,
+                            "side": sig.side,
+                            "price_cents": sig.entry_price,
+                            "model_prob": eval_result["probability_of_net_profit"],
+                            "edge": eval_result["confidence_hold_to_expiry"],
+                            "contracts": sig.contracts,
+                            "reason": json.dumps({
+                                "candidate_class": _llm_candidate_class(sig),
+                                "layers": eval_result.get("layers") or [],
+                                # The modifier as applied + the model-side
+                                # override, so the calibration that can revoke
+                                # the power reads from rows that already exist.
+                                "modifier": _mod_insight.get("modifier"),
+                                "spread": _mod_insight.get("spread"),
+                                "low_information": _mod_insight.get("low_information"),
+                                "override_taken": override_taken,
+                            }),
+                            "executed": None,
+                            "blocked_reason": None,
+                        })
+                    except Exception as e:
+                        log.warning("insert_signal failed for %s: %s", sig.market.ticker, e)
             llm_filtered.append(sig)
         signals = llm_filtered
 
@@ -3723,6 +3991,12 @@ def cycle(client: KalshiClient) -> None:
     # taker price (e.g. NO at 3c when YES is 98c), which is the opposite of the
     # favourite-maker strategy and pays taker fees. Keep it disabled until a
     # real edge is measured; the module is still here for experiments.
+
+    # LLM PICK power (LLM_CONSENSUS POWERS, 2026-12-04): re-rank WITHIN the
+    # gate-passed set only. A candidate that failed a gate this cycle (llm_blocked)
+    # is dropped, never promoted. Gated by LLM_PICK_ENABLED and a per-class
+    # calibrated-accuracy measurement; inert and logged when either is absent.
+    signals = _llm_pick_rerank(signals, llm_blocked)
 
     ranked = se.rank_signals(signals)
     if not ranked:

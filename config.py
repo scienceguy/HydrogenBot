@@ -886,6 +886,18 @@ LLM_EVAL_MIN_CONFIDENCE = _env_float("LLM_EVAL_MIN_CONFIDENCE", 0.35)
 # stores llm_prob/hold_conf with settlement outcomes for calibration.
 LLM_FAIL_OPEN_ALERT_STREAK = _env_int("LLM_FAIL_OPEN_ALERT_STREAK", 3)
 LLM_CALIBRATION_FILE = os.environ.get("LLM_CALIBRATION_FILE", "llm_calibration.jsonl")
+# LLM CONSENSUS POWERS (operator-directed, 2026-12-04). PICK and SELL both
+# default OFF and both stay inert until a calibrated-accuracy measurement for
+# the candidate's class is on file (llm_eval.calibration_class_ok): no
+# calibration means no power, and the reason is logged. VETO is unchanged.
+LLM_PICK_ENABLED = _env_bool("LLM_PICK_ENABLED", False)
+LLM_SELL_ENABLED = _env_bool("LLM_SELL_ENABLED", False)
+# Consensus probability below which SELL recommends an exit (dry-run only).
+LLM_SELL_MAX_PROBABILITY = _env_float("LLM_SELL_MAX_PROBABILITY", 0.50)
+# Settled rows a candidate class needs before its calibration may gate a power.
+LLM_CALIBRATION_MIN_N = _env_int("LLM_CALIBRATION_MIN_N", 30)
+LLM_SELL_LOG_FILE = os.environ.get(
+    "LLM_SELL_LOG_FILE", str(SUPERBOT_DATA_DIR / "llm_sell_log.jsonl"))
 # Fail OPEN by default: the LLM is an optional extra check, so a provider
 # outage must not silently stop the bot from trading. Fail-closed turned a
 # single unreachable endpoint into "no orders ever placed".
@@ -908,6 +920,25 @@ LLM_EVAL_ADVISORY = _env_bool("LLM_EVAL_ADVISORY", False)
 # per window of this length (at discovery); the hot path reads the cache.
 LLM_VERDICT_TTL_SECONDS = _env_float("LLM_VERDICT_TTL_SECONDS", 300.0)
 LLM_CONSENSUS_QUORUM = _env_int("LLM_CONSENSUS_QUORUM", 3)  # number of models averaged for consensus (Vertex + NVIDIA + Groq)
+# LLM CONSENSUS AS A CONFIDENCE MODIFIER (operator-directed, 2026-12-04).
+# The consensus is no longer only a veto: it is a confidence delta applied to
+# size and rank, and it is overruled by the repo's own model evidence when
+# that evidence is confident. Measured layer latencies live in
+# llm_eval.LAYER_MEASURED_SECONDS; the ordering they produce is fastest-first.
+# Per-layer hard budget so one dead/slow layer cannot consume the deadline
+# (measured: the dead Lightning layer burned 24.1s in one retry loop).
+LLM_LAYER_BUDGET_SECONDS = _env_float("LLM_LAYER_BUDGET_SECONDS", 5.0)
+# Modifier: confidence delta = gain * 2 * (avg_prob - 0.5), clamped to
+# +/- gain. Dry/live parity: one code path, this knob exists in both modes.
+LLM_MODIFIER_ENABLED = _env_bool("LLM_MODIFIER_ENABLED", True)
+LLM_MODIFIER_GAIN = _env_float("LLM_MODIFIER_GAIN", 0.5)
+# Per-layer disagreement at or above this is low-information: no modifier.
+LLM_MODIFIER_SPREAD_MAX = _env_float("LLM_MODIFIER_SPREAD_MAX", 0.25)
+# Model-side override: when the repo's own model win probability for the
+# candidate is at/above this, it OVERRULES a low consensus (the consensus
+# cannot block a model-confident trade, and cannot create one either).
+LLM_MODEL_OVERRIDE_ENABLED = _env_bool("LLM_MODEL_OVERRIDE_ENABLED", True)
+LLM_MODEL_OVERRIDE_PROB = _env_float("LLM_MODEL_OVERRIDE_PROB", 0.90)
 # LLM rate limiting
 LLM_REQUEST_TIMEOUT = _env_int("LLM_REQUEST_TIMEOUT", 20)
 LLM_MAX_RETRIES = _env_int("LLM_MAX_RETRIES", 2)

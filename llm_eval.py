@@ -51,11 +51,22 @@ def _sanitize_text(value, limit=_TEXT_FIELD_LIMIT):
     text = "".join(c for c in text if ord(c) == 9 or ord(c) >= 32)
     return text[:limit]
 
-def record_outcome(ticker, llm_prob, hold_conf, outcome_won, ts=None):
+def record_outcome(ticker, llm_prob, hold_conf, outcome_won, ts=None,
+                   layers=None, candidate_class=None,
+                   modifier=None, spread=None, override_taken=None):
     """Append one eval/outcome row to the calibration ledger (JSONL, B9).
 
     Feeds calibration_report(); a no-op on empty tickers. Callers book this
     at settlement time, when the outcome is known.
+
+    layers: the consensus's per-layer [{"layer","model","prob","conf"}] values
+    (LLM CONSENSUS POWERS, 2026-12-04). Recorded so a per-layer calibration
+    (confidence vs correctness, arXiv 2609.26489) can be computed without a
+    schema change; the JSONL row is the unit of that measurement.
+    candidate_class: the class the candidate belonged to at eval time (e.g.
+    "taker-yes-90"), the grouping a PICK/SELL calibration gate reads.
+    modifier/spread/override_taken: the confidence delta applied to the trade,
+    the per-layer disagreement, and whether the model-side override was taken.
     """
     try:
         prob = float(llm_prob)
@@ -66,6 +77,26 @@ def record_outcome(ticker, llm_prob, hold_conf, outcome_won, ts=None):
            "ticker": str(ticker or ""),
            "llm_prob": prob, "hold_conf": conf,
            "outcome_won": bool(outcome_won)}
+    if layers:
+        row["layers"] = [
+            {"layer": str(l.get("layer", "")),
+             "model": str(l.get("model", "")),
+             "prob": float(l.get("prob", 0.0)),
+             "conf": float(l.get("conf", 0.0))}
+            for l in layers if isinstance(l, dict)
+        ]
+    if candidate_class:
+        row["candidate_class"] = str(candidate_class)
+    # The modifier as applied, the layer disagreement, and whether the
+    # model-side override was taken (LLM CONSENSUS POWERS, 2026-12-04). Paired
+    # with outcome_won, these are the calibration hook: the row that decides
+    # whether the modifier keeps its power and whether the override is sound.
+    if modifier is not None:
+        row["modifier"] = float(modifier)
+    if spread is not None:
+        row["spread"] = float(spread)
+    if override_taken is not None:
+        row["override_taken"] = bool(override_taken)
     path = getattr(config, "LLM_CALIBRATION_FILE", "llm_calibration.jsonl")
     try:
         import fcntl
@@ -112,6 +143,58 @@ def calibration_beats_chance(min_n=30, max_brier=0.25):
     """
     report = calibration_report(min_n=min_n)
     return bool(report and report["brier"] < max_brier)
+
+def _ledger_rows():
+    """All calibration-ledger rows, or [] when the file is missing/unreadable."""
+    path = getattr(config, "LLM_CALIBRATION_FILE", "llm_calibration.jsonl")
+    try:
+        with open(path) as f:
+            return [json.loads(line) for line in f if line.strip()]
+    except (OSError, ValueError):
+        return []
+
+def calibration_class_report(min_n=30):
+    """Per-candidate-class calibration: {class: {"n","accuracy","brier"}}.
+
+    Groups the ledger by candidate_class and reports the correctness rate
+    (confidence paired with correctness, arXiv 2609.26489) for each class.
+    Classes with fewer than min_n settled rows are omitted: no claim about a
+    class without data. Empty dict when nothing is on file.
+    """
+    groups = {}
+    for r in _ledger_rows():
+        if not isinstance(r, dict) or "candidate_class" not in r:
+            continue
+        cls = str(r.get("candidate_class"))
+        prob = r.get("llm_prob")
+        if prob is None:
+            continue
+        won = bool(r.get("outcome_won"))
+        n, hits, brier = groups.get(cls, (0, 0, 0.0))
+        groups[cls] = (n + 1, hits + (1 if won else 0),
+                       brier + (float(prob) - (1.0 if won else 0.0)) ** 2)
+    out = {}
+    for cls, (n, hits, brier) in groups.items():
+        if n < min_n:
+            continue
+        out[cls] = {"n": n, "accuracy": round(hits / n, 4),
+                    "brier": round(brier / n, 6)}
+    return out
+
+def calibration_class_ok(candidate_class, min_n=30, min_accuracy=0.5):
+    """True only when a calibrated measurement for THIS class is on file.
+
+    The documented gate for the PICK and SELL powers: with no calibration on
+    file (no class rows, or fewer than min_n settled rows, or an accuracy not
+    better than a coin flip) this returns False and the caller must stay inert
+    and log why.
+    """
+    if not candidate_class:
+        return False
+    row = calibration_class_report(min_n=min_n).get(str(candidate_class))
+    if not row:
+        return False
+    return bool(row["accuracy"] > min_accuracy)
 
 def _fail_open_alert(streak):
     hook = FAIL_OPEN_ALERT_HOOK
@@ -302,6 +385,84 @@ LAYERS = [
     },
 ]
 
+# -- Layer ordering: measured latency, fastest first (2026-12-04) --
+# Measured through this module's own _call_layer path (AGENTS.md section 11,
+# re-probed 2026-12-04 by this lane: groq_qwen 0.48s OK, groq_allam 0.51s OK,
+# nvidia_bolt 2.82s OK, nvidia_lightning 8.53s FAIL/unparseable CoT; the
+# documented cold-path numbers are 0.20s / 0.41s / 0.69s and the Lightning
+# layer consumed 24.1s in one retry loop). LAYERS order is no longer the call
+# order: _ordered_layers() sorts by this table so a quorum is satisfied by the
+# fast layers before a dead one is ever reached.
+LAYER_MEASURED_SECONDS = {
+    "groq_qwen": 0.20,
+    "groq_allam": 0.41,
+    "nvidia_bolt": 0.69,
+    "nvidia_lightning": 24.1,
+}
+
+def _ordered_layers():
+    """LAYERS sorted by measured latency (fastest first), dead layers dropped.
+
+    A layer whose circuit breaker is open is dropped here rather than tried:
+    the survivors carry the consensus. An unknown layer (no measurement yet)
+    sorts last at the deadline value so a newly added layer cannot displace a
+    known-fast one before it has evidence.
+    """
+    default = float(getattr(config, "LLM_EVAL_DEADLINE_SECONDS", 25.0))
+    live = [l for l in LAYERS if not _is_circuit_open(l["name"])]
+    return sorted(live,
+                  key=lambda l: LAYER_MEASURED_SECONDS.get(l["name"], default))
+
+
+def consensus_modifier(avg_prob, layer_probs=None, gain=None, spread_max=None):
+    """Confidence delta from a consensus verdict (LLM CONSENSUS POWERS).
+
+    modifier = clamp(gain * 2 * (avg_prob - 0.5), -gain, +gain): a high
+    consensus raises confidence, a low one lowers it. It is a BIAS for size
+    and rank, never a permission signal.
+
+    layer_probs is the per-layer probability list. When the layers disagree
+    by more than spread_max the average carries no information, so the
+    modifier is 0 and low_information is True (tagged for calibration).
+
+    Returns {"modifier", "avg_prob", "spread", "low_information"}.
+    """
+    gain = float(gain if gain is not None
+                 else getattr(config, "LLM_MODIFIER_GAIN", 0.5))
+    spread_max = float(spread_max if spread_max is not None
+                       else getattr(config, "LLM_MODIFIER_SPREAD_MAX", 0.25))
+    probs = [float(p) for p in (layer_probs or []) if p is not None]
+    spread = (max(probs) - min(probs)) if len(probs) >= 2 else 0.0
+    try:
+        avg = float(avg_prob)
+    except (TypeError, ValueError):
+        return {"modifier": 0.0, "avg_prob": None,
+                "spread": round(spread, 4), "low_information": True}
+    if spread >= spread_max:
+        # Disagreement this wide is noise, not signal: no modifier either way.
+        return {"modifier": 0.0, "avg_prob": round(avg, 4),
+                "spread": round(spread, 4), "low_information": True}
+    modifier = max(-gain, min(gain, gain * 2.0 * (avg - 0.5)))
+    return {"modifier": round(modifier, 4), "avg_prob": round(avg, 4),
+            "spread": round(spread, 4), "low_information": False}
+
+
+def model_overrides_consensus(model_confidence, threshold=0.90):
+    """True when the repo's own model evidence overrules a low consensus.
+
+    model_confidence is the candidate's model win probability (the TradeSignal
+    win_prob built from model.model_probability_from_market / the GBM inputs
+    the maker/taker gates already use); threshold is
+    config.LLM_MODEL_OVERRIDE_PROB. A sufficiently confident model signal
+    means a low LLM consensus cannot block the trade - and the reverse is not
+    granted: a high consensus never creates a trade the gates did not pass.
+    """
+    try:
+        conf = float(model_confidence)
+    except (TypeError, ValueError):
+        return False
+    return conf >= float(threshold)
+
 # ── Circuit breaker for failing LLM layers ──
 CIRCUIT_BREAKER_THRESHOLD = 3   # consecutive failures before skipping a layer
 # Cooldown should be <= LLM_EVAL_DEADLINE_SECONDS so a skipped layer can
@@ -309,6 +470,11 @@ CIRCUIT_BREAKER_THRESHOLD = 3   # consecutive failures before skipping a layer
 CIRCUIT_BREAKER_COOLDOWN = 25.0
 _layer_failures: dict[str, int] = {}
 _layer_skip_until: dict[str, float] = {}
+# HTTP-200 responses whose content did not parse (a 200 with empty or
+# chain-of-thought content). Counted as a layer FAILURE like a timeout or an
+# error status: the breaker opens on it and the consensus proceeds on the
+# survivors instead of blocking.
+_layer_unparseable: dict[str, int] = {}
 
 _VALID_LAYER_NAMES = {l["name"] for l in LAYERS}
 
@@ -451,6 +617,7 @@ def _call_layer(layer: dict, messages: list, deadline: float | None = None) -> O
     models_to_try = [layer["model"]] + layer.get("free_models", [])
     max_tokens = layer.get("max_tokens", 256)
     extra_payload = layer.get("extra_payload", {})
+    answered_unparseable = False
 
     for model in models_to_try:
         # Check deadline before each model attempt
@@ -508,12 +675,26 @@ def _call_layer(layer: dict, messages: list, deadline: float | None = None) -> O
                     result["layer"] = layer["name"]
                     result["model"] = model
                     return result
+                # HTTP 200 with unparseable content: the endpoint is alive but
+                # this call is a FAILURE, so stop burning the layer budget on
+                # retries of the same model and move to the next one.
+                answered_unparseable = True
+                _layer_unparseable[layer["name"]] = (
+                    _layer_unparseable.get(layer["name"], 0) + 1)
+                log.debug("Layer %s model %s: HTTP 200 with unparseable "
+                          "content (failure %d)", layer["name"], model,
+                          _layer_unparseable[layer["name"]])
+                break
             except requests.RequestException as e:
                 log.debug("Layer %s model %s attempt %d failed: %s",
                           layer["name"], model, attempt + 1, e)
                 time.sleep(BACKOFF_BASE * (attempt + 1))
                 continue
 
+    if answered_unparseable:
+        log.warning("Layer %s answered HTTP 200 but no model produced "
+                    "parseable JSON - counted as a layer failure",
+                    layer["name"])
     return None
 
 # T13-25: per-market verdict cache — evaluate once per (ticker, side, entry
@@ -598,8 +779,13 @@ def _evaluate_trade_uncached(signal_info: dict) -> Optional[Dict[str, Any]]:
     layer_idx = 0
     evals = []
     quorum = getattr(config, "LLM_CONSENSUS_QUORUM", 2)
+    # Per-layer hard budget (LLM_LAYER_BUDGET_SECONDS): a single dead or slow
+    # layer can no longer consume the whole deadline, and a layer that fails,
+    # times out, or answers HTTP 200 with unparseable content is a FAILURE -
+    # the consensus proceeds on the survivors rather than blocking.
+    layer_budget = float(getattr(config, "LLM_LAYER_BUDGET_SECONDS", 5.0))
 
-    for layer in LAYERS:
+    for layer in _ordered_layers():
         # Stop evaluating layers once we're close to the deadline so a slow
         # LLM can't blow the cycle timeout.
         if time.time() >= deadline:
@@ -614,20 +800,26 @@ def _evaluate_trade_uncached(signal_info: dict) -> Optional[Dict[str, Any]]:
             log.debug("Layer %s skipped: circuit breaker open", layer_name)
             continue
         try:
-            result = _call_layer(layer, messages, deadline)
+            layer_deadline = time.time() + min(
+                layer_budget, max(1.0, deadline - time.time()))
+            started = time.time()
+            result = _call_layer(layer, messages, layer_deadline)
             if result:
                 _record_layer_success(layer_name)
                 evals.append(result)
                 log.info(
-                    "LLM eval [%s/%s]: prob=%.2f conf=%.2f",
+                    "LLM eval [%s/%s]: prob=%.2f conf=%.2f (%.2fs)",
                     result["layer"], result.get("model", "?"),
                     result["probability_of_net_profit"],
-                    result["confidence_hold_to_expiry"],
+                    result["confidence_hold_to_expiry"], time.time() - started,
                 )
                 if len(evals) >= quorum:
                     break
             else:
                 _record_layer_failure(layer_name)
+                log.info("LLM layer %s FAILED after %.2fs (budget %.1fs) - "
+                         "consensus proceeds on the survivors",
+                         layer_name, time.time() - started, layer_budget)
         except Exception as e:
             last_error = e
             _record_layer_failure(layer_name)
@@ -651,6 +843,15 @@ def _evaluate_trade_uncached(signal_info: dict) -> Optional[Dict[str, Any]]:
             "layer": f"consensus({layers_used})" if len(evals) > 1 else evals[0]["layer"],
             "model": models_used if len(evals) > 1 else evals[0].get("model", "?"),
             "evals_count": len(evals),
+            # LLM CONSENSUS POWERS (2026-12-04): the consensus's per-layer
+            # values travel with the verdict so the calibration ledger can
+            # pair each layer's confidence with the realized outcome.
+            "layers": [
+                {"layer": e["layer"], "model": e.get("model", "?"),
+                 "prob": round(float(e["probability_of_net_profit"]), 4),
+                 "conf": round(float(e["confidence_hold_to_expiry"]), 4)}
+                for e in evals
+            ],
         }
 
     log.warning("LLM eval failed across all layers — last error: %s", last_error)
