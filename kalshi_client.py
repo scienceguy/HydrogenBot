@@ -841,6 +841,26 @@ class KalshiClient:
                               params={"status": status})
         return data.get("orders", [])
 
+    def get_queue_positions(self) -> list:
+        """Queue position for every resting order: the number of contracts
+        that must be matched before this order fills (price-time priority).
+
+        GET /portfolio/orders/queue_positions (authenticated, read-only).
+        Research batch 41 (2026-12-04) surfaced this endpoint: it is GROUND
+        TRUTH for the queue position our maker path estimates from L2 deltas
+        (tools/honest_fill_simulator.py's rule and the L2 recorder's
+        client_order_id-tagged fills), so a recorded series of it calibrates
+        the simulator against the venue's own accounting instead of against
+        our inference.
+
+        Returns the venue's list (each entry carries the order id and its
+        queue position); an empty list means no resting orders.
+        """
+        data = self._request("GET", "/portfolio/orders/queue_positions")
+        if isinstance(data, dict):
+            return data.get("queue_positions", data.get("orders", []))
+        return data if isinstance(data, list) else []
+
     # ── Historical Markets (no auth required) ───────────────────────────
 
     def get_historical_markets(self, series_ticker: str = "",
