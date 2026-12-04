@@ -3172,14 +3172,24 @@ def cycle(client: KalshiClient) -> None:
                         # series); book from the recorded cent-grid entry_price
                         # so this equals exactly what the rehydrate recomputes
                         n_booked = floor_contracts(filled)
+                        # reviewed: B17 - the fill pays the fee of the side the
+                        # order was ACTUALLY priced on. A GTC aggressive order
+                        # rests and later fills as a taker; the hardcoded
+                        # taker=False understated that position's booked
+                        # exposure, and a position record without entry_taker
+                        # kept the rehydrate (trader.py:367) agreeing with the
+                        # wrong value across a restart.
+                        _fill_meta = state.resting_value.get(oid) or {}
+                        entry_taker = bool(_fill_meta.get("entry_taker", False))
                         exposure = fees.buy_cash_out(
-                            n_booked, entry_price_cents / 100.0, taker=False,
+                            n_booked, entry_price_cents / 100.0, taker=entry_taker,
                             series=fees.series_from_ticker(ticker))
                         state.positions[ticker] = {
                             "side": side,
                             "entry_price": entry_price_cents,
                             "contracts": n_booked,
                             "order_id": oid,
+                            "entry_taker": entry_taker,
                         }
                         state.position_risk[ticker] = exposure
                         # Also record in settlement queue for idempotent replay
@@ -3193,7 +3203,7 @@ def cycle(client: KalshiClient) -> None:
                                 "side": side,
                                 "contracts": filled,
                                 "entry_price_cents": entry_price_cents,
-                                "entry_was_taker": False,  # resting maker order
+                                "entry_was_taker": entry_taker,  # the priced side of the order that filled
                                 "series": fees.series_from_ticker(ticker),
                                 "status": "pending",
                                 "order_id": oid,
@@ -3349,6 +3359,12 @@ def cycle(client: KalshiClient) -> None:
             "contracts": contracts, "order_id": order_id,
             "strike": float(p.get("strike", 0)) if p.get("strike") else None,
         }
+        # reviewed: the rehydrate expression verbatim (B17) - this adopted
+        # record carries no entry_taker, so a restart books the same maker
+        # value and the ticker's booked risk cannot change across one
+        state.position_risk[tk] = fees.buy_cash_out(
+            contracts, entry_price / 100.0, taker=False,
+            series=fees.series_from_ticker(tk))
 
     # Sync positions from Kalshi API — clear settled tickers from state
     # reviewed: skip settled sync when positions fetch failed so open positions are not wiped
