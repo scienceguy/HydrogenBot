@@ -28,11 +28,14 @@ from typing import Callable, Optional
 
 import uvloop
 
+from emit import emit_event
+
 # ── Configuration ──────────────────────────────────────────────────────────
 # Maximum queue size per consumer before dropping oldest
 MAX_QUEUE_SIZE = int(os.environ.get("TICK_BUS_MAX_QUEUE", "10000"))
 # Staleness threshold for entry decisions (seconds)
 WS_SPOT_STALE_SECONDS = float(os.environ.get("WS_SPOT_STALE_SECONDS", "1.0"))
+HEALTH_EMIT_INTERVAL_SECONDS = float(os.environ.get("TICK_BUS_HEALTH_SECONDS", "5.0"))
 # Binance WS endpoint
 BINANCE_WS_URL = os.environ.get(
     "BINANCE_WS_URL", "wss://data-stream.binance.vision/ws"
@@ -160,6 +163,7 @@ class TickBus:
 
         # Consumer queues (for any downstream tasks that want raw ticks)
         self._consumer_queues: list[asyncio.Queue] = []
+        self._last_health_emit = 0.0
 
     # ── Lifecycle ────────────────────────────────────────────────────────
 
@@ -228,7 +232,7 @@ class TickBus:
             return
 
         sym_streams = [
-            s.lower() if s.lower().endswith(("usd", "usdt")) else f"{s.lower()}usd"
+            s.lower() if s.lower().endswith(("usd", "usdt", "usdc")) else f"{s.lower()}usdt"
             for s in self.symbols
         ]
         streams = "/".join(f"{s}@bookTicker/{s}@aggTrade" for s in sym_streams)
@@ -445,6 +449,13 @@ class TickBus:
         self._consumer_queues.append(queue)
         return queue
 
+    def unsubscribe(self, queue: asyncio.Queue) -> None:
+        """Remove a consumer queue so a consumer can clean up. Thread-safe."""
+        try:
+            self._consumer_queues.remove(queue)
+        except ValueError:
+            pass
+
     # ── Thread-safe ingestion API (callable from any thread, no loop required) ──
 
     def ingest_tick(
@@ -556,9 +567,37 @@ class TickBus:
         while self._running and not self._stop.is_set():
             await asyncio.sleep(0.01)  # 10ms tick
             self._build_snapshots()
+            self._emit_health()
+
+    def _emit_health(self) -> None:
+        """Emit coalesced telemetry at a bounded cadence."""
+        now = time.monotonic()
+        if now - self._last_health_emit < HEALTH_EMIT_INTERVAL_SECONDS:
+            return
+        self._last_health_emit = now
+        with self._latest_ticks_lock:
+            timestamps = [
+                tick.timestamp
+                for venue_ticks in self._latest_ticks.values()
+                for tick in venue_ticks.values()
+                if tick is not None
+            ]
+        last_tick_age_s = now - max(timestamps) if timestamps else None
+        connected = any(state.connected for state in self._venue_states.values())
+        unhealthy = (last_tick_age_s is None or last_tick_age_s > 5 or not connected)
+        emit_event(
+            "kalshi_trader", "tick_bus.health",
+            {
+                "last_tick_age_s": last_tick_age_s,
+                "queue_depth": sum(queue.qsize() for queue in self._consumer_queues),
+                "ws_connected": connected,
+            },
+            key="tick_bus.health",
+            severity="warning" if unhealthy else "info",
+        )
 
     def _build_snapshots(self) -> None:
-        """Build latest snapshot for each symbol from venue ticks."""
+        """Build latest snapshot for each symbol from fresh venue ticks."""
         now = time.monotonic()
         with self._latest_ticks_lock:
             with self._snapshot_lock:
@@ -571,7 +610,7 @@ class TickBus:
                     # Collect latest tick from each venue (any venue, not just binance/coinbase)
                     for venue_name, vt in self._latest_ticks.items():
                         tick = vt.get(symbol)
-                        if tick is not None:
+                        if tick is not None and now - tick.timestamp <= WS_SPOT_STALE_SECONDS:
                             venue_ticks_result[venue_name] = tick
                             prices.append(tick.price)
                             if tick.bid is not None:
@@ -579,8 +618,22 @@ class TickBus:
                             if tick.ask is not None:
                                 asks.append(tick.ask)
 
+                    stale_only = False
                     if not prices:
-                        continue
+                        # Keep an explicitly stale diagnostic snapshot; public
+                        # executable readers reject it below.
+                        stale_only = True
+                        for venue_name, vt in self._latest_ticks.items():
+                            tick = vt.get(symbol)
+                            if tick is not None:
+                                venue_ticks_result[venue_name] = tick
+                                prices.append(tick.price)
+                                if tick.bid is not None:
+                                    bids.append(tick.bid)
+                                if tick.ask is not None:
+                                    asks.append(tick.ask)
+                        if not prices:
+                            continue
 
                     # Median of mids across venues
                     prices_sorted = sorted(prices)
@@ -602,7 +655,7 @@ class TickBus:
                             bid=best_bid,
                             ask=best_ask,
                             venues=venue_ticks_result,
-                            timestamp=now,
+                            timestamp=max(t.timestamp for t in venue_ticks_result.values()),
                         )
                         self._snapshots[symbol] = snap
                     else:
@@ -610,7 +663,8 @@ class TickBus:
                         snap.bid = best_bid
                         snap.ask = best_ask
                         snap.venues = venue_ticks_result
-                        snap.timestamp = now
+                        snap.timestamp = max(t.timestamp for t in venue_ticks_result.values())
+                    snap.staleness_flag = stale_only
 
     # ── ATR / Sigma Calculator ────────────────────────────────────────────
 
@@ -686,7 +740,6 @@ class TickBus:
                     now - tick.timestamp > WS_SPOT_STALE_SECONDS
                     for tick in snap.venues.values()
                 )
-                snap.timestamp = now
 
     # ── Thread-safe Readers ───────────────────────────────────────────────
 
@@ -722,14 +775,14 @@ class TickBus:
         return snap.price, age
 
     def get_atr(self, symbol: str) -> Optional[float]:
-        """Return current ATR for a symbol."""
+        """Return current ATR only from a fresh snapshot."""
         snap = self.get_snapshot(symbol)
-        return snap.atr if snap else None
+        return snap.atr if snap and not snap.staleness_flag else None
 
     def get_sigma(self, symbol: str) -> Optional[float]:
-        """Return current per-minute sigma for a symbol."""
+        """Return current per-minute sigma only from a fresh snapshot."""
         snap = self.get_snapshot(symbol)
-        return snap.sigma_per_min if snap else None
+        return snap.sigma_per_min if snap and not snap.staleness_flag else None
 
     def get_venue_state(self, venue: str) -> Optional[VenueState]:
         """Return venue connection state."""
@@ -791,7 +844,7 @@ def spot_price(symbol: str = "BTC") -> Optional[float]:
     """Compatibility: return latest spot price from tick bus, or None."""
     bus = get_tick_bus()
     snap = bus.get_snapshot(symbol.upper())
-    return snap.price if snap else None
+    return snap.price if snap and not snap.staleness_flag else None
 
 
 def spot_with_age(symbol: str) -> tuple[Optional[float], Optional[float]]:

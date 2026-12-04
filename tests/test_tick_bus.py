@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+import tick_bus
 from tick_bus import TickBus, Tick, Snapshot, get_tick_bus, start_tick_bus, stop_tick_bus, set_test_mode
 
 
@@ -233,6 +234,103 @@ class TestTickBusGapDetection:
         bus.stop()
 
 
+class TestTickBusBinanceSubscription:
+    def test_bare_bases_use_usdt_and_qualified_symbols_are_preserved(self):
+        bus = TickBus(symbols=["BTC", "ETHUSDT", "SOLUSD"])
+        bus._running = True
+        attempted = []
+
+        async def stop_after_url(url, venue_state):
+            attempted.append(url)
+            raise RuntimeError("stop after capturing URL")
+
+        with patch("tick_bus.is_test_mode", return_value=False), \
+             patch("tick_bus.BINANCE_WS_MAX_RETRIES", 1), \
+             patch.object(bus, "_binance_ws_async", new=stop_after_url):
+            asyncio.run(bus._binance_feed_task())
+
+        assert attempted == [
+            "wss://data-stream.binance.vision/ws?streams="
+            "btcusdt@bookTicker/btcusdt@aggTrade/"
+            "ethusdt@bookTicker/ethusdt@aggTrade/"
+            "solusd@bookTicker/solusd@aggTrade"
+        ]
+
+
+class TestTickBusHealth:
+    def test_health_event_contains_queue_connection_and_staleness_alert(self):
+        bus = TickBus(symbols=["BTC"])
+        tick = bus.ingest_tick("BTC", "binance", 50000.0)
+        tick.timestamp = time.monotonic() - 6.0
+        bus._venue_states["binance"].connected = True
+        queue = asyncio.Queue()
+        queue.put_nowait(tick)
+        bus._consumer_queues.append(queue)
+
+        with patch("tick_bus.emit_event") as emit:
+            bus._emit_health()
+
+        emit.assert_called_once()
+        args, kwargs = emit.call_args
+        assert args[:2] == ("kalshi_trader", "tick_bus.health")
+        assert args[2]["last_tick_age_s"] >= 6.0
+        assert args[2]["queue_depth"] == 1
+        assert args[2]["ws_connected"] is True
+        assert kwargs["severity"] == "warning"
+
+    def test_snapshot_cycle_emits_health_every_time(self):
+        bus = TickBus(symbols=["BTC"])
+        bus._running = True
+
+        def finish_cycle():
+            bus._running = False
+
+        with patch.object(bus, "_build_snapshots", side_effect=finish_cycle), \
+             patch.object(bus, "_emit_health") as health:
+            asyncio.run(bus._snapshot_builder_task())
+        health.assert_called_once_with()
+
+
+class TestTickBusFreshnessAndHealth:
+    def test_public_spot_atr_and_sigma_reject_stale_snapshot(self):
+        bus = TickBus(symbols=["BTC"])
+        bus._snapshots["BTC"] = Snapshot(
+            symbol="BTC", price=50000.0, atr=10.0, sigma_per_min=0.01,
+            staleness_flag=True,
+        )
+        with patch("tick_bus.get_tick_bus", return_value=bus):
+            assert tick_bus.spot_price("BTC") is None
+        assert bus.get_atr("BTC") is None
+        assert bus.get_sigma("BTC") is None
+
+    def test_stale_venues_are_excluded_from_median(self):
+        bus = TickBus(symbols=["BTC"])
+        now = time.monotonic()
+        bus._latest_ticks["binance"]["BTC"] = Tick(
+            symbol="BTC", venue="binance", price=50000.0, timestamp=now - 10.0)
+        bus._latest_ticks["coinbase"]["BTC"] = Tick(
+            symbol="BTC", venue="coinbase", price=50010.0, timestamp=now)
+
+        bus._build_snapshots()
+        snap = bus.get_snapshot("BTC")
+
+        assert snap.price == 50010.0
+        assert set(snap.venues) == {"coinbase"}
+
+    def test_zero_tick_health_warns_and_emits_at_most_once_per_interval(self):
+        bus = TickBus(symbols=["BTC"])
+        with patch("tick_bus.emit_event") as emit:
+            bus._emit_health()
+            bus._emit_health()
+            assert emit.call_count == 1
+            assert emit.call_args.kwargs["severity"] == "warning"
+            assert emit.call_args.args[2]["last_tick_age_s"] is None
+            assert emit.call_args.args[2]["ws_connected"] is False
+            bus._last_health_emit -= tick_bus.HEALTH_EMIT_INTERVAL_SECONDS
+            bus._emit_health()
+            assert emit.call_count == 2
+
+
 class TestTickBusCompatibility:
     """Test compatibility shims for existing code."""
 
@@ -350,6 +448,17 @@ class TestTickBusIngestionAPI:
         assert price == 50000.0
         assert age is not None and 0.0 <= age < 1.0
         bus.stop()
+
+    def test_old_tick_age_survives_snapshot_update(self):
+        """ATR/sigma updates must not make an old input tick look fresh."""
+        bus = TickBus(symbols=["BTC"])
+        tick = bus.ingest_tick("BTC", "binance", 50000.0)
+        tick.timestamp = time.monotonic() - 10.0
+        bus._build_snapshots()
+        bus._update_snapshots()
+        price, age = bus.get_snapshot_with_age("BTC")
+        assert price == 50000.0
+        assert age is not None and age >= 9.0
 
     def test_ingest_trade_tape_bounded_newest_last(self):
         """ingest_trade appends to bounded tape, newest last, oldest dropped."""

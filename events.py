@@ -71,6 +71,7 @@ EVENT_TYPES = frozenset({
     "reconcile.mismatch",  # local vs venue state diverged
     "auth.failure",        # venue auth/signature rejected
     "sync.lag",            # deprecated: deliver persisted outbox rows only
+    "tick_bus.health",     # spot feed freshness and queue telemetry (opt-in tick_bus)
     "cycle.degraded",      # cycle could not complete fully
     "daily.summary",       # end-of-day rollup
     "calibration.alert",   # vol/model calibration drift
@@ -97,7 +98,7 @@ NORMAL_TYPES = frozenset({
     "operational.alert",
 })
 TELEMETRY_TYPES = frozenset({
-    "heartbeat", "latency.alert", "sync.lag", "calibration.alert",
+    "heartbeat", "tick_bus.health", "latency.alert", "sync.lag", "calibration.alert",
     "daily.summary", "cycle.degraded",
     "control.applied", "control.status", "control.report",
 })
