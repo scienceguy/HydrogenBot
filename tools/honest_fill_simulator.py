@@ -12,12 +12,14 @@ Standing verdicts this module enforces:
   3. Samples come only from the live rotated capture under
      /tmp/opencode/collected (live .jsonl, its .1 rotation, and .zst archives).
 
-CANCELLATION ATTRIBUTION ASSUMPTION (conservative): a recorded best-bid SIZE
-DECREASE at our level that is NOT explained by prints is attributed to
-cancellations BEHIND our position in the FIFO queue. Such decreases therefore
-do NOT advance us and do NOT decrement Q_ahead. Only verified prints advance
-the queue. Consequence: the simulator under-reports fill probability and
-over-reports time-to-fill; it never manufactures a fill.
+CANCELLATION ATTRIBUTION BRACKET: a recorded level-size decrease of D contracts
+with printed volume P advances the queue by P + phi*max(D-P, 0). The prints are
+charged through the print path, so the book path attributes only the residual
+phi*max(D-P, 0). phi=0 (DEFAULT) is the conservative edge: unexplained
+decreases are cancellations BEHIND us and never advance the queue, so every
+recorded figure is unchanged. phi=1 is the optimistic edge: every unexplained
+decrease is treated as queue-consuming. phi is clamped to [0,1] and every
+backtest must report the bracket [phi=0, phi=1], never a point estimate.
 
 Queue mechanics:
   - Placement t0 = first recorded book event where the target-side (yes) bid
@@ -228,15 +230,68 @@ def _mid_micro(bid, bsz, ask, asz):
     return mid, micro
 
 
-def attribute_book_decrease(q_ahead, old_sz, new_sz, printed_vol):
-    """Rule (b): unexplained best-bid-size decreases never advance us.
+def attribute_book_decrease(q_ahead, old_sz, new_sz, printed_vol, phi=0.0):
+    """Phi bracket on the queue-advance rule for a level-size decrease.
 
-    Returns (q_ahead_unchanged, 0.0, "behind"). The decrease is attributed to
-    cancellations behind our position in the FIFO queue, so it is not charged
-    against Q_ahead. Only verified prints (rule (a)) advance the queue.
+    Allocation rule: a decrease D = old-new with printed volume P advances the
+    queue by P + phi*max(D-P, 0). The prints (P) are charged through the print
+    path in simulate_entry, so this function returns only the residual
+    cancel-attributed part phi*max(D-P, 0).
+
+    Returns (q_ahead_after, advance, note):
+      phi=0 (default): (q_ahead, 0.0, "behind") - the decrease never advances
+        us, matching the conservative edge every recorded figure was built on.
+      phi=1: (q_ahead - max(D-P, 0), advance, "ahead") - the optimistic edge.
+    An increase (or no change) in level size never advances the queue: new
+    size at our price joins behind us.
     """
-    del old_sz, new_sz, printed_vol
-    return q_ahead, 0.0, "behind"
+    phi = min(max(float(phi), 0.0), 1.0)
+    d = float(old_sz) - float(new_sz)
+    if d <= 0.0:
+        return q_ahead, 0.0, "behind"
+    advance = phi * max(d - float(printed_vol), 0.0)
+    if advance <= 0.0:
+        return q_ahead, 0.0, "behind"
+    return max(float(q_ahead) - advance, 0.0), round(advance, 4), "ahead"
+
+
+def _level_decrease_reductions(events, idx, limit, t_enter, trades, phi):
+    """[(ts, delta)] queue reductions from unexplained level-size decreases.
+
+    Only consecutive book events whose recorded best bid is exactly our limit
+    define the observed size at our level (L1 tape: away from our price the
+    depth at our level is unobserved, so no decrease is attributed). Within an
+    interval, printed volume at yes-equivalent price <= limit is P and the
+    reduction is phi*max(D-P, 0) per attribute_book_decrease. phi=0 returns []
+    immediately: the default behavior is bit-identical to no bracket at all.
+    Decreases inside the ack window (before we joined the queue) are ignored.
+    """
+    if phi <= 0.0 or not events:
+        return []
+    out = []
+    prev_sz, prev_ts = None, None
+    ti, n = 0, len(trades)
+    for ts, bid, bsz, _ask, _asz in events[idx:]:
+        if ts < t_enter:
+            if bid == limit:
+                prev_sz, prev_ts = bsz, ts
+            continue
+        if bid != limit:
+            prev_sz = None  # depth at our level unobserved while bid moved
+            continue
+        if prev_sz is not None and bsz < prev_sz:
+            p = 0.0
+            while ti < n and trades[ti][0] <= ts:
+                if prev_ts is None or trades[ti][0] > prev_ts:
+                    if trades[ti][1] <= limit:
+                        p += trades[ti][2]
+                ti += 1
+            d = prev_sz - bsz
+            advance = phi * max(d - p, 0.0)
+            if advance > 0.0:
+                out.append((ts, round(advance, 4)))
+        prev_sz, prev_ts = bsz, ts
+    return out
 
 
 def fetch_market_result(ticker, timeout=15.0):
@@ -252,15 +307,18 @@ def fetch_market_result(ticker, timeout=15.0):
 
 
 def simulate_entry(ticker, events, trades, entry, order_size=DEFAULT_ORDER_SIZE,
-                   ack_ms=None, fetch=None):
+                   ack_ms=None, fetch=None, phi=0.0):
     """Queue-validated simulation of one resting maker buy at the posted bid.
 
     events: sorted [(ts_ms, bid_c, bid_sz, ask_c, ask_sz)] for the ticker.
     trades: sorted [(ts_ms, yes_equiv_price_c, size)] for the ticker.
     entry:  (idx, limit_c, queue_ahead, t0_ms) from find_entry.
+    phi:    cancel-allocation knob in [0,1] (clamped); 0.0 (default) is the
+            conservative edge and leaves every recorded figure unchanged.
     Returns one result dict; filled is True only on verified consumption.
     """
     idx, limit, q0, t0 = entry
+    phi = min(max(float(phi), 0.0), 1.0)
     ack = ack_latency_ms() if ack_ms is None else float(ack_ms)
     t_enter = t0 + ack
     exp = expiry_ms_from_ticker(ticker)
@@ -268,7 +326,8 @@ def simulate_entry(ticker, events, trades, entry, order_size=DEFAULT_ORDER_SIZE,
         "ticker": ticker, "entry_ts_ms": t0, "ack_ms": ack,
         "tte_at_entry_s": None if exp is None else round((exp - t0) / 1000.0, 3),
         "entry_price_c": limit, "order_size": float(order_size),
-        "queue_ahead": q0, "filled": False, "fill_ts_ms": None,
+        "queue_ahead": q0, "phi": phi,
+        "filled": False, "fill_ts_ms": None,
         "fill_price_c": None, "consumed_at_fill": None,
         "fill_class": None, "expiry_payout_c": None, "expiry_pnl_c": None,
         "result": None,
@@ -279,18 +338,26 @@ def simulate_entry(ticker, events, trades, entry, order_size=DEFAULT_ORDER_SIZE,
         row["mid_ref_%gs_c" % h] = None
         row["micro_ref_%gs_c" % h] = None
 
-    # --- queue: only verified prints at yes-equiv price <= limit advance us ---
+    # --- queue: verified prints at yes-equiv price <= limit advance us, plus
+    # phi-attributed unexplained level-size decreases (phi=0 -> q_eff == q0) ---
     vol = 0.0
+    q_eff = q0
+    reductions = _level_decrease_reductions(
+        events, idx, limit, t_enter, trades, phi)
+    ri = 0
     fill_ts = None
     for ts, price, size in trades:
         if exp is not None and ts >= exp:
             break  # our resting order settles at expiry; later prints are not ours
         if ts < t_enter:
             continue  # before we even joined the queue (ack latency)
+        while ri < len(reductions) and reductions[ri][0] <= ts:
+            q_eff = max(q_eff - reductions[ri][1], 0.0)
+            ri += 1
         if price > limit:
             continue  # above our limit: does not touch our queue
         vol += size
-        if vol > q0 + order_size:
+        if vol > q_eff + order_size:
             fill_ts = ts
             break
     if fill_ts is None:
@@ -375,8 +442,14 @@ def decay_curve(rows):
 
 def run(book_paths, trade_paths, band=DEFAULT_BAND, tte_min=DEFAULT_TTE_MIN,
         order_size=DEFAULT_ORDER_SIZE, ack_ms=None, fetch_results=True,
-        api_sleep=0.1, verbose=False):
-    """Simulate one honest resting entry per ticker with recorded depth."""
+        api_sleep=0.1, verbose=False, phi=0.0):
+    """Simulate one honest resting entry per ticker with recorded depth.
+
+    phi is the cancel-allocation knob (see attribute_book_decrease); the default
+    0.0 is the conservative edge. Report the bracket [phi=0, phi=1], never a
+    point estimate.
+    """
+    phi = min(max(float(phi), 0.0), 1.0)
     books = load_book(book_paths)
     trades = load_trades(trade_paths)
     fetch = fetch_market_result if fetch_results else None
@@ -390,7 +463,8 @@ def run(book_paths, trade_paths, band=DEFAULT_BAND, tte_min=DEFAULT_TTE_MIN,
             continue
         entries += 1
         row = simulate_entry(ticker, events, trades.get(ticker, []), entry,
-                             order_size=order_size, ack_ms=ack_ms, fetch=fetch)
+                             order_size=order_size, ack_ms=ack_ms, fetch=fetch,
+                             phi=phi)
         if fetch and row["filled"]:
             time.sleep(api_sleep)  # sequential ~0.1s between result lookups
         rows.append(row)
@@ -400,6 +474,7 @@ def run(book_paths, trade_paths, band=DEFAULT_BAND, tte_min=DEFAULT_TTE_MIN,
         "markets_scanned": len(books),
         "entries_simulated": entries,
         "fills": fills,
+        "phi": phi,
         "fill_rate": round(fills / entries, 4) if entries else None,
         "informed_sweep": sum(1 for r in rows
                               if r["fill_class"] == "informed_sweep"),
@@ -433,13 +508,16 @@ def main(argv=None):
                         % (ACK_ENV, DEFAULT_ACK_MS))
     p.add_argument("--no-network", action="store_true",
                    help="skip hold-to-expiry result lookups")
+    p.add_argument("--phi", type=float, default=0.0,
+                   help="cancel-allocation knob in [0,1] (default 0.0: "
+                        "unexplained level-size decreases never advance us)")
     p.add_argument("--json", default=None, help="write rows/summary JSON here")
     a = p.parse_args(argv)
     lo, hi = (float(x) for x in a.band.replace(" ", "").split("-"))
     rows, summary = run(a.book or [DEFAULT_BOOK], a.trades or [DEFAULT_TRADES],
                         band=(lo, hi), tte_min=a.tte_min,
                         order_size=a.order_size, ack_ms=a.ack_ms,
-                        fetch_results=not a.no_network)
+                        fetch_results=not a.no_network, phi=a.phi)
     print(json.dumps(summary, indent=2, sort_keys=True))
     if a.json:
         with open(a.json, "w") as f:
