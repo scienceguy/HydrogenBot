@@ -3,6 +3,7 @@
 import argparse
 import json
 import logging
+import os
 import sys
 import time
 from collections import defaultdict
@@ -125,10 +126,40 @@ def _on_trade(msg):
         log.warning("trade row write failed: %s", exc)
 
 
+ROLL_BYTES = int(os.environ.get("SETTLEMENT_ROLL_MB", "200")) * 1024 * 1024
+ROLL_CHECK_S = 5.0
+_last_roll_check = 0.0
+
+
+def _roll_and_retain(path):
+    """Rotate at the cap and hand the cold segment to retention - the depth
+    recorder's proven pattern (485f464): a full disk must never kill the
+    settlement tape, and the tape must not grow unbounded (Gamma measured
+    1.90 GB/day with no roll, an ENOSPC in ~5.7 days at the 2026-12-04 rate)."""
+    try:
+        if os.path.getsize(path) < ROLL_BYTES:
+            return
+        for i in range(5, 0, -1):
+            src, dst = "%s.%d" % (path, i), "%s.%d" % (path, i + 1)
+            if os.path.exists(src):
+                os.replace(src, dst)
+        os.replace(str(path), str(path) + ".1")
+        import recorder_retention
+        recorder_retention.retain_async(str(path), log=lambda m: log.warning(m))
+    except OSError as exc:
+        # Loud, never fatal: the row is already on disk and the tape survives.
+        log.warning("SETTLEMENT_ROLL_FAIL path=%s err=%r", path, exc)
+
+
 def append_row(path, row):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(row, separators=(",", ":")) + "\n")
+    global _last_roll_check
+    now = time.time()
+    if now - _last_roll_check >= ROLL_CHECK_S:
+        _last_roll_check = now
+        _roll_and_retain(path)
 
 
 def _output_path(now):
