@@ -44,6 +44,21 @@ def test_keep_limit_deletes_only_after_compression(tmp_path):
             '{"i":%d,"idx":%d}\n' % (j, i) for j in range(3)).encode()
 
 
+def test_retain_runs_in_the_roll_window_active_absent(tmp_path):
+    """__roll__ renames path -> path.1 and calls retain(path) before the
+    recorder reopens the active file. retain() must still compress in that
+    window: with an early return on a missing active path the hook was a
+    no-op and cold segments stayed raw (2026-12-04)."""
+    base = tmp_path / "book_kxbtc15m.jsonl"
+    raw = _seg(base, 1)
+    assert not base.exists()  # the caller has not reopened yet
+    rr.retain(str(base))
+    assert not raw.exists()                    # raw gone -> compressed
+    assert (tmp_path / "book_kxbtc15m.jsonl.1.zst").exists()
+    # retention must not create the active file the recorder owns
+    assert not base.exists()
+
+
 def test_compression_verified_before_deletion(tmp_path, monkeypatch):
     base = tmp_path / "trade_kxeth15m.jsonl"
     base.write_text('{"active":true}\n')

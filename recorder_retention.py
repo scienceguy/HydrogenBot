@@ -11,6 +11,7 @@ afterwards. The active file is never touched.
 """
 import os
 import subprocess
+import time
 
 DEFAULT_KEEP_SEGMENTS = 3      # active file + newest (N-1) cold segments
 DEFAULT_COMPRESS_AGE_HOURS = 0  # 0 = compress as soon as the segment is cold
@@ -106,9 +107,12 @@ def family_segments(path):
 
 def retain(path, log=None, zstd_bin="zstd"):
     """Compress cold segments, then delete old ones. Never touches the active
-    file. Safe to call on every rotation; does nothing without work to do."""
-    if not os.path.exists(path):
-        return
+    file. Safe to call on every rotation; does nothing without work to do.
+
+    The active path may be absent: __roll__ renames it to path.1 and calls
+    retain(path) before the recorder reopens it. The segments define the
+    family, so retention must still run in that window - otherwise the hook
+    is a no-op and cold segments stay raw forever (2026-12-04)."""
     try:
         _retain(path, log, zstd_bin)
     except Exception as e:  # retention must never kill a recorder write path
@@ -123,7 +127,8 @@ def _retain(path, log, zstd_bin):
         return
     if not os.access(os.path.dirname(path) or ".", os.W_OK):
         return
-    now = os.path.getmtime(path)
+    # active absent (mid-rotation): age gate against wall clock, not mtime
+    now = os.path.getmtime(path) if os.path.exists(path) else time.time()
     age_hours = compress_age_hours()
     for idx, entry in sorted(family_segments(path).items()):
         raw_name = entry.get("raw")
