@@ -35,8 +35,11 @@ def __roll__(path: str) -> None:
                 if os.path.exists(src):
                     os.replace(src, dst)
             os.replace(path, path + ".1")
+            # AUDIT 11 (Delta, 2026-12-04): off the event loop. retain_async
+            # touches only the COLD path.1 whose handle was closed above, so
+            # the active file never waits for a compression.
             import recorder_retention
-            recorder_retention.retain(path)
+            recorder_retention.retain_async(path, log=log)
     except OSError:
         pass
 import time

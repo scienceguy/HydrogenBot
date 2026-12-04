@@ -6,6 +6,8 @@ key value (only equality against literal test fixtures).
 import importlib.util
 import os
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -17,6 +19,19 @@ SCRIPT = REPO / "scripts" / "kalshi_depth_recorder.py"
 SPEC = importlib.util.spec_from_file_location("kalshi_depth_recorder_ut", SCRIPT)
 MOD = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MOD)
+
+sys.path.insert(0, str(REPO))
+import recorder_retention as rr  # noqa: E402
+
+
+def _drain(timeout=10.0):
+    """Wait until no family has a retain in flight (AUDIT 11: retention is now
+    off the event loop, so a rotation returns before it finishes)."""
+    deadline = time.monotonic() + timeout
+    while rr._RETAIN_RUNNING:
+        if time.monotonic() > deadline:
+            raise AssertionError("retention still running: %r" % (rr._RETAIN_RUNNING,))
+        time.sleep(0.01)
 
 
 def _write_env(path, key_id):
@@ -96,7 +111,9 @@ def test_size_check_is_time_windowed_per_file(tmp_path, monkeypatch):
 
 def test_roll_still_fires_once_the_window_passes(tmp_path, monkeypatch):
     """The window must not disable rotation: a segment over the cap still
-    rotates, compresses (real zstd) and is verified before the raw is gone."""
+    rotates, compresses (real zstd) and is verified before the raw is gone.
+    AUDIT 11: the compression now happens on a worker thread, so the rotation
+    returns first - drain before asserting the (unchanged) outcome."""
     monkeypatch.setattr(MOD, "OUT_DIR", str(tmp_path))
     monkeypatch.setattr(MOD, "ROLL_BYTES", 1)  # any byte rotates
     rec = MOD.Recorder()
@@ -106,5 +123,46 @@ def test_roll_still_fires_once_the_window_passes(tmp_path, monkeypatch):
     rec._size_checked[("KXBTC15M", "book")] = 0  # window long elapsed
     fp2 = rec._fh("KXBTC15M", "book")
     assert Path(str(tmp_path / "book_kxbtc15m.jsonl")).samefile(fp2.name)
+    _drain()
     assert (tmp_path / "book_kxbtc15m.jsonl.1.zst").exists()
     assert not (tmp_path / "book_kxbtc15m.jsonl.1").exists()  # verified, unlinked
+
+
+def test_active_file_keeps_writing_while_retention_runs(tmp_path, monkeypatch):
+    """AUDIT 11 (Delta, 2026-12-04) is exactly this: the loop stall. While a
+    retention is in flight the active file must keep taking writes - the
+    WebSocket's 8MB max_size buffer overflows in ~4.7s at ~1700 records/s, so
+    a rotation that blocks the loop for tens of seconds is a reconnect and a
+    capture gap. A blocked retain here is a retention that never finishes."""
+    monkeypatch.setattr(MOD, "OUT_DIR", str(tmp_path))
+    monkeypatch.setattr(MOD, "ROLL_BYTES", 1)  # any byte rotates
+    entered = threading.Event()
+    release = threading.Event()
+
+    def slow_retain(path, log=None, zstd_bin="zstd"):
+        entered.set()
+        assert release.wait(20)  # hold retention open for the whole write test
+
+    monkeypatch.setattr(rr, "retain", slow_retain)
+    rec = MOD.Recorder()
+    fp = rec._fh("KXBTC15M", "book")
+    fp.write('{"x":1}\n')
+    fp.flush()
+    rec._size_checked[("KXBTC15M", "book")] = 0  # window long elapsed
+    t0 = time.monotonic()
+    rec._fh("KXBTC15M", "book")                 # rotation -> retention starts
+    assert entered.wait(10), "rotation did not start retention"
+    assert not release.is_set(), "retention must still be in flight"
+    # the caller is free: 200 records land while retention is still blocked
+    for i in range(200):
+        rec._write("KXBTC15M", "book", {"i": i})
+    elapsed = time.monotonic() - t0
+    active = tmp_path / "book_kxbtc15m.jsonl"
+    lines = active.read_text().splitlines()
+    # the pre-rotation line rotated away with it; these 200 landed after
+    assert len(lines) == 200, "the active file stopped being written"
+    # retention is STILL blocked here, so this is the loop-free proof
+    assert not release.is_set()
+    assert elapsed < 5.0, "writes waited on retention: %.1fs" % elapsed
+    release.set()
+    _drain()

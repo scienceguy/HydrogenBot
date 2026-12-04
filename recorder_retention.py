@@ -9,10 +9,15 @@ to decompress to the same line count, and only then is the original deleted.
 Older verified compressed segments beyond RECORDER_KEEP_SEGMENTS are deleted
 afterwards. The active file is never touched. Each rotation also probes the
 filesystem's free space and warns below a threshold (RETENTION_DISK_LOW).
+
+retain_async() runs that whole job on a worker thread instead of the caller's
+thread: the recorders call it from an asyncio event loop and one rotation is
+worth tens of seconds of blocking (AUDIT 11, 2026-12-04).
 """
 import logging
 import os
 import subprocess
+import threading
 import time
 
 DEFAULT_KEEP_SEGMENTS = 3      # active file + newest (N-1) cold segments
@@ -139,6 +144,64 @@ def compress_segment(raw_path, log=None, zstd_bin="zstd"):
         except OSError:
             pass
         return False
+
+
+def _note(sink, msg):
+    """A retention failure must be visible: the caller's log sink first (each
+    recorder's own recorder.log), the module logger - lastResort sends ERROR to
+    stderr, i.e. the journal - when there is none or it itself fails."""
+    if sink:
+        try:
+            sink(msg)
+            return
+        except Exception:
+            pass
+    log.error(msg)
+
+
+_RETAIN_RUNNING = set()
+_RETAIN_LOCK = threading.Lock()
+
+
+def retain_async(path, log=None, zstd_bin="zstd"):
+    """Run retain() for ONE family on a worker thread, never on the caller's
+    thread. Recorders call this from __roll__ -> _fh on their asyncio event
+    loop, where one rotation was worth tens of seconds of loop stall
+    (AUDIT 11, Delta, 2026-12-04: ~30s for a 4.3GB rotation against a
+    websockets 8MB max_size buffer that overflows in ~4.7s at ~1700 records/s
+    - one reconnect and a gap in the irreplaceable evidence stream).
+
+    The caller has already renamed path -> path.1 and closed its handle, so
+    only COLD segments are read/unlinked and the active file never waits.
+    One thread per family at a time: two rotations of the same family would
+    race on the same path.N files. A skipped call is not a loss - the next
+    rotation's sweep compresses every cold segment of the family anyway. A
+    failure to spawn is logged, never silent: that segment stays raw and the
+    next rotation picks it up.
+    """
+    with _RETAIN_LOCK:
+        if path in _RETAIN_RUNNING:
+            return
+        _RETAIN_RUNNING.add(path)
+
+    def _work():
+        try:
+            retain(path, log=log, zstd_bin=zstd_bin)
+        except Exception as e:  # a dying thread must never fail silently
+            _note(log, "RETENTION_ERROR path=%s err=%r" % (path, e))
+        finally:
+            with _RETAIN_LOCK:
+                _RETAIN_RUNNING.discard(path)
+
+    try:
+        threading.Thread(
+            target=_work, name="retain-%s" % os.path.basename(path),
+            daemon=True,
+        ).start()
+    except Exception as e:
+        _note(log, "RETENTION_SPAWN_FAIL path=%s err=%r" % (path, e))
+        with _RETAIN_LOCK:
+            _RETAIN_RUNNING.discard(path)
 
 
 def family_segments(path):

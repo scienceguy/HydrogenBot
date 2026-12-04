@@ -4,6 +4,7 @@ binary for reads/writes of tiny files."""
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -20,6 +21,10 @@ def _seg(base, idx, lines=3):
     p = Path(str(base) + ".%d" % idx)
     p.write_text("".join('{"i":%d,"idx":%d}\n' % (i, idx) for i in range(lines)))
     return p
+
+
+def _always_raises(path, log=None, zstd_bin="zstd"):
+    raise RuntimeError("retention thread died")
 
 
 def test_count_lines_zst_streams_and_matches_buffered(tmp_path):
@@ -130,7 +135,136 @@ def test_headroom_silent_above_threshold(tmp_path, monkeypatch, caplog):
     assert not caplog.records
 
 
-def test_headroom_callback_sink_and_no_raise(monkeypatch):
+def _drain(timeout=10.0):
+    """Wait until no family has a retain in flight. Only the private set the
+    guard itself maintains; no polling on file effects."""
+    deadline = time.monotonic() + timeout
+    while rr._RETAIN_RUNNING:
+        if time.monotonic() > deadline:
+            raise AssertionError("retention still running: %r" % (rr._RETAIN_RUNNING,))
+        time.sleep(0.01)
+
+
+# --- AUDIT 11 (Delta, 2026-12-04): retention off the event loop -----------
+#
+# retain() used to run synchronously inside the recorders' __roll__ -> _fh,
+# i.e. ON the asyncio event loop that also drives the WebSocket. A measured
+# 4.3GB rotation stalls that loop ~30s while compression+verify+unlink runs,
+# against a websockets 8MB max_size buffer that overflows in ~4.7s at the
+# measured ~1700 records/s: one reconnect and a gap in the irreplaceable
+# evidence stream. The ordering that makes a worker thread safe is pinned by
+# __roll__ itself - it renames path -> path.1 and the recorder closes the old
+# handle BEFORE calling retention - so only COLD segments are touched and the
+# active file is never blocked.
+
+
+def test_retain_async_runs_off_the_calling_thread(tmp_path, monkeypatch):
+    base = tmp_path / "book_kxbtc15m.jsonl"
+    _seg(base, 1)
+    seen = {}
+    done = threading.Event()
+    real_retain = rr.retain
+
+    def wrapped(path, log=None, zstd_bin="zstd"):
+        seen["name"] = threading.current_thread().name
+        seen["main"] = threading.current_thread() is threading.main_thread()
+        done.set()
+        return real_retain(path, log=log, zstd_bin=zstd_bin)
+
+    monkeypatch.setattr(rr, "retain", wrapped)
+    rr.retain_async(str(base))
+    assert done.wait(10), "retention never started"
+    assert seen["main"] is False
+    assert seen["name"] == "retain-book_kxbtc15m.jsonl"
+    _drain()
+    # the real job still ran: compresses, verifies, unlinks the raw
+    assert not (tmp_path / "book_kxbtc15m.jsonl.1").exists()
+    assert (tmp_path / "book_kxbtc15m.jsonl.1.zst").exists()
+
+
+def test_retain_async_guards_one_retain_per_family(tmp_path, monkeypatch):
+    """Two rotations of the same family inside one retention run would race on
+    the same path.N files; the guard must serialise them - and must NOT
+    serialise a different family, which has its own files."""
+    base = tmp_path / "book_kxbtc15m.jsonl"
+    _seg(base, 1)
+    entered = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def slow(path, log=None, zstd_bin="zstd"):
+        calls.append(path)
+        entered.set()
+        assert release.wait(10)
+
+    monkeypatch.setattr(rr, "retain", slow)
+    rr.retain_async(str(base))
+    assert entered.wait(10)
+    # a second rotation of the SAME family while one is still running
+    rr.retain_async(str(base))
+    assert calls == [str(base)]
+    # a different family is not blocked: evidence-plane recorders run four
+    other = tmp_path / "trade_kxeth15m.jsonl"
+    _seg(other, 1)
+    rr.retain_async(str(other))
+    assert len(calls) == 2
+    assert calls[-1] == str(other)
+    release.set()
+    _drain()
+    # the skipped family's cold segment is still there for the next rotation
+    assert (tmp_path / "book_kxbtc15m.jsonl.1").exists()
+
+
+def test_retain_async_failure_is_not_silent(tmp_path, monkeypatch, caplog):
+    """A dead thread must say so: a silently skipped verification is a segment
+    that never gets deleted and a disk that fills again. With a sink (every
+    recorder passes its own log) the message lands there."""
+    base = tmp_path / "book_kxbtc15m.jsonl"
+    base.write_text('{"a":1}\n')
+    monkeypatch.setattr(rr, "retain", _always_raises)
+    got = []
+    with caplog.at_level(logging.ERROR):
+        rr.retain_async(str(base), log=got.append)
+        _drain()
+    assert any("RETENTION_ERROR" in m for m in got)
+    # the failure must not wedge the family's guard
+    assert str(base) not in rr._RETAIN_RUNNING
+
+
+def test_retain_async_failure_reaches_the_logger_without_a_sink(
+        tmp_path, monkeypatch, caplog):
+    """No sink configured: the module logger still reports it, so a failure
+    can never vanish. lastResort also sends it to stderr, i.e. the journal."""
+    base = tmp_path / "book_kxbtc15m.jsonl"
+    base.write_text('{"a":1}\n')
+    monkeypatch.setattr(rr, "retain", _always_raises)
+    with caplog.at_level(logging.ERROR):
+        rr.retain_async(str(base))
+        _drain()
+    assert any("RETENTION_ERROR" in r.getMessage() for r in caplog.records)
+
+
+def test_retain_async_spawn_failure_is_not_silent(tmp_path, monkeypatch, caplog):
+    """Cannot even start the thread: that is the one case where a segment would
+    stay raw forever, so it is reported to the sink AND the logger, and the
+    family's guard must be released so the next rotation can retry."""
+    base = tmp_path / "book_kxbtc15m.jsonl"
+    base.write_text('{"a":1}\n')
+
+    class _Boom:
+        def __init__(self, *a, **k):
+            raise RuntimeError("cannot start new thread")
+
+    monkeypatch.setattr(rr.threading, "Thread", _Boom)
+    got = []
+    with caplog.at_level(logging.ERROR):
+        rr.retain_async(str(base), log=got.append)
+        assert any("RETENTION_SPAWN_FAIL" in m for m in got)
+        other = tmp_path / "trade_kxeth15m.jsonl"
+        other.write_text('{"a":1}\n')
+        rr.retain_async(str(other))
+        assert any("RETENTION_SPAWN_FAIL" in r.getMessage() for r in caplog.records)
+    assert str(base) not in rr._RETAIN_RUNNING  # a retry must stay possible
     got = []
     monkeypatch.setenv("RECORDER_MIN_FREE_GB", "1000000")
     # a missing directory must not raise inside a recorder write path
