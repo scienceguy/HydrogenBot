@@ -8,6 +8,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import logging  # noqa: E402
+
 import pytest  # noqa: E402
 
 import recorder_retention as rr  # noqa: E402
@@ -84,3 +86,31 @@ def test_active_file_never_touched(tmp_path, monkeypatch):
     assert (base.read_text(), os.path.getmtime(str(base))) == before
     assert not (tmp_path / "book_kxbtc15m.jsonl.zst").exists()
     assert not (tmp_path / "book_kxbtc15m.jsonl.1").exists()
+
+def test_headroom_warns_below_threshold(tmp_path, monkeypatch, caplog):
+    base = tmp_path / "book_kxbtc15m.jsonl"
+    base.write_text('{"a":1}\n')
+    monkeypatch.setenv("RECORDER_MIN_FREE_GB", "1000000")  # always below
+    with caplog.at_level(logging.WARNING):
+        rr.check_headroom(str(base))
+    assert any("RETENTION_DISK_LOW" in r.message for r in caplog.records)
+
+
+def test_headroom_silent_above_threshold(tmp_path, monkeypatch, caplog):
+    base = tmp_path / "book_kxbtc15m.jsonl"
+    base.write_text('{"a":1}\n')
+    monkeypatch.setenv("RECORDER_MIN_FREE_GB", "0.000001")
+    with caplog.at_level(logging.WARNING):
+        rr.check_headroom(str(base))
+    assert not caplog.records
+
+
+def test_headroom_callback_sink_and_no_raise(monkeypatch):
+    got = []
+    monkeypatch.setenv("RECORDER_MIN_FREE_GB", "1000000")
+    # a missing directory must not raise inside a recorder write path
+    rr.check_headroom("/nonexistent-dir-xyz/book.jsonl", log_fn=got.append)
+    assert not got
+    monkeypatch.setattr(rr, "min_free_gb", lambda: 1e9)
+    rr.check_headroom("/tmp", log_fn=got.append)
+    assert got and "RETENTION_DISK_LOW" in got[0]

@@ -7,14 +7,19 @@ Retention runs inside __roll__ and only when a rotation actually happened
 A rotated segment is compressed with zstd, the compressed copy is verified
 to decompress to the same line count, and only then is the original deleted.
 Older verified compressed segments beyond RECORDER_KEEP_SEGMENTS are deleted
-afterwards. The active file is never touched.
+afterwards. The active file is never touched. Each rotation also probes the
+filesystem's free space and warns below a threshold (RETENTION_DISK_LOW).
 """
+import logging
 import os
 import subprocess
 import time
 
 DEFAULT_KEEP_SEGMENTS = 3      # active file + newest (N-1) cold segments
 DEFAULT_COMPRESS_AGE_HOURS = 0  # 0 = compress as soon as the segment is cold
+DEFAULT_MIN_FREE_GB = 2.0      # warn when the recorder volume has less headroom than this
+
+log = logging.getLogger(__name__)
 
 
 def keep_segments():
@@ -23,6 +28,34 @@ def keep_segments():
 
 def compress_age_hours():
     return float(os.environ.get("COMPRESS_AGE_HOURS", DEFAULT_COMPRESS_AGE_HOURS))
+
+
+def min_free_gb():
+    return float(os.environ.get("RECORDER_MIN_FREE_GB", DEFAULT_MIN_FREE_GB))
+
+
+def check_headroom(path, log_fn=None):
+    """Bounded disk-headroom probe for the evidence plane: warn once per rotation
+    when the recorder's volume drops under RECORDER_MIN_FREE_GB. Called only from
+    retain(), i.e. on the rotation cadence, never from a per-record write path.
+    Never raises; never deletes anything (deleting data is retention's job).
+    """
+    msg = None
+    try:
+        st = os.statvfs(os.path.dirname(path) or ".")
+        free_gb = (st.f_bavail * st.f_frsize) / (1024.0 ** 3)
+        if free_gb >= min_free_gb():
+            return
+        msg = "RETENTION_DISK_LOW free=%.1fGiB threshold=%.1fGiB path=%s" % (
+            free_gb, min_free_gb(), path)
+    except OSError:
+        return
+    if log_fn:
+        log_fn(msg)
+    else:
+        # lastResort handler sends WARNING to stderr -> journal, so recorders
+        # work without configuring logging.
+        log.warning(msg)
 
 
 def _count_lines(path):
@@ -114,6 +147,7 @@ def retain(path, log=None, zstd_bin="zstd"):
     family, so retention must still run in that window - otherwise the hook
     is a no-op and cold segments stay raw forever (2026-12-04)."""
     try:
+        check_headroom(path, log)
         _retain(path, log, zstd_bin)
     except Exception as e:  # retention must never kill a recorder write path
         if log:
