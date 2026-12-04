@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Record read-only KXBTC15M quotes and BRTI settlement inputs as JSONL."""
+"""Record read-only KXBTC15M/KXETH15M quotes and their settlement index reads."""
 import argparse
 import json
 import logging
@@ -15,7 +15,13 @@ from kalshi_client import KalshiClient
 from kalshi_ws import KalshiWebSocket
 
 OUT_DIR = Path("/tmp/opencode/collected/settlement")
-SERIES = "KXBTC15M"
+# One (Kalshi series, CF Benchmarks index) tuple per captured coin, so every row
+# pairs its quote with the index that series settles against: BTC -> BRTI,
+# ETH -> ETHUSD_RTI. Row fields are identical for both coins.
+SERIES_COINS = (
+    ("KXBTC15M", "BRTI"),
+    ("KXETH15M", "ETHUSD_RTI"),
+)
 INDEX_ID = "BRTI"
 log = logging.getLogger(__name__)
 
@@ -28,22 +34,33 @@ def _close_ts(market):
 
 
 def _active_markets(client, now):
-    markets = client.get_markets(series_ticker=SERIES, status="open", limit=100)
     active = []
-    for market in markets:
-        close_ts = _close_ts(market)
-        if market.get("ticker") and close_ts is not None and \
-                0 <= close_ts - now <= 15.5 * 60:
-            active.append(market)
+    for series, _index_id in SERIES_COINS:
+        markets = client.get_markets(series_ticker=series, status="open",
+                                     limit=100)
+        for market in markets:
+            close_ts = _close_ts(market)
+            if market.get("ticker") and close_ts is not None and \
+                    0 <= close_ts - now <= 15.5 * 60:
+                active.append(market)
     return active
+
+
+def _index_id_for(ticker):
+    """The settlement index a ticker settles against; BTC keeps BRTI."""
+    for series, index_id in SERIES_COINS:
+        if ticker.startswith(series):
+            return index_id
+    return INDEX_ID
 
 
 def make_row(ws, market, recv_ts=None):
     """Build one row without substituting values that never arrived."""
     ticker = market["ticker"]
     quote = ws.get_ticker(ticker)
-    brti_value, brti_age = ws.get_cfb_with_age(INDEX_ID)
-    averages = ws.get_cfb_averages(INDEX_ID)
+    index_id = _index_id_for(ticker)
+    brti_value, brti_age = ws.get_cfb_with_age(index_id)
+    averages = ws.get_cfb_averages(index_id)
     no_bid = quote.no_bid if quote else None
     no_ask = quote.no_ask if quote else None
     # Match trader.py: Kalshi ticker frames carry YES; NO is its exact complement.
@@ -134,8 +151,8 @@ def record(client, ws, minutes=20.0, once=False, startup_seconds=10.0):
     ws.subscribe_trade(list(markets))
     ws.set_trade_callback(_on_trade)
     log.info("Ticker subscription sent for active markets: %s", sorted(markets))
-    ws.subscribe_cfb_value([INDEX_ID])
-    ws.subscribe_cfb_value_5hz([INDEX_ID])
+    ws.subscribe_cfb_value([index_id for _, index_id in SERIES_COINS])
+    ws.subscribe_cfb_value_5hz([index_id for _, index_id in SERIES_COINS])
     ws.start()
     deadline = time.time() + minutes * 60
     next_discovery = time.time() + 30
