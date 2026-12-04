@@ -30,7 +30,11 @@ log = logging.getLogger(__name__)
 # J7: Anchor to this file's directory (release dir when installed), not hardcoded /opt/superbot
 BASE_DIR = Path(__file__).resolve().parent.parent
 HOST = "127.0.0.1"
-PORT = int(os.environ.get("SUPERBOT_JOB_BRIDGE_PORT", "18711"))
+# 18712 is the authoritative port: the live n8n HydrogenBot workflows
+# (Backtest/Data Collect/Control/Coordinate) all POST to 127.0.0.1:18712 and
+# the deployed unit + its preflight enforce it. tests/test_job_bridge_port.py
+# fails if this default, the shipped workflow URLs and the injector disagree.
+PORT = int(os.environ.get("SUPERBOT_JOB_BRIDGE_PORT", "18712"))
 TIMEOUT_SECONDS = float(os.environ.get("SUPERBOT_JOB_TIMEOUT_SECONDS", "600"))
 MAX_BODY_SIZE = int(os.environ.get("SUPERBOT_JOB_BRIDGE_MAX_BODY", str(1 << 20)))  # 1 MiB default
 READ_TIMEOUT = float(os.environ.get("SUPERBOT_JOB_BRIDGE_READ_TIMEOUT", "10.0"))  # seconds

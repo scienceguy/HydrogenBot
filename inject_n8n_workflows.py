@@ -52,7 +52,11 @@ CREDENTIAL_NAME = "SuperBot Webhook Auth"
 HEADER_NAME = "X-Superbot-Key"
 
 # H5: webhook path -> route on scripts/job_bridge.py (127.0.0.1 only).
-BRIDGE_PORT = os.environ.get("SUPERBOT_JOB_BRIDGE_PORT", "18711")
+# Must match scripts/job_bridge.py and n8n/workflows/*.json. A re-injection
+# overwrites the live HydrogenBot workflows, so a stale default here silently
+# points them at a port nothing serves. Kept in check by
+# tests/test_job_bridge_port.py.
+BRIDGE_PORT = os.environ.get("SUPERBOT_JOB_BRIDGE_PORT", "18712")
 BRIDGE_ROUTES = {
     "superbot-backtest": "backtest",
     "superbot-collect": "collect",

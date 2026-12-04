@@ -21,7 +21,7 @@
       "position": [220, 0],
       "parameters": {
         "method": "POST",
-        "url": "http://127.0.0.1:18711/backtest",
+        "url": "http://127.0.0.1:18712/backtest",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [{"name": "Content-Type", "value": "application/json"}]
@@ -40,7 +40,7 @@
       "position": [440, 0],
       "parameters": {
         "method": "POST",
-        "url": "http://127.0.0.1:18711/forecast14",
+        "url": "http://127.0.0.1:18712/forecast14",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [{"name": "Content-Type", "value": "application/json"}]
@@ -59,7 +59,7 @@
       "position": [660, 0],
       "parameters": {
         "method": "POST",
-        "url": "http://127.0.0.1:18711/coordinate",
+        "url": "http://127.0.0.1:18712/coordinate",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [{"name": "Content-Type", "value": "application/json"}]

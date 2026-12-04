@@ -105,9 +105,9 @@
 
 | Step | Command | Expected Output | Pass Criteria | Rollback |
 |------|---------|-----------------|---------------|----------|
-| 10.1 | `curl -sf http://127.0.0.1:18711/healthz` | `{"ok":true,"service":"job_bridge"}` | HTTP 200 | Check service |
-| 10.2 | `curl -sf -X POST http://127.0.0.1:18711/backtest -H "X-Superbot-Gate-Key: $SUPERBOT_GATE_KEY" -H "Content-Type: application/json" -d '{"action":"health_check"}'` | `{"ok":true}` | HTTP 200 | Check gate key |
-| 10.3 | `curl -sf -X POST http://127.0.0.1:18711/collect -H "X-Superbot-Gate-Key: $SUPERBOT_GATE_KEY" -H "Content-Type: application/json" -d '{"action":"health_check"}'` | `{"ok":true}` | HTTP 200 | Check gate key |
+| 10.1 | `curl -sf http://127.0.0.1:18712/healthz` | `{"ok":true,"service":"job_bridge"}` | HTTP 200 | Check service |
+| 10.2 | `curl -sf -X POST http://127.0.0.1:18712/backtest -H "X-Superbot-Gate-Key: $SUPERBOT_GATE_KEY" -H "Content-Type: application/json" -d '{"action":"health_check"}'` | `{"ok":true}` | HTTP 200 | Check gate key |
+| 10.3 | `curl -sf -X POST http://127.0.0.1:18712/collect -H "X-Superbot-Gate-Key: $SUPERBOT_GATE_KEY" -H "Content-Type: application/json" -d '{"action":"health_check"}'` | `{"ok":true}` | HTTP 200 | Check gate key |
 
 ---
 
