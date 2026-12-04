@@ -22,35 +22,6 @@
       }
     },
     {
-      "id": "node_digest",
-      "name": "Run Daily Digest",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.1,
-      "position": [
-        220,
-        0
-      ],
-      "parameters": {
-        "method": "POST",
-        "url": "http://127.0.0.1:18712/daily-digest",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "Content-Type",
-              "value": "application/json"
-            }
-          ]
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={}",
-        "options": {
-          "timeout": 60000
-        }
-      }
-    },
-    {
       "id": "node_check",
       "name": "Check Alert",
       "type": "n8n-nodes-base.code",
@@ -96,17 +67,6 @@
       "main": [
         [
           {
-            "node": "Run Daily Digest",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Run Daily Digest": {
-      "main": [
-        [
-          {
             "node": "Check Alert",
             "type": "main",
             "index": 0
@@ -132,5 +92,5 @@
   "meta": {
     "description": "Daily digest cron: runs daily_digest.py at 00:10 UTC, posts summary to operator channel"
   },
-  "active": true
+  "active": false
 }

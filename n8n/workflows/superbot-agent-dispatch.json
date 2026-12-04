@@ -146,5 +146,5 @@
   "staticData": null,
   "pinData": {},
   "meta": {"description": "Agent dispatch router: HMAC-verified, routes risk_incident/proposal/coordination to job bridge"},
-  "active": true
+  "active": false
 }

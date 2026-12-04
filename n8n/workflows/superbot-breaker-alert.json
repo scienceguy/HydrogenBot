@@ -82,5 +82,5 @@
   "staticData": null,
   "pinData": {},
   "meta": {"description": "Risk breaker alert webhook: HMAC-verified, triggers critical alert on risk limit breach"},
-  "active": true
+  "active": false
 }
