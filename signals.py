@@ -9,6 +9,7 @@ Pulls the best from all bots:
 Returns a list of TradeSignal (0 or 1 per market).
 """
 
+import errno
 import json
 import logging
 import math
@@ -267,6 +268,7 @@ class BidHistory:
 
     def _save(self) -> None:
         """Write bid history to disk atomically (tmp file + os.replace, flock'd)."""
+        tmp_file = None
         try:
             hist_file = self._bid_hist_file()
             tmp_file = hist_file.with_name(f"{hist_file.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
@@ -276,6 +278,18 @@ class BidHistory:
                 json.dump({k: v for k, v in self._bid_hist.items()}, f)
             os.replace(tmp_file, hist_file)
         except Exception as e:
+            # ENOSPC leaves the temp behind: open() succeeds, json.dump() is
+            # what fails, and the 67 zero-byte bid_hist_dry.json.<pid>.<hex>.tmp
+            # files traced here, not to the depth recorder. Best-effort unlink
+            # of the temp only, mirroring the recorder's discard: never raises,
+            # never touches the completed file (a full volume often has no
+            # room to unlink, so the raised error stays the loud signal).
+            if (tmp_file is not None and isinstance(e, OSError)
+                    and e.errno == errno.ENOSPC):
+                try:
+                    os.unlink(tmp_file)
+                except OSError as unlink_err:
+                    log.error("Bid history temp unlink failed: %r (temp=%s)", unlink_err, tmp_file)
             log.error("Failed to save bid history: %s — HISTORY NOT PERSISTED", e)
             raise
 

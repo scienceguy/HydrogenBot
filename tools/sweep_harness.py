@@ -14,6 +14,8 @@ import pandas as pd
 
 from tools.microstructure_features import OBI_COEFF
 
+import fees
+
 
 @dataclass(frozen=True)
 class SweepConfig:
@@ -72,11 +74,14 @@ TF_DURATION_SEC = {"5m": 300, "15m": 900, "1h": 3600, "1d": 86400}
 
 
 def compute_venue_fee_usd(venue: str, price_cents: int, contracts: int) -> float:
+    if venue != "kalshi" or contracts <= 0 or price_cents <= 0:
+        return 0.0
     p = price_cents / 100.0
-    if venue == "kalshi":
-        raw = 0.0175 * p * (1.0 - p) * contracts
-        return math.ceil(raw * 100.0) / 100.0
-    return 0.0
+    # Same fee call the traders price with (fees.py): buy_cash_out is the
+    # executed cent-grid cash out, so the fee is its cash-out minus principal.
+    # No series is in scope in the sweep (venue string only), so the standard
+    # multiplier-1 model applies, the same default the traders use unwired.
+    return fees.buy_cash_out(contracts, p) - contracts * p
 
 
 def compute_strike_z_score(
