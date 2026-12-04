@@ -131,10 +131,12 @@ POLYMARKET_SECRET_KEY = _env_str("POLYMARKET_SECRET_KEY", "")
 BINANCE_US_API_KEY = _env_str("BINANCE_US_API_KEY", "")
 BINANCE_US_API_SECRET = _env_str("BINANCE_US_API_SECRET", "")
 
-# Coinbase credentials (Advanced Trade read-only client, coinbase_client.py):
-# the key NAME (organizations/<org>/apiKeys/<id>) and the EC PRIVATE KEY PEM.
-COINBASE_API_KEY = _env_str("COINBASE_API_KEY", "")
-COINBASE_API_SECRET = _env_str("COINBASE_API_SECRET", "")
+# RedStone gateway credentials (read-only client, redstone_client.py):
+# one x-api-key, the same auth scheme binance_feed._redstone_ws_loop uses.
+# Resolved in redstone_client: config knob -> env -> ~/.secrets/bw mirror -> "".
+REDSTONE_API_KEY = _env_str("REDSTONE_API_KEY", "")
+# Empty = the client's DEFAULT_BASE_URL (the authenticated gateway host).
+REDSTONE_BASE_URL = os.environ.get("REDSTONE_BASE_URL", "")
 
 # Polymarket concurrent trading is disabled by default (opt-in via
 # POLYMARKET_ENABLED=true). As of 2026-11-20, crypto Up/Down markets for
@@ -1014,6 +1016,7 @@ _CONFIG_HASH_EXCLUDED = frozenset({
     "DRY_STARTING_BALANCE",  # paper state, not a trading decision
     "PAPER_TAKER_EXIT_FEE",  # no-op: exits are always taker in both modes
     "SUPERBOT_DATA_DIR",
+    "REDSTONE_BASE_URL",  # adapter endpoint, not a trading decision
     "SUPERBOT_LOCAL_DB_PATH",
     "STATE_FILE",
     "LEDGER_FILE",
