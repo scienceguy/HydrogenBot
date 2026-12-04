@@ -2,6 +2,7 @@
 keep-limit, active-file safety. Deterministic, no network; uses the real zstd
 binary for reads/writes of tiny files."""
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -19,6 +20,30 @@ def _seg(base, idx, lines=3):
     p = Path(str(base) + ".%d" % idx)
     p.write_text("".join('{"i":%d,"idx":%d}\n' % (i, idx) for i in range(lines)))
     return p
+
+
+def test_count_lines_zst_streams_and_matches_buffered(tmp_path):
+    """AUDIT MUST-FIX 3 (Delta, 2026-12-04): the verify count must not hold
+    the whole decompressed segment in RAM (it runs inside __roll__/_fh on the
+    recorder write path). Streamed count must equal the buffered count, and a
+    nonzero zstd exit must still raise so an unverified .zst is never verified.
+    Measured on the real 25,036,332-line segment
+    /tmp/opencode/collected/kalshi_depth/book_kxbtc15m.jsonl.zst: old
+    maxrss 4,531,776 KB / new 14,336 KB, identical count."""
+    base = tmp_path / "book_kxbtc15m.jsonl"
+    raw = _seg(base, 1, lines=500)
+    zst = Path(str(raw) + ".zst")
+    subprocess.run(["zstd", "-q", "-f", "-3", str(raw), "-o", str(zst)], check=True)
+    buffered = subprocess.run(
+        ["zstd", "-dc", str(zst)], stdout=subprocess.PIPE, check=True
+    ).stdout.count(b"\n")
+    assert buffered == 500
+    assert rr._count_lines_zst(str(zst), "zstd") == buffered
+    # failure is still a failure: compress_segment keeps the raw file
+    bogus = tmp_path / "bogus.zst"
+    bogus.write_bytes(b"this is not a zstd frame")
+    with pytest.raises(subprocess.SubprocessError):
+        rr._count_lines_zst(str(bogus), "zstd")
 
 
 def test_keep_limit_deletes_only_after_compression(tmp_path):

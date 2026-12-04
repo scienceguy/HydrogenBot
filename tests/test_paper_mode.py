@@ -44,6 +44,24 @@ class TestPaperModeLedger:
         paper_mode.add_pnl(-2.25)
         assert paper_mode.pnl() == 8.25
 
+    def test_ledger_bounded_accounting_complete(self):
+        """AUDIT 9 (Delta, 2026-12-04): _save rewrote unbounded history on
+        every settlement. The ledger keeps the newest MAX_LEDGER_ROWS rows;
+        the authoritative totals (start_balance/pnl/settlement_pnl) stay
+        complete, so no accounting value is ever lost."""
+        rows = [{"type": "settlement", "pnl": 0.01, "ts": float(i),
+                 "reason": "r%d" % i}
+                for i in range(paper_mode.MAX_LEDGER_ROWS + 40)]
+        Path(paper_mode.STATE_FILE).write_text(json.dumps({
+            "start_balance": 10.0, "pnl": 25.0, "settlement_pnl": 25.0,
+            "exit_pnl": 0.0, "ledger": rows}))
+        paper_mode.add_pnl(1.0, pnl_type="settlement", reason="newest")
+        data = json.loads(Path(paper_mode.STATE_FILE).read_text())
+        assert len(data["ledger"]) == paper_mode.MAX_LEDGER_ROWS
+        assert data["ledger"][-1]["reason"] == "newest"   # newest kept
+        assert data["ledger"][0]["ts"] == 41.0  # cap re-applied after the append
+        assert data["pnl"] == 26.0 and data["settlement_pnl"] == 26.0
+
     def test_cash_calculates_correctly(self):
         """cash should be start + pnl - open_risk."""
         paper_mode.add_pnl(5.0)

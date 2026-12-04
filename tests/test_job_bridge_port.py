@@ -50,18 +50,26 @@ def test_operator_checklist_uses_the_same_port():
         assert int(port) == PORT
 
 
-def test_deprecated_port_survives_only_in_the_guard():
-    """18711 is the legacy superbot port; the unit tests forbid it and nothing
-    else in the live-facing tree may still name it."""
+# REVIEW 6 (Delta lane, 2026-12-04): assert the intent,
+# not a file list. The legacy 18711 port must not be an ACTIVE config, code or
+# workflow target; it may appear in the guard files below (which exist to
+# forbid it) and in prose/docs (a migration note or archive path must not fail
+# an unrelated guard - docs are not active config, and every curl in the
+# operator checklist is pinned to 18712 by test_operator_checklist_uses_the_
+# same_port above).
+ACTIVE_GLOBS = ("*.py", "*.json")
+GUARD_FILES = {"tests/test_job_bridge_port.py", "tests/test_hydrogenbot_units.py"}
+
+
+def test_deprecated_port_not_an_active_config_or_workflow_target():
     stale = []
-    for path in sorted(REPO.rglob("*.py")) + sorted(REPO.rglob("*.json")) \
-            + sorted(REPO.rglob("*.md")):
-        rel = path.relative_to(REPO)
-        if any(part in {".venv", "local_data", "node_modules"} for part in rel.parts):
-            continue
-        if "egg-info" in rel.parts or path.name in {
-                "AGENT_TASKSv17.md", "test_job_bridge_port.py"}:
-            continue
-        if "18711" in path.read_text(encoding="utf-8", errors="ignore"):
-            stale.append(str(rel))
-    assert stale == ["tests/test_hydrogenbot_units.py"], stale
+    for pattern in ACTIVE_GLOBS:
+        for path in sorted(REPO.rglob(pattern)):
+            rel = path.relative_to(REPO)
+            if any(part in {".venv", "local_data", "node_modules"} for part in rel.parts):
+                continue
+            if "egg-info" in rel.parts or str(rel) in GUARD_FILES:
+                continue
+            if "18711" in path.read_text(encoding="utf-8", errors="ignore"):
+                stale.append(str(rel))
+    assert not stale, "legacy port 18711 in active files: %s" % stale

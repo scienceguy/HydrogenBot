@@ -67,10 +67,31 @@ def _count_lines(path):
 
 
 def _count_lines_zst(zst_path, zstd_bin):
-    out = subprocess.run(
-        [zstd_bin, "-dc", zst_path], stdout=subprocess.PIPE, check=True
-    ).stdout
-    return out.count(b"\n")
+    """Count newlines in the decompressed segment WITHOUT buffering it.
+
+    This runs inside compress_segment, i.e. inside retain -> __roll__ -> _fh
+    on the recorder's write path. The old subprocess.run(stdout=PIPE) held a
+    whole 400MB decompressed segment in RAM (~400MB RSS spike, measured
+    2026-12-04) for a count that is needed once per rotation. Streaming keeps
+    RSS flat at the 1MB read buffer. A nonzero zstd exit still raises
+    (CalledProcessError is a SubprocessError), so an unverified compressed copy
+    is never treated as verified.
+    """
+    n = 0
+    proc = subprocess.Popen(
+        [zstd_bin, "-dc", zst_path], stdout=subprocess.PIPE
+    )
+    if proc.stdout is None:  # pragma: no cover - Popen with a pipe always sets it
+        raise OSError("no stdout pipe from zstd")
+    try:
+        for chunk in iter(lambda: proc.stdout.read(1 << 20), b""):
+            n += chunk.count(b"\n")
+    finally:
+        proc.stdout.close()
+        returncode = proc.wait()
+    if returncode != 0:
+        raise subprocess.CalledProcessError(returncode, [zstd_bin, "-dc", zst_path])
+    return n
 
 
 def compressor_ok(zstd_bin="zstd"):

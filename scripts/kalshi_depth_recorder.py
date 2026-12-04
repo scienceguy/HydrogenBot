@@ -22,6 +22,7 @@ import json
 import os
 
 ROLL_BYTES = int(os.environ.get('RECORDER_ROLL_MB', '400')) * 1024 * 1024
+SIZE_CHECK_MS = 5000  # per-file window for the roll-cap size check
 
 def __roll__(path: str) -> None:
     """Rotate at the configured cap: path -> path.1, so a full disk never
@@ -51,16 +52,48 @@ WS_PATH = "/trade-api/ws/v2"
 KEY_PATH = os.path.expanduser("~/.secrets/kalshi_private.pem")
 
 
+# AUDIT 6 (Delta, 2026-12-04): the recorder used to read KALSHI_KEY_ID only
+# from the foregone tree (/opt/superbot/.env, a different repo whose four
+# units are stopped), so removing that file silently downgraded the evidence
+# plane to AUTH_UNAVAILABLE. Resolution order is now: the unit's own
+# environment (Environment=/EnvironmentFile as injected by systemd), the
+# operative /etc/hydrogenbot env, then the foregone path last. The running
+# unit sets none of these yet, so it still reads the legacy file (verified
+# 2026-12-04: /etc/hydrogenbot/kalshi.env and /opt/superbot/.env hold the
+# same key id); a key value is never logged here or anywhere.
+KEY_ID_ENV_FILES = ("/etc/hydrogenbot/kalshi.env", "/opt/superbot/.env")
+
+
+def _key_id_from_file(path):
+    """First KALSHI_KEY_ID= in an env file; None when absent or unreadable
+    (/etc/hydrogenbot/kalshi.env is root-only 640, so a user unit falls
+    through to the next source)."""
+    try:
+        with open(path) as f:
+            for line in f:
+                if line.startswith("KALSHI_KEY_ID="):
+                    return line.split("=", 1)[1].strip().strip('"')
+    except OSError:
+        return None
+    return None
+
+
+def kalshi_key_id():
+    """Key id from the operative environment first, legacy path last."""
+    from_env = os.environ.get("KALSHI_KEY_ID")
+    if from_env:
+        return from_env
+    for path in KEY_ID_ENV_FILES:
+        key_id = _key_id_from_file(path)
+        if key_id:
+            return key_id
+    return None
+
+
 def ws_auth_headers():
     """RSA-PSS signed handshake headers (docs: WS auth required even for
     public channels; read-only market data use only, never logged)."""
-    key_id = None
-    env_path = "/opt/superbot/.env"
-    if os.path.exists(env_path):
-        with open(env_path) as f:
-            for line in f:
-                if line.startswith("KALSHI_KEY_ID="):
-                    key_id = line.split("=", 1)[1].strip().strip('"')
+    key_id = kalshi_key_id()
     if not key_id or not os.path.exists(KEY_PATH):
         return {}
     with open(KEY_PATH, "rb") as f:
@@ -122,6 +155,7 @@ class Recorder:
         self.trades_logged = 0
         self.seq_gaps = 0
         self.tick_count = 0
+        self._size_checked = {}  # (series, kind) -> ms of the last getsize
 
     def _fh(self, series, kind):
         key = (series, kind)
@@ -132,6 +166,13 @@ class Recorder:
             fp = open(path, "a")
             self.files[key] = fp
             return fp
+        # AUDIT 10 (Delta, 2026-12-04): one os.path.getsize per record
+        # (~1700/s) for a cap that only matters once per segment. Check per
+        # file every SIZE_CHECK_MS; a rotation just happens up to 5s late
+        # (a few MB of overshoot against a 400MB cap).
+        if now_ms() - self._size_checked.get(key, 0) < SIZE_CHECK_MS:
+            return self.files[key]
+        self._size_checked[key] = now_ms()
         try:
             if os.path.getsize(fp.name) >= ROLL_BYTES:
                 fp.close()

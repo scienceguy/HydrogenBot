@@ -32,6 +32,12 @@ STATE_FILE = Path(os.environ.get(
     config.SUPERBOT_DATA_DIR / "paper_state.json",
 ))
 
+# AUDIT 9 (Delta, 2026-12-04): the ledger is an audit trail, not accounting
+# (start_balance/pnl/settlement_pnl/exit_pnl are authoritative). _save used
+# to rewrite every row on every settlement, so cost grew with history; the
+# disk already hit ENOSPC once (2026-12-03). Keep the newest N rows.
+MAX_LEDGER_ROWS = int(os.environ.get("PAPER_LEDGER_MAX_ROWS", 500))
+
 _state = None
 
 LOCAL_DB_KEY = "paper_pnl_dollars"
@@ -108,6 +114,11 @@ def _load() -> dict:
 
 def _save():
     try:
+        # Do not lose accounting: totals stay, only old audit rows go.
+        ledger = _state.get("ledger", []) if _state else []
+        if len(ledger) > MAX_LEDGER_ROWS:
+            ledger = ledger[-MAX_LEDGER_ROWS:]
+            _state["ledger"] = ledger
         tmp = STATE_FILE.with_suffix(STATE_FILE.suffix + ".tmp")
         tmp.write_text(json.dumps(_state))
         os.replace(tmp, STATE_FILE)  # atomic on same filesystem
