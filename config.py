@@ -126,6 +126,16 @@ KALSHI_ALLOW_NONSTANDARD_URL = _env_bool("KALSHI_ALLOW_NONSTANDARD_URL", False)
 POLYMARKET_KEY_ID = _env_str("POLYMARKET_KEY_ID", "")
 POLYMARKET_SECRET_KEY = _env_str("POLYMARKET_SECRET_KEY", "")
 
+# Binance.us credentials (read-only account/trades client, binance_us_client.py).
+# Resolved in binance_us_client: config knob -> env -> ~/.secrets/bw mirror -> "".
+BINANCE_US_API_KEY = _env_str("BINANCE_US_API_KEY", "")
+BINANCE_US_API_SECRET = _env_str("BINANCE_US_API_SECRET", "")
+
+# Coinbase credentials (Advanced Trade read-only client, coinbase_client.py):
+# the key NAME (organizations/<org>/apiKeys/<id>) and the EC PRIVATE KEY PEM.
+COINBASE_API_KEY = _env_str("COINBASE_API_KEY", "")
+COINBASE_API_SECRET = _env_str("COINBASE_API_SECRET", "")
+
 # Polymarket concurrent trading is disabled by default (opt-in via
 # POLYMARKET_ENABLED=true). As of 2026-11-20, crypto Up/Down markets for
 # BTC, ETH, SOL, XRP are LIVE on api.polymarket.us in 5m, 15m, 1h, 1d windows.
