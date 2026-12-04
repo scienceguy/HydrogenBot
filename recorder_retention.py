@@ -23,6 +23,7 @@ import time
 DEFAULT_KEEP_SEGMENTS = 3      # active file + newest (N-1) cold segments
 DEFAULT_COMPRESS_AGE_HOURS = 0  # 0 = compress as soon as the segment is cold
 DEFAULT_MIN_FREE_GB = 2.0      # warn when the recorder volume has less headroom than this
+DEFAULT_MIN_FREE_PCT = 15.0    # ...or less than this share of the volume free
 
 log = logging.getLogger(__name__)
 
@@ -39,20 +40,32 @@ def min_free_gb():
     return float(os.environ.get("RECORDER_MIN_FREE_GB", DEFAULT_MIN_FREE_GB))
 
 
+def min_free_pct():
+    return float(os.environ.get("RECORDER_MIN_FREE_PCT", DEFAULT_MIN_FREE_PCT))
+
+
 def check_headroom(path, log_fn=None):
     """Bounded disk-headroom probe for the evidence plane: warn once per rotation
-    when the recorder's volume drops under RECORDER_MIN_FREE_GB. Called only from
-    retain(), i.e. on the rotation cadence, never from a per-record write path.
+    when the recorder's volume drops under max(RECORDER_MIN_FREE_GB,
+    RECORDER_MIN_FREE_PCT% of the volume). Called only from retain(), i.e. on
+    the rotation cadence, never from a per-record write path.
     Never raises; never deletes anything (deleting data is retention's job).
     """
     msg = None
     try:
         st = os.statvfs(os.path.dirname(path) or ".")
         free_gb = (st.f_bavail * st.f_frsize) / (1024.0 ** 3)
-        if free_gb >= min_free_gb():
+        # GAP 2026-12-04: an absolute 2GiB floor never fired on a 96GiB
+        # volume sitting at 90-95% used, i.e. exactly when recorder writes
+        # started failing with ENOSPC. The effective threshold is the larger
+        # of the absolute floor and a share of the volume, so it fires
+        # BEFORE the writes fail. Both stay env-overridable.
+        total_gb = (st.f_blocks * st.f_frsize) / (1024.0 ** 3)
+        threshold = max(min_free_gb(), total_gb * min_free_pct() / 100.0)
+        if free_gb >= threshold:
             return
         msg = "RETENTION_DISK_LOW free=%.1fGiB threshold=%.1fGiB path=%s" % (
-            free_gb, min_free_gb(), path)
+            free_gb, threshold, path)
     except OSError:
         return
     if log_fn:

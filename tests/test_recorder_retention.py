@@ -130,9 +130,29 @@ def test_headroom_silent_above_threshold(tmp_path, monkeypatch, caplog):
     base = tmp_path / "book_kxbtc15m.jsonl"
     base.write_text('{"a":1}\n')
     monkeypatch.setenv("RECORDER_MIN_FREE_GB", "0.000001")
+    monkeypatch.setenv("RECORDER_MIN_FREE_PCT", "0")  # percentage floor off too
     with caplog.at_level(logging.WARNING):
         rr.check_headroom(str(base))
     assert not caplog.records
+
+
+def test_headroom_fires_before_writes_fail_on_a_big_volume(tmp_path, monkeypatch):
+    """GAP 2026-12-04: on the 96GiB evidence volume a 2GiB absolute floor
+    never fired while writes were already failing with ENOSPC at 90-95%
+    used. The percentage share of the volume must fire first."""
+    base = tmp_path / "book_kxbtc15m.jsonl"
+    base.write_text('{"a":1}\n')
+    monkeypatch.setenv("RECORDER_MIN_FREE_GB", "2.0")
+    monkeypatch.setenv("RECORDER_MIN_FREE_PCT", "15.0")
+    total = 96 * 1024 ** 3
+    free = int(total * 0.07)  # 93% used: writes are already failing here
+    fake = type("VFS", (), {"f_bavail": free // 4096, "f_frsize": 4096,
+                            "f_blocks": total // 4096})()
+    monkeypatch.setattr(rr.os, "statvfs", lambda *a, **k: fake)
+    got = []
+    rr.check_headroom(str(base), log_fn=got.append)
+    assert got and "RETENTION_DISK_LOW" in got[0]
+    assert "threshold=14.4GiB" in got[0]
 
 
 def _drain(timeout=10.0):

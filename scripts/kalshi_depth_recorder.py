@@ -39,8 +39,11 @@ def __roll__(path: str) -> None:
             # the active file never waits for a compression.
             import recorder_retention
             recorder_retention.retain_async(path, log=log)
-    except OSError:
-        pass
+    except OSError as e:
+        # GAP 2026-12-04: a roll failure must be loud. The bare pass here is
+        # how a 4h22m capture gap stayed invisible while the heartbeat
+        # reported health.
+        log("ROLL_FAIL path=%s err=%r" % (path, e))
 import time
 import urllib.request
 
@@ -159,16 +162,19 @@ class Recorder:
         self.seq_gaps = 0
         self.tick_count = 0
         self._size_checked = {}  # (series, kind) -> ms of the last getsize
+        # GAP 2026-12-04: books_logged/trades_logged used to count rows the
+        # write path ATTEMPTED, so a failing write reported health. They now
+        # count rows actually written (incremented only on _write success),
+        # and last_write_ms/write_fails make a stale or failing write path
+        # visible in the heartbeat.
+        self.last_write_ms = 0
+        self.write_fails = 0
 
     def _fh(self, series, kind):
         key = (series, kind)
         fp = self.files.get(key)
         if fp is None:
-            path = os.path.join(OUT_DIR, "%s_%s.jsonl" % (kind, series.lower()))
-            __roll__(path)
-            fp = open(path, "a")
-            self.files[key] = fp
-            return fp
+            return self._open(key, series, kind)
         # AUDIT 10 (Delta, 2026-12-04): one os.path.getsize per record
         # (~1700/s) for a cap that only matters once per segment. Check per
         # file every SIZE_CHECK_MS; a rotation just happens up to 5s late
@@ -181,9 +187,27 @@ class Recorder:
                 fp.close()
                 __roll__(fp.name)
                 self.files[key] = open(fp.name, "a")
-        except OSError:
-            pass
+        except OSError as e:
+            # GAP 2026-12-04: the roll branch used to swallow OSError with a
+            # bare pass, which left a closed/stale handle cached in
+            # self.files - every later write for this family then failed
+            # while the heartbeat still reported health. Drop the handle so
+            # the next write reopens from scratch, and log the failure.
+            log("ROLL_FAIL path=%s err=%r" % (fp.name, e))
+            self.files.pop(key, None)
+            return None
         return self.files[key]
+
+    def _open(self, key, series, kind):
+        path = os.path.join(OUT_DIR, "%s_%s.jsonl" % (kind, series.lower()))
+        __roll__(path)
+        try:
+            fp = open(path, "a")
+        except OSError as e:
+            log("OPEN_FAIL path=%s err=%r" % (path, e))
+            return None
+        self.files[key] = fp
+        return fp
 
     def _series(self, ticker):
         for s in SERIES:
@@ -201,9 +225,24 @@ class Recorder:
         return n / 100.0
 
     def _write(self, series, kind, rec):
+        """Append one row; True only when the row is on disk. A failure is
+        logged with its path and errno and never propagates into the event
+        loop, so one bad volume cannot turn into a silent capture gap
+        (GAP 2026-12-04)."""
+        path = os.path.join(OUT_DIR, "%s_%s.jsonl" % (kind, series.lower()))
         fh = self._fh(series, kind)
-        fh.write(json.dumps(rec, separators=(",", ":")) + "\n")
-        fh.flush()
+        if fh is None:
+            self.write_fails += 1
+            return False
+        try:
+            fh.write(json.dumps(rec, separators=(",", ":")) + "\n")
+            fh.flush()
+        except OSError as e:
+            self.write_fails += 1
+            log("WRITE_FAIL path=%s err=%r" % (path, e))
+            return False
+        self.last_write_ms = now_ms()
+        return True
 
     def _top(self, ticker):
         b = self.books.get(ticker)
@@ -240,8 +279,8 @@ class Recorder:
             "ask_l1": ya,
             "ask_s1": yas,
         }
-        self._write(series, "book", rec)
-        self.books_logged += 1
+        if self._write(series, "book", rec):
+            self.books_logged += 1
 
     def apply_snapshot(self, msg):
         t = msg["market_ticker"]
@@ -283,8 +322,8 @@ class Recorder:
             "side": msg.get("taker_side", msg.get("side")),
             "raw": msg,
         }
-        self._write(series, "trade", rec)
-        self.trades_logged += 1
+        if self._write(series, "trade", rec):
+            self.trades_logged += 1
 
 
 class Reconnect(Exception):
@@ -352,19 +391,29 @@ async def run_connection(rec, tickers, deadline_ms):
                 rec.log_trade(m["msg"], recv_ms)
 
 
+def heartbeat_fields(rec, last_b, last_t):
+    """One heartbeat line. Pure so the row-age signal is testable without
+    running the event loop (GAP 2026-12-04)."""
+    bps = (rec.books_logged - last_b) / HEARTBEAT_S
+    tps = (rec.trades_logged - last_t) / HEARTBEAT_S
+    # row_age_s: age of the last row ACTUALLY written; -1.0 when none ever
+    # landed. A stale file must be visible here, not inferred from silence.
+    age_s = ((now_ms() - rec.last_write_ms) / 1000.0
+             if rec.last_write_ms else -1.0)
+    return (
+        "HEARTBEAT books_logged=%d trades_logged=%d books/s=%.1f trades/s=%.1f "
+        "seq_gaps=%d tickers=%d row_age_s=%.1f write_fails=%d"
+        % (rec.books_logged, rec.trades_logged, bps, tps, rec.seq_gaps,
+           rec.tick_count, age_s, rec.write_fails)
+    )
+
+
 async def heartbeat(rec):
     last_b = last_t = 0
     while True:
         await asyncio.sleep(HEARTBEAT_S)
-        bps = (rec.books_logged - last_b) / HEARTBEAT_S
-        tps = (rec.trades_logged - last_t) / HEARTBEAT_S
+        log(heartbeat_fields(rec, last_b, last_t))
         last_b, last_t = rec.books_logged, rec.trades_logged
-        log(
-            "HEARTBEAT books_logged=%d trades_logged=%d books/s=%.1f trades/s=%.1f "
-            "seq_gaps=%d tickers=%d"
-            % (rec.books_logged, rec.trades_logged, bps, tps, rec.seq_gaps,
-               rec.tick_count)
-        )
 
 
 async def main():

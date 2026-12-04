@@ -166,3 +166,103 @@ def test_active_file_keeps_writing_while_retention_runs(tmp_path, monkeypatch):
     assert elapsed < 5.0, "writes waited on retention: %.1fs" % elapsed
     release.set()
     _drain()
+
+
+class _BoomFile:
+    """A file handle whose write() fails the way a full volume does."""
+
+    def __init__(self, err):
+        self.err = err
+        self.name = "boom_kxbtc15m.jsonl"
+
+    def write(self, _s):
+        raise self.err
+
+    def flush(self):
+        raise self.err
+
+    def close(self):
+        pass
+
+
+def test_write_oserror_is_logged_and_never_kills_the_loop(tmp_path, monkeypatch):
+    """GAP 2026-12-04: a write that raises OSError must be logged with its
+    path and errno, must not increment the logged counters, and must not
+    propagate into the event loop."""
+    monkeypatch.setattr(MOD, "OUT_DIR", str(tmp_path))
+    monkeypatch.setattr(MOD, "LOG_PATH", str(tmp_path / "recorder.log"))
+    rec = MOD.Recorder()
+    rec.files[("KXBTC15M", "book")] = _BoomFile(
+        OSError(28, "No space left on device"))
+    rec._size_checked[("KXBTC15M", "book")] = MOD.now_ms()  # inside the window
+    got = rec._write("KXBTC15M", "book", {"i": 1})
+    assert got is False                       # the row did not land
+    assert rec.books_logged == 0 and rec.trades_logged == 0
+    assert rec.write_fails == 1
+    lines = (tmp_path / "recorder.log").read_text().splitlines()
+    assert any("WRITE_FAIL" in l and "No space left on device" in l
+               and "book_kxbtc15m.jsonl" in l for l in lines)
+
+
+def test_counter_counts_rows_written_not_rows_received(tmp_path, monkeypatch):
+    """GAP 2026-12-04: books_logged/trades_logged used to count attempted
+    writes, so a failing path still reported a healthy capture rate."""
+    monkeypatch.setattr(MOD, "OUT_DIR", str(tmp_path))
+    monkeypatch.setattr(MOD, "LOG_PATH", str(tmp_path / "recorder.log"))
+    monkeypatch.setattr(MOD, "ROLL_BYTES", 1 << 30)
+    rec = MOD.Recorder()
+    rec.books["KXBTC15M-26DEC040645-45"] = {"yes": {45: 100}, "no": {54: 100}}
+    rec.log_book("KXBTC15M-26DEC040645-45", 1_000_000)
+    assert rec.books_logged == 1
+    rec.files[("KXBTC15M", "book")] = _BoomFile(OSError(28, "No space left"))
+    rec._size_checked[("KXBTC15M", "book")] = MOD.now_ms()  # inside the window
+    rec.log_book("KXBTC15M-26DEC040645-45", 1_000_001)
+    assert rec.books_logged == 1              # the failed write is NOT counted
+    assert rec.write_fails == 1
+
+
+def test_row_age_signal_reports_a_stale_file(tmp_path):
+    """GAP 2026-12-04: the heartbeat must carry the age of the last written
+    row so a silent write path cannot look healthy."""
+    rec = MOD.Recorder()
+    stale = MOD.now_ms() - 600_000
+    rec.last_write_ms = stale
+    rec.write_fails = 3
+    line = MOD.heartbeat_fields(rec, 0, 0)
+    assert "row_age_s=600.0" in line
+    assert "write_fails=3" in line
+    fresh = MOD.Recorder()
+    assert "row_age_s=-1.0" in MOD.heartbeat_fields(fresh, 0, 0)
+
+
+def test_roll_failure_drops_the_handle_instead_of_caching_it(tmp_path,
+                                                             monkeypatch):
+    """GAP 2026-12-04: the bare `except OSError: pass` in the roll branch
+    left a closed handle cached, so every later write for the family failed
+    silently. The handle must be dropped so the next write reopens."""
+    monkeypatch.setattr(MOD, "OUT_DIR", str(tmp_path))
+    monkeypatch.setattr(MOD, "LOG_PATH", str(tmp_path / "recorder.log"))
+    monkeypatch.setattr(MOD, "ROLL_BYTES", 1)  # any byte rotates
+    rec = MOD.Recorder()
+    fp = rec._fh("KXBTC15M", "book")
+    fp.write('{"x":1}\n')
+    fp.flush()
+    rec._size_checked[("KXBTC15M", "book")] = 0
+    real_open = open
+
+    def boom_open(path, mode="r", *a, **k):
+        if mode == "a" and str(path).endswith("book_kxbtc15m.jsonl"):
+            raise OSError(28, "No space left on device")
+        return real_open(path, mode, *a, **k)
+
+    monkeypatch.setattr("builtins.open", boom_open)
+    out = rec._fh("KXBTC15M", "book")
+    assert out is None
+    assert ("KXBTC15M", "book") not in rec.files  # nothing stale is cached
+    lines = (tmp_path / "recorder.log").read_text().splitlines()
+    assert any("ROLL_FAIL" in l for l in lines)
+    monkeypatch.undo()
+    # the next write reopens from scratch and lands
+    assert rec._write("KXBTC15M", "book", {"i": 2}) is True
+    assert rec.books_logged == 0  # _write does not count; log_book does
+    _drain()
