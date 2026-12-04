@@ -981,8 +981,23 @@ _CONFIG_HASH_EXCLUDED = frozenset({
 
 
 def config_hash() -> str:
-    """Hash resolved trading config, excluding adapters, secrets and state paths."""
+    """Hash resolved trading config, excluding adapters, secrets and state paths.
+
+    The fingerprint must be identical in every process with the same resolved
+    values: container element order (set iteration is PYTHONHASHSEED-dependent)
+    and value type (1 vs True vs 1.0, list vs tuple) are canonicalised, so a
+    hash change always means a material config change.
+    """
     import hashlib
+    import json
+
+    def _canonical(value) -> str:
+        if isinstance(value, (set, frozenset)):
+            # shortcut: sorted repr keeps set order hash-seed independent
+            return json.dumps(sorted(repr(v) for v in value))
+        if isinstance(value, (list, tuple, dict)):
+            return json.dumps(value, sort_keys=True, default=str)
+        return repr(value)
 
     items = []
     for key in sorted(globals()):
@@ -992,13 +1007,10 @@ def config_hash() -> str:
                 part in key for part in ("KEY", "SECRET", "TOKEN", "PASSWORD", "CREDENTIAL")):
             continue
         value = globals()[key]
-        if value is None or isinstance(value, (str, int, float, bool)):
-            items.append(f"{key}={value}")
-        elif isinstance(value, (list, tuple, dict, set, frozenset)):
+        if value is None or isinstance(value, (str, int, float, bool, list, tuple, dict, set, frozenset)):
             # List/dict settings (TARGET_SERIES, bands, venue maps) are trading
             # decisions too; a live start must not drift from the dry reference.
-            import json
-            items.append(f"{key}={json.dumps(value, sort_keys=True, default=str)}")
+            items.append(f"{key}={type(value).__name__}:{_canonical(value)}")
     return hashlib.sha256("|".join(items).encode()).hexdigest()[:16]
 
 

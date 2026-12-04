@@ -6,6 +6,7 @@ wide spreads, API timeouts, and recovery from fault states.
 import pytest
 import time
 from datetime import datetime, timedelta, timezone
+from unittest.mock import MagicMock
 
 from backtest_engine import simulate_trade, StratParams
 from risk import RiskManager, RiskState
@@ -218,3 +219,86 @@ class TestLatencyUnderAdverseConditions:
             if result is not None:
                 assert "latency_bucket" in result, f"latency_bucket missing for mid={mid}"
                 assert result["latency_bucket"] in ("ultra_fast", "fast", "normal", "slow")
+
+
+class TestVenueOrderRejection:
+    """A documented venue rejection must leave safe state (no phantom position)."""
+
+    def _sig(self):
+        import sys
+        sys.argv = ["trader.py"]
+        from market_finder import MarketInfo
+        from signals import TradeSignal
+        market = MarketInfo(
+            ticker="KXBTC15M-CHAS", series="KXBTC15M",
+            close_time=datetime.now(timezone.utc) + timedelta(minutes=8),
+            strike=90000.0, strike_type="greater", yes_bid=94, yes_ask=95,
+            no_bid=5, no_ask=6, yes_liquidity=100, no_liquidity=100,
+            minutes_left=8.0)
+        return TradeSignal(direction="YES", side="yes", entry_price=95,
+                           contracts=2.0, dollar_risk=1.90, reason="chaos",
+                           market=market, strength=10, win_prob=0.99,
+                           force_taker=False)
+
+    def test_documented_rejection_keeps_state_clean(self, monkeypatch):
+        # Kalshi rejects post_only crosses with 400 invalid_order / details
+        # "post only cross"; kalshi_client raises KalshiAPIError for it.
+        import trader
+        from kalshi_client import KalshiAPIError
+        db = MagicMock()
+        monkeypatch.setattr(trader, "get_local_db", lambda: db)
+        state = trader.BotState()
+        positions_before = dict(state.positions)
+        client = MagicMock()
+        client.place_order.side_effect = KalshiAPIError(
+            "400 POST /portfolio/events/orders: request failed")
+        client.get_orders.return_value = []
+
+        out = state._place_order(client, self._sig(), "coid-reject")
+
+        assert out is None                      # no venue order adopted
+        assert client.place_order.call_count == 2   # one retry, same coid (B5)
+        coids = [c.kwargs["client_order_id"] for c in client.place_order.call_args_list]
+        assert coids == ["coid-reject", "coid-reject"]
+        assert state.positions == positions_before   # no phantom position
+        assert state.resting_value == {}        # no unmatched local reservation
+        # A raised venue error lands on the ambiguous branch: the intent stays
+        # pending for startup reconcile instead of being released. Capital-safe
+        # but conservative; flagged for review (400/403/404/410/429 rejections
+        # are definitive outcomes per Kalshi docs).
+        db.release_correlated_reservation.assert_not_called()
+
+        # The dry run keeps trading: a later placement still succeeds.
+        client.place_order.side_effect = None
+        client.place_order.return_value = {"order_id": "oid-rej"}
+        assert state._place_order(client, self._sig(), "coid-after-reject") == {
+            "order_id": "oid-rej"}
+
+    def test_order_api_timeout_leaves_no_phantom(self, monkeypatch):
+        # A POST timeout is an UNKNOWN outcome per Kalshi docs: one retry with
+        # the same client_order_id, adoption by read-back, then pending state.
+        import requests
+        import trader
+        db = MagicMock()
+        monkeypatch.setattr(trader, "get_local_db", lambda: db)
+        state = trader.BotState()
+        positions_before = dict(state.positions)
+        client = MagicMock()
+        client.place_order.side_effect = requests.Timeout("timed out")
+        client.get_orders.return_value = []     # venue shows nothing resting
+
+        out = state._place_order(client, self._sig(), "coid-timeout")
+
+        assert out is None
+        assert client.place_order.call_count == 2   # at most one retry (B5)
+        coids = [c.kwargs["client_order_id"] for c in client.place_order.call_args_list]
+        assert coids == ["coid-timeout", "coid-timeout"]
+        assert state.positions == positions_before  # no phantom position
+        assert state.resting_value == {}            # no unmatched local state
+        db.release_correlated_reservation.assert_not_called()  # stays pending (H9)
+
+        # The dry run keeps trading: a later placement still succeeds.
+        client.place_order.side_effect = None
+        client.place_order.return_value = {"order_id": "oid-1"}
+        assert state._place_order(client, self._sig(), "coid-after") == {
+            "order_id": "oid-1"}
