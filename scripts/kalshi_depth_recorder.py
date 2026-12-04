@@ -1,0 +1,353 @@
+#!/usr/bin/env python3
+# EVIDENCE-PLANE RECORDER OF RECORD - Kalshi depth/trade top-of-book capture.
+#
+# This tracked file is the version of record: it is reviewed, gated and
+# versioned. The long-running capture that has produced this data since
+# 2026-12-03 launches from /tmp/opencode/kalshi_depth_recorder.py, which is
+# now a delegation shim that runpy-executes this file (same PID, argv, env;
+# the wrapper sets cwd=/tmp/opencode/HydrogenBot and
+# PYTHONPATH=/tmp/opencode/HydrogenBot). The retention hook inside __roll__
+# (import recorder_retention / recorder_retention.retain(path)) is part of
+# the recorded behaviour as of de76f6d, not an optional add-on.
+"""Real Kalshi top-of-book SIZE capture via public WebSocket.
+
+Subscribes to orderbook_delta + trade for open KXBTC15M/KXETH15M markets.
+Maintains a local book from snapshot+deltas and appends per-update top-of-book
+lines (with REAL sizes) to per-series jsonl files. Public data only, no auth,
+no orders. Reconnects on seq gap, 60s silence, or every 5 min ticker refresh.
+"""
+import asyncio
+import base64
+import json
+import os
+
+ROLL_BYTES = int(os.environ.get('RECORDER_ROLL_MB', '400')) * 1024 * 1024
+
+def __roll__(path: str) -> None:
+    """Rotate at the configured cap: path -> path.1, so a full disk never
+    kills the recorder again (reviewer condition C3 / 2026-12-03 ENOSPC)."""
+    try:
+        if os.path.getsize(path) >= ROLL_BYTES:
+            for i in range(5, 0, -1):
+                src, dst = f"{path}.{i}", f"{path}.{i + 1}"
+                if os.path.exists(src):
+                    os.replace(src, dst)
+            os.replace(path, path + ".1")
+            import recorder_retention
+            recorder_retention.retain(path)
+    except OSError:
+        pass
+import time
+import urllib.request
+
+import websockets
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding
+
+BASE = "https://api.elections.kalshi.com/trade-api/v2"
+WS_HOST = "external-api-ws.kalshi.com"
+WS_URL = "wss://%s/trade-api/ws/v2" % WS_HOST
+WS_PATH = "/trade-api/ws/v2"
+KEY_PATH = os.path.expanduser("~/.secrets/kalshi_private.pem")
+
+
+def ws_auth_headers():
+    """RSA-PSS signed handshake headers (docs: WS auth required even for
+    public channels; read-only market data use only, never logged)."""
+    key_id = None
+    env_path = "/opt/superbot/.env"
+    if os.path.exists(env_path):
+        with open(env_path) as f:
+            for line in f:
+                if line.startswith("KALSHI_KEY_ID="):
+                    key_id = line.split("=", 1)[1].strip().strip('"')
+    if not key_id or not os.path.exists(KEY_PATH):
+        return {}
+    with open(KEY_PATH, "rb") as f:
+        privkey = serialization.load_pem_private_key(f.read(), password=None)
+    ts_ms = str(now_ms())
+    msg = ("%sGET%s" % (ts_ms, WS_PATH)).encode()
+    sig = privkey.sign(
+        msg,
+        padding.PSS(mgf=padding.MGF1(hashes.SHA256()),
+                    salt_length=padding.PSS.DIGEST_LENGTH),
+        hashes.SHA256(),
+    )
+    return {
+        "KALSHI-ACCESS-KEY": key_id,
+        "KALSHI-ACCESS-SIGNATURE": base64.b64encode(sig).decode(),
+        "KALSHI-ACCESS-TIMESTAMP": ts_ms,
+    }
+OUT_DIR = "/tmp/opencode/collected/kalshi_depth"
+SERIES = ["KXBTC15M", "KXETH15M"]
+REFRESH_S = 300
+SILENCE_S = 60
+HEARTBEAT_S = 60
+
+os.makedirs(OUT_DIR, exist_ok=True)
+LOG_PATH = os.path.join(OUT_DIR, "recorder.log")
+PID_PATH = os.path.join(OUT_DIR, "recorder.pid")
+
+
+def now_ms():
+    return int(time.time() * 1000)
+
+
+def log(msg):
+    with open(LOG_PATH, "a") as f:
+        f.write("%d %s\n" % (now_ms(), msg))
+        f.flush()
+
+
+def discover():
+    tickers = set()
+    for s in SERIES:
+        url = "%s/markets?series_ticker=%s&status=open&limit=100" % (BASE, s)
+        try:
+            req = urllib.request.Request(url, headers={"Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                data = json.load(r)
+            for m in data.get("markets", []):
+                tickers.add(m["ticker"])
+        except Exception as e:
+            log("DISCOVER_ERR series=%s err=%r" % (s, e))
+    return sorted(tickers)
+
+
+class Recorder:
+    def __init__(self):
+        self.books = {}  # ticker -> {"yes": {cents: size}, "no": {...}}
+        self.files = {}
+        self.books_logged = 0
+        self.trades_logged = 0
+        self.seq_gaps = 0
+        self.tick_count = 0
+
+    def _fh(self, series, kind):
+        key = (series, kind)
+        fp = self.files.get(key)
+        if fp is None:
+            path = os.path.join(OUT_DIR, "%s_%s.jsonl" % (kind, series.lower()))
+            __roll__(path)
+            fp = open(path, "a")
+            self.files[key] = fp
+            return fp
+        try:
+            if os.path.getsize(fp.name) >= ROLL_BYTES:
+                fp.close()
+                __roll__(fp.name)
+                self.files[key] = open(fp.name, "a")
+        except OSError:
+            pass
+        return self.files[key]
+
+    def _series(self, ticker):
+        for s in SERIES:
+            if ticker.startswith(s):
+                return s
+        return None
+
+    @staticmethod
+    def _fp(s):
+        # fixed-point "300.00" contract counts -> exact int centi-contracts
+        return int(round(float(s) * 100))
+
+    @staticmethod
+    def _contracts(n):
+        return n / 100.0
+
+    def _write(self, series, kind, rec):
+        fh = self._fh(series, kind)
+        fh.write(json.dumps(rec, separators=(",", ":")) + "\n")
+        fh.flush()
+
+    def _top(self, ticker):
+        b = self.books.get(ticker)
+        if not b:
+            return None
+        bids = sorted(b["yes"].items(), key=lambda kv: -kv[0])[:2]
+        # NO bids at no_price are YES asks at 100 - no_price (cents)
+        asks = sorted(
+            ((100 - p, s) for p, s in b["no"].items()), key=lambda kv: kv[0]
+        )[:2]
+        return bids, asks
+
+    def log_book(self, ticker, recv_ms):
+        series = self._series(ticker)
+        if not series:
+            return
+        top = self._top(ticker)
+        if top is None:
+            return
+        bids, asks = top
+        yb = bids[0][0] if bids else None
+        ybs = self._contracts(bids[0][1]) if bids else None
+        ya = asks[0][0] if asks else None
+        yas = self._contracts(asks[0][1]) if asks else None
+        rec = {
+            "ts": recv_ms,
+            "ticker": ticker,
+            "yes_bid": yb,
+            "yes_bid_size": ybs,
+            "yes_ask": ya,
+            "yes_ask_size": yas,
+            "bid_l1": yb,
+            "bid_s1": ybs,
+            "ask_l1": ya,
+            "ask_s1": yas,
+        }
+        self._write(series, "book", rec)
+        self.books_logged += 1
+
+    def apply_snapshot(self, msg):
+        t = msg["market_ticker"]
+        book = {"yes": {}, "no": {}}
+        for side, key in (("yes", "yes_dollars_fp"), ("no", "no_dollars_fp")):
+            for price_s, size_s in msg.get(key, []) or []:
+                p = int(round(float(price_s) * 100))
+                book[side][p] = self._fp(size_s)
+        self.books[t] = book
+
+    def apply_delta(self, msg):
+        t = msg["market_ticker"]
+        if t not in self.books:
+            # delta without a local book: cannot reconstruct silently
+            return False
+        side = msg["side"]
+        p = int(round(float(msg["price_dollars"]) * 100))
+        d = self._fp(msg["delta_fp"])
+        lvl = self.books[t][side]
+        lvl[p] = lvl.get(p, 0) + d
+        if lvl[p] <= 0:
+            lvl.pop(p, None)
+        return True
+
+    def log_trade(self, msg, recv_ms):
+        t = msg.get("market_ticker", "")
+        series = self._series(t)
+        if not series:
+            return
+        rec = {
+            "ts": msg.get("ts_ms", recv_ms),
+            "recv_ts": recv_ms,
+            "ticker": t,
+            "price": int(round(float(msg["yes_price_dollars"]) * 100))
+            if isinstance(msg.get("yes_price_dollars"), str)
+            else msg.get("price"),
+            "size": self._contracts(self._fp(msg["count_fp"]))
+            if msg.get("count_fp") else msg.get("size"),
+            "side": msg.get("taker_side", msg.get("side")),
+            "raw": msg,
+        }
+        self._write(series, "trade", rec)
+        self.trades_logged += 1
+
+
+class Reconnect(Exception):
+    pass
+
+
+async def run_connection(rec, tickers, deadline_ms):
+    headers = ws_auth_headers()
+    if not headers:
+        log("AUTH_UNAVAILABLE: no key id / private key, cannot pass WS handshake")
+    async with websockets.connect(WS_URL, max_size=2**23,
+                                  additional_headers=headers) as ws:
+        log("CONNECTED tickers=%d" % len(tickers))
+        sub = {
+            "id": 1,
+            "cmd": "subscribe",
+            "params": {
+                "channels": ["orderbook_delta", "trade"],
+                "market_tickers": tickers,
+            },
+        }
+        await ws.send(json.dumps(sub))
+        last_seq = {}  # sid -> seq
+        while True:
+            if now_ms() > deadline_ms:
+                raise Reconnect("refresh")
+            try:
+                raw = await asyncio.wait_for(ws.recv(), timeout=SILENCE_S)
+            except asyncio.TimeoutError:
+                raise Reconnect("silence")
+            recv_ms = now_ms()
+            try:
+                m = json.loads(raw)
+            except Exception:
+                log("BAD_JSON len=%d" % len(raw))
+                continue
+            typ = m.get("type")
+            if typ in ("subscribed", "ok"):
+                log("SUBSCRIBED sid=%s" % m.get("sid"))
+                continue
+            if typ == "error":
+                log("WS_ERROR %s" % json.dumps(m)[:300])
+                raise Reconnect("error")
+            if typ == "unsubscribed":
+                log("UNSUBSCRIBED %s" % json.dumps(m)[:200])
+                raise Reconnect("unsubscribed")
+            if typ not in ("orderbook_snapshot", "orderbook_delta", "trade"):
+                continue
+            sid = m.get("sid")
+            seq = m.get("seq")
+            if sid is not None and seq is not None:
+                exp = last_seq.get(sid)
+                if exp is not None and seq != exp + 1:
+                    rec.seq_gaps += 1
+                    log("SEQ_GAP sid=%s expected=%d got=%s" % (sid, exp + 1, seq))
+                    raise Reconnect("seq_gap")
+                last_seq[sid] = seq
+            if typ == "orderbook_snapshot":
+                rec.apply_snapshot(m["msg"])
+                rec.log_book(m["msg"]["market_ticker"], recv_ms)
+            elif typ == "orderbook_delta":
+                if rec.apply_delta(m["msg"]):
+                    rec.log_book(m["msg"]["market_ticker"], recv_ms)
+            elif typ == "trade":
+                rec.log_trade(m["msg"], recv_ms)
+
+
+async def heartbeat(rec):
+    last_b = last_t = 0
+    while True:
+        await asyncio.sleep(HEARTBEAT_S)
+        bps = (rec.books_logged - last_b) / HEARTBEAT_S
+        tps = (rec.trades_logged - last_t) / HEARTBEAT_S
+        last_b, last_t = rec.books_logged, rec.trades_logged
+        log(
+            "HEARTBEAT books_logged=%d trades_logged=%d books/s=%.1f trades/s=%.1f "
+            "seq_gaps=%d tickers=%d"
+            % (rec.books_logged, rec.trades_logged, bps, tps, rec.seq_gaps,
+               rec.tick_count)
+        )
+
+
+async def main():
+    with open(PID_PATH, "w") as f:
+        f.write(str(os.getpid()))
+    rec = Recorder()
+    hb = asyncio.create_task(heartbeat(rec))
+    while True:
+        tickers = discover()
+        rec.tick_count = len(tickers)
+        if not tickers:
+            log("NO_OPEN_MARKETS waiting 60s")
+            await asyncio.sleep(60)
+            continue
+        deadline = now_ms() + REFRESH_S * 1000
+        try:
+            await run_connection(rec, tickers, deadline)
+        except Reconnect as e:
+            log("RECONNECT reason=%s" % e)
+        except Exception as e:
+            log("CONN_ERR %s" % str(e)[:200])
+        await asyncio.sleep(2)
+    hb.cancel()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass
