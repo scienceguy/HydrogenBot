@@ -13,7 +13,33 @@ filesystem's free space and warns below a threshold (RETENTION_DISK_LOW).
 retain_async() runs that whole job on a worker thread instead of the caller's
 thread: the recorders call it from an asyncio event loop and one rotation is
 worth tens of seconds of blocking (AUDIT 11, 2026-12-04).
+
+ANALYSIS LOCKFILE (Delta, 2026-12-04). A multi-hour analysis over the
+evidence plane outlives retention's cold-segment life (keep=3 is ~47 min of
+BTC book at the measured 282.6 KB/s, and a restart burns one cold lifetime
+per family with zero new bytes), so an analysis can pin the segments it
+intends to read. Retention is never blocked by a lock - a lock is an
+optimisation, so any read failure falls through to the normal behaviour.
+
+Lock shape (written by ANALYSES, e.g. tools/, never by retention), one JSON
+object per lock file /tmp/opencode/analysis/<name>.lock
+(RECORDER_LOCK_DIR overrides the directory), written atomically
+(tmp + os.replace) and REWRITTEN with a fresh heartbeat_ts on every pass:
+
+    {"analysis": "<name>", "created_ts": <epoch>, "heartbeat_ts": <epoch>,
+     "ttl_hours": 6, "pid": <int>, "recorder": "kalshi-depth",
+     "segments": ["/abs/path/book_kxbtc15m.jsonl",
+                  "/abs/path/book_kxbtc15m.jsonl.1.zst"]}
+
+segments are absolute paths exactly as they appear in family_segments()
+plus the active file. The analysis removes its lock on exit (finally:); a
+crash leaves the lock file to the TTL. A lock is STALE (ignored, and swept
+off disk on the next read so the lock dir cannot grow forever) when its
+heartbeat is older than ttl_hours (RECORDER_LOCK_TTL_HOURS, default 6) OR
+its pid is dead - a bounded disk hold, never an infinite pin.
 """
+import errno
+import json
 import logging
 import os
 import subprocess
@@ -24,6 +50,8 @@ DEFAULT_KEEP_SEGMENTS = 3      # active file + newest (N-1) cold segments
 DEFAULT_COMPRESS_AGE_HOURS = 0  # 0 = compress as soon as the segment is cold
 DEFAULT_MIN_FREE_GB = 2.0      # warn when the recorder volume has less headroom than this
 DEFAULT_MIN_FREE_PCT = 15.0    # ...or less than this share of the volume free
+DEFAULT_LOCK_DIR = "/tmp/opencode/analysis"  # where analyses write their .lock files
+DEFAULT_LOCK_TTL_HOURS = 6.0   # a lock older than this is stale even with a live pid
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +70,80 @@ def min_free_gb():
 
 def min_free_pct():
     return float(os.environ.get("RECORDER_MIN_FREE_PCT", DEFAULT_MIN_FREE_PCT))
+
+
+def lock_dir():
+    return os.environ.get("RECORDER_LOCK_DIR", DEFAULT_LOCK_DIR)
+
+
+def lock_ttl_hours():
+    return float(os.environ.get("RECORDER_LOCK_TTL_HOURS", DEFAULT_LOCK_TTL_HOURS))
+
+
+def _pid_alive(pid):
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except OSError as e:
+        # ESRCH: no such process. EPERM: it exists but is not ours.
+        return e.errno == errno.EPERM
+    return True
+
+
+def adopt_orphan_zst(path):
+    """Adopt a pre-convention orphan <base>.zst as <base>.0.zst so
+    family_segments() sees it as the OLDEST segment: it is counted against
+    keep, so the keep loop (zsts[keep:]) deletes it LAST, never pruning the
+    two live orphans (93.9MB and 34.6MB, 2026-12-03) while
+    .pre_intfix.zst archives stay invisible. EXACT-NAME match only: any other
+    suffixed archive is deliberate and stays untouched. A rename failure is
+    not retention's business: the orphan simply stays unmanaged."""
+    try:
+        src = os.path.join(
+            os.path.dirname(path) or ".", os.path.basename(path) + ".zst")
+        dst = src[:-4] + ".0.zst"
+        if os.path.exists(src) and not os.path.exists(dst):
+            os.replace(src, dst)
+    except OSError:
+        pass
+
+
+def read_locks():
+    """The absolute paths pinned by LIVE analysis locks, one pass over the
+    lock dir (RECORDER_LOCK_DIR). Every stale lock (heartbeat older than its
+    ttl_hours, RECORDER_LOCK_TTL_HOURS as the default, OR a dead pid) is
+    swept off disk here so the lock dir cannot grow forever.
+    NEVER RAISES: a lock is an optimisation, so a missing dir, an unreadable
+    or malformed lock yields no pins and retention proceeds normally."""
+    pinned = set()
+    try:
+        now = time.time()
+        default_ttl = lock_ttl_hours()
+        for name in os.listdir(lock_dir()):
+            if not name.endswith(".lock"):
+                continue
+            p = os.path.join(lock_dir(), name)
+            try:
+                with open(p, "r") as f:
+                    lock = json.load(f)
+                if not isinstance(lock, dict):
+                    continue
+                hb = float(lock.get("heartbeat_ts", 0.0))
+                ttl_h = float(lock.get("ttl_hours", default_ttl))
+                segments = lock.get("segments") or []
+                if _pid_alive(lock.get("pid")) and now - hb < ttl_h * 3600.0:
+                    pinned.update(
+                        os.path.abspath(s) for s in segments
+                        if isinstance(s, str)
+                    )
+                else:
+                    os.unlink(p)  # stale: ignored AND swept
+            except (OSError, ValueError, TypeError, AttributeError):
+                continue  # a bad lock pins nothing and is never deleted
+    except OSError:
+        pass
+    return pinned
 
 
 def check_headroom(path, log_fn=None):
@@ -252,12 +354,16 @@ def retain(path, log=None, zstd_bin="zstd"):
 
 
 def _retain(path, log, zstd_bin):
+    adopt_orphan_zst(path)
     if not compressor_ok(zstd_bin):
         if log:
             log("RETENTION_SKIPPED no_zstd path=%s" % path)
         return
     if not os.access(os.path.dirname(path) or ".", os.W_OK):
         return
+    # one lock pass per retain() call; pinned segments are neither
+    # compressed nor pruned (an analysis is reading them)
+    pinned = read_locks()
     # active absent (mid-rotation): age gate against wall clock, not mtime
     now = os.path.getmtime(path) if os.path.exists(path) else time.time()
     age_hours = compress_age_hours()
@@ -266,6 +372,10 @@ def _retain(path, log, zstd_bin):
         if not raw_name:
             continue
         raw_path = os.path.join(os.path.dirname(path) or ".", raw_name)
+        if os.path.abspath(raw_path) in pinned:
+            if log:
+                log("RETENTION_PINNED path=%s" % raw_path)
+            continue
         try:
             age_h = (now - os.path.getmtime(raw_path)) / 3600.0
         except OSError:
@@ -278,13 +388,16 @@ def _retain(path, log, zstd_bin):
     keep = keep_segments() - 1  # the active file itself counts as one
     if keep <= 0:
         return
-    zsts = sorted(
-        (i for i, e in family_segments(path).items() if "compressed" in e)
-    )
+    family = family_segments(path)
+    zsts = sorted(i for i, e in family.items() if "compressed" in e)
     for idx in zsts[keep:]:
-        entry = family_segments(path)[idx]
+        entry = family[idx]
         zst_path = os.path.join(
             os.path.dirname(path) or ".", entry["compressed"])
+        if os.path.abspath(zst_path) in pinned:
+            if log:
+                log("RETENTION_PINNED path=%s" % zst_path)
+            continue
         try:
             os.unlink(zst_path)
             if log:
