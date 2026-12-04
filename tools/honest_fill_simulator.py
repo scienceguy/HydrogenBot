@@ -70,7 +70,7 @@ MONTHS = {m: i for i, m in enumerate(
     ["JAN", "FEB", "MAR", "APR", "MAY", "JUN",
      "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"], start=1)}
 TICKER_RE = re.compile(
-    r"^KXBTC15M-(\d{2})([A-Z]{3})(\d{2})(\d{2})(\d{2})-\d{2}$")
+    r"^KX[A-Z0-9]+15M-(\d{2})([A-Z]{3})(\d{2})(\d{2})(\d{2})-\d{2}$")
 
 
 def ack_latency_ms(env=None):
@@ -86,7 +86,11 @@ def ack_latency_ms(env=None):
 
 
 def expiry_ms_from_ticker(ticker):
-    """Expiry epoch-ms parsed from the KXBTC15M ticker (ticker time is ET)."""
+    """Expiry epoch-ms parsed from a KX<ASSET>15M ticker (ticker time is ET).
+
+    Every 15-minute series shares this shape (KXBTC15M, KXETH15M, KXXRP15M...),
+    so a KXBTC15M-only regex silently dropped every other series' rows.
+    """
     m = TICKER_RE.match(ticker or "")
     if not m:
         return None

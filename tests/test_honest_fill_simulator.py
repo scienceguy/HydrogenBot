@@ -36,6 +36,17 @@ def test_expiry_parse_is_eastern_ticker_time():
     assert expiry_ms_from_ticker(None) is None
 
 
+def test_expiry_parse_covers_every_15m_series():
+    # Alpha's 2026-12-04 measurement: the KXBTC15M-only regex returned None
+    # for every KXETH15M/KXXRP15M ticker and the rows were silently dropped.
+    assert expiry_ms_from_ticker("KXETH15M-26DEC031545-45") == 1796330700000
+    assert expiry_ms_from_ticker("KXXRP15M-26DEC031545-45") == 1796330700000
+    assert expiry_ms_from_ticker("KXSOL15M-26DEC031545-45") == 1796330700000
+    # non-15m series and junk still rejected
+    assert expiry_ms_from_ticker("KXBTC1H-26DEC031545-45") is None
+    assert expiry_ms_from_ticker("KXETH15M-26DEC12BOGUS-45") is None
+
+
 def test_ack_latency_default_and_env():
     assert ack_latency_ms({}) == 20.0
     assert ack_latency_ms({}) != ack_latency_ms(
