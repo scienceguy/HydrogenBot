@@ -148,7 +148,11 @@ def _size(entry_cents: int, max_dollars: float, max_contracts: int = 0,
             return 0.0
     
     # Budget with the actual execution style and series fee schedule.
-    fee_per_contract = (fees.taker_fee_dollars(1.0, cost, series=series)
+    # Taker branch prices the cent grid the order actually pays (same call shape
+    # as risk.py kelly_size and the net-EV ranking at signals.py:1017):
+    # taker_fee_dollars is the raw 6dp model value, up to ~0.64c/contract below
+    # the executed fee, so dividing the budget by it sized too many contracts.
+    fee_per_contract = (fees.taker_fee_cents(1.0, cost) / 100.0
                         if taker else fees.maker_fee_dollars(1.0, cost, series=series))
     effective_cost = cost + fee_per_contract
 

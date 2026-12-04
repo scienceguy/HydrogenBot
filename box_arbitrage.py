@@ -542,7 +542,11 @@ def net_cross_venue_edge_cents(
         fee_a = (
             fees.maker_fee_dollars(contracts, opp.price_a, series=series_a)
             if maker_a
-            else fees.taker_fee_dollars(contracts, opp.price_a, series=series_a)
+            # Taker leg prices the executed cash shape trader._entry_fee_dollars
+            # uses: cash out on the cent grid minus the contract cost. The raw
+            # 6dp taker model under-prices the fill and inflates this edge.
+            else (fees.buy_cash_out(contracts, opp.price_a, taker=True, series=series_a)
+                  - contracts * opp.price_a)
         )
     elif opp.venue_a == "polymarket_us" and not maker_a:
         theta = float(getattr(config, "PM_TAKER_COEFFICIENT", 0.095))
@@ -553,7 +557,8 @@ def net_cross_venue_edge_cents(
         fee_b = (
             fees.maker_fee_dollars(contracts, opp.price_b, series=series_b)
             if maker_b
-            else fees.taker_fee_dollars(contracts, opp.price_b, series=series_b)
+            else (fees.buy_cash_out(contracts, opp.price_b, taker=True, series=series_b)
+                  - contracts * opp.price_b)
         )
     elif opp.venue_b == "polymarket_us" and not maker_b:
         theta = float(getattr(config, "PM_TAKER_COEFFICIENT", 0.095))

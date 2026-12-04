@@ -304,7 +304,10 @@ def calculate_net_ev(win_prob: float, entry_price_cents: int,
     q = 1.0 - win_prob
     
     # Net EV is dollars per contract; MIN_EV_EDGE_PCT=0.05 means 5c.
-    fee = (fees.taker_fee_dollars(1.0, p_dollars, series=series)
+    # Taker branch prices the cent grid the fill pays (risk.py kelly_size shape,
+    # matched to the signals net-EV at signals.py:1017); the raw 6dp taker model
+    # is the optimistic large-clip bound, not the executed fee.
+    fee = (fees.taker_fee_cents(1.0, p_dollars) / 100.0
            if aggressive_fill else fees.maker_fee_dollars(1.0, p_dollars, series=series))
 
     net_ev = win_prob * profit - q * loss - fee
@@ -504,7 +507,10 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
             binding.append(name)
     
     # Convert with fee-inclusive cash, then undo any cent-rounding overflow.
-    fee_per_contract = (fees.taker_fee_dollars(1.0, entry_price_dollars, series=inputs.series)
+    # Same executed cent-grid divisor as the net-EV gate above (risk.py shape):
+    # the raw 6dp taker model would buy one extra contract per ~$0.0025/contract
+    # of optimism before the cash clamp below removes it.
+    fee_per_contract = (fees.taker_fee_cents(1.0, entry_price_dollars) / 100.0
                         if taker else fees.maker_fee_dollars(1.0, entry_price_dollars, series=inputs.series))
     effective_price = entry_price_dollars + fee_per_contract
     size_contracts = int(size_dollars / effective_price) if effective_price > 0 else 0

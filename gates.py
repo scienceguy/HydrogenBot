@@ -368,7 +368,10 @@ def entry_fee(p: float, series: str | None = None,
     taker = ((config.GATES_FEE_TAKER or getattr(config, "AGGRESSIVE_FILL", False))
              if aggressive_fill is None else aggressive_fill)
     if taker:
-        return fees.taker_fee_dollars(1.0, p, series=series)
+        # Executed cent grid (risk.py kelly_size shape, same as the signals
+        # net-EV): the raw 6dp taker model under-prices the fill by up to
+        # ~0.64c/contract, which would slacken this gate's EV cushion.
+        return fees.taker_fee_cents(1.0, p) / 100.0
     return fees.maker_fee_dollars(1.0, p, series=series) if series else 0.0
 
 
