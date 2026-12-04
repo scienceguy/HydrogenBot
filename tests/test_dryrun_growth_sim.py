@@ -78,10 +78,12 @@ def _meta(book_minutes, yes_won):
 
 def test_market_at_takes_the_loaders_cent_quotes():
     # build_tickers stores cents (int); market_at passes them through as cents.
-    meta = _meta({8: _q(96, 96)}, True)
+    # 82/83 sits inside the operator's 70-85c entry band, so the converted
+    # book is one the production engine would actually quote on.
+    meta = _meta({8: _q(82, 83)}, True)
     m = MOD.market_at("KXBTC15M-x", meta, 8)
-    assert m.yes_bid == 96 and m.yes_ask == 96
-    assert m.no_bid == 4 and m.no_ask == 4      # complement of a quoted YES book
+    assert m.yes_bid == 82 and m.yes_ask == 83
+    assert m.no_bid == 17 and m.no_ask == 18     # complement of a quoted YES book
     assert m.minutes_left == 7                 # 15 - minute
     assert m.yes_liquidity == 2000 and m.no_liquidity == 2000  # per-side depth
 
@@ -99,10 +101,16 @@ def _q(bid, ask, vol=2000, spot=0.0, sigma=0.0):
 
 
 def _fav_book():
-    # The maker bid rests at 94c: high enough for the entry band, low enough
-    # for the modelled probability to clear the unchanged 5c net-EV floor.
-    book = {m: _q(94, 95, spot=104.0, sigma=0.003) for m in range(1, 15)}
-    book[14] = _q(93, 94, spot=104.0, sigma=0.003)  # ask comes down to us
+    # Maker book inside the operator's 70-85c band: bid 78 / ask 80.
+    # spot=104.0 vs strike=100.0 is a +400bps cushion, well clear of
+    # MAKER_MIN_SPOT_CUSHION_PCT (12bps), so the YES-side cushion gate passes.
+    # The 2c spread is required, not cosmetic: with a 1c book the YES favourite
+    # and the NO underdog reading of the same book score an identical net EV,
+    # and the engine then picks the side by binary rounding of the complement
+    # (1 - mid/100), which for a .5 mid resolves to the NO reading. Two cents
+    # of spread is the smallest book whose YES side wins that ranking.
+    book = {m: _q(78, 80, spot=104.0, sigma=0.003) for m in range(1, 15)}
+    book[14] = _q(77, 79, spot=104.0, sigma=0.003)  # ask comes down to us
     return book
 
 
@@ -116,7 +124,7 @@ def test_simulate_books_win_and_pnl_when_ask_comes_to_our_price():
     assert len(s.trades) == 1
     tr = s.trades[0]
     assert tr["side"] == "yes" and tr["won"] is True
-    assert tr["pnl"] > 0                        # paid ~98c, settled $1.00
+    assert tr["pnl"] > 0                        # paid ~79c, settled $1.00
     assert abs(s.cash - (35.0 - tr["cost"] + tr["revenue"])) < 1e-9
 
 
@@ -131,7 +139,8 @@ def test_simulate_books_loss_when_settlement_goes_against():
 
 
 def test_simulate_no_fill_when_ask_never_reaches_our_price():
-    book = {m: _q(94, 95, spot=104.0, sigma=0.003) for m in range(1, 15)}
+    # Same in-band 78/80 book as _fav_book with no ask coming down to 79c.
+    book = {m: _q(78, 80, spot=104.0, sigma=0.003) for m in range(1, 15)}
     meta = _meta(book, yes_won=True)
     tickers = {meta["ticker"]: meta}
     s = MOD.simulate(tickers, days_n=1, start_balance=35.0)
@@ -140,7 +149,12 @@ def test_simulate_no_fill_when_ask_never_reaches_our_price():
 
 
 def test_simulate_no_fill_when_volume_is_zero():
-    book = {m: _q(94, 95, vol=0, spot=102.0, sigma=0.003) for m in range(1, 15)}
+    # Phantom depth must not fill: the counterparty side carries no bids, so
+    # the resting order has nobody to trade with even though the quote and
+    # our own side's depth are real. (Zeroing both sides instead would only
+    # exercise the liquidity gate and the test could not fail.)
+    book = {m: dict(_q(78, 80, spot=104.0, sigma=0.003), no_vol=0)
+            for m in range(1, 15)}
     meta = _meta(book, yes_won=True)
     tickers = {meta["ticker"]: meta}
     s = MOD.simulate(tickers, days_n=1, start_balance=35.0)
@@ -152,8 +166,11 @@ def test_simulate_no_side_uses_the_no_ask_not_the_yes_ask():
     # (complement of the YES bid), so it fills only when the YES bid RISES to
     # 100 - entry. Checking the YES ask instead filled NO orders on books
     # where nothing had crossed into them.
-    book = {m: _q(5, 6, spot=96.0, sigma=0.003) for m in range(1, 15)}  # NO ask 95c
-    book[14] = _q(6, 7, spot=96.0, sigma=0.003)  # NO ask 94c; two-sided book
+    # YES bid 20c -> NO ask 80c: inside the operator's 70-85c band for the NO
+    # side, with spot 96.0 below the 100.0 strike so the NO cushion
+    # ((strike - spot) / strike = +400bps) clears MAKER_MIN_SPOT_CUSHION_PCT.
+    book = {m: _q(20, 21, spot=96.0, sigma=0.003) for m in range(1, 15)}
+    book[14] = _q(21, 22, spot=96.0, sigma=0.003)  # NO ask 79c; two-sided book
     meta = _meta(book, yes_won=False)
     tickers = {meta["ticker"]: meta}
     s = MOD.simulate(tickers, days_n=1, start_balance=35.0)
@@ -164,9 +181,10 @@ def test_simulate_no_side_uses_the_no_ask_not_the_yes_ask():
 
 
 def test_simulate_no_side_does_not_fill_on_a_low_yes_ask():
-    # YES ask 6c is NOT the NO ask: without the YES bid rising, a NO bid at
-    # 94c has no counterparty and must not fill (the old wrong check filled it).
-    book = {m: _q(5, 6, spot=96.0, sigma=0.003) for m in range(1, 15)}
+    # YES ask 21c is NOT the NO ask: without the YES bid rising to 21c, a NO
+    # bid at 79c has no counterparty and must not fill (the old wrong check
+    # filled it).
+    book = {m: _q(20, 21, spot=96.0, sigma=0.003) for m in range(1, 15)}
     meta = _meta(book, yes_won=False)
     tickers = {meta["ticker"]: meta}
     s = MOD.simulate(tickers, days_n=1, start_balance=35.0)
@@ -184,8 +202,8 @@ def _taker_collected(tmp_path, with_spot=True):
         rows.append({"series": "KXBTC15M", "ticker": "KXBTC15M-26NOV210230-30",
                      "minute": minute, "open_ts": 1_700_000_000,
                      "close_ts": 1_700_000_900, "floor_strike": 100.0,
-                     "yes_bid": 0.97, "yes_ask": 0.98, "yes_vol": 50,
-                     "no_bid": 0.02, "no_ask": 0.03, "no_vol": 50,
+                     "yes_bid": 0.82, "yes_ask": 0.83, "yes_vol": 50,
+                     "no_bid": 0.18, "no_ask": 0.17, "no_vol": 50,
                      **({"spot": 100.5, "sigma_per_min": 0.003}
                         if with_spot else {})})
     rows.append({"series": "KXBTC15M", "ticker": "KXBTC15M-26NOV210230-30",
@@ -299,14 +317,14 @@ def test_recorded_feed_pins_gates_and_restores_them():
 
 
 def _taker_meta(spot=104.0, sigma=0.003):
-    # YES ask 93c plus the 1c buffer leaves room for the unchanged 5c
-    # net-EV floor. At 96c even certainty cannot satisfy that floor.
-    book = {m: _q(92, 93, spot=spot, sigma=sigma) for m in range(1, 15)}
+    # YES ask 84c rests inside the operator's 70-85c band and, with the 1c
+    # aggressive buffer, still crosses at 85c, the top of that band. spot is
+    # 400bps above the strike, so the taker model gate prices a real edge.
+    book = {m: _q(83, 84, spot=spot, sigma=sigma) for m in range(1, 15)}
     return _meta(book, yes_won=True)
 
 
-def test_taker_replay_fills_at_the_ask_and_pays_the_taker_fee(monkeypatch):
-    monkeypatch.setattr(config, "ENTRY_BAND_MIN", 93)
+def test_taker_replay_fills_at_the_ask_and_pays_the_taker_fee():
     saved = config.AGGRESSIVE_FILL
     try:
         config.AGGRESSIVE_FILL = True
@@ -318,18 +336,18 @@ def test_taker_replay_fills_at_the_ask_and_pays_the_taker_fee(monkeypatch):
     assert s.fills == 1
     tr = s.trades[0]
     assert tr["side"] == "yes"
-    # crosses at the ask plus the aggressive buffer (ask 93c, buffer 1c)
-    assert tr["entry_price"] == 94
-    # taker pays the fee: cost is above the raw 94c x contracts.
-    assert tr["cost"] > 0.94 * tr["contracts"]
+    # crosses at the ask plus the aggressive buffer (ask 84c, buffer 1c)
+    assert tr["entry_price"] == 85
+    # taker pays the fee: cost is above the raw 85c x contracts.
+    assert tr["cost"] > 0.85 * tr["contracts"]
 
 
-def test_taker_replay_does_not_fill_without_depth(monkeypatch):
+def test_taker_replay_does_not_fill_without_depth():
     saved = config.AGGRESSIVE_FILL
     try:
         config.AGGRESSIVE_FILL = True
         # Nobody is bidding NO, so there is no counterparty for a taker lift.
-        book = {m: _q(94, 95, vol=0, spot=102.0, sigma=0.003)
+        book = {m: dict(_q(83, 84, spot=104.0, sigma=0.003), no_vol=0)
                 for m in range(1, 15)}
         meta = _meta(book, yes_won=True)
         s = MOD.simulate({meta["ticker"]: meta}, days_n=1, start_balance=35.0)
@@ -346,8 +364,8 @@ def _n_settled_windows(path, n, with_spot=True):
         for minute in range(8, 15):
             row = {"series": "KXBTC15M", "ticker": ticker, "minute": minute,
                    "open_ts": 1_700_000_000, "close_ts": 1_700_000_900,
-                   "floor_strike": 100.0, "yes_bid": 0.94, "yes_ask": 0.95,
-                   "yes_vol": 50, "no_bid": 0.05, "no_ask": 0.06, "no_vol": 50}
+                   "floor_strike": 100.0, "yes_bid": 0.83, "yes_ask": 0.84,
+                   "yes_vol": 50, "no_bid": 0.17, "no_ask": 0.16, "no_vol": 50}
             if with_spot:
                 row.update(spot=100.5, sigma_per_min=0.003)
             rows.append(row)

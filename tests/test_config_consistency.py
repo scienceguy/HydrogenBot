@@ -68,15 +68,15 @@ def test_env_override_still_takes_precedence(monkeypatch):
 
 
 def test_band_and_window_do_not_encode_two_different_strategies(monkeypatch):
-    """The 95-99c favourite band must be reachable inside the entry window.
+    """The operator-directed 70-85c favourite band must be internally coherent.
 
-    With VPS candle data (measure_edge --minutes 6 11) the 95-99c band has
-    18 quotes in this window, so a favourite entry can actually occur. If a
-    future change makes the window exclude the band's reachable range, the
-    strategy silently stops trading; this test is the tripwire.
+    Tripwire (kept from the 95-99c era): the band constants must stay ordered
+    and inside [70, 85] - the operator pivot of 2026-12-03. If a future change
+    drifts the band apart (e.g. max below min, or outside the pivot range),
+    the strategy silently stops trading; this test is the tripwire.
     """
     cfg = _reload(monkeypatch)
-    assert 85.0 <= cfg.MIN_YES_PRICE_CENTS <= cfg.MAX_YES_PRICE_CENTS <= 99.0
+    assert 70.0 <= cfg.MIN_YES_PRICE_CENTS <= cfg.MAX_YES_PRICE_CENTS <= 85.0
     assert cfg.ENTRY_WINDOW_START_MIN >= 3.0, (
         "entries before minute 3 elapsed are the untested final-minute regime")
 

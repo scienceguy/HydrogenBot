@@ -16,6 +16,17 @@ UNITS = {
         "poly_us_trader.py", "/etc/hydrogenbot/poly-us.env"),
 }
 
+# The sweep harness ships no live trading unit: hydrogenbot-sweep.service is a
+# dry-only walk-forward parameter recalibration job (tools.sweep_harness
+# --dry-run) that reads historical parquet and writes one JSON artifact. It
+# places no orders, holds no venue credentials and carries no EnvironmentFile,
+# so it is not held to the trading units' dry-hardening contract below; only
+# to being dry and being isolated to the HydrogenBot tree.
+SWEEP_UNITS = {"hydrogenbot-sweep.service"}
+
+# Every unit this repo ships is dry; a live unit appearing here is a defect.
+DRY_UNITS = set(UNITS) | SWEEP_UNITS
+
 
 def _raw(unit):
     path = DEPLOY / unit
@@ -106,15 +117,23 @@ def test_no_superbot_state_or_control_plane_sharing(unit):
 
 def test_no_hydrogenbot_live_unit_is_shipped():
     assert sorted(path.name for path in DEPLOY.glob("hydrogenbot*.service")) \
-        == sorted(UNITS)
+        == sorted(DRY_UNITS)
     for unit in UNITS:
         environment = _environment(unit)
         assert environment.get("KALSHI_CONFIRM_LIVE") == "false"
         assert environment.get("POLY_CONFIRM_LIVE") == "false"
+    # the sweep unit ships no live trading unit either: dry-run only, no live
+    # confirm flag, no venue credentials to confirm with.
+    sweep_argv = shlex.split(_service("hydrogenbot-sweep.service")["ExecStart"])
+    assert "--dry-run" in sweep_argv
+    assert "--live" not in sweep_argv
+    assert "KALSHI_CONFIRM_LIVE" not in _active("hydrogenbot-sweep.service")
+    assert "POLY_CONFIRM_LIVE" not in _active("hydrogenbot-sweep.service")
 
 
 def test_only_isolated_dry_units_are_shipped():
-    assert sorted(path.name for path in DEPLOY.rglob("*.service")) == sorted(UNITS)
+    assert sorted(path.name for path in DEPLOY.rglob("*.service")) \
+        == sorted(DRY_UNITS)
 
 
 @pytest.mark.parametrize("unit", UNITS)
