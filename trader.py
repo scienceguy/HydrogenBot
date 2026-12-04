@@ -518,7 +518,7 @@ class BotState:
                 sig.dollar_risk = sizing_result.size_dollars
                 sig.contracts = sizing_result.size_contracts
                 log.info(
-                    "SIZING CAP %s — $%.2f -> $%.2f (%.1fx -> %d contracts) binding: %s",
+                    "SIZING CAP %s — $%.2f -> $%.2f (%.1fx -> %.2f contracts) binding: %s",
                     ticker, old_dollar_risk, sig.dollar_risk, old_contracts, sig.contracts,
                     ", ".join(sizing_result.constraints_binding)
                 )
@@ -1022,7 +1022,14 @@ def _pos_cost_basis(p):
     no = _pos_no(p)
     yp = _dollars_to_cents(p.get("yes_avg_price_dollars", 0) or 0) / 100.0
     np_ = _dollars_to_cents(p.get("no_avg_price_dollars", 0) or 0) / 100.0
-    return yes * yp + no * np_
+    # reviewed: the legacy average-price fields are fee-free; book what the buy
+    # actually costs (maker fee on maker-fee series, zero on standard series),
+    # with the rehydrate's default for a record carrying no entry_taker, so the
+    # exposure ceiling cannot understate the booked risk
+    taker = bool(p.get("entry_taker", False))
+    series = fees.series_from_ticker(p.get("ticker", ""))
+    return (fees.buy_cash_out(yes, yp, taker=taker, series=series)
+            + fees.buy_cash_out(no, np_, taker=taker, series=series))
 
 def _order_initial_count(o):
     """Initial (original) contract count from an order record (new + legacy)."""
@@ -2203,7 +2210,13 @@ def _manage_exits(client):
             pos["exit_unconfirmed"] = True
         if remaining >= 0.01:
             pos["contracts"] = remaining
-            state.position_risk[ticker] = remaining * entry / 100.0
+            # reviewed: the same fee-inclusive buy_cash_out the rehydrate books
+            # for this record, so a partial exit cannot leave risk behind what a
+            # restart recomputes (~1c/contract on a taker fill)
+            state.position_risk[ticker] = fees.buy_cash_out(
+                remaining, entry / 100.0,
+                taker=bool(pos.get("entry_taker", False)),
+                series=fees.series_from_ticker(ticker))
             _save_paper_positions(state.positions)
         else:
             state.positions.pop(ticker, None)
@@ -3154,11 +3167,18 @@ def cycle(client: KalshiClient) -> None:
                     if not already_tracked and not queued:  # reviewed: idempotency guard
                         # Book the filled portion as a new position
                         entry_price_cents = int(round(price_dollars * 100))
-                        exposure = filled * price_dollars
+                        # reviewed: a resting order that fills was POSTED, so
+                        # the entry pays the maker fee (zero on standard
+                        # series); book from the recorded cent-grid entry_price
+                        # so this equals exactly what the rehydrate recomputes
+                        n_booked = floor_contracts(filled)
+                        exposure = fees.buy_cash_out(
+                            n_booked, entry_price_cents / 100.0, taker=False,
+                            series=fees.series_from_ticker(ticker))
                         state.positions[ticker] = {
                             "side": side,
                             "entry_price": entry_price_cents,
-                            "contracts": floor_contracts(filled),
+                            "contracts": n_booked,
                             "order_id": oid,
                         }
                         state.position_risk[ticker] = exposure
@@ -4888,7 +4908,12 @@ def _run_loop(args) -> None:
                     "contracts": contracts,
                     "order_id": order_id,
                 }
-                state.position_risk[ticker] = contracts * entry_price / 100.0
+                # reviewed: the rehydrate expression verbatim — this seeded
+                # record carries no entry_taker, so a restart books the same
+                # maker value and the booked risk is identical either side of it
+                state.position_risk[ticker] = fees.buy_cash_out(
+                    contracts, entry_price / 100.0, taker=False,
+                    series=fees.series_from_ticker(ticker))
             if state.positions:  # reviewed: log seeded bot-owned positions if any
                 log.info("Seeded %d existing positions from exchange",
                          len(state.positions))

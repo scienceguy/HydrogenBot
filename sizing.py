@@ -531,9 +531,10 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
         size_contracts = round(size_contracts - 0.01, 2)
         actual_size_dollars = fees.buy_cash_out(
             size_contracts, entry_price_dollars, taker=taker, series=inputs.series)
-    if 0 < size_contracts < 1.0:
-        # shortcut: the floor binds only on a sub-$1 bankroll; logged so the
-        # dry curve cannot silently become "no trades" again
+    if size_contracts < 1.0:
+        # shortcut: the floor binds only on a sub-$1 bankroll; the zero result
+        # is logged too (a cap that buys nothing), so the dry curve cannot
+        # silently become "no trades" again
         log.info(
             "SIZE FLOOR %s - cap $%.4f buys %.2f lot(s) at %dc (cash $%.4f)",
             inputs.ticker or "?", size_dollars, size_contracts,
