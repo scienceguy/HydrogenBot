@@ -63,7 +63,8 @@ def test_l2_row_carries_the_full_ladder_and_our_fill_tag(tmp_path, monkeypatch):
     r = rows[0]
     assert r["type"] == "l2"
     assert [60, 58] == [lvl[0] for lvl in r["yes"]]      # bid-ordered
-    assert [61, 59] == [lvl[0] for lvl in r["no"]]       # YES-ask mapping
+    assert [59, 61] == [lvl[0] for lvl in r["no"]]       # YES-ask mapping,
+    # best-ask-first - the same direction _top's summarized ask ladder uses
     assert r["yes"][0] == [60, 25000]    # the delta applied; sizes are
                                          # fixed-point (x100) as in the book
     assert r["client_order_id"] == "hb-abc-123"          # our own fill is tagged

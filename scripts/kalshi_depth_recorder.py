@@ -317,7 +317,11 @@ class Recorder:
         if not b:
             return None
         yes = [[p, s] for p, s in sorted(b["yes"].items(), key=lambda kv: -kv[0])]
-        no = [[100 - p, s] for p, s in sorted(b["no"].items(), key=lambda kv: kv[0])]
+        # NO side mapped to YES-ask prices and ordered best-ask-first, the same
+        # direction _top's summarized ask ladder uses (Gamma's second-pass
+        # should-fix, 2026-12-04: sort by the mapped price, not the raw NO bid).
+        no = sorted(([100 - p, s] for p, s in b["no"].items()),
+                    key=lambda kv: kv[0])
         return yes, no
 
     def log_l2(self, msg, recv_ms):

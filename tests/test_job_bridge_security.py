@@ -249,6 +249,8 @@ def test_repo_has_no_preflight_and_opt_expects_its_own_root():
 
 
 def test_opt_preflight_still_enforces_the_invariants():
+    if not OPT_PREFLIGHT.is_file():
+        pytest.skip("the /opt preflight is a deployment fact, not a repo fact")
     src = OPT_PREFLIGHT.read_text(encoding="utf-8")
     assert "job_bridge.PORT == 18712" in src
     assert 'job_bridge.HOST == "127.0.0.1"' in src
@@ -256,6 +258,8 @@ def test_opt_preflight_still_enforces_the_invariants():
 
 
 def test_live_unit_mask_is_explicit():
+    if not (UNIT_FILE.is_file() and UNIT_DROPIN.is_file()):
+        pytest.skip("the live unit and its drop-in are deployment facts")
     unit_src = UNIT_FILE.read_text(encoding="utf-8")
     dropin_src = UNIT_DROPIN.read_text(encoding="utf-8")
     assert "SUPERBOT_JOB_BRIDGE_PORT=18712" in unit_src
