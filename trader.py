@@ -326,6 +326,11 @@ class BotState:
         """Initialise empty state, loading persisted paper positions/settled-since checkpoint."""
         self.positions: dict = _load_paper_positions()  # ticker -> order_id or "dry"
         self.resting_value: dict = {}      # order_id -> {"dollars": float, "ticker": str}
+        # One lock for the cycle and the RestingGuard thread: both touch
+        # resting_value / live_resting_orders and nothing else held it (a
+        # concurrent pop raised RuntimeError mid-iteration and that cycle's
+        # paper fills were never evaluated).
+        self.resting_lock = threading.RLock()
         self.resting_tickers: set = set()  # tickers with resting orders this cycle
         self.last_exit_ts: dict = {}       # ticker -> time of last filled exit (B13 top-up grace)
         self.last_cash_log: float = -1.0
@@ -360,7 +365,10 @@ class BotState:
             "trades_placed_in_window": 0,
         }
         self.position_risk: dict = {
-            t: float(p.get("contracts", 0)) * float(p.get("entry_price", 0)) / 100.0
+            t: fees.buy_cash_out(
+                float(p.get("contracts", 0)), float(p.get("entry_price", 0)) / 100.0,
+                taker=bool(p.get("entry_taker", False)),
+                series=fees.series_from_ticker(t))
             for t, p in self.positions.items()
             if isinstance(p, dict)  # reviewed: only dict entries carry entry_price/contracts; legacy "dry" strings are skipped
         }
@@ -395,6 +403,18 @@ class BotState:
         if sig.dollar_risk > hard_cap + WINDOW_EPSILON:
             cost_per = sig.entry_price / 100.0
             n = floor_contracts(hard_cap / cost_per) if cost_per > 0 else 0.0
+            # Book the executed cash the clamped order pays (fee-inclusive), the
+            # same fees.buy_cash_out every other money site uses. contracts x
+            # price alone was up to ~0.7c/contract cheaper than the venue
+            # charge, so a clamped order spent more of the window budget than it
+            # booked and the next order in the same window overspent it.
+            series = fees.series_from_ticker(ticker)
+            taker = _aggressive_fill_for(sig)
+            booked = fees.buy_cash_out(n, cost_per, taker=taker, series=series)
+            # shortcut: the cent grid can round a fill up to a cent over the budget
+            while n >= 0.01 and booked > hard_cap + WINDOW_EPSILON:
+                n = round(n - 0.01, 2)
+                booked = fees.buy_cash_out(n, cost_per, taker=taker, series=series)
             if n < 0.01:
                 log.info(
                     "WINDOW BLOCK %s — need $%.2f, remaining $%.2f of $%.2f",
@@ -404,10 +424,10 @@ class BotState:
             log.info(
                 "WINDOW CLAMP %s — %.4fx@%dc ($%.2f) -> %.2fx ($%.2f), remaining $%.2f",
                 ticker, sig.contracts, sig.entry_price, sig.dollar_risk,
-                n, n * cost_per, remaining_window,
+                n, booked, remaining_window,
             )
             sig.contracts = float(n)
-            sig.dollar_risk = n * cost_per
+            sig.dollar_risk = booked
 
         if sig.dollar_risk > remaining_window + WINDOW_EPSILON:
             log.info(
@@ -635,7 +655,9 @@ class BotState:
         if filled <= 0:
             log.warning("Attempted to record filled order with zero contracts for %s — skipping", ticker)
             return
-        filled_risk = filled * sig.entry_price / 100.0
+        filled_risk = fees.buy_cash_out(
+            filled, sig.entry_price / 100.0, taker=entry_taker,
+            series=fees.series_from_ticker(ticker))
         self.positions[ticker] = {
             "side": sig.side,
             "entry_price": sig.entry_price,
@@ -1303,7 +1325,12 @@ def _enqueue_settlement(payload: dict):
 def _paper_resting_orders(state) -> list:
     """Build local order records for unfilled paper makers only."""
     orders = []
-    for oid, meta in state.resting_value.items():
+    # reviewed: the RestingGuard thread pops state.resting_value; iterating it
+    # unlocked raised RuntimeError mid-cycle and the cycle's swallow-all
+    # handler hid it, so that cycle's paper fills were never evaluated
+    with state.resting_lock:
+        items = list(state.resting_value.items())
+    for oid, meta in items:
         if not isinstance(meta, dict) or not meta.get("paper_maker"):
             continue
         created_ts = float(meta.get("created_ts") or time.time())
@@ -1970,10 +1997,17 @@ def _manage_exits(client):
     # Clear position cache for this cycle
     if hasattr(_manage_exits, "_cached_positions"):  # reviewed: K7 per-cycle cache avoids stale position data across exits
         del _manage_exits._cached_positions
-    # Strategy override: NO ONLY, HOLD TO EXPIRY. NO_ONLY means positions are
-    # never sold or stopped out; every one settles. Only unfilled entry orders
-    # may be cancelled (that happens on the entry side, not here).
-    if not config.EXIT_ENABLED or config.NO_ONLY:  # reviewed: NO ONLY holds every position to settlement -- no sell or stop-out path
+    # Strategy override: NO ONLY, HOLD TO EXPIRY. Scoped by mode, not by
+    # widening hold-to-expiry: NO_ONLY blocks YES entries at signals.py:78 and
+    # holds EVERY position to settlement in LIVE (rule 3 - "every position
+    # settles; never sell or stop out"). In DRY-RUN the exit path must stay
+    # reachable: the operator's 2026-12-04 paper-only LLM SELL carve-out rides
+    # _llm_sell_recommendation below, and with .env NO_ONLY=true nothing was
+    # ever sold, so the SELL evidence the goal asks for could never exist.
+    # Dry/live parity is preserved: one code path, the mode decides scope.
+    if not config.EXIT_ENABLED:
+        return
+    if config.NO_ONLY and not config.DRY_RUN:  # reviewed: NO_ONLY holds every position to settlement in LIVE only
         return
     for ticker, pos in list(state.positions.items()):
         side = pos.get("side")
@@ -2298,6 +2332,18 @@ def _llm_sell_recommendation(ticker: str, pos: dict) -> str | None:
     if float(prob) >= threshold:
         return None
     return f"llm consensus sell: prob {float(prob):.2f} < {threshold:.2f} (class {cls})"
+
+
+def _llm_override_applies(should_block: bool, eval_result, sig) -> bool:
+    """True when the model-side override may clear a consensus block.
+
+    An eval FAILURE is not a low verdict: should_block_trade returns
+    (True, None) when every layer is down, and 338a4aa guarantees that block
+    survives fail-safe. Without the eval_result term here a provider outage
+    plus a confident model (win_prob >= 0.90) bypassed the last protection.
+    """
+    return bool(should_block and eval_result is not None
+                and _llm_model_overrules(sig))
 
 
 def _llm_model_overrules(sig) -> bool:
@@ -2636,7 +2682,10 @@ def _run_kalshi_resting_guard(client, state, markets) -> dict:
     try:
         from resting_guard import RestingGuard
         mkt_by_ticker = {m.ticker: m for m in (markets or [])}
-        guard_lock = threading.RLock()
+        # The state's own lock: the cycle holds it around resting_value /
+        # live_resting_orders, so a guard cancel cannot resize the dict the
+        # cycle is iterating. A lock created here would be held by nobody else.
+        guard_lock = getattr(state, "resting_lock", None) or threading.RLock()
 
         def _list_orders():
             out = []
@@ -2675,19 +2724,44 @@ def _run_kalshi_resting_guard(client, state, markets) -> dict:
             oid = order.get("order_id")
             ticker = order.get("slug", "")
             client.cancel_order(oid, market_ticker=ticker)
-            meta = state.resting_value.get(oid, {})
-            state.resting_value.pop(oid, None)
+            # H7: the venue cancel above runs unlocked; only the shared-state
+            # mutation takes the lock, so a slow cancel still cannot freeze the
+            # cycle, and the cycle cannot iterate a dict mid-pop here.
+            with guard_lock:
+                meta = state.resting_value.get(oid, {})
+                # Copy-on-write: rebind a new dict instead of popping in place.
+                # A cycle read iterating the OLD object (resting_value.items(),
+                # sum over resting_value.values()) keeps a stable dict, so the
+                # RuntimeError that silently ate a cycle's paper fills cannot
+                # happen at any read site; the guard is the only rebinder. The
+                # copy is retried rather than assumed atomic: the cycle's own
+                # writers take no lock, so a concurrent resize is possible and
+                # dict() being a single C call is an implementation detail, not
+                # a contract.
+                for _try in range(3):
+                    try:
+                        _pruned = dict(state.resting_value)
+                        _pruned.pop(oid, None)
+                        state.resting_value = _pruned
+                        break
+                    except RuntimeError:
+                        if _try == 2:
+                            raise
+                if ticker:
+                    state.resting_tickers.discard(ticker)
+                    _ak = (ticker, order.get("side", ""), _window_id(datetime.now(timezone.utc)))
+                    if not hasattr(state, "reentry_attempts"):
+                        state.reentry_attempts = {}
+                    state.reentry_attempts[_ak] = state.reentry_attempts.get(_ak, 0) + 1
+                state.live_resting_orders = [
+                    o for o in (getattr(state, "live_resting_orders", None) or [])
+                    if (o.get("order_id") or o.get("id")) != oid
+                ]
+            # The reservation release is a SQLite write: it runs OUTSIDE the
+            # cycle's lock, or DB contention stalls the cycle at its snapshot
+            # (independent review, should-fix 2, 2026-12-04). meta was captured
+            # under the lock, so the id is stable.
             _release_reservation(meta.get("client_order_id", oid), reason)
-            if ticker:
-                state.resting_tickers.discard(ticker)
-                _ak = (ticker, order.get("side", ""), _window_id(datetime.now(timezone.utc)))
-                if not hasattr(state, "reentry_attempts"):
-                    state.reentry_attempts = {}
-                state.reentry_attempts[_ak] = state.reentry_attempts.get(_ak, 0) + 1
-            state.live_resting_orders = [
-                o for o in (getattr(state, "live_resting_orders", None) or [])
-                if (o.get("order_id") or o.get("id")) != oid
-            ]
             log.info("RestingGuard cancelled %s (%s): %s", oid, ticker, reason)
             return True
 
@@ -3901,9 +3975,12 @@ def cycle(client: KalshiClient) -> None:
                 # MODEL-SIDE OVERRIDE (LLM CONSENSUS POWERS, 2026-12-04): a
                 # low consensus must not block a trade whose own model evidence
                 # passes its gate. Reversible: LLM_MODEL_OVERRIDE_ENABLED=false
-                # restores the old hard veto behaviour.
-                override_taken = bool(
-                    should_block and _llm_model_overrules(sig))
+                # restores the old hard veto behaviour. An eval FAILURE
+                # (every layer down -> should_block_trade returns (True, None))
+                # is not a low verdict, so it cannot be overruled: without that
+                # term a provider outage plus a confident model bypassed the
+                # last protection (338a4aa's documented fail-safe).
+                override_taken = _llm_override_applies(should_block, eval_result, sig)
                 # CONSENSUS AS A MODIFIER, NOT A HARD GATE: below the 0.90
                 # override threshold a low consensus no longer blocks a
                 # gate-passed candidate; it is recorded as an advisory veto and
@@ -4039,9 +4116,11 @@ def cycle(client: KalshiClient) -> None:
     # gate-passed set only. A candidate that failed a gate this cycle (llm_blocked)
     # is dropped, never promoted. Gated by LLM_PICK_ENABLED and a per-class
     # calibrated-accuracy measurement; inert and logged when either is absent.
-    signals = _llm_pick_rerank(signals, llm_blocked)
-
+    # Applied AFTER rank_signals: called before it, the strength x confidence
+    # sort on the next line discarded PICK's consensus-probability order and the
+    # power had no effect on which candidate the slot loop placed.
     ranked = se.rank_signals(signals)
+    ranked = _llm_pick_rerank(ranked, llm_blocked)
     if not ranked:
         log.info("No signals this cycle.")
         return

@@ -152,7 +152,7 @@ def _size(entry_cents: int, max_dollars: float, max_contracts: int = 0,
     # as risk.py kelly_size and the net-EV ranking at signals.py:1017):
     # taker_fee_dollars is the raw 6dp model value, up to ~0.64c/contract below
     # the executed fee, so dividing the budget by it sized too many contracts.
-    fee_per_contract = (fees.taker_fee_cents(1.0, cost) / 100.0
+    fee_per_contract = (fees.taker_fee_cents(1.0, cost, series=series) / 100.0
                         if taker else fees.maker_fee_dollars(1.0, cost, series=series))
     effective_cost = cost + fee_per_contract
 
@@ -1017,9 +1017,11 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
     best_ev = -999.0
     for direction, side, entry_c in cands:
         bullish = (direction == "YES")
+        series = fees.series_from_ticker(market.ticker)
         if config.AGGRESSIVE_FILL:
-            fee_cents = fees.taker_fee_cents(1.0, entry_c / 100.0)
-            series = market.ticker.split("-")[0] if "-" in market.ticker else market.ticker
+            # series fee multiplier: the executed buy_cash_out multiplies by it,
+            # so the EV ranking must price it too (review 2026-12-04)
+            fee_cents = fees.taker_fee_cents(1.0, entry_c / 100.0, series=series)
             asset = series[2:] if series.startswith("KX") else series
             if asset.endswith("15M"):
                 asset = asset[:-3]
@@ -1089,9 +1091,8 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
         # measured positive (+1.03c, REALITY TAX note).
         # reviewed: MAKER/TAKER branch is a strategy mode selector, not a trade guard
         if config.AGGRESSIVE_FILL:
-            fee_cents = fees.taker_fee_cents(1.0, entry_c / 100.0)
+            fee_cents = fees.taker_fee_cents(1.0, entry_c / 100.0, series=series)
             momentum = _compute_momentum(market.ticker, time.time(), lookback_min=2.0)
-            series = market.ticker.split("-")[0] if "-" in market.ticker else market.ticker
             asset = series[2:] if series.startswith("KX") else series
             # reviewed: asset name parsing is not a money-path guard
             if asset.endswith("15M"):
@@ -1274,10 +1275,12 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                 and market.minutes_left <= float(getattr(config, "MAKER_TAKER_FALLBACK_MAX_MINUTES_LEFT", 0.6))
                 and market.spread <= 1
             ):
-                t_fee_c = fees.taker_fee_cents(1.0, entry_c / 100.0)
+                series = fees.series_from_ticker(market.ticker)
+                # series fee multiplier: the executed buy_cash_out below
+                # multiplies by it, so the edge test must price it too
+                t_fee_c = fees.taker_fee_cents(1.0, entry_c / 100.0, series=series)
                 t_edge = edge_cents(trade_prob, entry_c, t_fee_c)
                 if t_edge >= float(getattr(config, "MAKER_TAKER_FALLBACK_MIN_EDGE_CENTS", 1.5)):
-                    series = fees.series_from_ticker(market.ticker)
                     n_taker = _size(entry_c, max_dollars, max_contracts,
                                     aggressive_fill=True, series=series)
                     avail = market.yes_liquidity if bullish else market.no_liquidity

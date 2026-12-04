@@ -76,6 +76,13 @@ def test_sizing_fails_closed_without_executable_depth():
 
 
 def test_taker_contract_rounding_cannot_exceed_dollar_cap(monkeypatch):
+    """The cap is the invariant, not the zero.
+
+    A $0.94 per-trade cap at a 94c entry buys 0.98 lots ($0.93) - the 0.01 lot
+    rule the live path trades. The old int() conversion returned ZERO
+    contracts here (and the caller then zeroed the signal), which is exactly
+    the sub-$1 entry the audit's must-fix 1 removed.
+    """
     monkeypatch.setattr(config, "PER_TRADE_PCT", 0.0094)
     monkeypatch.setattr(config, "CASH_FLOOR_PCT", 0.0)
     monkeypatch.setattr(config, "MIN_CASH_ABSOLUTE", 0.0)
@@ -84,8 +91,10 @@ def test_taker_contract_rounding_cannot_exceed_dollar_cap(monkeypatch):
     result = sizing.calculate_sizing(_inputs(
         win_prob=1.0, entry_price_cents=94, aggressive_fill=True))
     cash = fees.buy_cash_out(result.size_contracts, 0.94, taker=True)
-    assert result.size_dollars == 0.0
-    assert cash <= 0.94
+    assert cash <= 0.94                      # never spends more than the cap
+    assert result.size_contracts == 0.98     # and the entry is not dropped
+    assert result.size_dollars == cash
+    assert result.size_dollars == pytest.approx(0.93)
 
 
 def test_dry_compound_contracts_respect_fee_inclusive_stake(monkeypatch):

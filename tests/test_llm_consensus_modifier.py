@@ -196,6 +196,34 @@ def test_no_override_when_model_not_confident(monkeypatch):
     assert trader._llm_model_overrules(sig) is False
 
 
+def test_eval_failure_is_never_cleared_by_the_override(monkeypatch):
+    """REVIEW 4: 338a4aa's fail-safe. Every layer down ->
+    should_block_trade returns (True, None); a confident model (win_prob 0.95
+    >= 0.90) must NOT clear it, or a provider outage plus a confident model
+    bypasses the last protection silently."""
+    monkeypatch.setattr(config, "LLM_EVAL_FAIL_OPEN", False)
+    # drive the real function: every layer down, fail-closed
+    with patch.object(llm_eval, "evaluate_trade", return_value=None):
+        should_block, eval_result = llm_eval.should_block_trade(
+            {"ticker": "K", "side": "yes", "entry_price": 90})
+    assert (should_block, eval_result) == (True, None)
+    sig = _sig(win_prob=0.95)
+    assert trader._llm_model_overrules(sig) is True   # the model IS confident
+    assert trader._llm_override_applies(True, None, sig) is False
+    # so the block the caller computed survives, and the advisory demotion
+    # refuses a None verdict too
+    assert trader._llm_verdict_is_advisory(True, None) is False
+
+
+def test_override_still_clears_a_real_verdict(monkeypatch):
+    """The power itself is unchanged: a real (present) verdict under threshold
+    is still cleared by a confident model."""
+    sig = _sig(win_prob=0.95)
+    assert trader._llm_override_applies(True, OK, sig) is True
+    # and with nothing to clear it stays off
+    assert trader._llm_override_applies(False, OK, sig) is False
+
+
 # ---------- 5. calibration row: correctness beside the modifier ----------
 
 def test_calibration_row_pairs_outcome_with_modifier(tmp_path, monkeypatch):

@@ -144,9 +144,18 @@ def taker_fee_dollars(contracts: float, price_dollars: float, multiplier: float 
     return math.ceil((raw + 1e-12) * 1_000_000) / 1_000_000
 
 
-def taker_fee_cents(contracts: float, price_dollars: float, multiplier: float = 1.0) -> float:
-    """Effective fee in cents after the balance-precision rounding (non-direct member)."""
-    raw = taker_fee_dollars(contracts, price_dollars, multiplier)
+def taker_fee_cents(contracts: float, price_dollars: float, multiplier: float = 1.0,
+                    series: str | None = None) -> float:
+    """Effective fee in cents after the balance-precision rounding (non-direct member).
+
+    ``series`` applies the series' fee_multiplier, the same multiplier
+    ``buy_cash_out`` charges, so a decision site that passes its series prices
+    the fee the executed order actually pays. Without it a multiplier>1 series
+    (the API can return 2.0) is priced at multiplier 1 and the site is looser
+    than the order it governs; a caller with no series in scope keeps the
+    standard model.
+    """
+    raw = taker_fee_dollars(contracts, price_dollars, multiplier, series=series)
     return math.ceil(raw * 100 - 1e-9)
 
 

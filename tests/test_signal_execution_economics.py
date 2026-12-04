@@ -101,11 +101,14 @@ def test_sizing_net_ev_matches_series_fee_models():
         maker = sizing.calculate_net_ev(1.0, 50, aggressive_fill=False, series="KXBTC15M")
         taker = sizing.calculate_net_ev(1.0, 50, aggressive_fill=True, series="KXBTC15M")
         assert maker == pytest.approx(0.491249)
-        # The maker branch still prices the series maker fee. The taker branch
-        # now prices the executed cent grid (risk.py kelly_size shape, matched
-        # to the signals net-EV at signals.py:1017), which carries the standard
-        # multiplier-1 model and no series multiplier - the fee the fill pays.
-        assert taker == pytest.approx(0.48)
+        # The maker branch prices the series maker fee. The taker branch prices
+        # the executed cent grid (risk.py kelly_size shape, matched to the
+        # signals net-EV at signals.py:1017) AND the series fee_multiplier that
+        # fees.buy_cash_out applies to the fill: on a multiplier-2 series at 50c
+        # the executed fee is 4c, so the net EV is 0.46, not the 0.48 a
+        # multiplier-1 price would have given (review 2026-12-04). A gate that
+        # priced 2c here would be looser than the order it governs.
+        assert taker == pytest.approx(0.46)
     finally:
         fees.clear_series_fees()
 

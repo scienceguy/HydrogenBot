@@ -92,14 +92,56 @@ def test_no_side_uses_no_bid(exits_on, monkeypatch):
 
 
 def test_manage_exits_holds_to_expiry_under_no_only(exits_on, monkeypatch):
-    """NO_ONLY strategy: a position at take-profit is never sold; it settles."""
+    """NO_ONLY in LIVE (rule 3): a position at take-profit is never sold."""
     monkeypatch.setattr(trader.config, "NO_ONLY", True)
+    monkeypatch.setattr(trader.config, "DRY_RUN", False)
     client = MagicMock()
     trader.state.positions["KXBTC15M-1"] = _pos(30)
     booked = _run(monkeypatch, client, (52, 47, 5.0))
     client.sell_position.assert_not_called()
     assert booked == []
     assert "KXBTC15M-1" in trader.state.positions
+
+
+def test_dry_run_exit_path_is_reachable_under_no_only(exits_on, monkeypatch):
+    """AUDIT must-fix 2: NO_ONLY is scoped to LIVE, so the DRY-RUN exit path
+    (and the operator's paper-only LLM SELL carve-out, whose only caller sits
+    inside it) is reachable under the shipped .env NO_ONLY=true. Without the
+    scope, nothing was ever sold in dry-run and the SELL evidence the goal
+    asks for could never exist."""
+    monkeypatch.setattr(trader.config, "NO_ONLY", True)
+    monkeypatch.setattr(trader.config, "DRY_RUN", True)
+    client = MagicMock()
+    trader.state.positions["KXBTC15M-1"] = _pos(30)
+    seen_quote = []
+    booked = []
+
+    def _quote(c, t):
+        seen_quote.append(t)
+        return (52, 47, 5.0)
+
+    monkeypatch.setattr(trader, "_exit_quote", _quote)
+    monkeypatch.setattr(trader, "_book_exit", lambda *a: booked.append(a))
+    trader._manage_exits(client)
+    assert seen_quote == ["KXBTC15M-1"]     # the exit path was entered
+    client.sell_position.assert_called_once()  # and the take profit sold
+    assert len(booked) == 1
+
+
+def test_live_exit_path_still_refuses_under_no_only(exits_on, monkeypatch):
+    """The same guarantee in LIVE, asserted through the exit manager: NO_ONLY
+    holds every position to settlement, so _exit_quote is never even fetched."""
+    monkeypatch.setattr(trader.config, "NO_ONLY", True)
+    monkeypatch.setattr(trader.config, "DRY_RUN", False)
+    client = MagicMock()
+    trader.state.positions["KXBTC15M-1"] = _pos(30)
+    called = []
+    monkeypatch.setattr(trader, "_exit_quote",
+                        lambda c, t: called.append(t) or (52, 47, 5.0))
+    booked = _run(monkeypatch, client, (52, 47, 5.0))
+    assert called == []
+    assert booked == []
+    client.sell_position.assert_not_called()
 
 
 def test_holds_when_inside_the_band(exits_on, monkeypatch):

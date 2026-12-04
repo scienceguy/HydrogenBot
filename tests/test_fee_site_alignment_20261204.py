@@ -53,20 +53,92 @@ def test_sizing_divisor_and_ev_gate_use_the_grid_fee(monkeypatch):
     seen = []
     real_fee_cents = fees.taker_fee_cents
 
-    def recording(contracts, price_dollars, multiplier=1.0):
-        seen.append((contracts, price_dollars))
-        return real_fee_cents(contracts, price_dollars, multiplier)
+    def recording(contracts, price_dollars, multiplier=1.0, series=None):
+        seen.append((contracts, price_dollars, series))
+        return real_fee_cents(contracts, price_dollars, multiplier, series=series)
 
     monkeypatch.setattr(fees, "taker_fee_cents", recording)
     result = sizing.calculate_sizing(sizing.SizingInputs(
         kalshi_balance=sizing.VenueBalance("kalshi", 1000.0, 0.0, 1000.0, 0.0),
         win_prob=0.9, entry_price_cents=50, side="yes", series="KXBTC15M",
         depth_at_price=10000.0, aggressive_fill=True))
-    assert seen == [(1.0, 0.5), (1.0, 0.5)]            # EV gate + divisor
-    # per_trade_cap = 1000 * 0.001038 = $1.038; grid divisor 0.52 -> 1 contract,
-    # raw divisor 0.5175 -> 2 contracts for the same dollars.
-    assert result.size_contracts == 1
-    assert result.size_dollars == fees.buy_cash_out(1, 0.5, taker=True)
+    assert seen == [(1.0, 0.5, "KXBTC15M"), (1.0, 0.5, "KXBTC15M")]  # EV gate + divisor
+    # per_trade_cap = 1000 * 0.001038 = $1.038; grid divisor 0.52 -> 1.99 lots
+    # (0.01 lot rule), raw divisor 0.5175 -> 2.00 lots for the same dollars.
+    assert result.size_contracts == 1.99
+    assert result.size_dollars == fees.buy_cash_out(1.99, 0.5, taker=True)
+    # The floor never spends more than the cap it was computed from.
+    assert result.size_dollars <= result.per_trade_cap_dollars + 1e-9
+
+
+def test_sub_one_contract_size_is_not_silently_dropped():
+    """AUDIT must-fix 1: the operating bankroll case.
+
+    cash $10, 85c entry, win_prob 0.97: per-trade cap $0.50 (5% of cash) is
+    smaller than one contract's executed cash ($0.87). int() truncated the
+    fee-inclusive size to ZERO contracts and the caller zeroed the signal, so
+    every sub-$1 entry was silently dropped while the gate log still said the
+    strategy passed. The venue's 0.01 lot must still size the entry, and the
+    cent-grid clamp keeps it inside the cap.
+    """
+    result = sizing.calculate_sizing(sizing.SizingInputs(
+        kalshi_balance=sizing.VenueBalance("kalshi", 10.0, 0.0, 10.0, 0.0),
+        win_prob=0.97, entry_price_cents=85, side="yes", series="KXBTC15M",
+        depth_at_price=200.0, aggressive_fill=True))
+    # the defect this pins: int(0.50 / 0.86) == 0 contracts
+    assert int(0.50 / 0.86) == 0
+    assert result.size_contracts == 0.58
+    assert result.size_dollars == fees.buy_cash_out(
+        0.58, 0.85, taker=True, series="KXBTC15M")
+    assert result.size_dollars == pytest.approx(0.50)
+    # never more than the binding cap allowed
+    assert result.size_dollars <= result.per_trade_cap_dollars + 1e-9
+
+
+def test_sites_price_the_series_multiplier_the_executed_buy_pays(monkeypatch):
+    """REVIEW 3: the multiplier the executed buy_cash_out applies.
+
+    A series with fee_multiplier 2.0 (GET /series can return it; only
+    MAX_FEE_MULTIPLIER clamps it) makes the executed fee 4c at 50c. Every
+    decision site must price that same fee, or the "identical-or-stricter"
+    claim fails on a multiplier>1 series.
+    """
+    monkeypatch.setattr(config, "PER_TRADE_PCT", 0.001038)
+    monkeypatch.setattr(config, "CASH_FLOOR_PCT", 0.0)
+    monkeypatch.setattr(config, "MIN_CASH_ABSOLUTE", 0.0)
+    monkeypatch.setattr(config, "EXPOSURE_CEILING_PCT", 1.0)
+    monkeypatch.setattr(config, "MAX_TRADE_DOLLARS", 100.0)
+    fees.set_series_fees({"KXBTC15M": {"fee_type": "quadratic",
+                                       "fee_multiplier": 2.0}})
+    try:
+        executed = fees.buy_cash_out(1.0, 0.5, taker=True, series="KXBTC15M")
+        assert executed == 0.54                       # 52c + the doubled 2c
+        # gates.py:371 (EV cushion in the fee-adjusted EV gate)
+        assert gates.entry_fee(
+            0.5, series="KXBTC15M", aggressive_fill=True) == 0.04
+        assert gates.breakeven_q(0.5, gates.entry_fee(
+            0.5, series="KXBTC15M", aggressive_fill=True)) == pytest.approx(0.54)
+        # signals.py:151 (dollar budget -> contracts)
+        assert signals._size(
+            50, 5.20, aggressive_fill=True, series="KXBTC15M") == 9.62
+        # sizing.py:307 (net-EV gate) and sizing.py:513 (divisor)
+        assert sizing.calculate_net_ev(
+            0.9, 50, aggressive_fill=True, series="KXBTC15M") == pytest.approx(
+                0.9 * 0.5 - 0.1 * 0.5 - 0.04)
+        result = sizing.calculate_sizing(sizing.SizingInputs(
+            kalshi_balance=sizing.VenueBalance("kalshi", 1000.0, 0.0, 1000.0, 0.0),
+            win_prob=0.9, entry_price_cents=50, side="yes", series="KXBTC15M",
+            depth_at_price=10000.0, aggressive_fill=True))
+        # the divisor used the multiplied fee: 1.92 lots, not the 1.99 of
+        # multiplier 1, and the booked cash equals the executed buy
+        assert result.size_contracts == 1.92
+        assert result.size_dollars == fees.buy_cash_out(
+            1.92, 0.5, taker=True, series="KXBTC15M")
+        assert result.size_dollars <= result.per_trade_cap_dollars + 1e-9
+        # risk.py:296 (kelly_size EV gate) prices the same fee
+        assert fees.taker_fee_cents(1.0, 0.5, series="KXBTC15M") == 4.0
+    finally:
+        fees.clear_series_fees()
 
 
 def test_gate_entry_fee_prices_the_executed_grid_on_the_taker_branch():

@@ -293,7 +293,7 @@ class RiskManager:
         # fees.buy_cash_out on the same grid. Taker_fee_dollars is the raw 6dp model
         # value only, so gating on it made this check up to 0.64c/contract more
         # optimistic than the fee the order actually pays.
-        fee_per_contract = (fees.taker_fee_cents(1.0, price_dollars) / 100.0
+        fee_per_contract = (fees.taker_fee_cents(1.0, price_dollars, series=series) / 100.0
                             if aggressive_fill else
                             fees.maker_fee_dollars(1.0, price_dollars, series=series))
         net_ev = p * (profit_cents / 100.0) - q * (loss_cents / 100.0) - fee_per_contract

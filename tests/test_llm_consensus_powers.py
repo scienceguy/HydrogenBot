@@ -22,6 +22,7 @@ sys.argv = ["trader.py"]  # trader.py parses argv at import time
 
 import config
 import llm_eval
+import signals as se
 import trader
 
 
@@ -138,6 +139,53 @@ def test_pick_is_inert_without_calibration():
     monkey.undo()
     assert [s.market.ticker for s in out] == ["KXA", "KXB"]
     assert not llm_eval.calibration_class_ok("yes-90c", min_n=30)
+
+
+# -------------------- PICK is effective (review 2026-12-04) --------------------
+
+def _ranked_sig(ticker, strength):
+    return SimpleNamespace(market=SimpleNamespace(ticker=ticker,
+                                                  bracket_role=None),
+                           strength=strength, confidence=0.9, is_trade=True,
+                           entry_price=90, side="yes")
+
+
+def test_pick_orders_the_result_the_slot_loop_places(tmp_path):
+    """Acceptance: PICK's consensus order survives the ranking.
+
+    Called before se.rank_signals, the strength x confidence sort on the next
+    line discarded PICK's order, so the power's only live effect was a log
+    line. Applied to the ranked result, the placement order is the consensus's.
+    """
+    _write_class_calibration(tmp_path)
+    monkey = pytest.MonkeyPatch()
+    monkey.setattr(config, "LLM_PICK_ENABLED", True)
+    trader.state.llm_trade_insights.clear()
+    trader.state.llm_trade_insights["KXSTRONG"] = {
+        "probability": 0.70, "hold_confidence": 0.9,
+        "candidate_class": "yes-90c", "layers": []}
+    trader.state.llm_trade_insights["KWEAK"] = {
+        "probability": 0.95, "hold_confidence": 0.9,
+        "candidate_class": "yes-90c", "layers": []}
+    ranked = se.rank_signals([_ranked_sig("KXSTRONG", 0.50),
+                              _ranked_sig("KWEAK", 0.01)])
+    assert [s.market.ticker for s in ranked] == ["KXSTRONG", "KWEAK"]
+    # applied to the ranked result (the fix): the consensus's choice leads
+    final = trader._llm_pick_rerank(ranked, set())
+    assert [s.market.ticker for s in final] == ["KWEAK", "KXSTRONG"]
+    monkey.undo()
+
+
+def test_pick_is_applied_to_the_ranked_result():
+    """Acceptance: the call order in cycle(). Before the fix PICK ran first and
+    the placement ranking on the next line re-sorted its output away, so the
+    power's only live effect was a log line."""
+    import inspect
+    src = inspect.getsource(trader.cycle)
+    # the power is applied to the ranked list, not to the unranked signals
+    assert "_llm_pick_rerank(ranked" in src
+    # ... and after the last rank_signals call (the placement ranking)
+    assert src.rindex("rank_signals(") < src.index("_llm_pick_rerank(")
 
 
 # -------------------- SELL --------------------

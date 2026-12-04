@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 sys.argv = ["trader.py"]
 
 import config
+import fees
 import trader
 from trader import BotState, CRYPTO_EXCHANGE_INDEX
 from fees import buy_cash_out, sell_cash_in
@@ -111,6 +112,85 @@ def test_pre_trade_check_blocks_cash_floor(fresh_state, mock_client, monkeypatch
     assert not allowed
 
 
+def test_window_clamp_books_the_fee_inclusive_cost(fresh_state, mock_client,
+                                                   monkeypatch):
+    """AUDIT should-fix 4a: the clamp must book the executed cash.
+
+    sig.dollar_risk was set to contracts x price, the only money site that did
+    not use fees.buy_cash_out: a taker entry at 75c books $0.75 while the venue
+    charges $0.77, so a clamped order admitted against the window budget spent
+    more of it than it booked and the next order in the same window overspent.
+    """
+    monkeypatch.setattr(config, "MAX_TRADE_DOLLARS", 1000.0)
+    fresh_state.window["budget"] = 1.00      # clamp binds: $5.00 asked, $1.00 left
+    fresh_state.window["used"] = 0.0
+    sig = MagicMock()
+    sig.dollar_risk = 5.0
+    sig.entry_price = 75
+    sig.side = "yes"
+    sig.contracts = 5.0
+    sig.aggressive_fill = True               # taker entry pays the taker fee
+    sig.force_taker = False
+    sig.market = MagicMock()
+    sig.market.ticker = "KXBTC15M-TEST"
+    sig.market.yes_liquidity = 100
+    sig.market.no_liquidity = 100
+    sig.market.yes_bid = 74
+    sig.market.yes_ask = 76
+    sig.market.no_bid = 24
+    sig.market.no_ask = 26
+    sig.win_prob = 0.9
+
+    allowed = fresh_state._pre_trade_check(
+        sig, sig.market, cash=100.0, exposure=0.0, total_value=100.0,
+        client=mock_client)
+    assert allowed
+    # the window bought fractional lots, not the five that were asked for
+    assert 0 < sig.contracts < 5.0
+    # the booked risk is the executed cash the clamped order pays
+    executed = fees.buy_cash_out(sig.contracts, 0.75, taker=True,
+                                 series="KXBTC15M")
+    assert sig.dollar_risk == executed
+    # ... which includes the fee contracts x price never booked (the defect:
+    # 1.32 lots book 1.32 * 0.75 = $0.99 while the venue charges $1.01)
+    assert sig.dollar_risk > sig.contracts * 0.75
+    # ... and it never spends more than the window budget (plus its epsilon)
+    assert sig.dollar_risk <= 1.00 + trader.WINDOW_EPSILON
+
+
+def test_window_clamp_never_overspends_the_budget_with_the_fee(
+        fresh_state, mock_client, monkeypatch):
+    """The cent grid can round a fill a cent above the budget; the clamp must
+    trim a lot rather than book over the window budget."""
+    monkeypatch.setattr(config, "MAX_TRADE_DOLLARS", 1000.0)
+    fresh_state.window["budget"] = 0.77      # exactly one 75c taker contract
+    fresh_state.window["used"] = 0.0
+    sig = MagicMock()
+    sig.dollar_risk = 5.0
+    sig.entry_price = 75
+    sig.side = "yes"
+    sig.contracts = 5.0
+    sig.aggressive_fill = True
+    sig.force_taker = False
+    sig.market = MagicMock()
+    sig.market.ticker = "KXBTC15M-TEST"
+    sig.market.yes_liquidity = 100
+    sig.market.no_liquidity = 100
+    sig.market.yes_bid = 74
+    sig.market.yes_ask = 76
+    sig.market.no_bid = 24
+    sig.market.no_ask = 26
+    sig.win_prob = 0.9
+    allowed = fresh_state._pre_trade_check(
+        sig, sig.market, cash=100.0, exposure=0.0, total_value=100.0,
+        client=mock_client)
+    assert allowed
+    assert sig.dollar_risk == fees.buy_cash_out(
+        sig.contracts, 0.75, taker=True, series="KXBTC15M")
+    assert sig.dollar_risk > sig.contracts * 0.75   # fee booked, not dropped
+    assert sig.dollar_risk <= 0.77 + trader.WINDOW_EPSILON
+
+
 def test_pre_trade_check_allows_small_trade(fresh_state, mock_client, monkeypatch):
     """_pre_trade_check allows small trades within limits."""
     monkeypatch.setattr(config, "MAX_TRADE_DOLLARS", 1000.0)
@@ -183,6 +263,7 @@ def test_resting_value_cleared_on_fill(fresh_state, mock_client):
     """resting_value entry is cleared when order is recorded as filled."""
     sig = MagicMock()
     sig.dollar_risk = 10.0
+    sig.entry_price = 70                 # a real entry price the fee math needs
     sig.market = MagicMock()
     sig.market.ticker = "TEST"
 

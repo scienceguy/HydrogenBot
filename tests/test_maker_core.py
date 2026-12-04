@@ -1,5 +1,6 @@
 """Focused regressions for Kalshi maker-order lifecycle and guard wiring."""
 from datetime import datetime, timedelta, timezone
+import threading
 import time
 from unittest.mock import MagicMock, patch
 
@@ -265,6 +266,77 @@ def test_guard_cancels_when_entries_paused():
     finally:
         control.STATE.pause_entries = False
     assert result["cancelled"][0]["trigger"] == "halt"
+
+
+def test_guard_shares_the_state_resting_lock():
+    """AUDIT should-fix 5b: the guard's lock must be the state's.
+
+    A locally created RLock is held by nobody else, so the guard thread could
+    pop state.resting_value while the cycle iterated it: RuntimeError, swallowed
+    by the cycle's handler, and that cycle's paper fills never evaluated.
+    """
+    state = trader.BotState()
+    seen = {}
+
+    class _Capture:
+        def __init__(self, **kw):
+            seen.update(kw)
+        def evaluate(self):
+            return {"checked": 0, "cancelled": []}
+
+    with patch("resting_guard.RestingGuard", _Capture):
+        trader._run_kalshi_resting_guard(MagicMock(), state, [])
+    assert seen["lock"] is state.resting_lock
+
+
+def test_cycle_reads_resting_orders_under_the_shared_lock():
+    """The cycle-side guarantee: _paper_resting_orders snapshots resting_value
+    under the state's lock, so the guard's mutation cannot resize the dict the
+    cycle is iterating. Without the fix the read is unlocked and the guard's
+    pop raises RuntimeError inside it; the cycle's swallow-all handler hides
+    the failure and that cycle's paper fills are never evaluated."""
+    state = trader.BotState()
+    meta = {"dollars": 1.88, "ticker": "KXBTC15M-TEST", "side": "yes",
+            "price": 0.94, "symbol": "BTC", "paper_maker": True,
+            "contracts": 2, "created_ts": time.time()}
+    state.resting_value["a"] = dict(meta)
+    state.resting_value["target"] = dict(meta)
+    lock = state.resting_lock
+    acquired = []
+
+    class _SpyLock:
+        def __enter__(self):
+            acquired.append(1)
+            return lock.__enter__()
+
+        def __exit__(self, *exc):
+            return lock.__exit__(*exc)
+
+    state.resting_lock = _SpyLock()
+    orders = trader._paper_resting_orders(state)
+    assert acquired                      # the read took the lock
+    assert len(orders) == 2
+    # and a guard-side mutation under the same lock cannot tear the read
+    with lock:
+        state.resting_value.pop("target", None)
+    state.resting_lock = lock
+    assert [o["order_id"] for o in trader._paper_resting_orders(state)] == ["a"]
+
+
+def test_guard_cancel_never_pops_resting_value_in_place():
+    """The read sites that hold no lock (sum over resting_value.values(), the
+    resting_tickers build, the exposure snapshot) are protected because the
+    guard rebinds the dict instead of popping it: a reader keeps its own object."""
+    market = _market(minutes_left=0.8)
+    state, oid = _guard_state(market)
+    client = MagicMock()
+    before = state.resting_value
+    with patch("crossvenue_edge.get_spot_with_age", return_value=(90050.0, 0.1)), \
+            patch.object(trader.gates, "spot_for", return_value=90150.0):
+        result = trader._run_kalshi_resting_guard(client, state, [market])
+    assert result["cancelled"][0]["trigger"] == "spot_move"
+    assert before is not state.resting_value   # copy-on-write, not an in-place pop
+    assert oid not in state.resting_value
 
 
 def test_resting_metadata_survives_reconcile_merge():
@@ -654,3 +726,46 @@ def test_paper_mode_seed_log_excludes_balance(monkeypatch, tmp_path, caplog):
     with caplog.at_level("INFO", logger="paper_mode"):
         paper_mode._load()
     assert canary not in caplog.text
+
+
+def test_reservation_release_runs_outside_the_cycle_lock():
+    """The placement property the review's should-fix 2 fixed (2026-12-04):
+    the guard's reservation release is a SQLite write, so it must NOT hold the
+    cycle's resting_lock - a DB write under the lock stalls the cycle at its
+    snapshot under contention. Probe: while the release runs, a waiter thread
+    takes the lock in ~0s; the contrast case (an RLock held by the same thread
+    across a 0.5s hold) blocks the full timeout, which is the failure mode.
+    The functional suites cannot see a stall, so the placement is pinned here.
+    """
+    market = _market(minutes_left=0.8)
+    state, oid = _guard_state(market)
+    client = MagicMock()
+    lock = state.resting_lock
+    held = threading.Event()
+    entered = threading.Event()
+
+    def _slow_release(*a, **kw):
+        # stand in for the DB write: hold the lock's absence observable
+        held.set()
+        entered.wait(2.0)
+
+    with patch("crossvenue_edge.get_spot_with_age", return_value=(90050.0, 0.1)), \
+            patch.object(trader.gates, "spot_for", return_value=90150.0), \
+            patch.object(trader, "_release_reservation", _slow_release):
+        t = threading.Thread(target=trader._run_kalshi_resting_guard,
+                             args=(client, state, [market]), daemon=True)
+        t.start()
+        assert held.wait(2.0)                 # the release is running
+        got = lock.acquire(timeout=2.0)       # the cycle can still take it
+        lock.release()
+        entered.set()
+        t.join(5.0)
+    assert got, "the reservation release held the cycle's lock"
+
+    # contrast: a plain Lock held across the same hold DOES block the same
+    # thread (a plain Lock is not reentrant, unlike the RLock this once used)
+    plain = threading.Lock()
+    plain.acquire()
+    blocked = not plain.acquire(timeout=0.5)
+    plain.release()
+    assert blocked

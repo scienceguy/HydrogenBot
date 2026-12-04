@@ -292,7 +292,15 @@ def test_aggressive_fill_changes_actual_sizing_ev_outcome(monkeypatch):
     maker = calculate(False)
     taker = calculate(True)
 
-    assert maker.size_dollars == pytest.approx(4.75)
+    # The maker path sizes the full $5.00 per-trade cap as 0.01 lots (5.26 lots
+    # at 95c = $5.00, the venue's fractional-lot rule). The old whole-contract
+    # truncation left $0.25 of the cap unused ($4.75). Polymarket placement
+    # still truncates to whole contracts downstream (int(max_dollars/price)),
+    # so this only changes the intermediate cap, never a poly order size.
+    assert maker.size_contracts == 5.26
+    assert maker.size_dollars == pytest.approx(5.00)
+    # The taker path is still rejected on the EV gate - aggressive_fill is what
+    # changes the outcome, which is what this test pins.
     assert taker.size_dollars == 0.0
     assert taker.constraints_binding == ["min_ev_edge"]
 

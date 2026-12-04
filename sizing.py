@@ -19,6 +19,7 @@ from typing import Dict, Optional, Tuple, List
 
 import config
 import fees
+from signals import floor_contracts  # the 0.01-lot rule, one source (kalshi_client.py:10)
 
 log = logging.getLogger(__name__)
 
@@ -307,7 +308,7 @@ def calculate_net_ev(win_prob: float, entry_price_cents: int,
     # Taker branch prices the cent grid the fill pays (risk.py kelly_size shape,
     # matched to the signals net-EV at signals.py:1017); the raw 6dp taker model
     # is the optimistic large-clip bound, not the executed fee.
-    fee = (fees.taker_fee_cents(1.0, p_dollars) / 100.0
+    fee = (fees.taker_fee_cents(1.0, p_dollars, series=series) / 100.0
            if aggressive_fill else fees.maker_fee_dollars(1.0, p_dollars, series=series))
 
     net_ev = win_prob * profit - q * loss - fee
@@ -510,16 +511,33 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
     # Same executed cent-grid divisor as the net-EV gate above (risk.py shape):
     # the raw 6dp taker model would buy one extra contract per ~$0.0025/contract
     # of optimism before the cash clamp below removes it.
-    fee_per_contract = (fees.taker_fee_cents(1.0, entry_price_dollars) / 100.0
+    fee_per_contract = (fees.taker_fee_cents(1.0, entry_price_dollars, series=inputs.series) / 100.0
                         if taker else fees.maker_fee_dollars(1.0, entry_price_dollars, series=inputs.series))
     effective_price = entry_price_dollars + fee_per_contract
-    size_contracts = int(size_dollars / effective_price) if effective_price > 0 else 0
+    # 0.01 lot floor, the live path's own rule (kalshi_client.py:10 "smallest
+    # tradable lot: fractional contracts down to 0.01", signals.floor_contracts,
+    # tests/test_paper_trades.py::test_sizing_mirrors_the_live_fractional_rule).
+    # int() truncated a fee-inclusive size under one contract to ZERO and the
+    # caller then zeroed the signal: on the ~$10-13 dry bankroll every entry
+    # (per-trade cap 5% = $0.50-0.65 vs 85c + fee = $0.87) was silently dropped
+    # while the gate log still said the strategy passed. The cash clamp below
+    # keeps the booked order inside the binding cap, so the floor can never
+    # spend more than the cap allowed.
+    size_contracts = (max(0.0, floor_contracts(size_dollars / effective_price))
+                      if effective_price > 0 else 0.0)
     actual_size_dollars = fees.buy_cash_out(
         size_contracts, entry_price_dollars, taker=taker, series=inputs.series)
     while size_contracts > 0 and actual_size_dollars > size_dollars + 1e-9:
-        size_contracts -= 1
+        size_contracts = round(size_contracts - 0.01, 2)
         actual_size_dollars = fees.buy_cash_out(
             size_contracts, entry_price_dollars, taker=taker, series=inputs.series)
+    if 0 < size_contracts < 1.0:
+        # shortcut: the floor binds only on a sub-$1 bankroll; logged so the
+        # dry curve cannot silently become "no trades" again
+        log.info(
+            "SIZE FLOOR %s - cap $%.4f buys %.2f lot(s) at %dc (cash $%.4f)",
+            inputs.ticker or "?", size_dollars, size_contracts,
+            inputs.entry_price_cents, actual_size_dollars)
     
     return SizingResult(
         size_dollars=actual_size_dollars,
