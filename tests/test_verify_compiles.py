@@ -46,12 +46,25 @@ def test_spliced_file_fails_the_gate(tmp_path, monkeypatch):
 
 
 def test_every_tracked_python_file_parses():
-    """The whole tree, not just the file being committed."""
+    """The whole tree, not just the file being committed.
+
+    Gitignored paths are excluded: a .gitignore'd data directory (e.g. the
+    migrated superbot evidence tree under local_data/) legitimately holds
+    third-party Python that is not valid standalone source, and this gate
+    promises to see what the repo OWNS, not what it stores.
+    """
+    import subprocess
     root = pathlib.Path(__file__).resolve().parents[1]
+    ignored = set(subprocess.run(
+        ["git", "-C", str(root), "ls-files", "--others", "--ignored",
+         "--exclude-standard"],
+        capture_output=True, text=True, check=True).stdout.split())
     bad = []
     for p in sorted(root.rglob("*.py")):
         if any(part in {"legacy", "venv", ".venv", "node_modules", "__pycache__"}
                for part in p.parts):
+            continue
+        if str(p.relative_to(root)) in ignored:
             continue
         if verify_compiles.check_file(p) is not None:
             bad.append(str(p.relative_to(root)))
