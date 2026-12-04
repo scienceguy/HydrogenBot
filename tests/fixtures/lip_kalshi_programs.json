@@ -1,0 +1,50 @@
+{
+ "incentive_programs": [
+  {
+   "discount_factor_bps": 5000,
+   "end_date": "2026-12-09T15:29:00Z",
+   "event_ticker": "KXEIACRUDEW-26DEC09",
+   "id": "f438289c-3423-4306-9dab-c5793d44be1d",
+   "incentive_description": "series_lip",
+   "incentive_type": "liquidity",
+   "market_id": "01a2386d-e1bb-7146-b934-621b80bb85d5",
+   "market_ticker": "KXEIACRUDEW-26DEC09-T419",
+   "paid_out": false,
+   "period_reward": 800000,
+   "series_ticker": "KXEIACRUDEW",
+   "start_date": "2026-12-04T06:11:16Z",
+   "target_size_fp": "1000.00"
+  },
+  {
+   "discount_factor_bps": 5000,
+   "end_date": "2026-12-09T15:29:00Z",
+   "event_ticker": "KXEIACRUDEW-26DEC09",
+   "id": "c6a63bc9-098a-4de0-bf00-45dc4e37965e",
+   "incentive_description": "series_lip",
+   "incentive_type": "liquidity",
+   "market_id": "01a2386d-e1bb-76e4-a8d9-599fad5dfdc4",
+   "market_ticker": "KXEIACRUDEW-26DEC09-T426",
+   "paid_out": false,
+   "period_reward": 800000,
+   "series_ticker": "KXEIACRUDEW",
+   "start_date": "2026-12-04T06:11:16Z",
+   "target_size_fp": "1000.00"
+  },
+  {
+   "discount_factor_bps": 5000,
+   "end_date": "2026-12-11T05:00:00Z",
+   "event_ticker": "KXMSCATFISH-27FEB28",
+   "id": "728fc902-fe16-4bf4-bc0c-a87003a8c6ba",
+   "incentive_description": "series_lip",
+   "incentive_type": "liquidity",
+   "market_id": "2a72d660-33fe-43ab-8ec5-22ecea85d346",
+   "market_ticker": "KXMSCATFISH-27FEB28-T194.3",
+   "paid_out": false,
+   "period_reward": 950000,
+   "series_ticker": "KXMSCATFISH",
+   "start_date": "2026-12-04T13:25:59Z",
+   "target_size_fp": "1000.00"
+  }
+ ],
+ "next_cursor": ""
+}

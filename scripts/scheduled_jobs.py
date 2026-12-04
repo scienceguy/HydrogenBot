@@ -43,6 +43,11 @@ JOBS = (
     # no money-path changes reach live through this schedule).
     ("crsi-dry", ["scripts/rsi_loop.py", "--dry-run", "--max-rounds", "1"],
      900, 210, 300),
+    # Beta 2026-12-04: daily liquidity-program reward-surface snapshot. Read-only
+    # public GETs (Kalshi incentive_programs/incentive_schedules, Polymarket
+    # clob rewards), evidence plane only; the ranked scorer output is Alpha's
+    # standing input (see NEXT_SIGNALS.md).
+    ("lip-surface", ["scripts/lip_programs.py"], 86400, 420, 600),
 )
 
 GLOBAL_TIMEOUT_SECONDS = float(os.environ.get("SUPERBOT_JOB_TIMEOUT_SECONDS", "300"))

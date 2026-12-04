@@ -1,0 +1,39 @@
+{
+ "data": [
+  {
+   "condition_id": "0x0004b7e88b086f1ee90c82f8aa08078c8b4122b268bd56e3004269e76b0c64c3",
+   "rewards_config": [
+    {
+     "asset_address": "0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB",
+     "start_date": "2026-12-03",
+     "end_date": "2500-12-31",
+     "rate_per_day": 3.5,
+     "total_rewards": 0,
+     "id": 0
+    }
+   ],
+   "rewards_max_spread": 3.5,
+   "rewards_min_size": 100,
+   "native_daily_rate": 3.5,
+   "total_daily_rate": 3.5
+  },
+  {
+   "condition_id": "0x000c7a50900321bab3ffc498b1f8d5493820ce68edfa8ab669885fd9b8c7d339",
+   "rewards_config": [
+    {
+     "asset_address": "0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB",
+     "start_date": "2026-12-03",
+     "end_date": "2500-12-31",
+     "rate_per_day": 3.5,
+     "total_rewards": 0,
+     "id": 0
+    }
+   ],
+   "rewards_max_spread": 3.5,
+   "rewards_min_size": 100,
+   "native_daily_rate": 3.5,
+   "total_daily_rate": 3.5
+  }
+ ],
+ "next_cursor": "LTE="
+}
