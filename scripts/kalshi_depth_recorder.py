@@ -20,6 +20,7 @@ import asyncio
 import base64
 import json
 import os
+import sys
 
 ROLL_BYTES = int(os.environ.get('RECORDER_ROLL_MB', '400')) * 1024 * 1024
 SIZE_CHECK_MS = 5000  # per-file window for the roll-cap size check
@@ -133,9 +134,20 @@ def now_ms():
 
 
 def log(msg):
-    with open(LOG_PATH, "a") as f:
-        f.write("%d %s\n" % (now_ms(), msg))
-        f.flush()
+    # LOG_PATH sits inside OUT_DIR - the same volume that fills. An unwritable
+    # or full log must never kill the heartbeat that reports the failure:
+    # ENOSPC killed the 4h22m gap's observability, 485f464 made the failure
+    # loud, and this keeps it loud AND alive (stderr reaches the journal).
+    try:
+        with open(LOG_PATH, "a") as f:
+            f.write("%d %s\n" % (now_ms(), msg))
+            f.flush()
+    except OSError:
+        try:
+            sys.stderr.write("%d %s\n" % (now_ms(), msg))
+            sys.stderr.flush()
+        except Exception:
+            pass
 
 
 def discover():

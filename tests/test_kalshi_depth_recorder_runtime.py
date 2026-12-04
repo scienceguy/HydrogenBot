@@ -266,3 +266,24 @@ def test_roll_failure_drops_the_handle_instead_of_caching_it(tmp_path,
     assert rec._write("KXBTC15M", "book", {"i": 2}) is True
     assert rec.books_logged == 0  # _write does not count; log_book does
     _drain()
+
+def test_log_survives_an_unwritable_out_dir(tmp_path, monkeypatch, capsys):
+    """Gamma's second-pass must-fix (2026-12-04): log() opened LOG_PATH - which
+    lives inside OUT_DIR, the volume that fills - with no error handling, so
+    under ENOSPC the heartbeat itself died and the exact silent-gap failure
+    485f464 exists to kill could still happen. The heartbeat must survive a
+    dead log path and still be loud (stderr reaches the journal)."""
+    rec = MOD  # the module loader at the top of this file
+
+    blocked = tmp_path / "blocked"
+    blocked.mkdir()
+    blocked.chmod(0o500)  # read+execute only: an append fails with EACCES
+    monkeypatch.setattr(rec, "LOG_PATH", str(blocked / "recorder.log"))
+    if os.geteuid() == 0:
+        monkeypatch.skip()  # root ignores the mode; the CI user covers it
+    rec.log("heartbeat alive")
+    err = capsys.readouterr().err
+    assert "heartbeat alive" in err  # still loud
+    # and a second call still works: the failure did not latch
+    rec.log("second beat")
+    assert "second beat" in capsys.readouterr().err
