@@ -53,7 +53,8 @@ def _sanitize_text(value, limit=_TEXT_FIELD_LIMIT):
 
 def record_outcome(ticker, llm_prob, hold_conf, outcome_won, ts=None,
                    layers=None, candidate_class=None,
-                   modifier=None, spread=None, override_taken=None):
+                   modifier=None, spread=None, override_taken=None,
+                   veto_advisory=None):
     """Append one eval/outcome row to the calibration ledger (JSONL, B9).
 
     Feeds calibration_report(); a no-op on empty tickers. Callers book this
@@ -97,6 +98,12 @@ def record_outcome(ticker, llm_prob, hold_conf, outcome_won, ts=None,
         row["spread"] = float(spread)
     if override_taken is not None:
         row["override_taken"] = bool(override_taken)
+    # Whether the consensus VERDICT vetoed this trade and was recorded as
+    # advisory (the trade proceeded at the modifier's size). Paired with
+    # outcome_won it measures the veto the repo would have applied, so the
+    # hard-veto option can be re-armed on evidence rather than on trust.
+    if veto_advisory is not None:
+        row["veto_advisory"] = bool(veto_advisory)
     path = getattr(config, "LLM_CALIBRATION_FILE", "llm_calibration.jsonl")
     try:
         import fcntl

@@ -2310,6 +2310,9 @@ def _llm_model_overrules(sig) -> bool:
     clause the LLM consensus is a modifier, not a gate: when the model is this
     confident a low consensus cannot block the trade. The converse is not
     granted - a high consensus never creates a trade the gates did not pass.
+    The repo's ATR, fee-EV and time-decay gates sit immediately downstream of
+    this pre-filter and still filter the candidate (review finding 2): this
+    function is a model-confidence test, not a gate exemption.
     """
     if not getattr(config, "LLM_MODEL_OVERRIDE_ENABLED", False):
         return False
@@ -2318,6 +2321,27 @@ def _llm_model_overrules(sig) -> bool:
         return False
     threshold = float(getattr(config, "LLM_MODEL_OVERRIDE_PROB", 0.90))
     return _llm_model_overrides_consensus(prob, threshold)
+
+
+def _llm_verdict_is_advisory(should_block: bool, eval_result) -> bool:
+    """True when a consensus VERDICT below threshold is advisory, not a gate.
+
+    The operator's 2026-12-04 confidence-modifier clause: the consensus may
+    inform a decision but must never be its sole authority, and the measured
+    calibration is LOW by 41.3 points against realized outcomes on 49 settled
+    windows. With LLM_MODEL_OVERRIDE_ENABLED a verdict-block (eval_result
+    present, prob or conf under threshold) is recorded as an advisory veto and
+    the trade proceeds at the modifier's size; the repo's own ATR, fee-EV and
+    time-decay gates sit immediately downstream and still filter it, so the
+    model-side evidence that overrules the consensus is the candidate reaching
+    those gates at all, not a pre-cleared gate pass (review finding 2).
+    An eval FAILURE (eval_result None - every layer down) is not a verdict and
+    still blocks fail-safe. LLM_MODEL_OVERRIDE_ENABLED=false restores the hard
+    veto exactly. No mode branch: dry/live parity is preserved by construction.
+    """
+    if not should_block or eval_result is None:
+        return False
+    return bool(getattr(config, "LLM_MODEL_OVERRIDE_ENABLED", False))
 
 
 def _llm_apply_consensus_modifier(sig, insight: dict) -> None:
@@ -3346,7 +3370,8 @@ def cycle(client: KalshiClient) -> None:
                                         candidate_class=_insight.get("candidate_class"),
                                         modifier=_insight.get("modifier"),
                                         spread=_insight.get("spread"),
-                                        override_taken=_insight.get("override_taken"))
+                                        override_taken=_insight.get("override_taken"),
+                                        veto_advisory=_insight.get("veto_advisory"))
                 except Exception:
                     log.debug("LLM calibration record failed for %s", t)
 
@@ -3861,6 +3886,11 @@ def cycle(client: KalshiClient) -> None:
                     signal_info, min_probability=config.LLM_EVAL_MIN_PROBABILITY,
                     min_confidence=config.LLM_EVAL_MIN_CONFIDENCE
                 )
+                # Capture the raw verdict before any enforce/advisory clearing:
+                # the advisory path must record the veto it did not apply, or the
+                # calibration that decides whether the hard veto is re-armed
+                # never exists outside enforced mode (review finding 3).
+                verdict_block = should_block
                 if should_block and not config.LLM_EVAL_ENFORCE:
                     log.info(
                         "LLM DISAGREE %s (prob=%s) — advisory only, not enforced",
@@ -3874,6 +3904,18 @@ def cycle(client: KalshiClient) -> None:
                 # restores the old hard veto behaviour.
                 override_taken = bool(
                     should_block and _llm_model_overrules(sig))
+                # CONSENSUS AS A MODIFIER, NOT A HARD GATE: below the 0.90
+                # override threshold a low consensus no longer blocks a
+                # gate-passed candidate; it is recorded as an advisory veto and
+                # the modifier sizes the trade. An eval failure still blocks.
+                # Not when the model-side override already fired: an overruled
+                # row is an override, not an advisory veto, or the veto's
+                # calibration win-rate silently includes model-overruled rows
+                # (review finding 1).
+                veto_advisory = _llm_verdict_is_advisory(
+                    verdict_block and not override_taken, eval_result)
+                if veto_advisory:
+                    should_block = False
                 if override_taken:
                     log.info(
                         "LLM VETO OVERRULED %s - model win_prob %.3f >= %.2f "
@@ -3928,6 +3970,7 @@ def cycle(client: KalshiClient) -> None:
                         "candidate_class": _llm_candidate_class(sig),
                         "timestamp": time.time(),
                         "override_taken": override_taken,
+                        "veto_advisory": veto_advisory,
                     }
                     # Apply the consensus as a CONFIDENCE MODIFIER (size + rank,
                     # never permission) and record what was applied on the

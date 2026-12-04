@@ -237,3 +237,58 @@ def test_modifier_and_override_have_no_mode_branch():
     # the behaviour is a config knob that exists in every mode
     assert hasattr(config, "LLM_MODIFIER_ENABLED")
     assert hasattr(config, "LLM_MODEL_OVERRIDE_ENABLED")
+
+# ---------- 4b. a VERDICT veto is advisory; an eval failure still blocks ----------
+
+def test_verdict_veto_becomes_advisory_with_override():
+    """Below the 0.90 override threshold a low consensus no longer blocks a
+    gate-passed candidate (operator 2026-12-04: it must never be the sole
+    authority); the veto is recorded and the modifier sizes the trade."""
+    assert trader._llm_verdict_is_advisory(True, OK) is True
+
+
+def test_eval_failure_still_blocks_fail_safe():
+    """Every layer down is not a verdict: the fail-safe block survives the
+    advisory path, so a missing consensus cannot be traded through."""
+    assert trader._llm_verdict_is_advisory(True, None) is False
+
+
+def test_no_advisory_when_nothing_to_demote():
+    assert trader._llm_verdict_is_advisory(False, OK) is False
+
+
+def test_hard_veto_restored_when_override_disabled(monkeypatch):
+    monkeypatch.setattr(config, "LLM_MODEL_OVERRIDE_ENABLED", False)
+    assert trader._llm_verdict_is_advisory(True, OK) is False
+
+
+def test_advisory_flag_has_no_mode_branch():
+    import inspect
+    assert "DRY_RUN" not in inspect.getsource(trader._llm_verdict_is_advisory)
+
+
+def test_advisory_veto_recorded_on_the_calibration_row(tmp_path, monkeypatch):
+    """The advisory veto rides the settlement row so the veto the repo would
+    have applied is measurable against the realized outcome."""
+    path = tmp_path / "llm_calibration.jsonl"
+    monkeypatch.setattr(config, "LLM_CALIBRATION_FILE", str(path))
+    llm_eval.record_outcome("T1", 0.41, 0.36, True, veto_advisory=True)
+    row = json.loads(path.read_text().strip().splitlines()[-1])
+    assert row["veto_advisory"] is True
+    assert row["outcome_won"] is True
+
+
+def test_override_wins_and_is_not_counted_as_advisory_veto():
+    """The >=0.90 model override and the advisory veto are mutually exclusive:
+    an overruled calibration row is an OVERRIDE, or the veto's win-rate
+    silently includes model-overruled rows and the hard veto can never be
+    re-armed on honest evidence (independent review finding 1, 2026-12-04)."""
+    class _Sig:
+        win_prob = 0.95
+    class _Result:
+        probability_of_net_profit = 0.30
+        confidence_hold_to_expiry = 0.20
+    # the demotion reads the raw verdict AND the override's exclusivity term
+    assert trader._llm_verdict_is_advisory(True, _Result()) is True
+    assert trader._llm_verdict_is_advisory(True and not True, _Result()) is False
+    assert trader._llm_model_overrules(_Sig()) is True

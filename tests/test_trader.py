@@ -1081,9 +1081,10 @@ class TestLLMVetoAdvisoryVsEnforced:
         assert trader.state.llm_trade_insights  # advisory telemetry kept
 
     def test_enforced_disagree_records_block_with_prob_and_conf(self, monkeypatch, tmp_path):
-        """Enforced (ENFORCE=true) must still block, and the record must name
-        prob, conf and the effective thresholds (a prob-only record cannot
-        distinguish a conf-triggered veto)."""
+        """Enforced (ENFORCE=true) with the model-side override DISABLED still
+        blocks, and the record must name prob, conf and the effective
+        thresholds (a prob-only record cannot distinguish a conf-triggered
+        veto)."""
         eval_result = {
             "probability_of_net_profit": 0.30,
             "confidence_hold_to_expiry": 0.20,
@@ -1092,6 +1093,7 @@ class TestLLMVetoAdvisoryVsEnforced:
         }
         client = _llm_cycle_fixture(monkeypatch, tmp_path, eval_result)
         monkeypatch.setattr(trader.config, "LLM_EVAL_ENFORCE", True, raising=False)
+        monkeypatch.setattr(trader.config, "LLM_MODEL_OVERRIDE_ENABLED", False, raising=False)
         spy = _SpyLocalDB(trader.get_local_db())
         monkeypatch.setattr(trader, "get_local_db", lambda *a, **k: spy)
 
@@ -1103,6 +1105,73 @@ class TestLLMVetoAdvisoryVsEnforced:
         assert row["executed"] is False
         assert row["blocked_reason"] == "LLM prob 0.30 conf 0.20 (min 0.65/0.45)"
         assert trader.state.trades_placed == 0
+
+    def test_enforced_verdict_is_advisory_when_override_enabled(self, monkeypatch, tmp_path):
+        """Same enforced verdict with the model-side override ENABLED (the
+        operator's 2026-12-04 clause: the consensus is a modifier, never the
+        sole authority): the gate-passed candidate is NOT blocked, the veto is
+        recorded as advisory on the insight, and no "LLM blocked" row exists.
+        The candidate here has already passed the repo's own gates - that model
+        evidence is what overrules a miscalibrated consensus (LOW by 41.3
+        points on 49 settled windows)."""
+        eval_result = {
+            "probability_of_net_profit": 0.30,
+            "confidence_hold_to_expiry": 0.20,
+            "layer": "consensus(nvidia_bolt+groq_qwen)",
+            "reasoning": "low prob",
+        }
+        client = _llm_cycle_fixture(monkeypatch, tmp_path, eval_result)
+        monkeypatch.setattr(trader.config, "LLM_EVAL_ENFORCE", True, raising=False)
+        monkeypatch.setattr(trader.config, "LLM_MODEL_OVERRIDE_ENABLED", True, raising=False)
+        spy = _SpyLocalDB(trader.get_local_db())
+        monkeypatch.setattr(trader, "get_local_db", lambda *a, **k: spy)
+
+        trader.cycle(client)
+
+        assert [r for r in spy.inserted if r.get("blocked_reason")] == []
+        insight = trader.state.llm_trade_insights["KXBTC15M-LLM"]
+        assert insight["veto_advisory"] is True
+        assert insight["override_taken"] is False
+        # telemetry row exists so the advisory veto can be calibrated
+        assert [r for r in spy.inserted if r.get("type") == "llm_consensus"]
+
+    def test_override_wins_and_is_not_counted_as_advisory_veto(self, monkeypatch, tmp_path):
+        """The >=0.90 model override and the advisory veto are mutually
+        exclusive: an overruled calibration row is an OVERRIDE, or the veto's
+        win-rate silently includes model-overruled rows and the hard veto could
+        never be re-armed on honest evidence (independent review finding 1)."""
+        eval_result = {
+            "probability_of_net_profit": 0.30,
+            "confidence_hold_to_expiry": 0.20,
+            "layer": "consensus(nvidia_bolt+groq_qwen)",
+            "reasoning": "low prob",
+        }
+        client = _llm_cycle_fixture(monkeypatch, tmp_path, eval_result)
+        monkeypatch.setattr(trader.config, "LLM_EVAL_ENFORCE", True, raising=False)
+        monkeypatch.setattr(trader.config, "LLM_MODEL_OVERRIDE_ENABLED", True, raising=False)
+        from market_finder import MarketInfo
+        market = MarketInfo(
+            ticker="KXBTC15M-LLM", series="KXBTC15M",
+            close_time=datetime.now(timezone.utc), strike=0, strike_type="",
+            yes_bid=85, yes_ask=86, no_bid=14, no_ask=15,
+            yes_liquidity=100, no_liquidity=100, minutes_left=1.0,
+            bracket_role="MAIN",
+        )
+        confident = TradeSignal(
+            direction="NO", side="no", entry_price=15, win_prob=0.95,
+            contracts=6.0, dollar_risk=0.9, reason="test",
+            market=market, strength=10,
+        )
+        monkeypatch.setattr(trader.se, "evaluate",
+                            lambda m, cash=None, max_trade_override=None: [confident])
+        spy = _SpyLocalDB(trader.get_local_db())
+        monkeypatch.setattr(trader, "get_local_db", lambda *a, **k: spy)
+
+        trader.cycle(client)
+
+        insight = trader.state.llm_trade_insights["KXBTC15M-LLM"]
+        assert insight["override_taken"] is True
+        assert insight["veto_advisory"] is False
 
     def test_veto_thresholds_come_from_config(self, monkeypatch, tmp_path):
         """The call site must pass the configured thresholds, not the code
