@@ -1,0 +1,158 @@
+"""Retention for the jsonl recorders: compress cold rotated segments and keep
+only the newest N per family. Recorders rotate (RECORDER_ROLL_MB) but had no
+retention, which is what filled the disk (2026-12-03 ENOSPC).
+
+Retention runs inside __roll__ and only when a rotation actually happened
+(once per ROLL_BYTES of writes), so it is off the per-record write path.
+A rotated segment is compressed with zstd, the compressed copy is verified
+to decompress to the same line count, and only then is the original deleted.
+Older verified compressed segments beyond RECORDER_KEEP_SEGMENTS are deleted
+afterwards. The active file is never touched.
+"""
+import os
+import subprocess
+
+DEFAULT_KEEP_SEGMENTS = 3      # active file + newest (N-1) cold segments
+DEFAULT_COMPRESS_AGE_HOURS = 0  # 0 = compress as soon as the segment is cold
+
+
+def keep_segments():
+    return int(os.environ.get("RECORDER_KEEP_SEGMENTS", DEFAULT_KEEP_SEGMENTS))
+
+
+def compress_age_hours():
+    return float(os.environ.get("COMPRESS_AGE_HOURS", DEFAULT_COMPRESS_AGE_HOURS))
+
+
+def _count_lines(path):
+    n = 0
+    with open(path, "rb") as f:
+        for _ in f:
+            n += 1
+    return n
+
+
+def _count_lines_zst(zst_path, zstd_bin):
+    out = subprocess.run(
+        [zstd_bin, "-dc", zst_path], stdout=subprocess.PIPE, check=True
+    ).stdout
+    return out.count(b"\n")
+
+
+def compressor_ok(zstd_bin="zstd"):
+    """False when zstd is unavailable: retention must then be a no-op, never
+    a reason to delete or to raise inside a recorder write path."""
+    try:
+        subprocess.run(
+            [zstd_bin, "--version"], stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, timeout=10, check=True,
+        )
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def compress_segment(raw_path, log=None, zstd_bin="zstd"):
+    """Compress raw_path to raw_path + ".zst", verify the line count, and only
+    then unlink raw_path. Returns True when the raw file is gone. Any failure
+    keeps the raw file (the uncompressed segment is the honest record)."""
+    zst_path = raw_path + ".zst"
+    try:
+        if os.path.exists(zst_path):
+            os.unlink(zst_path)
+        before = _count_lines(raw_path)
+        subprocess.run(
+            [zstd_bin, "-q", "-f", "-3", raw_path, "-o", zst_path],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=3600, check=True,
+        )
+        after = _count_lines_zst(zst_path, zstd_bin)
+        if after != before:
+            if log:
+                log("RETENTION_VERIFY_FAIL path=%s raw_lines=%d zst_lines=%d"
+                    % (raw_path, before, after))
+            os.unlink(zst_path)
+            return False
+        os.unlink(raw_path)
+        return True
+    except (OSError, subprocess.SubprocessError) as e:
+        if log:
+            log("RETENTION_COMPRESS_FAIL path=%s err=%r" % (raw_path, e))
+        try:
+            if os.path.exists(zst_path):
+                os.unlink(zst_path)
+        except OSError:
+            pass
+        return False
+
+
+def family_segments(path):
+    """Cold segments of ONE family: base path is the active file, .N (and
+    .N.zst) are the rotated ones, .1 being the newest."""
+    out = {}
+    for name in os.listdir(os.path.dirname(path) or "."):
+        prefix = os.path.basename(path) + "."
+        if not name.startswith(prefix):
+            continue
+        rest = name[len(prefix):]
+        if not rest:
+            continue
+        head, zst = (rest[:-4], True) if rest.endswith(".zst") else (rest, False)
+        if not head.isdigit():
+            continue
+        out.setdefault(int(head), {})["compressed" if zst else "raw"] = name
+    return out
+
+
+def retain(path, log=None, zstd_bin="zstd"):
+    """Compress cold segments, then delete old ones. Never touches the active
+    file. Safe to call on every rotation; does nothing without work to do."""
+    if not os.path.exists(path):
+        return
+    try:
+        _retain(path, log, zstd_bin)
+    except Exception as e:  # retention must never kill a recorder write path
+        if log:
+            log("RETENTION_ERROR path=%s err=%r" % (path, e))
+
+
+def _retain(path, log, zstd_bin):
+    if not compressor_ok(zstd_bin):
+        if log:
+            log("RETENTION_SKIPPED no_zstd path=%s" % path)
+        return
+    if not os.access(os.path.dirname(path) or ".", os.W_OK):
+        return
+    now = os.path.getmtime(path)
+    age_hours = compress_age_hours()
+    for idx, entry in sorted(family_segments(path).items()):
+        raw_name = entry.get("raw")
+        if not raw_name:
+            continue
+        raw_path = os.path.join(os.path.dirname(path) or ".", raw_name)
+        try:
+            age_h = (now - os.path.getmtime(raw_path)) / 3600.0
+        except OSError:
+            continue
+        if age_hours and age_h < age_hours:
+            continue
+        if compress_segment(raw_path, log=log, zstd_bin=zstd_bin):
+            entry["compressed"] = raw_name + ".zst"
+            entry.pop("raw", None)
+    keep = keep_segments() - 1  # the active file itself counts as one
+    if keep <= 0:
+        return
+    zsts = sorted(
+        (i for i, e in family_segments(path).items() if "compressed" in e)
+    )
+    for idx in zsts[keep:]:
+        entry = family_segments(path)[idx]
+        zst_path = os.path.join(
+            os.path.dirname(path) or ".", entry["compressed"])
+        try:
+            os.unlink(zst_path)
+            if log:
+                log("RETENTION_DELETED path=%s" % zst_path)
+        except OSError as e:
+            if log:
+                log("RETENTION_DELETE_FAIL path=%s err=%r" % (zst_path, e))

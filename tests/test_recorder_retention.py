@@ -1,0 +1,71 @@
+"""Retention for the jsonl recorders: compress-then-verify-then-delete,
+keep-limit, active-file safety. Deterministic, no network; uses the real zstd
+binary for reads/writes of tiny files."""
+import os
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import pytest  # noqa: E402
+
+import recorder_retention as rr  # noqa: E402
+
+
+def _seg(base, idx, lines=3):
+    p = Path(str(base) + ".%d" % idx)
+    p.write_text("".join('{"i":%d,"idx":%d}\n' % (i, idx) for i in range(lines)))
+    return p
+
+
+def test_keep_limit_deletes_only_after_compression(tmp_path):
+    base = tmp_path / "book_kxbtc15m.jsonl"
+    base.write_text('{"active":true}\n')
+    for i in range(1, 5):
+        _seg(base, i)
+    rr.retain(str(base))
+    # active file untouched, still raw
+    assert base.read_text() == '{"active":true}\n'
+    # newest 2 (keep=3) survive, compressed
+    assert (tmp_path / "book_kxbtc15m.jsonl.1.zst").exists()
+    assert (tmp_path / "book_kxbtc15m.jsonl.2.zst").exists()
+    # older ones deleted (raw and compressed forms)
+    for i in (3, 4):
+        assert not (tmp_path / ("book_kxbtc15m.jsonl.%d" % i)).exists()
+        assert not (tmp_path / ("book_kxbtc15m.jsonl.%d.zst" % i)).exists()
+    # surviving compressed copies decompress to the original content
+    import subprocess
+    for i in (1, 2):
+        out = subprocess.run(
+            ["zstd", "-dc", str(tmp_path / ("book_kxbtc15m.jsonl.%d.zst" % i))],
+            stdout=subprocess.PIPE, check=True).stdout
+        assert out == "".join(
+            '{"i":%d,"idx":%d}\n' % (j, i) for j in range(3)).encode()
+
+
+def test_compression_verified_before_deletion(tmp_path, monkeypatch):
+    base = tmp_path / "trade_kxeth15m.jsonl"
+    base.write_text('{"active":true}\n')
+    raw = _seg(base, 1, lines=5)
+    # verification fails: decompressed count differs from the raw count
+    monkeypatch.setattr(rr, "_count_lines_zst", lambda p, b: 999)
+    rr.retain(str(base))
+    # raw segment survives: a segment is never deleted on an unverified copy
+    assert raw.exists()
+    assert raw.read_text() == "".join('{"i":%d,"idx":1}\n' % j for j in range(5))
+    # no stale/incorrect compressed copy left behind
+    assert not (tmp_path / "trade_kxeth15m.jsonl.1.zst").exists()
+
+
+def test_active_file_never_touched(tmp_path, monkeypatch):
+    base = tmp_path / "book_kxbtc15m.jsonl"
+    base.write_text('{"a":1}\n{"a":2}\n')
+    before = (base.read_text(), os.path.getmtime(str(base)))
+    time.sleep(0.01)
+    _seg(base, 1)
+    monkeypatch.setenv("RECORDER_KEEP_SEGMENTS", "1")  # keep only the active file
+    rr.retain(str(base))
+    assert (base.read_text(), os.path.getmtime(str(base))) == before
+    assert not (tmp_path / "book_kxbtc15m.jsonl.zst").exists()
+    assert not (tmp_path / "book_kxbtc15m.jsonl.1").exists()
