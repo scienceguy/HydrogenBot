@@ -3899,16 +3899,31 @@ def _prewarm_order_session(live_mode: bool) -> None:
         pass
 
 
-def main():
+def _configure_logging():
+    """Attach console + rotating file handlers (B16 parity with trader.py).
+
+    B16: a RotatingFileHandler creates/opens the log file and the parent
+    directory is created, so this runs from main() - not at import time.
+    The rotating handler bounds the dry log: the live unit's file reached
+    199 MB unrotated (gamma hygiene sweep, 2026-12-05). Same config knobs
+    (LOG_MAX_BYTES / LOG_BACKUP_COUNT) as the Kalshi trader.
+    """
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)-8s %(name)s — %(message)s",
         handlers=[
             logging.StreamHandler(sys.stdout),
-            logging.FileHandler(POLY_US_LOG_FILE, mode="a"),
+            logging.handlers.RotatingFileHandler(
+                POLY_US_LOG_FILE, mode="a",
+                maxBytes=config.LOG_MAX_BYTES,
+                backupCount=config.LOG_BACKUP_COUNT),
         ],
     )
+
+
+def main():
+    _configure_logging()
     parser = argparse.ArgumentParser(description="Polymarket US Paper Trader ($35 Bankroll)")
     parser.add_argument("--once", action="store_true", help="Run single cycle and exit")
     parser.add_argument("--interval", type=int, default=15, help="Seconds between cycles (default 15)")

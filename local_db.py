@@ -2194,8 +2194,18 @@ class LocalDB:
 
     # J8: alert history for scheduled jobs de-duplication
     def record_alert_sent(self, job_name: str, alert_key: str,
-                          alert_type: str, payload: Dict[str, Any]) -> bool:
-        """Record that an alert was sent. Returns False if already sent (dedup)."""
+                          alert_type: str, payload: Dict[str, Any],
+                          dedup_seconds: float = 21600.0) -> bool:
+        """Record that an alert was sent. Returns False if an identical alert
+        was already sent within dedup_seconds (default 6h).
+
+        The UNIQUE(job_name, alert_key) row is reused and re-stamped when the
+        previous send is older than the window, so a REPEAT failure re-alerts
+        instead of being suppressed forever (Delta's audit finding 2026-12-04:
+        one alert permanently suppressed every repeat and the error text was
+        dropped from the event). The age-bounded sibling was_alert_sent keeps
+        its own semantics.
+        """
         import json as _json
         import sqlite3
         conn = self._get_conn()
@@ -2208,8 +2218,21 @@ class LocalDB:
                 conn.commit()
                 return True
             except sqlite3.IntegrityError:
-                # UNIQUE constraint violation = already sent
-                return False
+                # UNIQUE constraint violation: re-stamp and re-alert only when
+                # the previous send is older than the dedup window.
+                try:
+                    cur = conn.execute(
+                        "UPDATE alert_history SET alert_type = ?, payload_json = ?, "
+                        "sent_at = datetime('now') "
+                        "WHERE job_name = ? AND alert_key = ? "
+                        "AND sent_at < datetime('now', ?)",
+                        (alert_type, _json.dumps(payload), job_name, alert_key,
+                         "-%d seconds" % int(dedup_seconds)))
+                    conn.commit()
+                    return cur.rowcount > 0
+                except Exception as e:
+                    log.warning("record_alert_sent(%s) update error: %s", job_name, e)
+                    return False
             except Exception as e:
                 log.warning("record_alert_sent(%s) error: %s", job_name, e)
                 return False

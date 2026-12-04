@@ -39,6 +39,24 @@ ZSTD = "zstd"
 # venue mapping from the local tree's directory to the guide's layout
 _VENUE_BY_DIR = {"kalshi_depth": "kalshi", "poly_us": "polymarket_us"}
 
+# The recorder units' ACTUAL segment names (kalshi_depth_recorder.py:229 writes
+# "<kind>_<series>.jsonl" with kind in {book, trade}; poly_us_recorder.py:55-56
+# writes book_continuous.jsonl / tape_continuous_trades.jsonl). Delta's audit
+# found the export matched only an "l2_" prefix that no recorder emits, so
+# scheduled runs archived NOTHING while exiting 0. l2_ stays accepted for
+# backfill/compat; anything unprefixed (e.g. analysis scratch) is excluded.
+SEGMENT_PREFIXES = ("l2_", "book_", "trade_", "tape_")
+
+
+def segment_series(name):
+    """The series part of a recorder segment name, or None if not a segment."""
+    if not name.endswith(".jsonl"):
+        return None
+    for prefix in SEGMENT_PREFIXES:
+        if name.startswith(prefix):
+            return name[len(prefix):-len(".jsonl")].upper()
+    return None
+
 
 class ExportError(RuntimeError):
     """Any condition that must be loud: a mount that is down, an unverified
@@ -121,7 +139,8 @@ def remote_path_for(local_path):
     """The guide's layout: l2_data/<venue>/<series>/<date>/<name>."""
     parts = local_path.split(os.sep)
     name = os.path.basename(local_path)
-    if not name.startswith("l2_") or not name.endswith(".jsonl"):
+    series = segment_series(name)
+    if series is None:
         raise ExportError("not an l2 segment: %s" % local_path)
     venue = None
     for part in parts:
@@ -130,7 +149,6 @@ def remote_path_for(local_path):
             break
     if venue is None:
         raise ExportError("no venue mapping in path: %s" % local_path)
-    series = name[len("l2_"):-len(".jsonl")].upper()
     date = time.strftime("%Y-%m-%d", time.gmtime(os.path.getmtime(local_path)))
     return "%s/%s/%s/%s/%s.zst" % (REMOTE_ROOT, venue, series, date, name[:-len(".jsonl")])
 
@@ -243,13 +261,18 @@ def ship(local_path, dry=False, runner=_run, mount=MOUNT, stage=STAGE_ROOT,
 
 
 def discover(root=LOCAL_ROOT):
-    """Every l2_*.jsonl under the recorder tree, newest-last (stable order)."""
+    """Every recorder segment under the tree, newest-last (stable order).
+
+    Matches the recorders' actual names (book_/trade_/tape_/l2_, see
+    SEGMENT_PREFIXES) - before the 2026-12-04 fix this matched only l2_* and
+    therefore found nothing, so scheduled runs shipped nothing.
+    """
     found = []
     for dirpath, _dirs, files in os.walk(root):
         if dirpath.startswith(STAGE_ROOT):
             continue
         for fn in files:
-            if fn.startswith("l2_") and fn.endswith(".jsonl"):
+            if segment_series(fn) is not None:
                 found.append(os.path.join(dirpath, fn))
     return sorted(found, key=lambda p: (os.path.getmtime(p), p))
 
@@ -266,7 +289,18 @@ def main(argv=None):
         return 2
 
     done = archived_names()
-    pending = [p for p in discover() if p not in done]
+    all_segments = discover()
+    if not all_segments:
+        # No segments at all is a WIRING DEFECT, not an idle run: before the
+        # 2026-12-04 prefix fix this was the steady state (recorders emit
+        # book_/trade_/tape_ names, the export matched l2_ only) and every
+        # scheduled run exited 0 while archiving nothing. Fail loudly so the
+        # alert path fires instead of a silent success.
+        print(json.dumps({"alert": True, "job": "l2-terabox-export",
+                          "error": "NO_SEGMENTS no recorder segments under %s"
+                          % LOCAL_ROOT}))
+        return 3
+    pending = [p for p in all_segments if p not in done]
     shipped = 0
     for path in pending:
         try:
