@@ -5,10 +5,16 @@ Pins the arithmetic that Delta's measured verdict rests on, on synthetic rows
 notional bases (price-valued vs flat median, reported as a bracket), the
 round-trip fee math (tier-0 maker 2bps / taker 4bps per fill, two fills),
 and the price-gap fallback. Real-data provenance lives in the tool docstring;
-these fixtures only pin the math.
+these fixtures only pin the math. The recorder-adapter cases pin that the
+live-tape path synthesizes the same join and the same summarize arithmetic as
+the equivalent three-doc form, and that empty/foreign recorder data exits 2.
 """
+import datetime
+import json
+
 from tools.perps_carry_probe import (
-    NOTIONAL, carry_windows, period_price, run, summarize)
+    NOTIONAL, carry_windows, load_recorder_rows, load_tape, period_price,
+    recorder_docs, rows_from_docs, run, summarize)
 
 N = NOTIONAL  # 65630.0
 
@@ -106,3 +112,112 @@ def test_empty_tape_is_zeroed_not_an_error():
 def test_missing_tape_fails_loudly_with_exit_2(tmp_path):
     # the data-plane rule: never silently skip when the mount is down
     assert run(str(tmp_path)) == 2
+
+
+def _epoch(iso):
+    return int(datetime.datetime.strptime(
+        iso, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=datetime.timezone.utc).timestamp())
+
+
+# four recorded 8h funding periods; the recorder observed each hour twice
+REC_PERIODS = [
+    ("2026-12-03T05:00:00Z", 0.001, 65000.0),
+    ("2026-12-03T13:00:00Z", 0.002, 66000.0),
+    ("2026-12-03T21:00:00Z", 0.0, 64000.0),
+    ("2026-12-04T05:00:00Z", 0.0005, 63000.0),
+]
+
+
+def _write_recorder_tape(d):
+    """Two cycles per funding hour, in the recorder's exact row shape."""
+    d.mkdir(parents=True, exist_ok=True)
+    with open(d / "perps_forward_20261203.jsonl", "w") as f:
+        for i, (ft, rate, spot) in enumerate(REC_PERIODS):
+            for k in (0, 1):
+                f.write(json.dumps({
+                    "recv_ts": _epoch(ft) + 60.0 * (k + 1),
+                    "cycle": i * 2 + k + 1,
+                    "funding_latest": {"funding_time": ft,
+                                       "funding_rate": rate,
+                                       "mark_price": "5.8619"},
+                    "perp_bid": spot / 10000.0 + 0.01,
+                    "perp_ask": spot / 10000.0 + 0.05,
+                    "perp_mid": spot / 10000.0 + 0.03,
+                    "spot": spot,
+                    "basis": 0.0001,
+                    "cum_short_carry": 0.0,
+                }, separators=(",", ":")) + "\n")
+    return d
+
+
+def _write_snapshot_docs(d):
+    """The equivalent three-doc snapshot form, in load_tape's file shapes."""
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "KXBTCPERP_funding_20261202T112807Z.json").write_text(json.dumps(
+        {"funding_rates": [
+            {"funding_time": ft, "funding_rate": rate,
+             "mark_price": "5.8619", "market_ticker": "KXBTCPERP"}
+            for ft, rate, _ in REC_PERIODS]}))
+    (d / "Coinbase_BTC-USD_hourly_20260603_20261202.json").write_text(
+        json.dumps({"retrieved_at": None, "chunks": [{"response": [
+            [_epoch(ft), s, s, s, s, 0.0]
+            for ft, _, s in REC_PERIODS]}]}))
+    (d / "KXBTCPERP_hourly_20260603_20261202.json").write_text(json.dumps(
+        {"retrieved_at": None, "request_url": None,
+         "response": {"candlesticks": [
+             {"end_period_ts": _epoch(ft),
+              "bid": {"close": "%.4f" % (s / 10000.0 + 0.01)}}
+             for ft, _, s in REC_PERIODS]}}))
+    return d
+
+
+def test_recorder_adapter_matches_the_three_doc_form(tmp_path):
+    tape = _write_recorder_tape(tmp_path / "tape")
+    snap = _write_snapshot_docs(tmp_path / "snap")
+    cycles, bad = load_recorder_rows(str(tape))
+    assert bad == 0 and len(cycles) == 8
+    fdoc, sdoc, pd, counts = recorder_docs(cycles)
+    assert counts == {"funding": 4, "spot": 8, "perp": 8}
+    adapter_rows = rows_from_docs(fdoc, sdoc, pd)
+    snapshot_rows = load_tape(str(snap))
+    assert adapter_rows == snapshot_rows
+    # identical carry_windows/summarize arithmetic on both sources
+    sa = summarize(carry_windows(adapter_rows), rows=adapter_rows)
+    ss = summarize(carry_windows(snapshot_rows), rows=snapshot_rows)
+    assert sa == ss
+    # hand-checked: window 1 = 0.001*65000 + 0.002*66000 = 65 + 132 = 197
+    assert sa["window_count"] == 2
+    assert sa["positive_periods"] == 3
+    assert abs(sa["windows"][0]["carry_usd"] - 197.0) < 1e-9
+    # end-to-end: the run() path prints the source line and returns 0
+    assert run(recorder_dir=str(tape)) == 0
+    # the LATEST recorded cycle wins an hour bucket (the join's overwrite),
+    # so a later observation in the same hour replaces the earlier one
+    d = tmp_path / "collide"
+    d.mkdir()
+    with open(d / "perps_forward_20261203.jsonl", "w") as f:
+        for k, px in enumerate((65000.0, 65001.0)):
+            f.write(json.dumps({
+                "recv_ts": _epoch("2026-12-03T05:00:00Z") + 60.0 * (k + 1),
+                "cycle": k + 1,
+                "funding_latest": {"funding_time": "2026-12-03T05:00:00Z",
+                                   "funding_rate": 0.001,
+                                   "mark_price": "5.8619"},
+                "spot": px, "perp_bid": 6.5001,
+            }, separators=(",", ":")) + "\n")
+    rows2 = rows_from_docs(*recorder_docs(load_recorder_rows(str(d))[0])[:3])
+    assert [r["spot"] for r in rows2] == [65001.0]
+
+
+def test_empty_or_foreign_recorder_dir_fails_loudly_with_exit_2(tmp_path):
+    # the data-plane rule: an empty recorder dir is exit 2, never a silent
+    # zero that would read as "no windows"
+    assert run(recorder_dir=str(tmp_path)) == 2
+    # a foreign tape in the same dir (raw venue payloads, not recorder
+    # cycles) is ignored, so the dir still reads as empty
+    (tmp_path / "2026-12-02_forward.jsonl").write_text(
+        '{"recv_ts": 1.0, "record_type": "orderbook"}\n')
+    assert run(recorder_dir=str(tmp_path)) == 2
+    # a missing dir is the same failure
+    assert run(recorder_dir=str(tmp_path / "nope")) == 2

@@ -44,9 +44,32 @@ is method-independent; the magnitude is reported as the bracket above.
 
 CONSTRAINTS: dry-run analysis only; reads recorded tapes, places no orders;
 missing or malformed tape -> exit 2 (never silently skip). Real data only.
+
+RECORDER ADAPTER (Delta, 2026-12-05): the snapshot dir pinned three dated
+files (20261202) while the recorder of record (scripts/perps_forward_recorder.py
+, hydrogenbot-recorder-perps-forward.service) emits a 60s JSONL cycle row
+{recv_ts, cycle, funding_latest{funding_time, funding_rate, mark_price},
+perp_bid/perp_ask/perp_mid, spot, basis, cum_short_carry} that nothing read -
+5 new funding rows sat invisible. --from-recorder DIR closes that gap: it
+reads the live JSONL cycles and synthesizes, IN MEMORY, the same three
+structures load_tape() consumes (funding_rates list, Coinbase-style chunks,
+Kalshi-style candlesticks), then runs the IDENTICAL rows_from_docs /
+carry_windows / summarize path. Only recorded fields are copied: the Coinbase
+close carries the recorded spot (the unread OHLC slots mirror it), the
+candlestick is the minimal subset the join reads (end_period_ts, bid close =
+the recorder's perp_bid, matching the snapshot's bid-close semantics). No
+interpolation, no invented prices: a period with no recorded price stays a
+price gap and is counted. Empty/missing recorder data -> exit 2. Files are
+filtered to perps_forward*.jsonl because the same directory holds other tapes
+(the raw-payload 2026-12-02_forward.jsonl). In recorder mode the 1-BTC
+notional defaults to the median RECORDED period price (the same estimator
+that produced 65,630 on the snapshot); --notional still overrides. The two
+sources differ in sample size BY DESIGN - the adapter makes the probe
+re-runnable as the tape grows.
 """
 import argparse
 import json
+import statistics
 import sys
 from pathlib import Path
 
@@ -60,26 +83,15 @@ SPOT_FILE = "Coinbase_BTC-USD_hourly_20260603_20261202.json"
 PERP_FILE = "KXBTCPERP_hourly_20260603_20261202.json"
 
 
-def load_tape(tape_dir):
-    """Read the three recorded files into one period-joined row list.
+def rows_from_docs(fdoc, sdoc, pd):
+    """Join the three tape documents into one period-joined row list: the
+    single join path shared by the snapshot dir and the recorder adapter.
 
     Each row: {ts, rate, spot, perp} where spot/perp are the BTC prices for
     the hour containing the funding timestamp: Coinbase's candle close (USD)
     and Kalshi's candlestick bid close x 10000 (contracts are 0.0001 BTC).
-    spot wins when both exist; perp is the fallback. Returns None on a
-    missing/malformed file (the caller fails loudly - see run()).
+    spot wins when both exist; perp is the fallback.
     """
-    def _read(name):
-        p = Path(tape_dir) / name
-        if not p.exists():
-            return None
-        return json.loads(p.read_text())
-
-    fdoc = _read(FUNDING_FILE)
-    sdoc = _read(SPOT_FILE)
-    pd = _read(PERP_FILE)
-    if not (fdoc and sdoc and pd):
-        return None
 
     def _hourlies(doc):
         rows = {}
@@ -110,6 +122,95 @@ def load_tape(tape_dir):
         })
     rows.sort(key=lambda r: r["epoch"])
     return rows
+
+
+def load_tape(tape_dir):
+    """Read the three recorded snapshot files and join them. Returns None on
+    a missing/malformed file (the caller fails loudly - see run())."""
+    def _read(name):
+        p = Path(tape_dir) / name
+        if not p.exists():
+            return None
+        return json.loads(p.read_text())
+
+    fdoc = _read(FUNDING_FILE)
+    sdoc = _read(SPOT_FILE)
+    pd = _read(PERP_FILE)
+    if not (fdoc and sdoc and pd):
+        return None
+    return rows_from_docs(fdoc, sdoc, pd)
+
+
+def load_recorder_rows(recorder_dir):
+    """Read every recorder cycle row under recorder_dir. Returns
+    (rows, unreadable_lines); rows is None for a missing dir and [] for a dir
+    with no readable perps_forward*.jsonl row - both are exit-2 for the
+    caller (the data-plane rule: never silently skip). Only perps_forward*
+    files count: the same directory holds other tapes (raw venue payloads).
+    shortcut: rotated segments (perps_forward_*.jsonl.N) are not read; the
+    roll needs 400MB and none exist, so add them if the tape ever rolls.
+    """
+    d = Path(recorder_dir)
+    if not d.is_dir():
+        return None, 0
+    rows, bad = [], 0
+    for p in sorted(d.glob("perps_forward*.jsonl")):
+        for line in p.read_text().splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                bad += 1  # a torn line from a mid-write kill costs one cycle
+                continue
+            if isinstance(rec, dict):
+                rows.append(rec)
+    return rows, bad
+
+
+def recorder_docs(cycles):
+    """Synthesize, in memory, the three snapshot documents from recorded
+    cycles: (funding doc, Coinbase-style chunks, Kalshi-style candlesticks,
+    per-structure counts). Nothing is interpolated - the Coinbase close
+    carries the recorded spot (its unread OHLC slots mirror it) and the
+    candlestick keeps only what the join reads (end_period_ts, bid close =
+    the recorder's perp_bid, matching the snapshot's bid-close semantics).
+    Cycles are sorted by recv_ts first, so the LATEST recorded cycle wins
+    each hour bucket (load_tape's dict overwrite) even across rotations.
+    A period whose hour has no recorded price stays a gap and is counted.
+    """
+    funding = {}
+    spot_rows, perp_rows = [], []
+    for rec in sorted(cycles, key=lambda r: r.get("recv_ts", 0.0)):
+        fl = rec.get("funding_latest")
+        if fl and fl.get("funding_time") and fl["funding_time"] not in funding:
+            funding[fl["funding_time"]] = {
+                "funding_time": fl["funding_time"],
+                "funding_rate": fl.get("funding_rate", 0.0),
+                "mark_price": fl.get("mark_price"),
+            }
+        bucket = int(rec.get("recv_ts", 0)) // 3600 * 3600
+        if rec.get("spot") is not None:
+            s = float(rec["spot"])
+            spot_rows.append([bucket, s, s, s, s])
+        if rec.get("perp_bid") is not None:
+            perp_rows.append({"end_period_ts": bucket,
+                              "bid": {"close": float(rec["perp_bid"])}})
+    fdoc = {"funding_rates": [funding[k] for k in sorted(funding)]}
+    sdoc = {"chunks": [{"response": spot_rows}]}
+    pd = {"response": {"candlesticks": perp_rows}}
+    return fdoc, sdoc, pd, {"funding": len(funding), "spot": len(spot_rows),
+                            "perp": len(perp_rows)}
+
+
+def recorder_notional(rows):
+    """Median recorded period price = the recorder-era 1-BTC notional (the
+    same estimator that produced NOTIONAL on the snapshot tape). None when no
+    period carries a recorded price."""
+    prices = [period_price(r) for r in rows]
+    prices = [p for p in prices if p]
+    return statistics.median(prices) if prices else None
 
 
 def period_price(row):
@@ -209,12 +310,45 @@ def summarize(windows, notional=NOTIONAL, maker_bps=MAKER_BPS,
     }
 
 
-def run(tape_dir=DEFAULT_DIR, notional=NOTIONAL):
-    rows = load_tape(tape_dir)
-    if rows is None:
-        print("PROBE FAILED: tape incomplete under %s (missing %s/%s/%s)"
-              % (tape_dir, FUNDING_FILE, SPOT_FILE, PERP_FILE))
-        return 2
+def run(tape_dir=DEFAULT_DIR, notional=None, recorder_dir=None):
+    if recorder_dir is not None:
+        cycles, bad = load_recorder_rows(recorder_dir)
+        if cycles is None:
+            print("PROBE FAILED: recorder dir missing: %s" % recorder_dir)
+            return 2
+        if not cycles:
+            print("PROBE FAILED: recorder tape holds no readable"
+                  " perps_forward*.jsonl rows: %s" % recorder_dir)
+            return 2
+        fdoc, sdoc, pd, counts = recorder_docs(cycles)
+        rows = rows_from_docs(fdoc, sdoc, pd)
+        if not rows:
+            print("PROBE FAILED: recorder tape has no funding rows: %s"
+                  % recorder_dir)
+            return 2
+        if notional is None:
+            notional = recorder_notional(rows)
+        if notional is None:
+            print("PROBE FAILED: recorder tape has no recorded prices: %s"
+                  % recorder_dir)
+            return 2
+        print("source: recorder tape %s (%d cycles, %d funding periods,"
+              " %d spot candles, %d perp candlesticks%s; notional $%.2f ="
+              " recorded median)" % (
+                  recorder_dir, len(cycles), counts["funding"],
+                  counts["spot"], counts["perp"],
+                  (", %d unreadable lines skipped" % bad) if bad else "",
+                  notional))
+    else:
+        rows = load_tape(tape_dir)
+        if rows is None:
+            print("PROBE FAILED: tape incomplete under %s (missing %s/%s/%s)"
+                  % (tape_dir, FUNDING_FILE, SPOT_FILE, PERP_FILE))
+            return 2
+        if notional is None:
+            notional = NOTIONAL
+        print("source: snapshot dir %s (%s / %s / %s; notional $%.2f)"
+              % (tape_dir, FUNDING_FILE, SPOT_FILE, PERP_FILE, notional))
     windows = carry_windows(rows)
     s = summarize(windows, notional=notional, rows=rows)
     ha = s["hold_all"]
@@ -252,7 +386,14 @@ def run(tape_dir=DEFAULT_DIR, notional=NOTIONAL):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--dir", default=str(DEFAULT_DIR))
-    ap.add_argument("--notional", type=float, default=NOTIONAL)
+    ap.add_argument("--dir", default=str(DEFAULT_DIR),
+                    help="dated snapshot dir (default: %s)" % DEFAULT_DIR)
+    ap.add_argument("--from-recorder", default=None, metavar="DIR",
+                    help="read the live recorder JSONL tape"
+                         " (perps_forward*.jsonl) instead of the snapshot dir")
+    ap.add_argument("--notional", type=float, default=None,
+                    help="1-BTC notional USD (default: %s on the snapshot,"
+                         " the recorded median in --from-recorder mode)"
+                         % NOTIONAL)
     a = ap.parse_args()
-    sys.exit(run(a.dir, a.notional))
+    sys.exit(run(a.dir, a.notional, recorder_dir=a.from_recorder))
