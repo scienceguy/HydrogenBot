@@ -180,9 +180,18 @@ def sell_cash_in(contracts: float, price_dollars: float, multiplier: float = 1.0
 def net_profit_roundtrip(qty: int, entry_cents: int, exit_cents: int) -> tuple:
     """Round-trip P&L using Kalshi's quadratic taker fee (6dp raw model).
 
-    Uses taker_fee_dollars for both legs (no cent-grid rounding), so the
-    result is consistent with buy_cash_out / sell_cash_in and with the
-    6-decimal-place fee model, not the balance-precision cent grid.
+    Uses taker_fee_dollars for both legs, so the result is the RAW 6dp model
+    value. It is NOT the executed cost: after the 6dp trade fee the venue's
+    balance-precision rounding (cent grid) rounds each fill up to the next
+    cent, which is what fees.taker_fee_cents / fees.buy_cash_out return and
+    what an order actually pays. The two differ whenever the raw fee is not
+    already a whole number of cents (e.g. 1 contract at 75c: raw 1.3126c vs
+    executed 2c), so this helper can understate cost by up to ~0.7c per
+    contract. Callers that must agree with executed cash - signal net-EV and
+    ranking, the risk.py sizing EV gate, sizing, backtests and P&L - should
+    use the cent-grid functions; use this only where the unrounded model
+    value is wanted, such as a large-clip bound where the per-fill cent
+    rounding washes out.
 
     Returns (profit_dollars, profit_pct).
     """

@@ -288,7 +288,12 @@ class RiskManager:
         
         # Net EV is dollars per contract; MIN_EV_EDGE_PCT=0.05 means 5c.
         price_dollars = entry_price_cents / 100.0
-        fee_per_contract = (fees.taker_fee_dollars(1.0, price_dollars, series=series)
+        # Must match the execution path: signals.py:1012/1083/1268 price the taker
+        # net-EV with fees.taker_fee_cents (cent grid), and trader.py:1442/1746 pay
+        # fees.buy_cash_out on the same grid. Taker_fee_dollars is the raw 6dp model
+        # value only, so gating on it made this check up to 0.64c/contract more
+        # optimistic than the fee the order actually pays.
+        fee_per_contract = (fees.taker_fee_cents(1.0, price_dollars) / 100.0
                             if aggressive_fill else
                             fees.maker_fee_dollars(1.0, price_dollars, series=series))
         net_ev = p * (profit_cents / 100.0) - q * (loss_cents / 100.0) - fee_per_contract

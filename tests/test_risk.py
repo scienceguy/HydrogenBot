@@ -323,6 +323,57 @@ def test_kelly_sizing_with_min_ev_edge(monkeypatch):
     assert kelly_taker == 0.0  # TAKER mode pays fee, EV < min edge
 
 
+def test_kelly_net_ev_prices_same_cent_grid_fee_as_signals(monkeypatch):
+    """D1: the kelly_size EV gate must price the executed cent-grid taker fee.
+
+    signals.py:1012/1083/1268 and trader.py:1442/1746 use the balance-precision
+    cent grid (taker_fee_cents / buy_cash_out). risk.py:291 used the raw 6dp
+    taker_fee_dollars, so the gate approved trades up to ~0.64c/contract richer
+    than the order it was gating. 75c is a price where the two models differ
+    (raw 1.3125c vs executed 2c), and 0.817 sits between the two thresholds:
+    the 6dp gate would pass it, the executed grid must reject it.
+    """
+    import risk
+    from model import edge_cents
+
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(risk.time, "time", lambda: clock["t"])
+    monkeypatch.setattr(config, "DRY_RUN", False)
+    monkeypatch.setattr(config, "KELLY_FRACTION", 0.25)
+    monkeypatch.setattr(fees, "FEE_RATE", 0.07)
+
+    entry_cents, price = 75, 0.75
+    fee_grid_c = fees.taker_fee_cents(1.0, price)
+    fee_6dp_c = fees.taker_fee_dollars(1.0, price) * 100.0
+    # 2c executed vs 1.3126c raw (the 6dp ceil, so the difference is the grid).
+    assert fee_grid_c == 2.0 and abs(fee_6dp_c - 1.3126) < 1e-9
+    assert config.MIN_EV_EDGE_PCT == 0.05  # unchanged default threshold
+
+    r = RiskManager()
+    r.initialize(100.0)
+
+    p = 0.817
+    signals_net_ev = edge_cents(p, entry_cents, fee_grid_c) / 100.0
+    raw_net_ev = p * 0.25 - (1.0 - p) * 0.75 - fee_6dp_c / 100.0
+    assert signals_net_ev < config.MIN_EV_EDGE_PCT <= raw_net_ev  # gate must be stricter
+
+    seen = {}
+    real_taker_fee_cents = fees.taker_fee_cents
+
+    def recording(c, pr, *a, **kw):
+        seen["call"] = (c, pr)
+        seen["value"] = real_taker_fee_cents(c, pr)
+        return seen["value"]
+
+    monkeypatch.setattr(fees, "taker_fee_cents", recording)
+    assert r.kelly_size(p, entry_cents, 100.0) == 0.0  # rejected on the executed fee
+    # Same call shape as signals.py:1012 (1.0, entry_c/100.0).
+    assert seen["call"] == (1.0, price)
+    gate_net_ev = p * 0.25 - (1.0 - p) * 0.75 - seen["value"] / 100.0
+    assert gate_net_ev == pytest.approx(signals_net_ev, abs=1e-12)  # risk gate == signals path
+    assert r.kelly_size(0.99, entry_cents, 100.0) > 0.0  # still sizes a real edge
+
+
 def test_liquidity_check_rejects_wide_spread(monkeypatch):
     """Liquidity check rejects markets with spread > MAX_SPREAD_CENTS."""
     import risk

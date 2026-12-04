@@ -41,9 +41,16 @@ def test_size_with_kelly():
         # High win prob (0.99) at 98c entry with $100 balance
         # profit=2c, loss=98c, b=2/98, p=0.99, q=0.01
         # Kelly = p - q/b = 0.99 - 0.01*49 = 0.50
-        # With KELLY_FRACTION=0.25 -> 0.125 * 100 = 12.5, capped at 10.0
+        # Fee on the executed cent grid (risk.py:291, same call shape as
+        # signals.py:1012): raw 6dp taker fee at 98c = 0.07*0.98*0.02 = 0.1372c,
+        # and the venue's balance-precision rounding makes the order pay 1c, so
+        # net EV = 0.99*2c - 0.01*98c - 1c = 0.000000 per contract: non-positive,
+        # below MIN_EV_EDGE_PCT, so the gate rejects and kelly_size returns 0.0.
+        # The 6dp model priced the same entry at 0.008627 and sized it; the fee
+        # the order actually pays does not. Sizing a real edge is covered by
+        # tests/test_risk.py::test_kelly_net_ev_prices_same_cent_grid_fee_as_signals.
         result = _size(98, 10.0, win_prob=0.99, total_balance=100.0, aggressive_fill=True)
-        assert result > 0
+        assert result == 0.0  # rejection on the executed fee, not on Kelly math
         assert round(result, 2) == result  # 2 decimal places
         # Test with low win prob - at 50c with 50% win prob, EV is 0 (minus fees)
         # Kelly returns 0 for negative EV
