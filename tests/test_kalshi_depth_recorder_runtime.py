@@ -3,6 +3,7 @@ order (AUDIT 6) and the windowed roll-cap size check (AUDIT 10).
 Delta lane, 2026-12-04. Deterministic; writes only to tmp_path; never logs a
 key value (only equality against literal test fixtures).
 """
+import errno
 import importlib.util
 import os
 import sys
@@ -174,6 +175,7 @@ class _BoomFile:
     def __init__(self, err):
         self.err = err
         self.name = "boom_kxbtc15m.jsonl"
+        self.closed = False
 
     def write(self, _s):
         raise self.err
@@ -182,7 +184,7 @@ class _BoomFile:
         raise self.err
 
     def close(self):
-        pass
+        self.closed = True
 
 
 def test_write_oserror_is_logged_and_never_kills_the_loop(tmp_path, monkeypatch):
@@ -287,3 +289,43 @@ def test_log_survives_an_unwritable_out_dir(tmp_path, monkeypatch, capsys):
     # and a second call still works: the failure did not latch
     rec.log("second beat")
     assert "second beat" in capsys.readouterr().err
+
+
+def test_enospc_write_unlinks_the_temp_and_leaves_other_errnos_alone(
+        tmp_path, monkeypatch):
+    """2026-12-04 (Delta): a write that fails with ENOSPC leaves the 0-byte
+    segment its own append created behind, so a full volume accumulates
+    garbage that retention would later compress as if it were evidence.
+    One test for the three behaviours the fix must not mix up: ENOSPC on an
+    empty segment removes it, ENOSPC on a NON-empty segment keeps it (that
+    file holds real rows), and any other errno changes nothing at all."""
+    cases = [
+        # (errno, pre-existing bytes, file survives, handle stays cached)
+        (errno.ENOSPC, b"", False, False),
+        (errno.ENOSPC, b'{"i":0}\n', True, False),   # evidence is never deleted
+        (errno.EIO, b"", True, True),                # unchanged behaviour
+    ]
+    for i, (err, existing, survives, cached) in enumerate(cases):
+        out = tmp_path / ("case%d" % i)
+        out.mkdir()
+        monkeypatch.setattr(MOD, "OUT_DIR", str(out))
+        monkeypatch.setattr(MOD, "LOG_PATH", str(out / "recorder.log"))
+        path = out / "book_kxbtc15m.jsonl"
+        path.write_bytes(existing)
+        rec = MOD.Recorder()
+        boom = _BoomFile(OSError(err, "io failure"))
+        boom.name = str(path)
+        rec.files[("KXBTC15M", "book")] = boom
+        rec._size_checked[("KXBTC15M", "book")] = MOD.now_ms()  # inside window
+        assert rec._write("KXBTC15M", "book", {"i": 1}) is False
+        # loud accounting is identical in every case
+        assert rec.books_logged == 0 and rec.trades_logged == 0
+        assert rec.write_fails == 1 and rec.last_write_ms == 0
+        logtxt = (out / "recorder.log").read_text()
+        assert "WRITE_FAIL path=%s err=%r" % (path, OSError(err, "io failure")) \
+            in logtxt
+        assert path.exists() is survives, "case %d: file survival" % i
+        assert (("KXBTC15M", "book") in rec.files) is cached, \
+            "case %d: cached handle" % i
+        assert boom.closed is (err == errno.ENOSPC), \
+            "case %d: the full-volume handle is closed and dropped" % i

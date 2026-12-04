@@ -18,6 +18,7 @@ no orders. Reconnects on seq gap, 60s silence, or every 5 min ticker refresh.
 """
 import asyncio
 import base64
+import errno
 import json
 import os
 import sys
@@ -123,6 +124,18 @@ SERIES = ["KXBTC15M", "KXETH15M"]
 REFRESH_S = 300
 SILENCE_S = 60
 HEARTBEAT_S = 60
+
+# L2 capture: record the FULL reconstructed ladder (every level per side) on
+# every applied message instead of the top-of-book summary, so per-snapshot
+# depth and the queue-position work (reference-price walk, discount^k scoring,
+# our own client_order_id-tagged fills) become possible on our own tape.
+# Default OFF: the L1 tape is unchanged and the flag is an env knob with an
+# empty default, so the repo .env stays at production defaults.
+# shortcut: real-time mode only - conflated mode (update_interval_ms=100/1000)
+# loses the per-change granularity queue reconstruction needs; revisit when the
+# L2 disk rate is measured against the retention envelope.
+L2_RECORD = os.environ.get("KALSHI_L2_RECORD", "").strip().lower() in (
+    "1", "true", "yes", "on")
 
 os.makedirs(OUT_DIR, exist_ok=True)
 LOG_PATH = os.path.join(OUT_DIR, "recorder.log")
@@ -252,9 +265,39 @@ class Recorder:
         except OSError as e:
             self.write_fails += 1
             log("WRITE_FAIL path=%s err=%r" % (path, e))
+            if e.errno == errno.ENOSPC:
+                self._discard_full_volume_file(series, kind, path, fh)
             return False
         self.last_write_ms = now_ms()
         return True
+
+    def _discard_full_volume_file(self, series, kind, path, fh):
+        """ENOSPC leaves the file the append opened behind: open(path, "a")
+        creates the segment and the write is what fails, so a full volume
+        accumulates 0-byte segments. A 0-byte family file is also
+        indistinguishable from a legitimately empty new series on restart,
+        and retention would then compress it as cold evidence (67 such files
+        were found, timestamp-correlated with the Dec-3 14:31-14:45Z and
+        Dec-4 01:46Z ENOSPC windows).
+
+        The handle is dropped too: it points at an unlinked inode, so
+        keeping it would silently swallow every later row of this family.
+        Best effort and never raises - a volume with no room to write often
+        has no room to unlink, so the loud WRITE_FAIL stays the signal.
+
+        shortcut: only a 0-byte file is removed. A non-empty segment holds
+        irreplaceable evidence and is never deleted here.
+        """
+        try:
+            fh.close()
+        except OSError:
+            pass
+        self.files.pop((series, kind), None)
+        try:
+            if os.path.getsize(path) == 0:
+                os.unlink(path)
+        except OSError as e:
+            log("WRITE_ENOSPC_UNLINK_FAIL path=%s err=%r" % (path, e))
 
     def _top(self, ticker):
         b = self.books.get(ticker)
@@ -266,6 +309,42 @@ class Recorder:
             ((100 - p, s) for p, s in b["no"].items()), key=lambda kv: kv[0]
         )[:2]
         return bids, asks
+
+    def _ladder(self, ticker):
+        """Full reconstructed book: [[price_cents, size], ...] per side, YES
+        side bid-ordered, NO side mapped to YES-ask prices (100 - no_price)."""
+        b = self.books.get(ticker)
+        if not b:
+            return None
+        yes = [[p, s] for p, s in sorted(b["yes"].items(), key=lambda kv: -kv[0])]
+        no = [[100 - p, s] for p, s in sorted(b["no"].items(), key=lambda kv: kv[0])]
+        return yes, no
+
+    def log_l2(self, msg, recv_ms):
+        """One FULL-LADDER row (every level per side) on every applied message,
+        plus the delta's raw fields - client_order_id included, so our own
+        resting fills are identifiable in the same stream. L2 mode only."""
+        ticker = msg.get("market_ticker", "")
+        series = self._series(ticker)
+        if not series:
+            return
+        ladder = self._ladder(ticker)
+        if ladder is None:
+            return
+        rec = {
+            "ts": recv_ms,
+            "ticker": ticker,
+            "type": "l2",
+            "yes": ladder[0],
+            "no": ladder[1],
+            "price_dollars": msg.get("price_dollars"),
+            "delta_fp": msg.get("delta_fp"),
+            "side": msg.get("side"),
+            "client_order_id": msg.get("client_order_id"),
+            "ts_ms": msg.get("ts_ms"),
+        }
+        if self._write(series, "l2", rec):
+            self.books_logged += 1
 
     def log_book(self, ticker, recv_ms):
         series = self._series(ticker)
@@ -338,6 +417,21 @@ class Recorder:
             self.trades_logged += 1
 
 
+def subscribe_payload(tickers):
+    """The documented subscription shape, pinned by a test: an id-only
+    subscribe (market_id/market_ids) is ACKNOWLEDGED and then delivers nothing
+    - the silent-empty failure mode. market_tickers is the only selector that
+    streams."""
+    return {
+        "id": 1,
+        "cmd": "subscribe",
+        "params": {
+            "channels": ["orderbook_delta", "trade"],
+            "market_tickers": sorted(tickers),
+        },
+    }
+
+
 class Reconnect(Exception):
     pass
 
@@ -349,15 +443,7 @@ async def run_connection(rec, tickers, deadline_ms):
     async with websockets.connect(WS_URL, max_size=2**23,
                                   additional_headers=headers) as ws:
         log("CONNECTED tickers=%d" % len(tickers))
-        sub = {
-            "id": 1,
-            "cmd": "subscribe",
-            "params": {
-                "channels": ["orderbook_delta", "trade"],
-                "market_tickers": tickers,
-            },
-        }
-        await ws.send(json.dumps(sub))
+        await ws.send(json.dumps(subscribe_payload(tickers)))
         last_seq = {}  # sid -> seq
         while True:
             if now_ms() > deadline_ms:
@@ -395,10 +481,16 @@ async def run_connection(rec, tickers, deadline_ms):
                 last_seq[sid] = seq
             if typ == "orderbook_snapshot":
                 rec.apply_snapshot(m["msg"])
-                rec.log_book(m["msg"]["market_ticker"], recv_ms)
+                if L2_RECORD:
+                    rec.log_l2(m["msg"], recv_ms)
+                else:
+                    rec.log_book(m["msg"]["market_ticker"], recv_ms)
             elif typ == "orderbook_delta":
                 if rec.apply_delta(m["msg"]):
-                    rec.log_book(m["msg"]["market_ticker"], recv_ms)
+                    if L2_RECORD:
+                        rec.log_l2(m["msg"], recv_ms)
+                    else:
+                        rec.log_book(m["msg"]["market_ticker"], recv_ms)
             elif typ == "trade":
                 rec.log_trade(m["msg"], recv_ms)
 
