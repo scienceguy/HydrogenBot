@@ -28,6 +28,13 @@ SWEEP_UNITS = {"hydrogenbot-sweep.service"}
 # Every unit this repo ships is dry; a live unit appearing here is a defect.
 DRY_UNITS = set(UNITS) | SWEEP_UNITS
 
+# Live drop-in parity (Gamma lane 2026-12-05): every live drop-in under
+# /etc/systemd/system/hydrogenbot-*.service.d/ must have a deploy template with
+# the same effective lines, and vice versa, so a reinstall from the repo cannot
+# silently lose a live Environment line (the DRY_REFERENCE_HASH pin included).
+DROPINS = DEPLOY / "dropins"
+LIVE_DROPINS = Path("/etc/systemd/system")
+
 
 def _raw(unit):
     path = DEPLOY / unit
@@ -133,7 +140,9 @@ def test_no_hydrogenbot_live_unit_is_shipped():
 
 
 def test_only_isolated_dry_units_are_shipped():
-    assert sorted(path.name for path in DEPLOY.rglob("*.service")) \
+    # files only: deploy/dropins/<unit>.service/ directories carry the unit name
+    # too and are drop-in templates, not shipped unit files
+    assert sorted(path.name for path in DEPLOY.rglob("*.service") if path.is_file()) \
         == sorted(DRY_UNITS)
 
 
@@ -164,3 +173,47 @@ def test_databases_and_runtime_subdirectories_are_isolated():
     for environment in (kalshi, poly):
         assert environment["TMPDIR"].startswith(f"{STATE}/tmp/")
         assert environment["DRY_LOG_FILE"].startswith(f"{STATE}/logs/")
+
+
+def _effective(text):
+    """The lines a template must reproduce: comments and blanks ignored."""
+    return [
+        line for line in text.splitlines()
+        if line.strip() and not line.lstrip().startswith(("#", ";"))
+    ]
+
+
+def test_every_live_dropin_has_a_matching_template():
+    live_dirs = sorted(
+        path for path in LIVE_DROPINS.glob("hydrogenbot-*.service.d")
+        if path.is_dir())
+    unreadable = []
+    for directory in live_dirs:
+        for live in sorted(directory.glob("*.conf")):
+            template = DROPINS / directory.name[:-len(".d")] / live.name
+            try:
+                live_text = live.read_text()
+            except OSError as error:
+                unreadable.append(f"{live}: {error}")
+                continue
+            assert template.is_file(), \
+                f"live drop-in {live} has no deploy template {template}"
+            assert _effective(live_text) == _effective(template.read_text()), \
+                f"deploy template {template} no longer mirrors live drop-in {live}"
+    if unreadable:
+        # unblock: run the suite as a user that can read the drop-in files
+        pytest.skip("live drop-ins unreadable as this user: " + "; ".join(unreadable))
+
+
+def test_every_dropin_template_has_a_live_counterpart():
+    if not DROPINS.is_dir():
+        return
+    for template in sorted(DROPINS.rglob("*.conf")):
+        unit = template.parent.name
+        assert unit.endswith(".service"), \
+            f"template is not in a <unit>.service directory: {template}"
+        live = LIVE_DROPINS / f"{unit}.d" / template.name
+        assert live.is_file(), \
+            f"deploy template {template} has no live counterpart {live}"
+        assert _effective(live.read_text()) == _effective(template.read_text()), \
+            f"deploy template {template} no longer mirrors live drop-in {live}"
