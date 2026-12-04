@@ -9,10 +9,12 @@ Tests with mocked mempalace library calls:
 - Writer thread delivers via mempalace library
 """
 
+import os
 import time
 from unittest.mock import patch
 
 
+import agent_identity
 import mempalace_bridge
 from mempalace_bridge import MemPalaceBridge
 
@@ -280,6 +282,53 @@ def test_get_default_bridge_returns_instance():
     b = mempalace_bridge.get_default_bridge()
     assert isinstance(b, MemPalaceBridge)
     assert b.agent_identity == "ubuntu:opencode:kalshi_deepbot"
+
+
+# --- Gamma 2026-12-04: heartbeat discriminator (TASK_LEDGER #11) ---
+
+def _heartbeat_body(bridge, monkeypatch):
+    """Deliver one heartbeat and return the logstream body string."""
+    captured = {}
+
+    def fake_append_event(self, **kwargs):
+        captured["body"] = kwargs.get("body", "")
+
+    monkeypatch.setattr(mempalace_bridge.Logstream, "append_event",
+                        fake_append_event)
+    bridge._deliver_status("heartbeat", {"cycles_completed": 3}, "cid-hb")
+    return captured["body"]
+
+
+def test_heartbeat_task_token_follows_identity(monkeypatch):
+    """No identity is labelled another venue's task (the kalshi trader used to
+    be labelled task=poly_us_trader by a hardcoded string)."""
+    for identity, venue, task in (
+        ("ubuntu:service:kalshi_trader", "kalshi", "kalshi_trader"),
+        ("ubuntu:service:poly_us_trader", "poly_us", "poly_us_trader"),
+        ("ubuntu:opencode:kalshi_deepbot", "opencode", "kalshi_deepbot"),
+    ):
+        body = _heartbeat_body(MemPalaceBridge(identity), monkeypatch)
+        assert f"task={task}" in body, body
+        assert f"venue={venue}" in body, body
+        assert "task=poly_us_trader" not in body or task == "poly_us_trader"
+
+
+def test_heartbeat_carries_pid_and_unit(monkeypatch):
+    """Per-process discriminator: PID plus the running systemd unit name."""
+    body = _heartbeat_body(
+        MemPalaceBridge(agent_identity.KALSHI_TRADER), monkeypatch)
+    assert f"pid={os.getpid()}" in body, body
+    assert f"unit={mempalace_bridge._systemd_unit_name()}" in body, body
+    assert "unit=none" not in body or mempalace_bridge._systemd_unit_name() == "none"
+
+
+def test_systemd_unit_name_parses_cgroup_v2(tmp_path):
+    line = "0::/system.slice/hydrogenbot-kalshi-dry.service\n"
+    path = tmp_path / "cgroup"
+    path.write_text(line)
+    with patch("pathlib.Path.read_text", return_value=line):
+        assert mempalace_bridge._systemd_unit_name() == \
+            "hydrogenbot-kalshi-dry.service"
 
 
 def test_flood_10x_capacity_zero_lost_order_preserved(tmp_path, monkeypatch):

@@ -71,6 +71,34 @@ else:
     log.warning("MemPalace library not available — running with no-op bridge. Palace dir would be: %s", PALACE_DIR)
 
 
+# Gamma 2026-12-04 (TASK_LEDGER #11): the heartbeat body token used to be the
+# literal "task=poly_us_trader", so the Kalshi dry trader mislabeled itself and
+# two units sharing one identity (agent_identity.py is per role, not per unit)
+# were indistinguishable. Derive the task/venue from the identity and carry the
+# systemd unit name as the per-process discriminator.
+_HEARTBEAT_VENUE = {
+    agent_identity.KALSHI_TRADER: "kalshi",
+    agent_identity.POLY_TRADER: "poly_us",
+    agent_identity.POLY_US_PAPER: "poly_us",
+    agent_identity.POLY_US_COLLECTOR: "poly_us",
+    agent_identity.CODING_AGENT: "opencode",
+}
+
+
+def _systemd_unit_name() -> str:
+    """Unit name of this process, or "none" outside systemd (cgroup v2 or v1)."""
+    try:
+        raw = Path("/proc/self/cgroup").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "none"
+    for line in raw.splitlines():
+        path = line.split("::", 1)[1] if "::" in line else line.rsplit(":", 1)[-1]
+        name = path.rstrip("/").rsplit("/", 1)[-1]
+        if name.endswith(".service"):
+            return name
+    return "none"
+
+
 def degraded_reason(palace_dir: Optional[str] = None,
                     expected_dir: Optional[str] = None) -> str:
     """Why the palace is degraded, or "" when healthy (H3/H4)."""
@@ -385,11 +413,14 @@ class MemPalaceBridge:
         ]
         if payload:
             body_parts.append(f"data={json.dumps(payload)}")
-        # Add peer_detect-compatible tokens so heartbeat watchers can
-        # identify this agent's PID and current task.
+        # peer_detect-compatible tokens so heartbeat watchers can identify
+        # this exact process: PID + task + venue + systemd unit name.
         if status_type == "heartbeat":
             body_parts.append(f"pid={os.getpid()}")
-            body_parts.append("task=poly_us_trader")
+            body_parts.append(f"task={self.agent_identity.rsplit(':', 1)[-1]}")
+            body_parts.append(
+                f"venue={_HEARTBEAT_VENUE.get(self.agent_identity, 'unknown')}")
+            body_parts.append(f"unit={_systemd_unit_name()}")
         try:
             ls = Logstream(db_path=_LOGSTREAM_DB)
             ls.append_event(
