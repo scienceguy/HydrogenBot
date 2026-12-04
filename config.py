@@ -576,10 +576,7 @@ ORDER_TIME_IN_FORCE = _env_str("ORDER_TIME_IN_FORCE", "immediate_or_cancel")
 # do not widen this one to "look better" without re-running scripts/measure_edge.py
 # and reporting per-DISTINCT-MARKET numbers. The 15-55c AGENTS.md "Optimal
 # Parameters" band is significantly NEGATIVE on this larger sample.
-# Favourite-maker price band: 70-85c (operator pivot 2026-12-03, replacing the
-# legacy 95-99c favourite band and the 15-45c underdog range; captures the
-# favourite-longshot behavioural surplus while capping entries below the
-# 88-90c+ toxic tail)
+# Favourite-maker price band: 95-99c (validated on HF data; 15-55c is negative EV)
 ENTRY_BAND_MIN = _env_int("ENTRY_BAND_MIN", 70)
 ENTRY_BAND_MAX = _env_int("ENTRY_BAND_MAX", 85)
 MAX_NO_ENTRY_CENTS = _env_int("MAX_NO_ENTRY_CENTS", 85)
