@@ -6,7 +6,8 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 DEPLOY = REPO / "deploy"
-CODE = "/opt/HydrogenBot"
+# pinned to the installed /etc/systemd/system units; /opt/HydrogenBot is archived
+CODE = "/tmp/opencode/HydrogenBot"
 STATE = "/var/lib/hydrogenbot"
 PALACE = "/var/lib/superbot/mempalace"
 UNITS = {

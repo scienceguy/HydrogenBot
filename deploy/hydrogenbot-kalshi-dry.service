@@ -9,7 +9,7 @@ StartLimitBurst=5
 Type=simple
 User=ubuntu
 Group=superbot
-WorkingDirectory=/opt/HydrogenBot
+WorkingDirectory=/tmp/opencode/HydrogenBot
 EnvironmentFile=-/etc/hydrogenbot/kalshi.env
 Environment=KALSHI_MODE=momentum_maker
 Environment=DRY_RUN=true
@@ -31,7 +31,7 @@ Environment=MEMPALACE_PALACE_PATH=/var/lib/superbot/mempalace
 Environment=MEMPALACE_EXPECTED_DIR=/var/lib/superbot/mempalace
 Environment=BOT_STATE_HOST=hydrogenbot
 # No MemoryMax/CPUQuota — dry mode, no resource caps needed
-ExecStart=/opt/HydrogenBot/.venv/bin/python /opt/HydrogenBot/trader.py --dry --interval 15
+ExecStart=/tmp/opencode/HydrogenBot/.venv/bin/python /tmp/opencode/HydrogenBot/trader.py --dry --interval 15
 Restart=on-failure
 RestartSec=15
 TimeoutStopSec=90

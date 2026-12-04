@@ -67,7 +67,7 @@ def test_hardening_parity(directive, expected):
 def test_working_directory_under_hydrogenbot_root():
     for unit in UNITS:
         wd = _unit(unit)["Service"].get("WorkingDirectory")
-        assert wd == "/opt/HydrogenBot"
+        assert wd == "/tmp/opencode/HydrogenBot"
 
 
 def test_every_trader_unit_uses_strict_protection():
