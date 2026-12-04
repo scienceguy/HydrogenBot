@@ -469,3 +469,81 @@ def test_outbox_write_retries_beyond_the_second_attempt():
     conn = FlakyConn()
     assert local_db.LocalDB._execute_outbox_write(conn, "UPDATE x", ()) == [(1,)]
     assert conn.calls == 4
+
+
+def test_outbox_write_takes_the_write_lock_before_writing(tmp_path):
+    """The claim write must BEGIN IMMEDIATE, not upgrade a read snapshot."""
+    db = _db(tmp_path)
+    row_id = db.insert_outbox_event(
+        "risk.halt", '{}', "critical", "kalshi", "dry", "begin-immediate"
+    )
+    conn = db._get_conn()
+    seen: list = []
+    conn.set_trace_callback(seen.append)
+    try:
+        rows = db._execute_outbox_write(
+            conn,
+            "UPDATE event_outbox SET status = 'sending' "
+            "WHERE id = ? RETURNING id",
+            (row_id,),
+        )
+    finally:
+        conn.set_trace_callback(None)
+    assert [tuple(r) for r in rows] == [(row_id,)]
+    stmts = [s.strip().upper() for s in seen if s.strip()]
+    assert stmts[0] == "BEGIN IMMEDIATE"
+    assert stmts[1].startswith("UPDATE EVENT_OUTBOX")
+    assert stmts[-1] == "COMMIT"
+    assert not conn.in_transaction
+
+
+def test_claim_waits_out_a_held_write_lock_without_stranding_rows(tmp_path):
+    """A competing writer must not strand or double-deliver claimed rows."""
+    db = _db(tmp_path)
+    row_id = db.insert_outbox_event(
+        "risk.halt", '{}', "critical", "kalshi", "dry", "locked-claim"
+    )
+    blocker = sqlite3.connect(db.db_path)
+    blocker.execute("BEGIN IMMEDIATE")
+    conn = db._get_conn()
+    # Keep the unit test fast: production keeps the 30s busy_timeout, this
+    # only shrinks the per-attempt wait so the retry budget is exercised.
+    conn.execute("PRAGMA busy_timeout=50")
+    try:
+        assert db.claim_pending_outbox_events(limit=5, lane="critical") == []
+        status, claimed_at = conn.execute(
+            "SELECT status, claimed_at FROM event_outbox WHERE id = ?",
+            (row_id,),
+        ).fetchone()
+        assert status == "pending"
+        assert claimed_at == ""
+        assert not conn.in_transaction
+    finally:
+        blocker.rollback()
+        blocker.close()
+    # The row stays claimable once the lock clears (no poisoning).
+    rows = db.claim_pending_outbox_events(limit=5, lane="critical")
+    assert [r["id"] for r in rows] == [row_id]
+
+
+def test_claim_reclaims_a_row_stranded_in_sending(tmp_path):
+    """A claim that was never finalised (crash mid-delivery) is reclaimable."""
+    import datetime
+
+    db = _db(tmp_path)
+    row_id = db.insert_outbox_event(
+        "risk.halt", '{}', "critical", "kalshi", "dry", "stranded-claim"
+    )
+    assert [r["id"] for r in db.claim_pending_outbox_events(
+        limit=1, lane="critical")] == [row_id]
+    # A fresh claim is never handed to a second sender.
+    assert db.claim_pending_outbox_events(limit=1, lane="critical") == []
+    stale_at = (datetime.datetime.now(datetime.timezone.utc)
+                - datetime.timedelta(minutes=10)).isoformat()
+    conn = db._get_conn()
+    conn.execute(
+        "UPDATE event_outbox SET claimed_at = ? WHERE id = ?", (stale_at, row_id)
+    )
+    conn.commit()
+    again = db.claim_pending_outbox_events(limit=1, lane="critical")
+    assert [r["id"] for r in again] == [row_id]

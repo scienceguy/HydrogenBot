@@ -1091,9 +1091,23 @@ class LocalDB:
     @staticmethod
     def _execute_outbox_write(conn: sqlite3.Connection, sql: str,
                               params: Any = ()) -> list:
-        """Retry one write after rolling back a stale SQLite read snapshot."""
+        """Retry one write after rolling back a stale SQLite read snapshot.
+
+        BEGIN IMMEDIATE takes the WAL write lock at transaction start, so the
+        write never has to upgrade a read snapshot it already holds: that
+        upgrade returns SQLITE_BUSY / SQLITE_BUSY_SNAPSHOT without waiting the
+        configured busy_timeout (sqlite.org/forum/forumpost/04ed1d235b,
+        sqlite.org/lockingv3.html, sqlite.org/wal.html). Acquiring the lock up
+        front lets the existing 30s busy_timeout do the waiting, which is the
+        single-writer friendly path for this queue-style table
+        (bugsink.com/blog/database-transactions).
+        """
         for attempt in range(5):
             try:
+                # Real drivers get an explicit immediate transaction; wrapper
+                # and fake connections keep ownership of their own boundaries.
+                if isinstance(conn, sqlite3.Connection) and not conn.in_transaction:
+                    conn.execute("BEGIN IMMEDIATE")
                 rows = conn.execute(sql, params).fetchall()
                 conn.commit()
                 return rows
