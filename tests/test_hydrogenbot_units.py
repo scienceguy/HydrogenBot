@@ -1,6 +1,6 @@
 import configparser
 import shlex
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -217,3 +217,25 @@ def test_every_dropin_template_has_a_live_counterpart():
             f"deploy template {template} has no live counterpart {live}"
         assert _effective(live.read_text()) == _effective(template.read_text()), \
             f"deploy template {template} no longer mirrors live drop-in {live}"
+
+
+def test_readme_documents_every_dropin_template_install():
+    # Install is manual per the README (no in-repo installer exists), so the
+    # documented commands must reference every deploy/dropins template or a
+    # reinstall silently loses live Environment lines (Gamma lane 2026-12-05).
+    # System units only here; user-unit drop-ins are reported, not templated.
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    assert "daemon-reload" in readme, \
+        "README install steps must include systemctl daemon-reload"
+    documented = [
+        token
+        for line in readme.splitlines()
+        for token in line.split()
+        if token.startswith("deploy/dropins/")
+    ]
+    assert documented, "README documents no deploy/dropins install commands"
+    for template in sorted(DROPINS.rglob("*.conf")):
+        relative = template.relative_to(REPO).as_posix()
+        assert any(
+            PurePosixPath(relative).match(token) for token in documented
+        ), f"README install commands do not cover drop-in template {template}"

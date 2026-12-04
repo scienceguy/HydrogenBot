@@ -56,7 +56,9 @@ def test_trader_units_do_not_order_after_n8n(unit):
     ("ProtectSystem", "strict"),
     ("PrivateTmp", "true"),
     ("LimitNOFILE", "65536"),
-    ("MemoryMax", None),
+    # MemoryMax=1G ships to match the live /etc units (Gamma 2026-12-05):
+    # a reinstall from this repo must reproduce the running cap, not drop it.
+    ("MemoryMax", "1G"),
     ("TimeoutStopSec", "90"),
 ])
 def test_hardening_parity(directive, expected):

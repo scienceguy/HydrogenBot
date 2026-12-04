@@ -96,14 +96,26 @@ Run only the two standalone dry services; there is no supervisor process.
 sudo install -m 0644 deploy/hydrogenbot-kalshi-dry.service /etc/systemd/system/
 sudo install -m 0644 deploy/hydrogenbot-poly-us-dry.service /etc/systemd/system/
 sudo install -m 0644 deploy/logrotate/hydrogenbot /etc/logrotate.d/
-sudo install -m 0644 deploy/install_systemd.sh .
+
+# Install unit drop-ins: deploy/dropins/<unit>.service/<name>.conf templates
+# land in /etc/systemd/system/<unit>.service.d/ (a live-side edit without the
+# matching template edit fails tests/test_hydrogenbot_units.py). The job-bridge
+# base unit is installed by the operator; only its drop-ins ship in the repo.
+sudo install -d -m 0755 /etc/systemd/system/hydrogenbot-kalshi-dry.service.d
+sudo install -m 0644 deploy/dropins/hydrogenbot-kalshi-dry.service/*.conf /etc/systemd/system/hydrogenbot-kalshi-dry.service.d/
+sudo install -d -m 0755 /etc/systemd/system/hydrogenbot-poly-us-dry.service.d
+sudo install -m 0644 deploy/dropins/hydrogenbot-poly-us-dry.service/*.conf /etc/systemd/system/hydrogenbot-poly-us-dry.service.d/
+sudo install -d -m 0755 /etc/systemd/system/hydrogenbot-job-bridge.service.d
+sudo install -m 0644 deploy/dropins/hydrogenbot-job-bridge.service/*.conf /etc/systemd/system/hydrogenbot-job-bridge.service.d/
 
 # Enable (dry only, no live activation)
 systemctl enable --now hydrogenbot-kalshi-dry.service
 systemctl enable --now hydrogenbot-poly-us-dry.service
+sudo systemctl daemon-reload
 ```
 
-**No MemoryMax/CPUQuota** in any dry service — dry mode runs without resource caps.
+**MemoryMax=1G** in both dry services (matches the installed /etc/systemd/system
+units, verified 2026-12-05; `tests/test_v2_units.py` pins the directive); no CPUQuota.
 
 **Rollback**: restore the previous standalone service files.
 
