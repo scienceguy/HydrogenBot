@@ -989,6 +989,11 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
     fav_dir = None
     _series = market.ticker.split("-")[0] if "-" in market.ticker else market.ticker
     _asset = _series[2:] if _series.startswith("KX") else _series
+    if _asset.endswith("15M"):
+        # Same strip the taker and maker paths apply (see below and at the
+        # maker guard chain): without it the feed is asked for "SOL15M" and
+        # answers None, silently disabling this ordering in production.
+        _asset = _asset[:-3]
     _spot = gates.spot_for(_asset)
     try:
         _strike = float(market.strike) if market.strike else None

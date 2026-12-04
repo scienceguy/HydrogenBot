@@ -332,3 +332,29 @@ def test_one_cent_book_tie_keeps_the_quotable_favourite_side(monkeypatch):
                 f"spot={spot} ask={ask} refused by the mirror cushion gate")
             seen.append((spot, ask, r.side))
     assert len(seen) == 32
+
+
+def test_favourite_direction_asks_the_feed_for_the_stripped_asset(monkeypatch):
+    """The fav_dir derivation must strip the 15M suffix exactly like the taker
+    and maker paths do. Before this fix it asked the feed for 'SOL15M', got
+    None back, and silently disabled the favourite-first ordering in
+    production (Beta's live probes caught the resulting 400 on SOL15MUSDT)."""
+    import gates
+    seen = []
+
+    def _record(asset):
+        seen.append(asset)
+        return 96.0  # below the 100.0 strike -> favourite direction is NO
+
+    monkeypatch.setattr(gates, "spot_for", _record)
+    mkt = _one_cent_book(80, "no", 96.0)
+    with monkeypatch.context() as m:
+        m.setattr(config, "ALLOW_YES_BUYS", True)
+        m.setattr(config, "ALLOW_NO_BUYS", True)
+        se = SignalEngine(default_cash=100.0)
+        res = signals._evaluate_taker_favourite(
+            mkt, 3.0, 10, bid_hist=se.bid_hist)
+    assert seen and all(not a.endswith("15M") for a in seen), (
+        f"feed was asked for {seen!r} - the 15M strip is missing")
+    assert "SOL15M" not in str(seen) and "BTC15M" not in str(seen)
+    assert len(res) == 1, "expected a signal from the NO favourite at 80c"
