@@ -209,3 +209,21 @@ def test_unreadable_db_prints_a_message_not_a_traceback(tmp_path, capsys):
     # lines; the earlier read_buckets line was consumed above)
     assert main(["phase2_floor", missing, str(tmp_path / "also-nope.db")]) == 0
     assert capsys.readouterr().out.count("db unreadable (skipped)") == 2
+
+
+def test_mde_column_reports_the_resolvable_effect(tmp_path):
+    """The floor states its own resolution (research batch 38): at n resolved a
+    bucket can only resolve a win-rate effect of at least the Wilson 95pp
+    half-width; an edge smaller than that is untested, not refuted."""
+    from tools.phase2_floor import wilson_halfwidth_pp
+    assert abs(wilson_halfwidth_pp(100) - 8.0) < 0.6      # n=100: about +/-8pp
+    assert abs(wilson_halfwidth_pp(300) - 4.6) < 0.4      # n=300: about +/-4.6pp
+    assert wilson_halfwidth_pp(0) != wilson_halfwidth_pp(0)  # NaN, not a number
+    k = kalshi_db(
+        tmp_path,
+        signals=[(CAP, "KXBTC15M-26DEC040900-00")],
+        orders=[order(CAP, "KXBTC15M-26DEC040900-00", "executed")])
+    rep = format_report(read_buckets(k, ""), k, "")
+    assert "MDE_pp" in rep and "resolution:" in rep
+    # a zero-resolved bucket shows its true resolution (large), not a fake number
+    assert "nan" in rep

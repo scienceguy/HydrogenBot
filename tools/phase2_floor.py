@@ -46,6 +46,24 @@ from collections import defaultdict
 
 FILL_FLOOR = 300
 RESOLVED_FLOOR = 100
+
+
+def wilson_halfwidth_pp(n: int, p: float = 0.8, z: float = 1.959964) -> float:
+    """Wilson 95% half-width in PERCENTAGE POINTS for a proportion at n draws.
+
+    The floor's resolution statement (research batch 38): a bucket at n fills
+    can only resolve a win-rate effect of at least this size - the minimum
+    detectable effect, stated per bucket rather than left implicit. With n=300
+    at p=0.8 the resolvable effect is about +/-4.6pp; an edge smaller than
+    that is untested by this floor, not refuted (SSRN 7594361's median minimum
+    detectable annualised Sharpe of 3.49 is the same discipline).
+    """
+    if n <= 0:
+        return float("nan")
+    denom = 1.0 + z * z / n
+    centre = p + z * z / (2.0 * n)
+    margin = z * ((p * (1.0 - p) / n + z * z / (4.0 * n * n)) ** 0.5)
+    return 100.0 * (margin / denom)
 KALSHI_FILL_STATUSES = ("settled", "executed", "filled")  # trader.py:4886
 DEFAULT_KALSHI_DB = "/var/lib/hydrogenbot/kalshi_local_dry.db"
 DEFAULT_POLY_DB = "/var/lib/hydrogenbot/poly_us_local_dry.db"
@@ -231,8 +249,9 @@ def format_report(buckets: dict, kalshi_db: str, poly_db: str) -> str:
     if not buckets:
         lines.append("no buckets observed: no signals in either unit db")
         return "\n".join(lines)
-    lines.append("%-14s %9s %9s %9s %9s %s" % (
-        "BUCKET", "FILLS", "RESOLVED", "NET_c/ct", "REPLAY?", "CAPTURE_START"))
+    lines.append("%-14s %9s %9s %9s %9s %10s %s" % (
+        "BUCKET", "FILLS", "RESOLVED", "NET_c/ct", "REPLAY?",
+        "MDE_pp", "CAPTURE_START"))
     for key in sorted(buckets):
         b = buckets[key]
         if b["unanchored"]:
@@ -242,13 +261,18 @@ def format_report(buckets: dict, kalshi_db: str, poly_db: str) -> str:
         else:
             replay = "clean"
 
-        lines.append("%-14s %4d/%-4d %4d/%-4d %9.4f %9s %s" % (
+        lines.append("%-14s %4d/%-4d %4d/%-4d %9.4f %9s %10s %s" % (
             key, b["fills"], FILL_FLOOR, b["resolved"], RESOLVED_FLOOR,
             net_per_contract_cents(b), replay,
+            "%.1f" % wilson_halfwidth_pp(b["resolved"]),
             b["capture_start"] or "-"))
     if not any(k.startswith("POLYUS") for k in buckets):
         lines.append("poly us: no buckets observed (no poly_fills/"
                      "poly_settlements rows yet)")
+    lines.append("resolution: MDE_pp is the win-rate effect (Wilson 95pp, p=0.8) "
+                 "each bucket's resolved count can resolve; at the %d-resolved floor it is "
+                 "+/-%.1fpp - a smaller edge is untested by this floor, not refuted"
+                 % (RESOLVED_FLOOR, wilson_halfwidth_pp(RESOLVED_FLOOR)))
     return "\n".join(lines)
 
 
