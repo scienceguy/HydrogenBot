@@ -3677,7 +3677,15 @@ def cycle(client: KalshiClient) -> None:
                             "contracts": sig.contracts,
                             "reason": f"LLM blocked: {eval_result.get('reasoning', '')}" if eval_result else "LLM eval failed",
                             "executed": False,
-                            "blocked_reason": f"LLM prob {eval_result['probability_of_net_profit']:.2f}" if eval_result else "LLM eval failed",
+                            # Record both numbers and the effective thresholds: a prob-only
+                            # record cannot distinguish a conf-triggered veto, and that
+                            # ambiguity misdirected the 2026-12-04 veto investigation.
+                            "blocked_reason": (
+                                f"LLM prob {eval_result['probability_of_net_profit']:.2f} conf "
+                                f"{eval_result.get('confidence_hold_to_expiry', 0.0):.2f} "
+                                f"(min {config.LLM_EVAL_MIN_PROBABILITY:.2f}/"
+                                f"{config.LLM_EVAL_MIN_CONFIDENCE:.2f})"
+                            ) if eval_result else "LLM eval failed",
                         })
                     except Exception as e:
                         log.warning("insert_signal failed for %s: %s", sig.market.ticker, e)

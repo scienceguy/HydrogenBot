@@ -95,6 +95,48 @@ class TestLLMEvalShouldBlockTrade:
                     should_block, result = llm_eval.should_block_trade(signal_info, min_probability=0.65)
                     assert should_block is False
 
+    def test_should_block_trade_uses_caller_thresholds_not_config(self):
+        """Caller args must win over config: an .env override must reach the
+        rule, and a caller passing tighter values must not be a no-op."""
+        eval_result = {
+            "probability_of_net_profit": 0.50,
+            "confidence_hold_to_expiry": 0.50,
+            "layer": "test",
+            "model": "test-model"
+        }
+        with patch.object(config, 'LLM_EVAL_FAIL_OPEN', True):
+            with patch.object(config, 'LLM_EVAL_MIN_PROBABILITY', 0.10):
+                with patch.object(config, 'LLM_EVAL_MIN_CONFIDENCE', 0.10):
+                    with patch('llm_eval.evaluate_trade', return_value=eval_result):
+                        # config says 0.10/0.10, caller says 0.65/0.45 -> block
+                        should_block, _ = llm_eval.should_block_trade(
+                            {"ticker": "TEST"}, min_probability=0.65,
+                            min_confidence=0.45)
+                        assert should_block is True
+
+                        # config says 0.10/0.10, caller passes the same -> allow
+                        should_block, _ = llm_eval.should_block_trade(
+                            {"ticker": "TEST"}, min_probability=0.10,
+                            min_confidence=0.10)
+                        assert should_block is False
+
+    def test_should_block_trade_conf_trigger_reported(self):
+        """A conf-triggered veto must be distinguishable from a prob-triggered
+        one by the caller (prob is above threshold, conf is below)."""
+        eval_result = {
+            "probability_of_net_profit": 0.80,
+            "confidence_hold_to_expiry": 0.20,
+            "layer": "test",
+            "model": "test-model"
+        }
+        with patch.object(config, 'LLM_EVAL_FAIL_OPEN', True):
+            with patch('llm_eval.evaluate_trade', return_value=eval_result):
+                should_block, result = llm_eval.should_block_trade(
+                    {"ticker": "TEST"}, min_probability=0.65, min_confidence=0.45)
+                assert should_block is True
+                assert result["probability_of_net_profit"] == 0.80
+                assert result["confidence_hold_to_expiry"] == 0.20
+
 
 class TestLLMEvalParseResponse:
     """Test LLM response parsing."""

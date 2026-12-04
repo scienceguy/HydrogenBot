@@ -971,8 +971,8 @@ def test_cycle_llm_pre_entry_filter_blocks_low_prob(monkeypatch, tmp_path):
     )
 
     sig = TradeSignal(
-        direction="YES", side="yes", entry_price=85,
-        contracts=2.0, dollar_risk=1.7, reason="test",
+        direction="NO", side="no", entry_price=15,
+        contracts=6.0, dollar_risk=0.9, reason="test",
         market=market, strength=10,
     )
 
@@ -990,6 +990,166 @@ def test_cycle_llm_pre_entry_filter_blocks_low_prob(monkeypatch, tmp_path):
 
     # Signal was blocked by LLM, so no orders placed
     assert trader.state.trades_placed == 0
+
+
+class _SpyLocalDB:
+    """Delegate everything to the real (repo-local, test-isolated) DB except
+    insert_signal, which is recorded instead of written."""
+
+    def __init__(self, real):
+        self._real = real
+        self.inserted = []
+
+    def insert_signal(self, payload):
+        self.inserted.append(payload)
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+def _llm_cycle_fixture(monkeypatch, tmp_path, eval_result):
+    """Shared harness for the advisory/enforced veto tests."""
+    monkeypatch.setattr(trader.config, "LLM_EVALUATION_ENABLED", True, raising=False)
+    monkeypatch.setattr(trader.config, "ENTRY_WINDOW_START_MIN", 14.0, raising=False)
+    monkeypatch.setattr(trader.config, "ENTRY_WINDOW_END_MIN", 15.0, raising=False)
+    monkeypatch.setattr(trader.config, "GATES_ENABLED", False, raising=False)
+    monkeypatch.setattr(trader.config, "LLM_EVAL_MIN_PROBABILITY", 0.65, raising=False)
+    monkeypatch.setattr(trader.config, "LLM_EVAL_MIN_CONFIDENCE", 0.45, raising=False)
+    monkeypatch.setattr(trader, "should_block_trade",
+                        lambda *a, **k: (True, eval_result))
+    client = MagicMock()
+    client.get_balance.return_value = 100.0
+    client.get_positions.return_value = []
+    client.get_orders.return_value = []
+    client.invalidate_markets.return_value = None
+    from market_finder import MarketInfo
+    market = MarketInfo(
+        ticker="KXBTC15M-LLM", series="KXBTC15M",
+        close_time=datetime.now(timezone.utc), strike=0, strike_type="",
+        yes_bid=85, yes_ask=86, no_bid=14, no_ask=15,
+        yes_liquidity=100, no_liquidity=100, minutes_left=1.0,
+        bracket_role="MAIN",
+    )
+    sig = TradeSignal(
+        direction="NO", side="no", entry_price=15,
+        contracts=6.0, dollar_risk=0.9, reason="test",
+        market=market, strength=10,
+    )
+    monkeypatch.setattr(trader.se, "evaluate",
+                        lambda m, cash=None, max_trade_override=None: [sig])
+    monkeypatch.setattr(trader, "find_active_markets", lambda c: [market])
+    monkeypatch.setattr(trader, "get_n8n_client", lambda: MagicMock())
+    _reset_cycle_state(monkeypatch, tmp_path)
+    trader.state.window["budget"] = 100.0
+    trader.state.window["used"] = 0.0
+    return client
+
+
+class TestLLMVetoAdvisoryVsEnforced:
+    """The veto record must only exist on the enforced path.
+
+    Regression (hb-beta-llm-veto-20261204): 7 dry-run rows carried an
+    "LLM blocked:" reason while the code base defaults to advisory. The live
+    unit turned out to run LLM_EVAL_ENFORCE=true, so the label was correct -
+    these tests pin that the label CANNOT appear on the advisory path.
+    """
+
+    def test_advisory_disagree_records_no_block(self, monkeypatch, tmp_path):
+        """Advisory (ENFORCE=false) must not write a block row or force
+        executed=0; telemetry is still recorded."""
+        eval_result = {
+            "probability_of_net_profit": 0.30,
+            "confidence_hold_to_expiry": 0.20,
+            "layer": "consensus(nvidia_bolt+groq_qwen)",
+            "reasoning": "low prob",
+        }
+        client = _llm_cycle_fixture(monkeypatch, tmp_path, eval_result)
+        monkeypatch.setattr(trader.config, "LLM_EVAL_ENFORCE", False, raising=False)
+        monkeypatch.setattr(trader.config, "LLM_EVAL_ADVISORY", True, raising=False)
+        spy = _SpyLocalDB(trader.get_local_db())
+        monkeypatch.setattr(trader, "get_local_db", lambda *a, **k: spy)
+
+        trader.cycle(client)
+
+        assert spy.inserted == []  # no "LLM blocked" row, no executed=0 row
+        assert trader.state.llm_trade_insights  # advisory telemetry kept
+
+    def test_enforced_disagree_records_block_with_prob_and_conf(self, monkeypatch, tmp_path):
+        """Enforced (ENFORCE=true) must still block, and the record must name
+        prob, conf and the effective thresholds (a prob-only record cannot
+        distinguish a conf-triggered veto)."""
+        eval_result = {
+            "probability_of_net_profit": 0.30,
+            "confidence_hold_to_expiry": 0.20,
+            "layer": "consensus(nvidia_bolt+groq_qwen)",
+            "reasoning": "low prob",
+        }
+        client = _llm_cycle_fixture(monkeypatch, tmp_path, eval_result)
+        monkeypatch.setattr(trader.config, "LLM_EVAL_ENFORCE", True, raising=False)
+        spy = _SpyLocalDB(trader.get_local_db())
+        monkeypatch.setattr(trader, "get_local_db", lambda *a, **k: spy)
+
+        trader.cycle(client)
+
+        assert len(spy.inserted) == 1
+        row = spy.inserted[0]
+        assert row["reason"].startswith("LLM blocked:")
+        assert row["executed"] is False
+        assert row["blocked_reason"] == "LLM prob 0.30 conf 0.20 (min 0.65/0.45)"
+        assert trader.state.trades_placed == 0
+
+    def test_veto_thresholds_come_from_config(self, monkeypatch, tmp_path):
+        """The call site must pass the configured thresholds, not the code
+        defaults (0.55/0.35), so an .env override actually reaches the rule."""
+        captured = {}
+
+        def fake_should_block(signal_info, **kwargs):
+            captured.update(kwargs)
+            return False, {
+                "probability_of_net_profit": 0.90,
+                "confidence_hold_to_expiry": 0.90,
+                "layer": "test",
+                "reasoning": "ok",
+            }
+
+        monkeypatch.setattr(trader.config, "LLM_EVALUATION_ENABLED", True, raising=False)
+        monkeypatch.setattr(trader.config, "ENTRY_WINDOW_START_MIN", 14.0, raising=False)
+        monkeypatch.setattr(trader.config, "ENTRY_WINDOW_END_MIN", 15.0, raising=False)
+        monkeypatch.setattr(trader.config, "GATES_ENABLED", False, raising=False)
+        monkeypatch.setattr(trader.config, "LLM_EVAL_ENFORCE", False, raising=False)
+        monkeypatch.setattr(trader.config, "LLM_EVAL_ADVISORY", True, raising=False)
+        monkeypatch.setattr(trader.config, "LLM_EVAL_MIN_PROBABILITY", 0.65, raising=False)
+        monkeypatch.setattr(trader.config, "LLM_EVAL_MIN_CONFIDENCE", 0.45, raising=False)
+        monkeypatch.setattr(trader, "should_block_trade", fake_should_block)
+        client = MagicMock()
+        client.get_balance.return_value = 100.0
+        client.get_positions.return_value = []
+        client.get_orders.return_value = []
+        client.invalidate_markets.return_value = None
+        from market_finder import MarketInfo
+        market = MarketInfo(
+            ticker="KXBTC15M-LLM", series="KXBTC15M",
+            close_time=datetime.now(timezone.utc), strike=0, strike_type="",
+            yes_bid=85, yes_ask=86, no_bid=14, no_ask=15,
+            yes_liquidity=100, no_liquidity=100, minutes_left=1.0,
+            bracket_role="MAIN",
+        )
+        sig = TradeSignal(
+            direction="NO", side="no", entry_price=15,
+            contracts=6.0, dollar_risk=0.9, reason="test",
+            market=market, strength=10,
+        )
+        monkeypatch.setattr(trader.se, "evaluate",
+                            lambda m, cash=None, max_trade_override=None: [sig])
+        monkeypatch.setattr(trader, "find_active_markets", lambda c: [market])
+        monkeypatch.setattr(trader, "get_n8n_client", lambda: MagicMock())
+        _reset_cycle_state(monkeypatch, tmp_path)
+        trader.state.window["budget"] = 100.0
+        trader.state.window["used"] = 0.0
+
+        trader.cycle(client)
+
+        assert captured == {"min_probability": 0.65, "min_confidence": 0.45}
 
 
 class TestShardAwareCash:
