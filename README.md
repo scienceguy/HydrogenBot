@@ -66,7 +66,7 @@ No Supabase, no Polymarket.com, no Chainlink, no ngrok, no live activation.
 ## Quick Start (dry-run)
 
 ```bash
-cd /opt/HydrogenBot
+cd /tmp/opencode/HydrogenBot
 # venv already created at .venv
 python trader.py --dry --interval 15    # Kalshi dry run cycle
 python poly_us_trader.py --dry --interval 15   # Poly US dry run cycle

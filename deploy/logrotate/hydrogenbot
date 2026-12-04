@@ -1,4 +1,7 @@
-/opt/HydrogenBot/logs/*.jsonl /opt/HydrogenBot/logs/*.txt {
+# Second rotation layer behind the app-level RotatingFileHandler (trader.py B16,
+# poly_us_trader.py poly rotation). copytruncate because the bot keeps its log
+# files open. poly_us/*.log only: poly_us_state.json is a live state file, not a log.
+/var/lib/hydrogenbot/logs/*.log /var/lib/hydrogenbot/logs/*.jsonl /var/lib/hydrogenbot/poly_us/*.log {
     daily
     rotate 30
     compress
@@ -6,6 +9,6 @@
     missingok
     notifempty
     copytruncate
-    su hydrogenbot hydrogenbot
-    create 0600 hydrogenbot hydrogenbot
+    su ubuntu superbot
+    create 0660 ubuntu superbot
 }
