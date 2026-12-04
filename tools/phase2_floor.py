@@ -70,6 +70,25 @@ def _ro(path: str) -> sqlite3.Connection:
     return sqlite3.connect("file:%s?mode=ro" % path, uri=True)
 
 
+def _open_ro(path: str):
+    """Open read-only, or return (None, reason). A missing or root-only unit
+    DB must print a message, not a traceback (ponytail-review finding 2).
+    mode=ro connects lazily, so the open is proven with a trivial query
+    rather than assumed from a successful connect."""
+    conn = None
+    try:
+        conn = _ro(path)
+        conn.execute("SELECT 1").fetchone()
+        return conn, None
+    except (sqlite3.Error, OSError) as e:
+        if conn is not None:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+        return None, "%s: %s" % (type(e).__name__, e)
+
+
 def _has_table(conn: sqlite3.Connection, name: str) -> bool:
     return conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
@@ -80,19 +99,31 @@ def _new_bucket() -> dict:
     return {"fills": 0, "resolved": 0, "contracts": 0.0,
             "resolved_contracts": 0.0, "resolved_net": 0.0,
             "recomputed_net": 0.0, "recomputed_n": 0,
-            "capture_start": None, "non_forward": 0}
+            "capture_start": None, "non_forward": 0, "unanchored": False}
 
 
 def _stamp_fill(b: dict, ts: str) -> None:
-    """Record a forward fill's ts; count it non-forward if it predates capture."""
+    """Record a forward fill's ts; count it non-forward if it predates capture.
+
+    A fill can never DEFINE a bucket's capture start (ponytail-review finding
+    1): a backfilled or replayed orders table would otherwise stamp its own
+    start and report clean. A fill arriving with no signals anchor is counted
+    non_forward and flags the bucket unanchored, so replay cannot manufacture
+    the floor's evidence.
+    """
     if b["capture_start"] is None:
-        b["capture_start"] = ts
+        b["unanchored"] = True
+        b["non_forward"] += 1
     elif ts and ts < b["capture_start"]:
         b["non_forward"] += 1
 
 
-def _read_kalshi(path: str, buckets: dict) -> None:
-    conn = _ro(path)
+def _read_kalshi(path: str, buckets: dict, conn=None) -> None:
+    if conn is None:
+        conn, err = _open_ro(path)
+        if conn is None:
+            print("kalshi db unreadable (skipped): %s" % err)
+            return
     try:
         if _has_table(conn, "signals"):
             for ts, ticker in conn.execute("SELECT ts, ticker FROM signals"):
@@ -129,8 +160,12 @@ def _read_kalshi(path: str, buckets: dict) -> None:
         conn.close()
 
 
-def _read_poly(path: str, buckets: dict) -> None:
-    conn = _ro(path)
+def _read_poly(path: str, buckets: dict, conn=None) -> None:
+    if conn is None:
+        conn, err = _open_ro(path)
+        if conn is None:
+            print("poly db unreadable (skipped): %s" % err)
+            return
     try:
         if _has_table(conn, "signals"):
             for ts, ticker in conn.execute("SELECT ts, ticker FROM signals"):
@@ -160,9 +195,17 @@ def read_buckets(kalshi_db: str, poly_db: str) -> dict:
     """Bucket key -> counters from the two LIVE unit DBs (read-only)."""
     buckets = defaultdict(_new_bucket)
     if kalshi_db:
-        _read_kalshi(kalshi_db, buckets)
+        conn, err = _open_ro(kalshi_db)
+        if conn is None:
+            print("kalshi db unreadable (skipped): %s" % err)
+        else:
+            _read_kalshi(kalshi_db, buckets, conn)
     if poly_db:
-        _read_poly(poly_db, buckets)
+        conn, err = _open_ro(poly_db)
+        if conn is None:
+            print("poly db unreadable (skipped): %s" % err)
+        else:
+            _read_poly(poly_db, buckets, conn)
     return dict(buckets)
 
 
@@ -192,8 +235,13 @@ def format_report(buckets: dict, kalshi_db: str, poly_db: str) -> str:
         "BUCKET", "FILLS", "RESOLVED", "NET_c/ct", "REPLAY?", "CAPTURE_START"))
     for key in sorted(buckets):
         b = buckets[key]
-        replay = ("non_forward=%d" % b["non_forward"]
-                  if b["non_forward"] else "clean")
+        if b["unanchored"]:
+            replay = "unanchored"
+        elif b["non_forward"]:
+            replay = "non_forward=%d" % b["non_forward"]
+        else:
+            replay = "clean"
+
         lines.append("%-14s %4d/%-4d %4d/%-4d %9.4f %9s %s" % (
             key, b["fills"], FILL_FLOOR, b["resolved"], RESOLVED_FLOOR,
             net_per_contract_cents(b), replay,

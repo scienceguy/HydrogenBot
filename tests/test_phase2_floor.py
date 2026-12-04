@@ -176,3 +176,36 @@ def test_main_reads_only(tmp_path, capsys):
 
 
 assert RESOLVED_FLOOR == 100
+
+def test_a_fill_cannot_define_capture_start(tmp_path):
+    """A bucket with no signals anchor must not let its fills stamp their own
+    capture start and report clean (ponytail-review must-fix 1: a backfilled
+    orders table would otherwise prove itself forward)."""
+    k = kalshi_db(
+        tmp_path,
+        signals=[],  # no signals rows anywhere: the bucket is unanchored
+        orders=[
+            order(CAP, "KXBTC15M-26DEC040900-00", "executed"),
+            order("2026-12-03T09:00:00+00:00", "KXBTC15M-26DEC040900-00",
+                  "settled", contracts=10, entry=50, won=1, pnl=5.0),
+        ])
+    b = read_buckets(k, "")["KXBTC15M"]
+    assert b["fills"] == 2
+    assert b["unanchored"] is True
+    assert b["non_forward"] == 2          # every unanchored fill counts non-forward
+    rep = format_report({"KXBTC15M": b}, "k.db", "")
+    assert "unanchored" in rep
+    assert "clean" not in rep.split("KXBTC15M")[1].splitlines()[0]
+
+
+def test_unreadable_db_prints_a_message_not_a_traceback(tmp_path, capsys):
+    """A missing or root-only unit DB must print one line and continue
+    (ponytail-review must-fix 2)."""
+    missing = str(tmp_path / "nope.db")
+    out = format_report(read_buckets(missing, ""), missing, "")
+    assert "kalshi db unreadable" in capsys.readouterr().out
+    assert "no buckets observed" in out
+    # and main() still exits 0 with both DBs missing (its kalshi and poly
+    # lines; the earlier read_buckets line was consumed above)
+    assert main(["phase2_floor", missing, str(tmp_path / "also-nope.db")]) == 0
+    assert capsys.readouterr().out.count("db unreadable (skipped)") == 2
