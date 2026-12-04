@@ -300,6 +300,12 @@ Orchestrator and all four lanes:
 - KXBTC15M/KXETH15M maker fee is ZERO (fee_type=quadratic, multiplier 1), so
   maker breakeven at price p is exactly p. Fill realism, not fees, is the
   binding constraint on the maker path.
+- Fee rounding / account class VERIFIED 2026-12-04 (authenticated read,
+  balance_dollars carries 4 decimals): THIS ACCOUNT IS A DIRECT MEMBER, so the
+  executed fee rounds to $0.0001 - very close to the raw 6dp model. The repo's
+  cent-grid model is the non-direct (conservative) case, up to ~0.64c/contract
+  stricter than this account pays; no measured verdict flips. Aligning fees.py
+  to the direct-member grid is a money-path proposal, not applied.
 - `probability_of_net_profit` in the consensus is NOT COMPUTED: it is parsed
   free text from the LLM's JSON (llm_eval.py:404-405) and averaged over <=3
   layers. It measured LOW by 41.3 points against realized outcomes on 49
