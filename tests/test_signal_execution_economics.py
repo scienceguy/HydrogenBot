@@ -101,7 +101,11 @@ def test_sizing_net_ev_matches_series_fee_models():
         maker = sizing.calculate_net_ev(1.0, 50, aggressive_fill=False, series="KXBTC15M")
         taker = sizing.calculate_net_ev(1.0, 50, aggressive_fill=True, series="KXBTC15M")
         assert maker == pytest.approx(0.491249)
-        assert taker == pytest.approx(0.464999)
+        # The maker branch still prices the series maker fee. The taker branch
+        # now prices the executed cent grid (risk.py kelly_size shape, matched
+        # to the signals net-EV at signals.py:1017), which carries the standard
+        # multiplier-1 model and no series multiplier - the fee the fill pays.
+        assert taker == pytest.approx(0.48)
     finally:
         fees.clear_series_fees()
 
@@ -136,7 +140,9 @@ def test_gate_fee_uses_explicit_style_on_maker_fee_series(monkeypatch):
         maker = gates.entry_fee(0.5, "KXBTC15M", aggressive_fill=False)
         taker = gates.entry_fee(0.5, "KXBTC15M", aggressive_fill=True)
         assert maker == fees.maker_fee_dollars(1.0, 0.5, "KXBTC15M")
-        assert taker == fees.taker_fee_dollars(1.0, 0.5, series="KXBTC15M")
+        # Taker branch prices the executed cent grid (risk.py kelly_size shape):
+        # the raw 6dp taker_fee_dollars value was the optimistic bound.
+        assert taker == fees.taker_fee_cents(1.0, 0.5) / 100.0
         assert taker > maker
     finally:
         fees.clear_series_fees()
