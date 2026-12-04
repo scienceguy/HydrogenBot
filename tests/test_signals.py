@@ -3,6 +3,7 @@ import pytest
 from unittest.mock import MagicMock
 from signals import (max_contracts_for_cash, _size, _maker_price,
                      rank_signals, TradeSignal, _model_volatility, SignalEngine)
+import signals
 import config
 import gates
 from market_finder import MarketInfo
@@ -256,3 +257,71 @@ def test_kl_divergence_fields_in_tradesignal():
     assert sig.parameters["kl_strike"].default is None
 
 
+
+
+def _one_cent_book(fav_cents: int, favourite: str, spot: float, strike: float = 100.0):
+    """A 1c-spread book whose favourite sits at fav_cents on `favourite`.
+
+    favourite="yes": YES bid/ask fav-1/fav, so no_ask = 101-fav (the mirror).
+    favourite="no":  the NO ask sits at fav, so the YES book is the mirror at
+    101-fav and the YES offer is the underdog side.
+    """
+    import datetime as dt
+    if favourite == "yes":
+        yb, ya = fav_cents - 1, fav_cents
+    else:
+        yb, ya = 100 - fav_cents, 101 - fav_cents
+    return MarketInfo(
+        ticker=f"KXBTC15M-26DEC04-T{int(strike * 100)}",
+        series="KXBTC15M",
+        close_time=dt.datetime.now(dt.timezone.utc)
+        + dt.timedelta(minutes=8.0),
+        strike=strike,
+        strike_type="greater",
+        yes_bid=yb,
+        yes_ask=ya,
+        no_bid=100 - ya,
+        no_ask=100 - yb,
+        yes_liquidity=500,
+        no_liquidity=500,
+        minutes_left=8.0,
+    )
+
+
+def test_one_cent_book_tie_keeps_the_quotable_favourite_side(monkeypatch):
+    # Root conftest.py pins ALLOW_NO_BUYS="false" suite-wide (AGENTS.md rule 3),
+    # so NO candidates are never built here; opt both sides in exactly as the
+    # sibling maker-safety tests do, or only the YES mirror can ever be selected.
+    monkeypatch.setattr(config, "NO_ONLY", False)
+    monkeypatch.setattr(config, "ALLOW_YES_BUYS", True)
+    monkeypatch.setattr(config, "ALLOW_NO_BUYS", True)
+    """Regression: a 1c-spread book gives the favourite and its mirror underdog
+    an identical net EV (mid - ask == (100-mid) - no_ask), so the winner must not
+    be decided by float noise. Candidates are built favourite-first, so an exact
+    tie must keep the favourite - the side whose cushion gate can pass. The NO
+    mirror always fails the one-sided cushion when spot is above strike, which
+    used to leave a perfectly good 1c book unquoted."""
+    import time
+    from unittest.mock import patch
+    now = time.time()
+    seen = []
+    for spot, favourite in ((104.0, "yes"), (96.0, "no")):
+        for ask in range(70, 86):
+            se = SignalEngine(default_cash=100.0)
+            mkt = _one_cent_book(ask, favourite, spot)
+            yb = mkt.yes_bid
+            hist = [(now - 180.0, yb - 3), (now - 90.0, yb - 2), (now - 1.0, yb)]
+            for h in (se.bid_hist, signals._default_bid_hist):
+                h._bid_hist[mkt.ticker] = hist
+                h._bid_hist_loaded_at = now
+            with patch.object(gates, "spot_for", return_value=spot):
+                res = signals._evaluate_taker_favourite(
+                    mkt, 3.0, 10, bid_hist=se.bid_hist)
+            assert len(res) == 1, f"spot={spot} ask={ask} produced no signal"
+            r = res[0]
+            assert r.side == favourite, (
+                f"spot={spot} ask={ask} selected the mirror side {r.side}")
+            assert "spot cushion" not in (r.reason or "").lower(), (
+                f"spot={spot} ask={ask} refused by the mirror cushion gate")
+            seen.append((spot, ask, r.side))
+    assert len(seen) == 32

@@ -980,6 +980,27 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
         _pass(f"No favourite in {entry_min}-{entry_max}c (no_ask={no_ask} yes_ask={yes_ask})")
         return results
 
+    # Direction of the favourite from spot vs strike: the side whose cushion
+    # gate can pass. Candidate order decides exact-EV ties (the selection loop
+    # below only accepts a later candidate that is better by more than the
+    # float-noise floor), and an underdog pair is otherwise built YES-before-NO
+    # regardless of direction - which picked the mirror side whenever spot sat
+    # below strike, and the mirror then died on the cushion gate.
+    fav_dir = None
+    _series = market.ticker.split("-")[0] if "-" in market.ticker else market.ticker
+    _asset = _series[2:] if _series.startswith("KX") else _series
+    _spot = gates.spot_for(_asset)
+    try:
+        _strike = float(market.strike) if market.strike else None
+    except (TypeError, ValueError):
+        _strike = None
+    if _spot is not None and _strike is not None and _spot > 0 and _strike > 0:
+        fav_dir = "YES" if _spot > _strike else "NO"
+    if fav_dir is not None and len(cands) > 1:
+        # Stable sort: within a class the favourite direction comes first, the
+        # existing order survives every other case.
+        cands.sort(key=lambda c: 0 if c[0] == fav_dir else 1)
+
     # EV-ranked: compute net EV for each candidate, trade highest EV
     # Net EV (cents/contract) = model_prob*100 - entry_price - taker_fee_cents
     # Use regime-min entry (not just favorites): entry_min from regime detection
@@ -1019,7 +1040,14 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
             trade_prob = (mid / 100.0) if direction == "YES" else (1.0 - mid / 100.0)
             fee_cents = fees.maker_fee_dollars(1.0, entry_c / 100.0, series=fees.series_from_ticker(market.ticker)) * 100.0
             ev_cents = trade_prob * 100 - entry_c - fee_cents
-        if ev_cents > best_ev:
+        # A favourite and its mirror underdog reading of the same book can score
+        # an identical net EV (mid - ask == (100-mid) - no_ask), so the winner
+        # must not be decided by float noise: a later candidate only wins when
+        # it is better by more than the noise floor. Candidates are built
+        # favourite-first, so an exact tie keeps the favourite - the side whose
+        # cushion gate can actually pass (the NO mirror always fails it when
+        # spot is above strike, which used to leave a good 1c book unquoted).
+        if best_cand is None or ev_cents > best_ev + 1e-9:
             best_ev = ev_cents
             best_cand = (direction, side, entry_c, trade_prob, ev_cents, fee_cents)
 
