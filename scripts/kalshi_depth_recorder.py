@@ -119,7 +119,9 @@ def ws_auth_headers():
         "KALSHI-ACCESS-SIGNATURE": base64.b64encode(sig).decode(),
         "KALSHI-ACCESS-TIMESTAMP": ts_ms,
     }
-OUT_DIR = "/tmp/opencode/collected/kalshi_depth"
+# OUT_DIR is an env knob (empty default -> the live tree) so a bounded smoke
+# run can write elsewhere and never touch the recorder unit's tree.
+OUT_DIR = os.environ.get("KALSHI_DEPTH_OUT_DIR", "/tmp/opencode/collected/kalshi_depth")
 SERIES = ["KXBTC15M", "KXETH15M"]
 REFRESH_S = 300
 SILENCE_S = 60

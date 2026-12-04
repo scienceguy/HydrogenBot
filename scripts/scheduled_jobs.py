@@ -48,6 +48,12 @@ JOBS = (
     # clob rewards), evidence plane only; the ranked scorer output is Alpha's
     # standing input (see NEXT_SIGNALS.md).
     ("lip-surface", ["scripts/lip_programs.py"], 86400, 420, 600),
+    # Alpha 2026-12-04: Terabox L2 archive ship (operator-fixed design: LOCAL
+    # recorder is the write path; this exports verified .zst segments only).
+    # Mount-down exits 2, per-file failure exits 1 with {"alert": true};
+    # stdout is ONE json object so a clean run never raises a jobs alert.
+    # The local manifest is the idempotence source of truth.
+    ("l2-terabox-export", ["scripts/l2_terabox_export.py"], 86400, 450, 3600),
 )
 
 GLOBAL_TIMEOUT_SECONDS = float(os.environ.get("SUPERBOT_JOB_TIMEOUT_SECONDS", "300"))
