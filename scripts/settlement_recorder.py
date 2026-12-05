@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Record read-only KXBTC15M/KXETH15M quotes and their settlement index reads."""
 import argparse
+import errno
+import fcntl
 import json
 import logging
 import os
 import sys
+import threading
 import time
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -24,7 +27,177 @@ SERIES_COINS = (
     ("KXETH15M", "ETHUSD_RTI"),
 )
 INDEX_ID = "BRTI"
+HEARTBEAT_S = 60.0
+# A 1 Hz capture loop that does not tick on time is a capture hole: a run that
+# stopped writing 50 min before its own deadline (measured: last row
+# 2026-12-04T23:59:59Z, deadline self-exit 00:50Z) had NO signal at all.
+STALL_S = 2.0
+# The startup hole this process inherits from the previous one: the restart seam
+# (systemd RestartSec + interpreter + REST discovery + ws connect) plus any
+# in-run stall that preceded the exit. Loud from the first heartbeat.
+STARTUP_GAP_S = 120.0
 log = logging.getLogger(__name__)
+
+# PRIMARY/STANDBY (kalshi_depth_recorder.py pattern, 35db102). Two processes
+# against one flock: the standby keeps its websocket live and DISCARDS rows, so
+# the tape can never contain a row from two writers; when the primary dies the
+# standby takes the lock and starts writing. Without it, two writers on one
+# settlement is exactly how 13 duplicate settlement rows landed on 2026-12-02
+# (same ticker+close_ts+result written 3x within 1.65s, measured).
+LOCK_PATH = os.path.join(str(OUT_DIR), ".recorder.lock")
+_standby = False
+_lock_fd = None
+_promoted_ms = None
+
+# Settled-market idempotency: a (ticker, close_ts) market settles exactly ONCE,
+# so that pair is the write key. Seeded from the day's existing rows at startup
+# and kept in-run, the key makes a repeated settlement write a no-op instead of
+# a dedupe pass afterwards.
+_settled_keys = set()
+_dup_skips = 0
+_quotes = 0
+_settlements = 0
+_trade_rows = 0
+_write_fails = 0
+_seed_fails = 0
+_last_write_ms = 0
+_gaps = 0
+_gap_max_ms = 0
+_last_loop_tick = 0.0
+_heartbeat_started = False
+
+
+def settlement_key(row):
+    """(ticker, close_ts): the market identity a settlement is unique per."""
+    return "%s|%s" % (row.get("ticker"), row.get("close_ts"))
+
+
+def try_primary():
+    """Take the writer lock, or None if another recorder already holds it.
+
+    flock is released by the kernel when the process dies, so a killed
+    primary cannot leave a stale lock behind.
+    """
+    global _lock_fd
+    try:
+        os.makedirs(str(OUT_DIR), exist_ok=True)
+        fd = os.open(LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o644)
+    except OSError as exc:
+        log.warning("LOCK_OPEN_FAIL %r", exc)
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    _lock_fd = fd
+    return fd
+
+
+def promote_if_primary(recv_ms):
+    """Standby -> primary when the lock is free. ~100ms throttle: the check is
+    a non-blocking flock and there is no reason to attempt it per row."""
+    global _standby, _promoted_ms
+    if not _standby or recv_ms - (_promoted_ms or 0) < 100:
+        return False
+    if try_primary() is None:
+        return False
+    _standby = False
+    _promoted_ms = recv_ms
+    log.info("PROMOTED standby->primary pid=%d", os.getpid())
+    return True
+
+
+def seed_settled_keys(now=None):
+    """Already-settled markets from today's tape: what a restart must not
+    rewrite. Read-only, best effort, never fatal."""
+    global _seed_fails
+    now = time.time() if now is None else now
+    path = _output_path(now)
+    seeded = 0
+    try:
+        with path.open("r", encoding="utf-8") as fh:
+            for line in fh:
+                if '"settlement"' not in line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if row.get("record_type") == "settlement":
+                    _settled_keys.add(settlement_key(row))
+                    seeded += 1
+    except OSError as exc:
+        # Loud: a swallowed OSError here silently disables the duplicate gate,
+        # which is the silent-empty failure class this recorder keeps hitting.
+        _seed_fails += 1
+        log.warning("SEED_FAIL path=%s errno=%r err=%r", path, exc.errno, exc)
+        return 0
+    return seeded
+
+
+def note_last_row_ts(now=None):
+    """recv_ts of the tape's last row, or None. The restart/gap signal reads
+    the FILE, not memory: the previous process's rows are the only evidence of
+    the hole this process inherited."""
+    now = time.time() if now is None else now
+    try:
+        with _output_path(now).open("rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            fh.seek(max(0, size - (1 << 20)))
+            tail = fh.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    for line in reversed(tail):
+        try:
+            return float(json.loads(line).get("recv_ts"))
+        except (ValueError, TypeError):
+            continue
+    return None
+
+
+def note_gap(hole_ms):
+    """Count one capture hole and keep the worst. Loud in the heartbeat and in
+    the log, so the 165.5-minute class of hole cannot stay invisible."""
+    global _gaps, _gap_max_ms
+    if hole_ms <= 0:
+        return
+    _gaps += 1
+    _gap_max_ms = max(_gap_max_ms, hole_ms)
+    log.warning("GAP_END ms=%d", hole_ms)
+
+
+def heartbeat_fields():
+    """One heartbeat line, pure: the row-age signal is testable without
+    running the capture loop (kalshi_depth_recorder.py pattern)."""
+    age_s = ((time.time() * 1000.0 - _last_write_ms) / 1000.0
+             if _last_write_ms else -1.0)
+    return ("HEARTBEAT mode=%s quotes=%d settlements=%d trades=%d gaps=%d "
+            "gap_max_ms=%d row_age_s=%.1f write_fails=%d dup_skips=%d "
+            "seed_fails=%d"
+            % ("standby" if _standby else "primary", _quotes, _settlements,
+               _trade_rows, _gaps, _gap_max_ms, age_s, _write_fails,
+               _dup_skips, _seed_fails))
+
+
+def _heartbeat_loop():
+    while True:
+        time.sleep(HEARTBEAT_S)
+        try:
+            log.warning(heartbeat_fields())
+        except Exception:  # the heartbeat itself must never die
+            pass
+
+
+def start_heartbeat():
+    """One daemon thread per process; the capture loop never waits on it."""
+    global _heartbeat_started
+    if _heartbeat_started:
+        return
+    _heartbeat_started = True
+    threading.Thread(target=_heartbeat_loop, name="settlement-heartbeat",
+                     daemon=True).start()
 
 
 def _close_ts(market):
@@ -88,6 +261,28 @@ def make_row(ws, market, recv_ts=None):
     }
 
 
+def record_settlement(ticker, market, official, ws):
+    """One settlement write with its accounting. Returns True only when the
+    row is on disk.
+
+    Review defect 1 (2026-12-05): the poll used to call append_row() and then
+    unconditionally ran rows += 1, settled.add(ticker) and
+    log.info("Settlement recorded"). A standby discard or an ENOSPC write
+    failure therefore marked the ticker settled, and a ticker marked settled is
+    never written by the promoted primary - a permanent, invisible loss.
+    """
+    global _settlements
+    if append_row(_output_path(time.time()),
+                  make_row(ws, {**market, **official})):
+        _settlements += 1
+        _settled_keys.add(settlement_key({**market, **official}))
+        log.info("Settlement recorded for %s", ticker)
+        return True
+    log.warning("SETTLEMENT_WRITE_FAILED ticker=%s state=%s", ticker,
+                "standby" if _standby else "primary")
+    return False
+
+
 def _trade_number(msg, keys):
     """First parseable numeric field; yes_price is cents, the rest as-is."""
     for key, scale in keys:
@@ -129,8 +324,6 @@ def _on_trade(msg):
 ROLL_BYTES = int(os.environ.get("SETTLEMENT_ROLL_MB", "200")) * 1024 * 1024
 ROLL_CHECK_S = 5.0
 _last_roll_check = 0.0
-
-
 def _roll_and_retain(path):
     """Rotate at the cap and hand the cold segment to retention - the depth
     recorder's proven pattern (485f464): a full disk must never kill the
@@ -152,14 +345,50 @@ def _roll_and_retain(path):
 
 
 def append_row(path, row):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(row, separators=(",", ":")) + "\n")
-    global _last_roll_check
+    """Append one row; True only when the row is on disk. Three write gates:
+    a standby discards (two writers cannot duplicate a row), an already-written
+    settlement key is skipped (a market settles once), and a write failure is
+    counted and logged, never swallowed into a silent capture hole."""
+    global _settlements, _quotes, _trade_rows, _write_fails, _last_write_ms
+    global _last_roll_check, _dup_skips
+    if _standby:
+        return False  # discard: the primary owns the file
+    kind = row.get("record_type")
+    if kind == "settlement":
+        key = settlement_key(row)
+        if key in _settled_keys:
+            _dup_skips += 1
+            log.warning("SETTLEMENT_DUP_SKIPPED key=%s", key)
+            return False
+        _settled_keys.add(key)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, separators=(",", ":")) + "\n")
+    except OSError as exc:
+        _write_fails += 1
+        log.warning("WRITE_FAIL path=%s err=%r", path, exc)
+        if exc.errno == errno.ENOSPC:
+            # ENOSPC can leave the 0-byte segment the append opened behind,
+            # which retention would later compress as if it were evidence.
+            try:
+                if os.path.getsize(path) == 0:
+                    os.unlink(path)
+            except OSError:
+                pass
+        return False
+    _last_write_ms = time.time() * 1000.0
+    if kind == "settlement":
+        _settlements += 1
+    elif kind == "trade":
+        _trade_rows += 1
+    else:
+        _quotes += 1
     now = time.time()
     if now - _last_roll_check >= ROLL_CHECK_S:
         _last_roll_check = now
         _roll_and_retain(path)
+    return True
 
 
 def _output_path(now):
@@ -177,6 +406,30 @@ def contested_summary(asks):
 
 
 def record(client, ws, minutes=20.0, once=False, startup_seconds=10.0):
+    global _standby, _last_loop_tick
+    started = time.time()
+    # PRIMARY/STANDBY (kalshi_depth_recorder.py, 35db102): one writer at a
+    # time. A standby keeps this websocket live and discards rows, so two
+    # processes can never write the same settlement twice; when the primary
+    # dies the standby promotes on the next tick instead of waiting for
+    # systemd's RestartSec.
+    if try_primary() is None:
+        _standby = True
+        log.warning("STANDBY another recorder holds the lock pid=%d",
+                    os.getpid())
+    else:
+        log.info("PRIMARY lock acquired pid=%d", os.getpid())
+    seed_settled_keys(started)
+    # The hole this process inherits, read from the tape's last row rather
+    # than memory: the restart seam plus any stall the previous run died
+    # with. Loud here and in every heartbeat, never silent.
+    last_ts = note_last_row_ts(started)
+    if last_ts is not None:
+        hole_ms = int((started - last_ts) * 1000.0)
+        if hole_ms > STARTUP_GAP_S * 1000.0:
+            note_gap(hole_ms)
+            log.warning("GAP_INHERITED ms=%d", hole_ms)
+    start_heartbeat()
     markets = {m["ticker"]: m for m in _active_markets(client, time.time())}
     ws.subscribe_ticker(list(markets))
     ws.subscribe_trade(list(markets))
@@ -200,6 +453,12 @@ def record(client, ws, minutes=20.0, once=False, startup_seconds=10.0):
                 time.sleep(0.1)
         while once or time.time() < deadline:
             now = time.time()
+            # A 1 Hz loop that does not tick on time is a capture hole: the
+            # stall that preceded a deadline self-exit had no signal at all.
+            if _last_loop_tick and now - _last_loop_tick > STALL_S:
+                note_gap(int((now - _last_loop_tick) * 1000.0))
+            _last_loop_tick = now
+            promote_if_primary(time.time() * 1000.0)
             if not once and now >= next_discovery:
                 try:
                     fresh = _active_markets(client, now)
@@ -218,8 +477,9 @@ def record(client, ws, minutes=20.0, once=False, startup_seconds=10.0):
                 if ticker in settled or (close_ts is not None and now > close_ts):
                     continue
                 row = make_row(ws, market, recv_ts=now)
-                append_row(_output_path(now), row)
-                rows += 1
+                if append_row(_output_path(now), row):
+                    # only a row that is actually on disk is a recorded quote
+                    rows += 1
                 if close_ts is not None and close_ts - 60 <= now <= close_ts:
                     final_minute_ts[ticker].append(now)
                     final_minute_asks[ticker].append(row["yes_ask"])
@@ -245,13 +505,9 @@ def record(client, ws, minutes=20.0, once=False, startup_seconds=10.0):
                         continue
                     try:
                         official = client.get_market(ticker, timeout=10)
-                        if official.get("result"):
-                            settled_market = {**market, **official}
-                            append_row(_output_path(time.time()),
-                                       make_row(ws, settled_market))
+                        if official.get("result") and record_settlement(
+                                ticker, market, official, ws):
                             rows += 1
-                            settled.add(ticker)
-                            log.info("Settlement recorded for %s", ticker)
                     except Exception as exc:
                         log.error("Settlement fetch failed for %s: %s", ticker, exc)
                 next_settlement_poll = now + 15
