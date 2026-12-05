@@ -179,10 +179,21 @@ def check_headroom(path, log_fn=None):
 
 
 def _count_lines(path):
+    """Count NEWLINE-TERMINATED rows, matching _count_lines_zst.
+
+    Measured defect this fixes (2026-12-05): iterating a binary file counts a
+    torn last line as a row while the zstd counter counts newlines, so a
+    segment with a torn tail never verified - RETENTION_VERIFY_FAIL - and
+    retention then refused to compress it FOREVER, leaving raw files on disk
+    while every other family was pruned. Counting the same thing on both sides
+    lets the torn tail stay loud (RETENTION_TAIL_TORN) without stalling
+    retention; the torn row itself is already marked and counted.
+    """
     n = 0
     with open(path, "rb") as f:
-        for _ in f:
-            n += 1
+        for line in f:
+            if line.endswith(b"\n"):
+                n += 1
     return n
 
 
@@ -214,6 +225,21 @@ def _count_lines_zst(zst_path, zstd_bin):
     return n
 
 
+def _ends_with_newline(path, block=65536):
+    """True when the file's last byte is a newline (or the file is empty).
+
+    A segment whose last line is torn means a process died mid-write. Retention
+    cannot repair it - the row is gone - but it must be LOUD at the moment the
+    segment is frozen, because verify_capture.py only reports it after the fact
+    (book_kxbtc15m.jsonl.0.zst carried exactly one torn tail: line 25,036,333).
+    """
+    with open(path, "rb") as fh:
+        if fh.seek(0, 2) == 0:
+            return True
+        fh.seek(-min(block, fh.tell()), 1)
+        return fh.read().endswith(b"\n")
+
+
 def compressor_ok(zstd_bin="zstd"):
     """False when zstd is unavailable: retention must then be a no-op, never
     a reason to delete or to raise inside a recorder write path."""
@@ -235,6 +261,10 @@ def compress_segment(raw_path, log=None, zstd_bin="zstd"):
     try:
         if os.path.exists(zst_path):
             os.unlink(zst_path)
+        if not _ends_with_newline(raw_path):
+            if log:
+                log("RETENTION_TAIL_TORN path=%s (a process died mid-write; "
+                    "the last row is incomplete and stays incomplete)" % raw_path)
         before = _count_lines(raw_path)
         subprocess.run(
             [zstd_bin, "-q", "-f", "-3", raw_path, "-o", zst_path],

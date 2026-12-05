@@ -655,12 +655,28 @@ Review date: {__import__("time").time()}
 
         if not should_trigger:
             # Green baseline: record it as evidence, generate no patch.
+            # Always write a journal entry so that "the loop is working" is
+            # verifiable from the repo even when no patch is generated.
+            import time as _time
+            journal_entry = {
+                "ts": _time.time(),
+                "triggered": False,
+                "rounds": self.round_num,
+                "patches": 0,
+                "verdict": "green_baseline",
+                "head": subprocess.check_output(
+                    ["git", "rev-parse", "HEAD"], cwd=str(PROJECT_ROOT)
+                ).decode().strip(),
+            }
+            self.journal_path.parent.mkdir(parents=True, exist_ok=True)
+            with self.journal_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(journal_entry, sort_keys=True) + "\n")
+            result["round_progress"].append(
+                self.record_progress("baseline", None, None, False))
             if self.test_paths:
                 baseline = self.run_tests()
                 result["before"] = {k: baseline.get(k) for k in
                                     ("rc", "passed", "failed", "skipped", "ran")}
-                result["round_progress"].append(
-                    self.record_progress("baseline", None, baseline, False))
             return result
 
         # Baseline for per-round before/after evidence.

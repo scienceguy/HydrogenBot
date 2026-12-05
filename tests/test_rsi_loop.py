@@ -272,6 +272,33 @@ def test_rsi_loop_green_baseline_recorded(tmp_path):
     assert res["round_progress"][0]["patch_id"] == "baseline"
 
 
+def test_rsi_loop_green_baseline_journal_entry(tmp_path, monkeypatch):
+    """No-op invocation leaves exactly one journal row with triggered=False."""
+    import json
+    from pathlib import Path
+    import scripts.rsi_loop as rsi_loop
+
+    monkeypatch.setattr(rsi_loop, "MEMORY_DIR", tmp_path / ".mempalace_memory")
+
+    test_file = tmp_path / "test_green.py"
+    test_file.write_text("def test_ok():\n    assert True\n")
+    loop = rsi_loop.CRSILoop(test_paths=[str(test_file)], dry_run=True)
+    res = loop.run_crsi_loop(verification_status=True)
+
+    # Verify exactly one journal row exists
+    entries = [json.loads(line) for line in loop.journal_path.read_text().splitlines() if line.strip()]
+    assert len(entries) == 1, f"Expected 1 journal entry, got {len(entries)}"
+    # Verify triggered is False
+    assert entries[0]["triggered"] is False, "triggered should be False for no-op"
+    # Verify required fields present
+    for key in ("ts", "triggered", "rounds", "patches", "verdict", "head"):
+        assert key in entries[0], f"Missing required field: {key}"
+    # Verify round count
+    assert entries[0]["rounds"] == 0, f"Expected rounds=0, got {entries[0]['rounds']}"
+    # Verify patches count
+    assert entries[0]["patches"] == 0, f"Expected patches=0, got {entries[0]['patches']}"
+
+
 def test_rsi_loop_json_contract(tmp_path):
     """--json prints only the result JSON on stdout (job runner contract)."""
     import json
