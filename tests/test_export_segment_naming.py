@@ -55,9 +55,16 @@ def test_recorder_names_map_to_the_guide_layout(tmp_path):
 
 
 def test_scratch_and_archives_are_not_segments(tmp_path):
+    """Scratch is excluded; a ROLL GENERATION is the opposite of archive
+    scratch: since the 2026-12-05 roll-only directive "<seg>.jsonl.<gen>.zst"
+    is the export's only shippable object, so it now classifies and the test
+    asserts the name that is still genuinely scratch (a pre-convention
+    .pre_intfix archive) is not."""
     for name in ("alpha2_kalshi.jsonl", "recorder.log", "notes.txt",
-                 "2026-12-02.jsonl", "book_kxbtc15m.jsonl.1.zst"):
+                 "2026-12-02.jsonl", "book_kxbtc15m.jsonl.pre_intfix.zst"):
         assert l2.segment_series(name) is None, name
+    # the shippable roll generation
+    assert l2.segment_series("book_kxbtc15m.jsonl.1.zst") == "KXBTC15M"
 
 
 def test_zero_segments_is_loud_exit_3(tmp_path, monkeypatch, capsys):
