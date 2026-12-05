@@ -363,6 +363,12 @@ def append_row(path, row):
         _settled_keys.add(key)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        # A prior process killed mid-write leaves this file ending without a
+        # newline; appending would glue the first new row onto it and lose
+        # both silently (measured: the kalshi book .0.zst generation ends
+        # mid-JSON for exactly this reason).
+        import recorder_retention
+        recorder_retention.ensure_line_terminated(str(path), log=log.warning)
         with path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(row, separators=(",", ":")) + "\n")
     except OSError as exc:

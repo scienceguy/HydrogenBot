@@ -275,6 +275,9 @@ def _note(sink, msg):
 
 
 _RETAIN_RUNNING = set()
+# The live worker thread per path, so a caller (or a test) can join it
+# deterministically instead of polling the filesystem for the .zst.
+_RETAIN_THREADS = {}
 _RETAIN_LOCK = threading.Lock()
 
 
@@ -296,7 +299,7 @@ def retain_async(path, log=None, zstd_bin="zstd"):
     """
     with _RETAIN_LOCK:
         if path in _RETAIN_RUNNING:
-            return
+            return _RETAIN_THREADS.get(path)
         _RETAIN_RUNNING.add(path)
 
     def _work():
@@ -307,12 +310,17 @@ def retain_async(path, log=None, zstd_bin="zstd"):
         finally:
             with _RETAIN_LOCK:
                 _RETAIN_RUNNING.discard(path)
+                _RETAIN_THREADS.pop(path, None)
 
     try:
-        threading.Thread(
+        t = threading.Thread(
             target=_work, name="retain-%s" % os.path.basename(path),
             daemon=True,
-        ).start()
+        )
+        with _RETAIN_LOCK:
+            _RETAIN_THREADS[path] = t
+        t.start()
+        return t
     except Exception as e:
         _note(log, "RETENTION_SPAWN_FAIL path=%s err=%r" % (path, e))
         with _RETAIN_LOCK:
@@ -335,6 +343,45 @@ def family_segments(path):
             continue
         out.setdefault(int(head), {})["compressed" if zst else "raw"] = name
     return out
+
+
+def ensure_line_terminated(path, log=None):
+    """Repair a tape whose last line is incomplete.
+
+    A process killed mid-write leaves the active file ending without a
+    newline. The next append would then GLUE the first new row onto that
+    partial row, silently destroying both - and the offline verifier would
+    only see one corrupt line instead of two. Measured on this host:
+    book_kxbtc15m.jsonl.0.zst ends mid-JSON (that generation was compressed
+    from a raw file that ended without a newline), which is exactly the
+    partial-line hazard this removes. Repairing means writing the missing
+    newline, which keeps the partial row as its own unparseable (loud) line
+    instead of letting it eat the next good one.
+
+    Returns True when it repaired, False when the file was absent, empty, or
+    already newline-terminated. Never raises: a read-only or vanished file is
+    reported and the caller's append proceeds.
+    """
+    try:
+        with open(path, "rb") as fh:
+            if fh.seek(0, 2) == 0:
+                return False
+            fh.seek(-1, 1)
+            last = fh.read(1)
+        if last == b"\n":
+            return False
+        with open(path, "ab") as fh:
+            fh.write(b"\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+    except OSError as exc:
+        if log:
+            log("TRUNCATED_TAIL_CHECK_FAIL path=%s err=%r" % (path, exc))
+        return False
+    if log:
+        log("TRUNCATED_TAIL_REPAIRED path=%s (a prior process died mid-write; "
+            "the partial row stays loud, the next row is safe)" % (path,))
+    return True
 
 
 def retain(path, log=None, zstd_bin="zstd"):

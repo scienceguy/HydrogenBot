@@ -23,6 +23,8 @@ import fcntl
 import json
 import os
 import stat
+
+import recorder_retention
 import sys
 
 ROLL_BYTES = int(os.environ.get('RECORDER_ROLL_MB', '400')) * 1024 * 1024
@@ -264,6 +266,10 @@ class Recorder:
     def _open(self, key, series, kind):
         path = os.path.join(OUT_DIR, "%s_%s.jsonl" % (kind, series.lower()))
         __roll__(path)
+        # A prior process killed mid-write leaves this file ending without a
+        # newline; appending would glue the first new row onto it and lose
+        # both silently. repair before the append.
+        recorder_retention.ensure_line_terminated(path, log=log)
         try:
             fp = open(path, "a")
         except OSError as e:

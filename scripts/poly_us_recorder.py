@@ -303,6 +303,12 @@ def write_book_delta(slug, yes_bids, yes_asks):
             if _delta_fp is None:
                 # line buffered: a written row must be readable and survive a
                 # crash, not sit in the interpreter's buffer (test caught it)
+                import recorder_retention
+                # a prior process killed mid-write leaves a file ending
+                # without a newline; the first new row would glue onto it and
+                # both would be lost silently
+                recorder_retention.ensure_line_terminated(
+                    DELTA_LOG, log=log)
                 _delta_fp = open(DELTA_LOG, "a", encoding="utf-8", buffering=1)
             _delta_fp.write(row + "\n")
             _delta_bytes += len(row) + 1
@@ -345,6 +351,8 @@ def write_snapshot(stream, slugs, last_snap):
         last_snap[slug] = now
     if lines:
         __roll__(BOOK_LOG)
+        import recorder_retention
+        recorder_retention.ensure_line_terminated(BOOK_LOG, log=log)
         with open(BOOK_LOG, "a", encoding="utf-8") as fp:
             fp.write("\n".join(lines) + "\n")
     return len(lines)
@@ -401,6 +409,8 @@ def rotate_tape(stream):
         stream._trade_fp = None
         __roll__(TRADE_LOG)
         # same encoding as poly_us_stream._on_trade's lazy open
+        import recorder_retention
+        recorder_retention.ensure_line_terminated(TRADE_LOG, log=log)
         stream._trade_fp = open(TRADE_LOG, "a", encoding="utf-8")
     log("tape rotated bytes=%d" % size)
 
