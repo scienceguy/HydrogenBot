@@ -18,10 +18,16 @@ Environment=PYTHONPATH=/tmp/opencode/HydrogenBot
 # CRSI dry round, no digest, no heartbeat, no position-watchdog, no db-prune
 # (found 2026-12-05: hydrogenbot-jobs.timer did not exist while AGENTS.md
 # section 10 recorded it as running).
-# TimeoutStartSec must exceed the longest job timeout (crsi-dry 300s) or
-# systemd kills a mid-round rsi_loop.py, which would look like a crash-loop.
+# TimeoutStartSec must exceed the longest job timeout in the registry, not just
+# the longest of a typical pass. MEASURED 2026-12-05 (Gamma QA item 7):
+# TimeoutStartSec=420 with the l2-terabox-export job's own 1800s budget made
+# systemd kill the pass mid-job - 'Failed with result timeout' 20 times in one
+# day, roughly every 10 minutes, so exported generations were never finished.
+# The real bound is the per-job timeout in scripts/scheduled_jobs.py; this value
+# is only the backstop for a hung pass, and a long pass simply skips the ticks
+# that elapse while it runs (OnCalendar minutely re-triggers after it exits).
 ExecStart=/tmp/opencode/HydrogenBot/.venv/bin/python scripts/scheduled_jobs.py
-TimeoutStartSec=420
+TimeoutStartSec=3600
 Nice=5
 ReadWritePaths=/tmp/opencode/HydrogenBot /tmp/opencode/collected
 ReadOnlyPaths=/opt/superbot/.env
