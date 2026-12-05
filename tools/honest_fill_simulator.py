@@ -440,6 +440,101 @@ def decay_curve(rows):
     return out
 
 
+QUEUE_BUCKETS = ((0, 0, "empty"), (1, 10, "1-10"), (11, 50, "11-50"),
+                 (51, None, "over50"))
+TIME_BUCKETS = ((0, 10, "under10s"), (10, 60, "10-60s"),
+                (60, 600, "1-10min"), (600, None, "over10min"))
+
+
+def _bucket(value, buckets):
+    if value is None:
+        return None
+    for lo, hi, name in buckets:
+        if value >= lo and (hi is None or value <= hi):
+            return name
+    return None
+
+
+def calibration_table(rows):
+    """Fill rate and outcome by queue-ahead and by time-in-book.
+
+    Source: 21coreai's Polymarket fill model, calibrated on live fills
+    (https://www.21coreai.com/fill-model, read 2026-12-05), reports its fit in
+    exactly these two dimensions and holds 8/8 groups within 20% of the venue;
+    an aggregate total can match while the groups underneath are wrong. The
+    fill ratio versus a venue is NOT computable here yet (no live maker fills),
+    so what is reported is our fill rate, win rate and mean hold-to-expiry P&L
+    per bucket - the quantities the operator's loser/winner asymmetry bar
+    needs, per bucket rather than in aggregate.
+    """
+    out = {"by_queue_ahead": {}, "by_time_in_book": {}}
+    for name in [b[2] for b in QUEUE_BUCKETS]:
+        sel = [r for r in rows
+               if _bucket(r.get("queue_ahead"), QUEUE_BUCKETS) == name]
+        if not sel:
+            continue
+        filled = [r for r in sel if r.get("filled")]
+        pnls = [r["expiry_pnl_c"] for r in filled
+                if r.get("expiry_pnl_c") is not None]
+        out["by_queue_ahead"][name] = {
+            "n": len(sel),
+            "fills": len(filled),
+            "fill_rate": round(len(filled) / len(sel), 4),
+            "mean_pnl_c": (round(sum(pnls) / len(pnls), 4)
+                           if pnls else None),
+            "pnl_n": len(pnls),
+        }
+    for name in [b[2] for b in TIME_BUCKETS]:
+        sel = []
+        for r in rows:
+            if not r.get("filled") or r.get("fill_ts_ms") is None:
+                continue
+            joined = r.get("entry_ts_ms")
+            if joined is None:
+                continue
+            joined += r.get("ack_ms") or 0.0
+            secs = (r["fill_ts_ms"] - joined) / 1000.0
+            if _bucket(secs, TIME_BUCKETS) == name:
+                sel.append(r)
+        if not sel:
+            continue
+        pnls = [r["expiry_pnl_c"] for r in sel
+                if r.get("expiry_pnl_c") is not None]
+        wins = [r for r in sel if r.get("result") == "yes"]
+        out["by_time_in_book"][name] = {
+            "n": len(sel),
+            "win_rate": round(len(wins) / len(sel), 4),
+            "mean_pnl_c": (round(sum(pnls) / len(pnls), 4)
+                           if pnls else None),
+            "pnl_n": len(pnls),
+        }
+    return out
+
+
+def fill_asymmetry(rows):
+    """fill|WINNER vs fill|LOSER on entries with a known outcome.
+
+    The operator's measured bar: a fill model that fills 98-100% of everything
+    is a price-touch model, and a real one must show losers filling more
+    readily than winners (measured live: fill|LOSER 0.96-1.00 vs fill|WINNER
+    0.84). Returns None when either side has no known outcome.
+    """
+    won = [r for r in rows if r.get("result") == "yes"]
+    lost = [r for r in rows if r.get("result") == "no"]
+    if not won or not lost:
+        return None
+
+    def rate(sel):
+        return sum(1 for r in sel if r.get("filled")) / len(sel)
+
+    return {
+        "n_win": len(won), "n_lose": len(lost),
+        "fill_rate_winner": round(rate(won), 4),
+        "fill_rate_loser": round(rate(lost), 4),
+        "asymmetry": round(rate(lost) - rate(won), 4),
+    }
+
+
 def run(book_paths, trade_paths, band=DEFAULT_BAND, tte_min=DEFAULT_TTE_MIN,
         order_size=DEFAULT_ORDER_SIZE, ack_ms=None, fetch_results=True,
         api_sleep=0.1, verbose=False, phi=0.0):
@@ -485,6 +580,8 @@ def run(book_paths, trade_paths, band=DEFAULT_BAND, tte_min=DEFAULT_TTE_MIN,
         "tte_min_s": tte_min,
         "order_size": order_size,
         "decay_curve": decay_curve(rows),
+        "calibration": calibration_table(rows),
+        "fill_asymmetry": fill_asymmetry(rows),
     }
     return rows, summary
 
