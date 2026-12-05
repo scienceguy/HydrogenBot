@@ -145,7 +145,7 @@ OUT_DIR = os.environ.get("KALSHI_DEPTH_OUT_DIR", "/tmp/opencode/collected/kalshi
 SERIES = ["KXBTC15M", "KXETH15M"]
 REFRESH_S = 300
 SILENCE_S = 60
-MAX_SNAPSHOT_RESYNCS = 5  # per connection, then a reconnect is the safer path
+MAX_SNAPSHOT_RESYNCS = 5  # in-place repairs per connection; the next one reconnects
 HEARTBEAT_S = 60
 
 # L2 capture: record the FULL reconstructed ladder (every level per side) on
@@ -222,7 +222,7 @@ class Recorder:
         # the tape can never contain a duplicate row from two writers.
         self.standby = False
         self.promoted_ms = None
-        self.snapshot_resyncs = 0   # seq gaps repaired without a reconnect
+        self.snapshot_resyncs = 0   # in-place book repairs on this connection
         self.tick_count = 0
         self._size_checked = {}  # (series, kind) -> ms of the last getsize
         # GAP 2026-12-04: books_logged/trades_logged used to count rows the
@@ -539,7 +539,7 @@ def gap_action(sid, book_sid, resyncs, cap=MAX_SNAPSHOT_RESYNCS):
     """A book gap is repairable in place with get_snapshot; the trade
     channel has no documented in-place repair, so a trade gap reconnects
     (a get_snapshot there would clear the book for nothing)."""
-    if book_sid is None or sid != book_sid or resyncs > cap:
+    if book_sid is None or sid != book_sid or resyncs >= cap:
         return "reconnect"
     return "resync"
 
@@ -563,6 +563,11 @@ def record_book_msg(rec, typ, msg, recv_ms):
 
 
 async def run_connection(rec, tickers, deadline_ms):
+    # Review fix 2026-12-05: the in-place repair counter is PER CONNECTION.
+    # It used to be lifetime-of-process and incremented on every gap, so
+    # after five reconnects every later book gap reconnected forever and
+    # snap_resyncs equalled seq_gaps.
+    rec.snapshot_resyncs = 0
     headers = ws_auth_headers()
     if not headers:
         log("AUTH_UNAVAILABLE: no key id / private key, cannot pass WS handshake")
@@ -672,19 +677,21 @@ async def run_connection(rec, tickers, deadline_ms):
                 exp = last_seq.get(sid)
                 if exp is not None and seq != exp + 1:
                     rec.seq_gaps += 1
-                    rec.snapshot_resyncs += 1
                     book_sid = sids.get("orderbook_delta")
-                    action = gap_action(sid, book_sid, rec.snapshot_resyncs)
-                    log("SEQ_GAP sid=%s expected=%d got=%s action=%s resync=%d"
-                        % (sid, exp + 1, seq, action, rec.snapshot_resyncs))
                     # docs.kalshi.com/websockets/orderbook-updates: "If you
                     # detect a gap, request get_snapshot for all subscribed
                     # markets". A reconnect also resyncs but costs the whole
                     # connection; get_snapshot keeps the socket and replaces
-                    # the book from the venue's own snapshot. Cap the retries
-                    # so a broken subscription still escalates to a reconnect.
-                    if action == "reconnect":
+                    # the book from the venue's own snapshot. Only IN-PLACE
+                    # repairs count toward the cap, so a lifetime of
+                    # trade-gap reconnects cannot consume it.
+                    if gap_action(sid, book_sid, rec.snapshot_resyncs) != "resync":
+                        log("SEQ_GAP sid=%s expected=%d got=%s action=reconnect"
+                            % (sid, exp + 1, seq))
                         raise Reconnect("seq_gap")
+                    rec.snapshot_resyncs += 1
+                    log("SEQ_GAP sid=%s expected=%d got=%s action=resync resync=%d"
+                        % (sid, exp + 1, seq, rec.snapshot_resyncs))
                     rec.books.clear()  # never apply a delta to a stale book
                     await ws.send(json.dumps(
                         update_payload(book_sid, current, "get_snapshot",

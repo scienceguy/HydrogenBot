@@ -1,0 +1,28 @@
+[Unit]
+Description=HydrogenBot scheduled jobs (digest, heartbeats, position-watchdog, db-prune, CRSI dry round, l2-archive-bitrot, research-round)
+# Reliability bound (systemd documented pattern, 2026-12-04 research): refuse a
+# silent crash-loop -- at most 3 start attempts in any 10 min window, then fail
+# until the window clears. Same shape as the recorder units.
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+WorkingDirectory=/tmp/opencode/HydrogenBot
+Environment=PYTHONPATH=/tmp/opencode/HydrogenBot
+# scripts/scheduled_jobs.py decides what is due: due() is stateless
+# ((now - offset_s) % every_s < 60), so a once-a-minute caller is the whole
+# schedule. With no unit on this host the whole jobs plane was silent -- no
+# CRSI dry round, no digest, no heartbeat, no position-watchdog, no db-prune
+# (found 2026-12-05: hydrogenbot-jobs.timer did not exist while AGENTS.md
+# section 10 recorded it as running).
+# TimeoutStartSec must exceed the longest job timeout (crsi-dry 300s) or
+# systemd kills a mid-round rsi_loop.py, which would look like a crash-loop.
+ExecStart=/tmp/opencode/HydrogenBot/.venv/bin/python scripts/scheduled_jobs.py
+TimeoutStartSec=420
+Nice=5
+ReadWritePaths=/tmp/opencode/HydrogenBot /tmp/opencode/collected
+ReadOnlyPaths=/opt/superbot/.env
+
+[Install]
+WantedBy=default.target

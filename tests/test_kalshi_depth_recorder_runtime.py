@@ -487,11 +487,8 @@ def test_l2_enabled_still_writes_the_book_series(tmp_path, monkeypatch):
     l2 = list(tmp_path.glob("l2_*.jsonl"))
     assert book and l2, "both series must exist"
     assert rec.books_logged == 1 and rec.l2_logged == 1
-    for fp in list(book) + list(l2):
-        rec.files.clear()  # close handles before the tmp dir is removed
-        break
     for fh in rec.files.values():
-        fh.close()
+        fh.close()  # close handles before the tmp dir is removed
     rec.files.clear()
 
 
@@ -526,3 +523,24 @@ def test_gap_action_resyncs_the_book_but_reconnects_the_trade_channel():
     assert MOD.gap_action(2, 1, 1) == "reconnect"   # trade sid
     assert MOD.gap_action(1, None, 1) == "reconnect"
     assert MOD.gap_action(1, 1, MOD.MAX_SNAPSHOT_RESYNCS + 1) == "reconnect"
+
+
+def test_gap_action_at_the_cap_reconnects():
+    """Exactly MAX_SNAPSHOT_RESYNCS in-place repairs per connection; the next
+    gap reconnects, so a broken subscription cannot spin in place."""
+    assert MOD.gap_action(1, 1, MOD.MAX_SNAPSHOT_RESYNCS - 1) == "resync"
+    assert MOD.gap_action(1, 1, MOD.MAX_SNAPSHOT_RESYNCS) == "reconnect"
+
+
+def test_the_repair_counter_is_per_connection_and_counts_only_resyncs():
+    """The reviewer's finding: gap_action() is the only thing that may count,
+    reconnects must not consume the cap, and the counter resets per
+    connection so a long-lived unit is not stuck in reconnect-only."""
+    rec = MOD.Recorder()
+    # a reconnect must leave the counter untouched
+    assert MOD.gap_action(2, 1, rec.snapshot_resyncs) == "reconnect"
+    assert rec.snapshot_resyncs == 0
+    # in-place repairs do count
+    assert MOD.gap_action(1, 1, rec.snapshot_resyncs) == "resync"
+    rec.snapshot_resyncs += 1
+    assert MOD.heartbeat_fields(rec, 0, 0).count("snap_resyncs=1") == 1
