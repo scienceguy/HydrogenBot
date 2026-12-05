@@ -7,9 +7,11 @@ held a top-3 ladder roughly once a minute - neither full depth nor seamless.
 import json
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 import poly_us_recorder as MOD  # noqa: E402
+import poly_us_stream  # noqa: E402
 
 
 class FakeBBO:
@@ -161,3 +163,84 @@ def test_a_never_snapshotted_slug_is_missing_not_ancient():
     assert "snaps_missing=1" in line
     assert "snaps_stale=1" in line  # a is 30s old, > 3*5s
     assert "179" not in line
+
+
+# --- Reconnect REST re-sync: no sequence numbers, no gap detection ---
+# The market channel carries no sequence number and no gap detection, so a
+# websocket disconnect silently loses updates. The only safe recovery is a
+# REST /book re-fetch for every tracked slug BEFORE resubscribing, applied
+# as a full replacement of that slug's book state, with the hole reported
+# as a gap rather than filled with a fabricated row.
+
+def test_a_reconnect_refetches_the_rest_book_once_per_tracked_slug(
+        tmp_path, monkeypatch, capsys):
+    fetched = []
+
+    def fake_fetch(slug):
+        # fetch_book unwraps the gateway envelope, so this is the marketData
+        fetched.append(slug)
+        return {
+            "marketSlug": slug,
+            "bids": [{"px": {"value": "0.55"}, "qty": "10"},
+                     {"px": {"value": "0.54"}, "qty": "20"}],
+            "offers": [{"px": {"value": "0.58"}, "qty": "5"}],
+        }
+
+    monkeypatch.setattr(MOD, "fetch_book", fake_fetch)
+    stream = poly_us_stream.PolyStream(key_id="", secret_key="")
+    # a pre-hole book that must be REPLACED, not merged with the REST one
+    MOD.apply_book(stream, "s1", {"bids": [{"px": {"value": "0.01"},
+                                           "qty": "1"}],
+                                  "offers": []})
+
+    n = MOD.resync_book(stream, ["s1", "s2"])
+
+    assert n == 2
+    # exactly one /book request per tracked slug: a second call per slug
+    # doubles the REST cost of every reconnect for no new evidence
+    assert sorted(fetched) == ["s1", "s2"]
+    assert fetched.count("s1") == 1 and fetched.count("s2") == 1
+    # applied as a FULL replacement of the slug's recorded book state
+    bbo = stream.get_bbo("s1")
+    assert bbo is not None and bbo.yes_bid == 0.55 and bbo.yes_ask == 0.58
+    ob = stream.get_orderbook("s1")
+    assert [lvl.price for lvl in ob.yes_bids] == [0.55, 0.54]  # sorted desc
+    assert [lvl.price for lvl in ob.yes_asks] == [0.58]
+    # the stale pre-hole level is gone, not merged into the REST snapshot
+    assert 0.01 not in [lvl.price for lvl in ob.yes_bids]
+    out = capsys.readouterr().out
+    assert "REST_SYNC slugs=2 rest_ms=" in out
+
+
+def test_a_reconnect_writes_no_book_row_for_the_hole_window(
+        tmp_path, monkeypatch):
+    """The hole is a recorded gap, never an interpolation: the re-sync
+    replaces the cached state only, so no row is written with a timestamp
+    we invented for a window we were not connected for."""
+    book_log = tmp_path / "book.jsonl"
+    delta_log = tmp_path / "deltas.jsonl"
+    monkeypatch.setattr(MOD, "BOOK_LOG", str(book_log))
+    monkeypatch.setattr(MOD, "DELTA_LOG", str(delta_log))
+    monkeypatch.setattr(
+        MOD, "fetch_book",
+        lambda slug: {"marketSlug": slug,
+                      "bids": [{"px": {"value": "0.55"}, "qty": "10"}],
+                      "offers": [{"px": {"value": "0.58"}, "qty": "5"}]})
+    stream = poly_us_stream.PolyStream(key_id="", secret_key="")
+    MOD.resync_book(stream, ["s1", "s2"])
+    # no fabricated row in either evidence-plane file
+    assert not book_log.exists()
+    assert not delta_log.exists()
+    # and the only time the re-sync leaves behind is a measured receive time
+    assert stream.get_orderbook("s1").updated_at > 0
+
+
+def test_gap_fields_reports_the_restart_window(monkeypatch):
+    """The reconnect duration belongs in the heartbeat's gap signal, beside
+    snaps_missing vs snaps_stale: a lost hole must be measurable after the
+    fact, not inferred from a short file."""
+    line = MOD.gap_fields({"a": time.time()}, ["a"], time.time(), 5.0)
+    assert "restart_ms=" in line
+    monkeypatch.setattr(MOD, "_last_restart_ms", 4321)
+    assert "restart_ms=4321" in MOD.gap_fields(
+        {"a": time.time()}, ["a"], time.time(), 5.0)

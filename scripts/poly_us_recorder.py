@@ -85,6 +85,11 @@ def log(msg):
 
 _rest_calls = 0
 _rest_times = []
+# Duration of the last reconnect (restart window), reported by gap_fields.
+# The market channel has no sequence numbers and no gap detection, so a
+# websocket disconnect silently loses updates and this window is real lost
+# evidence: it is reported, never filled in.
+_last_restart_ms = 0
 
 
 def note_rest():
@@ -108,6 +113,98 @@ def fetch_page(offset):
     with urllib.request.urlopen(req, timeout=30) as resp:
         payload = json.loads(resp.read().decode("utf-8"))
     return payload.get("markets") or []
+
+
+def fetch_book(slug):
+    """REST /book snapshot for one slug (the reconnect re-sync).
+
+    Polymarket's market channel has no sequence numbers and no gap
+    detection, so a websocket disconnect silently loses updates and the only
+    safe recovery is a REST re-fetch of the full book BEFORE resubscribing.
+    Same gateway base URL, timeout and error handling as discovery, and
+    counted by note_rest() like every other call. One call per slug per
+    reconnect (<= MAX_SLUGS), against the venue's /book limit.
+    """
+    note_rest()
+    req = urllib.request.Request(
+        "%s/%s/book" % (MARKETS_URL, slug),
+        headers={"User-Agent": "poly-us-recorder/1"},
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        payload = json.loads(resp.read().decode("utf-8"))
+    return payload.get("marketData") or payload
+
+
+def apply_book(stream, slug, book):
+    """Replace one slug's cached book state with the REST snapshot.
+
+    The caches get_bbo()/get_orderbook() read, so the next snapshot row is
+    the venue's own post-hole book written at a measured receive time.
+    NOTHING is written for the hole window itself: a disconnect is a
+    recorded gap, never an interpolation. _mark_message() is deliberately
+    not called - this is a REST fetch, not a websocket message, so the
+    dead-man-switch age must keep counting through the hole.
+    """
+    yes_bids = []
+    for level in book.get("bids") or []:
+        price = stream._amount_float(level.get("px"))
+        size = stream._safe_float(level.get("qty"))
+        if price is not None and size is not None:
+            yes_bids.append(
+                poly_us_stream.OrderBookLevel(price=price, size=size))
+    yes_asks = []
+    for level in book.get("offers") or []:
+        price = stream._amount_float(level.get("px"))
+        size = stream._safe_float(level.get("qty"))
+        if price is not None and size is not None:
+            yes_asks.append(
+                poly_us_stream.OrderBookLevel(price=price, size=size))
+    yes_bids.sort(key=lambda x: x.price, reverse=True)
+    yes_asks.sort(key=lambda x: x.price)
+    now = time.time()
+    with stream._orderbook_lock:
+        stream._orderbook[slug] = poly_us_stream.OrderBook(
+            slug=slug,
+            yes_bids=yes_bids,
+            yes_asks=yes_asks,
+            no_bids=[],
+            no_asks=[],
+            updated_at=now,
+        )
+    with stream._bbo_lock:
+        stream._bbo[slug] = poly_us_stream.BBO(
+            slug=slug,
+            yes_bid=yes_bids[0].price if yes_bids else None,
+            yes_ask=yes_asks[0].price if yes_asks else None,
+            updated_at=now,
+        )
+
+
+def resync_book(stream, slugs):
+    """Re-fetch the REST /book for every slug being resubscribed and apply
+    each as a full replacement of that slug's recorded book state.
+
+    Called before resubscribing after a restart, and nowhere else: this is
+    the reconnect path, not a poller. Measured cost is one /book request
+    per slug (<= MAX_SLUGS=25), logged as REST_SYNC so the measured rate
+    sits beside the discovery counter in the heartbeat.
+    """
+    t0 = time.time()
+    n = 0
+    for slug in slugs:
+        try:
+            book = fetch_book(slug)
+        except Exception as e:
+            log("rest resync failed %s: %r" % (slug, e))
+            continue
+        if not book:
+            log("rest resync empty %s" % slug)
+            continue
+        apply_book(stream, slug, book)
+        n += 1
+    rest_ms = int((time.time() - t0) * 1000)
+    log("REST_SYNC slugs=%d rest_ms=%d" % (n, rest_ms))
+    return n
 
 
 UPDOWN_FAMILIES = (("cpc", "btc"), ("cpcsol", "sol"),
@@ -268,8 +365,8 @@ def gap_fields(last_snap, slugs, now, interval):
     stale = sum(1 for a in ages if a > 3 * interval)
     # max(0.0, ...) because write_snapshot's clock can be a hair ahead of the
     # loop's now, which printed "-0.0"
-    return "snaps_missing=%d snaps_stale=%d max_snap_age_s=%.1f" % (
-        missing, stale, max(0.0, max(ages)) if ages else 0.0)
+    return "snaps_missing=%d snaps_stale=%d max_snap_age_s=%.1f restart_ms=%d" % (
+        missing, stale, max(0.0, max(ages)) if ages else 0.0, _last_restart_ms)
 
 
 def rotate_tape(stream):
@@ -361,6 +458,7 @@ def make_stream():
 
 
 def main():
+    global _last_restart_ms
     os.makedirs(os.path.dirname(TRADE_LOG), exist_ok=True)
     slugs, n_markets = discover_slugs()
     stream = make_stream()
@@ -462,14 +560,28 @@ def main():
                 "restart: stale=%d fresh=%d tracked=%d"
                 % (len(stale), len(fresh), len(tracked))
             )
+            # The hole starts here: no live book from this point until the
+            # resubscribe lands. The market channel has no sequence numbers
+            # and no gap detection, so the only safe recovery is a REST
+            # /book re-fetch of every slug BEFORE resubscribing.
+            hole_t0 = time.time()
             stream.stop()
             time.sleep(2)
-            stream = make_stream()
             slugs = open_slugs[:MAX_SLUGS]
+            new_stream = make_stream()
+            n_sync = resync_book(new_stream, slugs)
             for s in slugs:
-                stream.track(s)
+                new_stream.track(s)
                 time.sleep(0.003)  # distinct request ids, see clock track
-            stream.start()
+            new_stream.start()
+            stream = new_stream
+            restart_ms = int((time.time() - hole_t0) * 1000)
+            _last_restart_ms = restart_ms
+            log(
+                "REST_RESYNC_GAP start_ms=%d end_ms=%d duration_ms=%d slugs=%d"
+                % (int(hole_t0 * 1000), int(time.time() * 1000), restart_ms,
+                   n_sync)
+            )
             last_snap = {}
             log("restarted tracked=%d" % len(stream._tracked_slugs))
             log("tracked slugs: %s" % ",".join(sorted(stream._tracked_slugs)))
