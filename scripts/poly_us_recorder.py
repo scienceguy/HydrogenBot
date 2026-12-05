@@ -42,6 +42,7 @@ def __roll__(path: str) -> None:
             recorder_retention.retain_async(path, log=log)
     except OSError:
         pass
+import threading
 import time
 import urllib.request
 
@@ -54,9 +55,26 @@ MAX_PAGES = 10
 PAGE_PAUSE = 0.25
 TRADE_LOG = "/tmp/opencode/collected/poly_us/tape_continuous_trades.jsonl"
 BOOK_LOG = "/tmp/opencode/collected/poly_us/book_continuous.jsonl"
+DELTA_LOG = "/tmp/opencode/collected/poly_us/book_deltas.jsonl"
+DELTAS_ENABLED = os.environ.get("POLY_BOOK_DELTAS", "1") != "0"
 MAX_SLUGS = 25
-DISCOVER_INTERVAL = 60
+# REST discovery is a fallback for long-dated markets only. The 15m/1h updown
+# family (the one that matters) is clock-derived, so this can be slow and the
+# recorder still picks up every new window within a second of it opening.
+# Polymarket US documents 25 requests/second per source IP (read 2026-12-05,
+# predictefy.com/polymarket-us-api). A discovery scan is at most MAX_PAGES=10
+# requests, so even back-to-back scans are 0.17 req/s - 0.7% of the limit. The
+# counter in the heartbeat proves the measured rate rather than assuming it.
+DISCOVER_INTERVAL = 300
 SNAPSHOT_MIN_INTERVAL = 5
+# The venue sends the FULL bids/offers arrays (poly_us_stream._on_market_data
+# keeps every level); the recorder used to throw all but 3 away and, because
+# the main loop slept DISCOVER_INTERVAL, wrote at most one snapshot per slug
+# per minute. 0 = record every level the venue sent.
+BOOK_LEVELS = int(os.environ.get("POLY_BOOK_LEVELS", "0") or 0)
+SNAPSHOT_INTERVAL_S = float(
+    os.environ.get("POLY_SNAPSHOT_INTERVAL_S", str(SNAPSHOT_MIN_INTERVAL)) or 5)
+HEARTBEAT_INTERVAL_S = 60.0
 CRYPTO_HINTS = ("btc", "eth", "xrp", "sol")
 UPDOWN_TIER_ORDER = {"15m": 0, "1h": 1, "1d": 2, "other": 3}
 
@@ -65,16 +83,56 @@ def log(msg):
     print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), msg, flush=True)
 
 
+_rest_calls = 0
+_rest_times = []
+
+
+def note_rest():
+    """Count REST calls and the calls in the last 60s (the DDoS guard)."""
+    global _rest_calls
+    _rest_calls += 1
+    now = time.time()
+    _rest_times.append(now)
+    while _rest_times and now - _rest_times[0] > 60:
+        _rest_times.pop(0)
+
+
 def fetch_page(offset):
     url = "%s?closed=false&categories=crypto&limit=%d&offset=%d" % (
         MARKETS_URL, PAGE_LIMIT, offset,
     )
+    note_rest()
     req = urllib.request.Request(
         url, headers={"User-Agent": "poly-us-recorder/1"}
     )
     with urllib.request.urlopen(req, timeout=30) as resp:
         payload = json.loads(resp.read().decode("utf-8"))
     return payload.get("markets") or []
+
+
+UPDOWN_FAMILIES = (("cpc", "btc"), ("cpcsol", "sol"),
+                   ("cpceth", "eth"), ("cpcxrp", "xrp"))
+
+
+def clock_slugs(now=None, window_min=15, ahead=1):
+    """The short-window updown slugs, derived from the clock.
+
+    Measured from the recorded tape: the family is exactly
+    <prefix>-<coin>-updown-<window>m-YYYY-MM-DD-HHMMz, so the active and next
+    windows need no REST call at all. This is the family that matters for
+    trading, and REST polling is where the 429s came from.
+    """
+    now = time.time() if now is None else now
+    step = window_min * 60
+    base = int(now // step) * step
+    out = []
+    for i in range(ahead + 1):
+        t = time.gmtime(base + i * step)
+        stamp = "%04d-%02d-%02d-%02d%02dz" % (
+            t.tm_year, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min)
+        for prefix, coin in UPDOWN_FAMILIES:
+            out.append("%s-%s-updown-%dm-%s" % (prefix, coin, window_min, stamp))
+    return out
 
 
 def discover_slugs():
@@ -116,6 +174,54 @@ def discover_slugs():
     return slugs, n_seen
 
 
+_delta_fp = None
+_delta_lock = threading.Lock()
+_delta_sig = {}
+_delta_bytes = 0
+_deltas_written = 0
+_delta_errors = 0
+
+
+def write_book_delta(slug, yes_bids, yes_asks):
+    """Write one row per CHANGED full-book push, from the websocket thread.
+
+    The venue pushes the whole ladder on every `market_data` message and
+    consecutive pushes differ by the delta, so writing the changed push is a
+    sub-second delta record. An identical push carries no information and is
+    skipped (the fingerprint is per slug). The active file is rotated by the
+    same RECORDER_ROLL_MB / __roll__ / retention path as every other segment;
+    the handle is closed before the rename so the rotated inode cannot keep
+    receiving rows.
+    """
+    global _delta_fp, _delta_bytes, _deltas_written, _delta_errors
+    try:
+        sig = json.dumps([yes_bids, yes_asks], separators=(",", ":"))
+        if _delta_sig.get(slug) == sig:
+            return 0
+        _delta_sig[slug] = sig
+        row = ('{"ts":%.3f,"slug":%s,"yes_bids":%s,"yes_asks":%s}'
+               % (time.time(), json.dumps(slug), json.dumps(yes_bids),
+                  json.dumps(yes_asks)))
+        with _delta_lock:
+            if _delta_fp is None:
+                # line buffered: a written row must be readable and survive a
+                # crash, not sit in the interpreter's buffer (test caught it)
+                _delta_fp = open(DELTA_LOG, "a", encoding="utf-8", buffering=1)
+            _delta_fp.write(row + "\n")
+            _delta_bytes += len(row) + 1
+            _deltas_written += 1
+            if _delta_bytes >= ROLL_BYTES:
+                _delta_fp.close()
+                _delta_fp = None
+                _delta_bytes = 0
+                __roll__(DELTA_LOG)
+        return 1
+    except Exception as e:
+        _delta_errors += 1
+        log("delta write error: %r" % (e,))
+        return 0
+
+
 def write_snapshot(stream, slugs, last_snap):
     now = time.time()
     lines = []
@@ -125,7 +231,8 @@ def write_snapshot(stream, slugs, last_snap):
         bbo = stream.get_bbo(slug)
         if bbo is None or bbo.yes_bid is None:
             continue
-        depth = stream.get_orderbook_depth(slug, levels=3) or {}
+        depth = stream.get_orderbook_depth(
+            slug, levels=BOOK_LEVELS or 10 ** 6) or {}
         lines.append(
             json.dumps(
                 {
@@ -143,6 +250,26 @@ def write_snapshot(stream, slugs, last_snap):
         __roll__(BOOK_LOG)
         with open(BOOK_LOG, "a", encoding="utf-8") as fp:
             fp.write("\n".join(lines) + "\n")
+    return len(lines)
+
+
+def gap_fields(last_snap, slugs, now, interval):
+    """A book that stopped updating must be loud, not a short file.
+
+    Reports how many tracked slugs have no snapshot for more than three
+    snapshot intervals, and the oldest age. Rule (a) of the seamless-recording
+    signal: every recorder reports its gap signal every heartbeat.
+    """
+    # A slug that has never snapshotted is MISSING, not ancient: the old
+    # default 0.0 made the age equal to the epoch and reported a 56-year-old
+    # book (caught live 2026-12-05). Missing is loud on its own and honest.
+    ages = [now - last_snap[s] for s in slugs if s in last_snap]
+    missing = sum(1 for s in slugs if s not in last_snap)
+    stale = sum(1 for a in ages if a > 3 * interval)
+    # max(0.0, ...) because write_snapshot's clock can be a hair ahead of the
+    # loop's now, which printed "-0.0"
+    return "snaps_missing=%d snaps_stale=%d max_snap_age_s=%.1f" % (
+        missing, stale, max(0.0, max(ages)) if ages else 0.0)
 
 
 def rotate_tape(stream):
@@ -154,11 +281,14 @@ def rotate_tape(stream):
     the stream's own _trade_lock: releasing it before the rename would let a
     trade reopen the active file inside the window, pinning its fd to the
     rotated (later unlinked) inode and silently dropping every later trade.
-    The lock is held for the whole rotation including retention compression
-    (~10-20s once per ROLL_BYTES); queued WS trades are processed after it,
-    so the cost is a bounded coverage gap, never silent loss. Uses the same
-    RECORDER_ROLL_MB / __roll__ / retain path as the book files. Called from
-    the 60s main loop, never from a trade write.
+    The lock is held for the close/rotate/reopen only. Retention compression is
+    ASYNC (recorder_retention.retain_async, a worker thread): a synchronous
+    ~10-30s compression of a multi-GB cold segment inside this lock stalled the
+    recorder's loop and dropped evidence (AUDIT 11, Delta 2026-12-04). So the
+    lock is released in milliseconds and the queued WS trades resume; the
+    compression finishes off-thread and the next rotation's sweep picks up
+    anything it missed. Uses the same RECORDER_ROLL_MB / __roll__ / retain path
+    as the book files. Called from the 60s main loop, never from a trade write.
     """
     with stream._trade_lock:
         fp = stream._trade_fp
@@ -178,10 +308,54 @@ def rotate_tape(stream):
     log("tape rotated bytes=%d" % size)
 
 
+class RecordingStream(poly_us_stream.PolyStream):
+    """PolyStream plus an evidence-plane write of every changed book push.
+
+    The client is money-path and is not edited: this subclass only adds a
+    write AFTER the client has processed the message, so its book state and
+    callbacks are exactly the client's own. Duplicate pushes are skipped.
+    """
+
+    def _on_market_data(self, message):
+        super()._on_market_data(message)
+        if not DELTAS_ENABLED:
+            return
+        slug = (message.get("marketData") or {}).get("marketSlug")
+        if not slug:
+            return
+        with self._orderbook_lock:
+            ob = self._orderbook.get(slug)
+        if ob is None:
+            return
+        write_book_delta(
+            slug,
+            [[lvl.price, lvl.size] for lvl in ob.yes_bids],
+            [[lvl.price, lvl.size] for lvl in ob.yes_asks],
+        )
+
+
 def make_stream():
-    return poly_us_stream.PolyStream(
-        key_id=client._load_key_id(),
-        secret_key=client._load_secret_key(),
+    """Build the stream from resolved credentials, or not at all.
+
+    Zeta (2026-12-05): an unresolved key_id/secret_key used to pass through
+    as "", and PolyStream then never connects while get_bbo() returns None
+    (poly_us_stream.py:78, "graceful degradation") - the recorder would
+    heart-beat connected=False forever and silently record nothing. Both
+    loaders return "" when no source resolves, so the empty case is the only
+    silent-None path in the chain and it stops here instead.
+    """
+    key_id = client._load_key_id()
+    secret_key = client._load_secret_key()
+    if not key_id or not secret_key:
+        raise RuntimeError(
+            "CREDENTIALS_UNAVAILABLE: polymarket key_id/secret_key unresolved "
+            "(checked env, then ~/.secrets/bw/polymarket_api_key.json and "
+            "polymarket_secret_key.json); refusing to run the recorder "
+            "unauthenticated"
+        )
+    return RecordingStream(
+        key_id=key_id,
+        secret_key=secret_key,
         trade_log=TRADE_LOG,
     )
 
@@ -200,33 +374,76 @@ def main():
     log("tracked slugs: %s" % ",".join(sorted(stream._tracked_slugs)))
 
     last_snap = {}
+    last_hb = 0.0
+    last_discover = 0.0
+    snaps = 0
+    snap_errors = 0
     cycle = 0
     while True:
-        time.sleep(5 if cycle == 0 else DISCOVER_INTERVAL)
+        # The book cadence is now its own clock: discover() is a network call
+        # on a 60s cadence and used to BE the loop's sleep, so snapshots could
+        # not be written more than once a minute.
+        time.sleep(1 if cycle else 5)
         cycle += 1
-        # Heartbeat + snapshot first: a discover failure must not block
-        # book recording.
-        with stream._bbo_lock:
-            nbbo = sum(
-                1 for b in stream._bbo.values() if b.yes_bid is not None
-            )
-        log(
-            "hb connected=%s bbo_nonnull=%d trades=%d last_msg_age=%.0fs"
-            % (
-                stream.is_connected(),
-                nbbo,
-                stream.trades_written,
-                time.time() - (stream.last_message_at or 0),
-            )
-        )
+        now = time.time()
         try:
-            write_snapshot(stream, list(stream._tracked_slugs), last_snap)
+            snaps += write_snapshot(
+                stream, list(stream._tracked_slugs), last_snap)
         except Exception as e:
+            snap_errors += 1
             log("snapshot error: %r" % (e,))
-        try:
-            rotate_tape(stream)
-        except Exception as e:
-            log("tape rotate error: %r" % (e,))
+        if now - last_hb >= HEARTBEAT_INTERVAL_S:
+            last_hb = now
+            with stream._bbo_lock:
+                nbbo = sum(
+                    1 for b in stream._bbo.values() if b.yes_bid is not None
+                )
+            log(
+                "hb connected=%s bbo_nonnull=%d trades=%d last_msg_age=%.0fs "
+                "snaps=%d snap_errors=%d deltas=%d delta_errors=%d "
+                "levels=%d rest=%d rest_per_min=%d %s"
+                % (
+                    stream.is_connected(),
+                    nbbo,
+                    stream.trades_written,
+                    now - (stream.last_message_at or 0),
+                    snaps,
+                    snap_errors,
+                    _deltas_written,
+                    _delta_errors,
+                    BOOK_LEVELS,
+                    _rest_calls,
+                    len(_rest_times),
+                    gap_fields(last_snap, list(stream._tracked_slugs), now,
+                               SNAPSHOT_INTERVAL_S),
+                )
+            )
+            try:
+                rotate_tape(stream)
+            except Exception as e:
+                log("tape rotate error: %r" % (e,))
+        # Clock-derived windows: no REST, no 429, picked up on the same tick
+        # the window opens.
+        tracked_now = set(stream._tracked_slugs)
+        for s_ in clock_slugs(now):
+            if s_ in tracked_now:
+                continue
+            if len(tracked_now) >= MAX_SLUGS:
+                break
+            try:
+                stream.track(s_)
+                tracked_now.add(s_)
+                # PolyStream derives its request id from int(time*1000); two
+                # tracks in the same millisecond collide ("request id already
+                # exists") and the second subscribe is silently lost. Space
+                # them so each gets its own id.
+                time.sleep(0.003)
+                log("clock track %s" % s_)
+            except Exception as e:
+                log("clock track failed %s: %r" % (s_, e))
+        if now - last_discover < DISCOVER_INTERVAL:
+            continue
+        last_discover = now
         try:
             open_slugs, n_markets = discover_slugs()
         except Exception as e:
@@ -251,6 +468,7 @@ def main():
             slugs = open_slugs[:MAX_SLUGS]
             for s in slugs:
                 stream.track(s)
+                time.sleep(0.003)  # distinct request ids, see clock track
             stream.start()
             last_snap = {}
             log("restarted tracked=%d" % len(stream._tracked_slugs))
@@ -258,6 +476,7 @@ def main():
         else:
             for s in fresh[: MAX_SLUGS - len(tracked)]:
                 stream.track(s)
+                time.sleep(0.003)  # distinct request ids, see clock track
             slugs = list(stream._tracked_slugs)
             log("tracked +%d -> %d" % (len(slugs) - len(tracked), len(slugs)))
 

@@ -1,10 +1,12 @@
 """Focused runtime tests for the Kalshi depth recorder: key-id resolution
-order (AUDIT 6) and the windowed roll-cap size check (AUDIT 10).
-Delta lane, 2026-12-04. Deterministic; writes only to tmp_path; never logs a
-key value (only equality against literal test fixtures).
+order (AUDIT 6, foregone-tree independence per Zeta 2026-12-05) and the
+windowed roll-cap size check (AUDIT 10).
+Delta lane, 2026-12-04; Zeta lane 2026-12-05. Deterministic; writes only to
+tmp_path; never logs a key value (only equality against literal fixtures).
 """
 import errno
 import importlib.util
+import json
 import os
 import sys
 import threading
@@ -39,50 +41,93 @@ def _write_env(path, key_id):
     path.write_text('OTHER_VAR=1\nKALSHI_KEY_ID="%s"\n' % key_id)
 
 
+def _write_mirror(path, key_id, mode=0o600):
+    """A mirror fixture at the mode the real ~/.secrets/bw files carry; the
+    reader refuses anything group/other-writable, so a 644 fixture would test
+    nothing."""
+    path.write_text(json.dumps({"value": key_id}))
+    os.chmod(path, mode)
+
+
+def _point_chain_at(tmp_path, monkeypatch, mirror=None, env_file=None):
+    """Point the module's two file sources at fixtures; a None source points
+    at a path that does not exist, which is the realistic case for
+    /etc/hydrogenbot/kalshi.env under a user unit (root-only 640)."""
+    monkeypatch.setattr(MOD, "KEY_ID_MIRROR",
+                        str(mirror if mirror else tmp_path / "no-mirror.json"))
+    monkeypatch.setattr(MOD, "KEY_ID_ENV_FILE",
+                        str(env_file if env_file else tmp_path / "no-env"))
+
+
 def test_key_id_environment_beats_every_file(tmp_path, monkeypatch):
     monkeypatch.setenv("KALSHI_KEY_ID", "unit-env-id")
-    legacy = tmp_path / "superbot.env"
-    _write_env(legacy, "legacy-file-id")
-    operative = tmp_path / "kalshi.env"
-    _write_env(operative, "operative-file-id")
-    monkeypatch.setattr(MOD, "KEY_ID_ENV_FILES", (str(operative), str(legacy)))
+    _write_mirror(tmp_path / "m.json", "mirror-id")
+    _write_env(tmp_path / "kalshi.env", "operative-file-id")
+    _point_chain_at(tmp_path, monkeypatch, mirror=tmp_path / "m.json",
+                    env_file=tmp_path / "kalshi.env")
     assert MOD.kalshi_key_id() == "unit-env-id"
 
 
-def test_key_id_operative_file_beats_legacy(tmp_path, monkeypatch):
+def test_key_id_mirror_beats_the_etc_env_file(tmp_path, monkeypatch):
+    """Zeta 2026-12-05: the BW mirror replaced the foregone-tree fallback, so
+    it is the source a user unit actually resolves (it can read ~/.secrets;
+    it cannot read the root-only /etc file)."""
     monkeypatch.delenv("KALSHI_KEY_ID", raising=False)
-    legacy = tmp_path / "superbot.env"
-    _write_env(legacy, "legacy-file-id")
-    operative = tmp_path / "kalshi.env"
-    _write_env(operative, "operative-file-id")
-    monkeypatch.setattr(MOD, "KEY_ID_ENV_FILES", (str(operative), str(legacy)))
+    _write_mirror(tmp_path / "m.json", "mirror-id")
+    _write_env(tmp_path / "kalshi.env", "operative-file-id")
+    _point_chain_at(tmp_path, monkeypatch, mirror=tmp_path / "m.json",
+                    env_file=tmp_path / "kalshi.env")
+    assert MOD.kalshi_key_id() == "mirror-id"
+
+
+def test_key_id_falls_back_to_the_etc_env_file(tmp_path, monkeypatch):
+    monkeypatch.delenv("KALSHI_KEY_ID", raising=False)
+    _write_env(tmp_path / "kalshi.env", "operative-file-id")
+    _point_chain_at(tmp_path, monkeypatch,
+                    env_file=tmp_path / "kalshi.env")
     assert MOD.kalshi_key_id() == "operative-file-id"
 
 
-def test_key_id_falls_back_to_the_legacy_file(tmp_path, monkeypatch):
+def test_key_id_insecure_mirror_is_refused(tmp_path, monkeypatch):
+    """A mirror any other user could read is refused, not used (same rule as
+    the venue clients' _read_mirror_value), and resolution falls through."""
     monkeypatch.delenv("KALSHI_KEY_ID", raising=False)
-    legacy = tmp_path / "superbot.env"
-    _write_env(legacy, "legacy-file-id")
-    monkeypatch.setattr(MOD, "KEY_ID_ENV_FILES",
-                        (str(tmp_path / "missing.env"), str(legacy)))
-    assert MOD.kalshi_key_id() == "legacy-file-id"
+    if os.geteuid() == 0:
+        monkeypatch.skip("root ignores the mode bits; the CI user covers this")
+    _write_mirror(tmp_path / "m.json", "mirror-id", mode=0o644)
+    _write_env(tmp_path / "kalshi.env", "operative-file-id")
+    _point_chain_at(tmp_path, monkeypatch, mirror=tmp_path / "m.json",
+                    env_file=tmp_path / "kalshi.env")
+    assert MOD.kalshi_key_id() == "operative-file-id"
+
+
+def test_key_id_mirror_without_a_value_falls_through(tmp_path, monkeypatch):
+    monkeypatch.delenv("KALSHI_KEY_ID", raising=False)
+    (tmp_path / "m.json").write_text(json.dumps({"note": "no value key"}))
+    _write_env(tmp_path / "kalshi.env", "operative-file-id")
+    _point_chain_at(tmp_path, monkeypatch, mirror=tmp_path / "m.json",
+                    env_file=tmp_path / "kalshi.env")
+    assert MOD.kalshi_key_id() == "operative-file-id"
 
 
 def test_key_id_none_when_nothing_is_readable(tmp_path, monkeypatch):
     monkeypatch.delenv("KALSHI_KEY_ID", raising=False)
-    monkeypatch.setattr(
-        MOD, "KEY_ID_ENV_FILES",
-        (str(tmp_path / "missing.env"), str(tmp_path / "also-missing.env")))
+    _point_chain_at(tmp_path, monkeypatch)
     assert MOD.kalshi_key_id() is None
 
 
-def test_shipped_key_id_chain_is_operative_first_legacy_last():
-    """Guard the decision itself: the foregone tree must be a last resort,
-    never the only source."""
-    paths = MOD.KEY_ID_ENV_FILES
-    assert paths[0] == "/etc/hydrogenbot/kalshi.env"
-    assert paths[-1] == "/opt/superbot/.env"
-    assert len(paths) >= 2
+def test_shipped_key_id_chain_never_touches_the_foregone_tree():
+    """Guard the Zeta 2026-12-05 decision: no source may point at the foregone
+    tree (/opt/superbot, kalshi_deebot.git, its units stopped). If a fallback
+    is re-added there it must fail here, not silently at 03:00."""
+    assert MOD.KEY_ID_ENV_FILE == "/etc/hydrogenbot/kalshi.env"
+    assert MOD.KEY_ID_MIRROR == os.path.expanduser(
+        "~/.secrets/bw/kalshi_gpt_api_key.json")
+    assert "/opt/superbot" not in (MOD.KEY_ID_ENV_FILE + MOD.KEY_ID_MIRROR)
+    # and no CODE line may name it (comments may record why it is gone)
+    code_lines = [l for l in SCRIPT.read_text().splitlines()
+                  if not l.lstrip().startswith("#")]
+    assert not any("/opt/superbot" in l for l in code_lines)
 
 
 def test_size_check_is_time_windowed_per_file(tmp_path, monkeypatch):
@@ -237,6 +282,69 @@ def test_row_age_signal_reports_a_stale_file(tmp_path):
     assert "row_age_s=-1.0" in MOD.heartbeat_fields(fresh, 0, 0)
 
 
+def test_subscription_id_and_channel_are_read_from_the_ack_msg_object():
+    """Kalshi's ack is {"type":"subscribed","msg":{"channel":...,"sid":1}}.
+    The recorder logged sid=None on every ack, so the no-drop rotation path
+    had no id to target and the two channels (orderbook_delta, trade) could
+    not be told apart."""
+    assert MOD.ack_sid({"type": "subscribed",
+                        "msg": {"channel": "orderbook_delta", "sid": 1}}) \
+        == (1, "orderbook_delta")
+    assert MOD.ack_sid({"type": "subscribed",
+                        "msg": {"channel": "trade", "sid": 2}}) == (2, "trade")
+    # a flat ack still works, and a missing msg object must not crash
+    assert MOD.ack_sid({"sid": 3}) == (3, None)
+    assert MOD.ack_sid({"type": "ok"}) == (None, None)
+
+
+def test_refresh_with_an_unchanged_market_set_never_touches_the_connection():
+    """The 5-minute refresh used to reconnect unconditionally, costing ~2-3s of
+    missing book data 288x/day. Kalshi's orderbook-updates doc: a repeated
+    subscribe does NOT resend snapshots for markets already subscribed, and
+    update_subscription add_markets/delete_markets changes the set on the SAME
+    connection. An unchanged set must produce no command at all."""
+    assert MOD.refresh_diff({"KXBTC15M-A", "KXETH15M-A"},
+                            {"KXETH15M-A", "KXBTC15M-A"}) == ([], [])
+
+
+def test_update_payload_targets_one_subscription_with_a_unique_id():
+    a = MOD.update_payload(1, ["NEW"], "add_markets", 2)
+    b = MOD.update_payload(2, ["NEW"], "add_markets", 3)
+    assert a["params"]["sids"] == [1]
+    assert b["params"]["sids"] == [2]
+    assert (a["id"], b["id"]) == (2, 3)
+
+
+def test_refresh_diff_reports_the_rotated_window():
+    add, drop = MOD.refresh_diff({"OLD", "SAME"}, {"SAME", "NEW"})
+    assert add == ["NEW"]
+    assert drop == ["OLD"]
+
+
+def test_update_payload_is_the_documented_no_drop_rotation():
+    p = MOD.update_payload(7, ["B", "A"], "add_markets")
+    assert p["cmd"] == "update_subscription"
+    assert p["params"]["sids"] == [7]
+    assert p["params"]["market_tickers"] == ["A", "B"]
+    assert p["params"]["action"] == "add_markets"
+    d = MOD.update_payload(7, ["OLD"], "delete_markets")
+    assert d["params"]["action"] == "delete_markets"
+
+
+def test_heartbeat_reports_the_measured_reconnect_hole():
+    """Rule (a) of the seamless-recording signal: a gap that is not measured
+    is a gap a backtest prices wrong, so the hole size is in the heartbeat."""
+    rec = MOD.Recorder()
+    rec.gaps = 2
+    rec.gap_max_ms = 2500
+    line = MOD.heartbeat_fields(rec, 0, 0)
+    assert "gaps=2" in line
+    assert "gap_max_ms=2500" in line
+    # a silent refresh no-op must still be visible: counters in the heartbeat
+    assert "refreshes=0" in line
+    assert "resyncs=0" in line
+
+
 def test_roll_failure_drops_the_handle_instead_of_caching_it(tmp_path,
                                                              monkeypatch):
     """GAP 2026-12-04: the bare `except OSError: pass` in the roll branch
@@ -329,3 +437,36 @@ def test_enospc_write_unlinks_the_temp_and_leaves_other_errnos_alone(
             "case %d: cached handle" % i
         assert boom.closed is (err == errno.ENOSPC), \
             "case %d: the full-volume handle is closed and dropped" % i
+
+
+def test_only_one_recorder_can_hold_the_writer_lock(tmp_path, monkeypatch):
+    """A restart used to cost a measured 25-35s hole. The standby holds a live
+    websocket and takes this lock when the primary dies."""
+    monkeypatch.setattr(MOD, "OUT_DIR", str(tmp_path))
+    monkeypatch.setattr(MOD, "LOCK_PATH", str(tmp_path / ".recorder.lock"))
+    first = MOD.try_primary()
+    assert first is not None
+    assert MOD.try_primary() is None  # a second writer is refused
+    import os
+    os.close(first)  # the kernel releases the flock on close/death
+    second = MOD.try_primary()
+    assert second is not None
+    os.close(second)
+
+
+def test_a_standby_writes_nothing_to_the_tape(tmp_path, monkeypatch):
+    """Discarding is what makes duplicates impossible: the standby must not
+    append a row the primary may also write."""
+    monkeypatch.setattr(MOD, "OUT_DIR", str(tmp_path))
+    rec = MOD.Recorder()
+    rec.standby = True
+    assert rec._write("kxbtc15m", "book", {"ts": 1, "ticker": "T"}) is False
+    assert not list(tmp_path.glob("*.jsonl"))
+
+
+def test_heartbeat_reports_the_recorder_mode():
+    rec = MOD.Recorder()
+    rec.standby = True
+    assert "mode=standby" in MOD.heartbeat_fields(rec, 0, 0)
+    rec.standby = False
+    assert "mode=primary" in MOD.heartbeat_fields(rec, 0, 0)

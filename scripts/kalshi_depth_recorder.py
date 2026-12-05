@@ -19,8 +19,10 @@ no orders. Reconnects on seq gap, 60s silence, or every 5 min ticker refresh.
 import asyncio
 import base64
 import errno
+import fcntl
 import json
 import os
+import stat
 import sys
 
 ROLL_BYTES = int(os.environ.get('RECORDER_ROLL_MB', '400')) * 1024 * 1024
@@ -63,13 +65,16 @@ KEY_PATH = os.path.expanduser("~/.secrets/kalshi_private.pem")
 # AUDIT 6 (Delta, 2026-12-04): the recorder used to read KALSHI_KEY_ID only
 # from the foregone tree (/opt/superbot/.env, a different repo whose four
 # units are stopped), so removing that file silently downgraded the evidence
-# plane to AUTH_UNAVAILABLE. Resolution order is now: the unit's own
-# environment (Environment=/EnvironmentFile as injected by systemd), the
-# operative /etc/hydrogenbot env, then the foregone path last. The running
-# unit sets none of these yet, so it still reads the legacy file (verified
-# 2026-12-04: /etc/hydrogenbot/kalshi.env and /opt/superbot/.env hold the
-# same key id); a key value is never logged here or anywhere.
-KEY_ID_ENV_FILES = ("/etc/hydrogenbot/kalshi.env", "/opt/superbot/.env")
+# plane to AUTH_UNAVAILABLE. Zeta (2026-12-05): that legacy fallback is now
+# DROPPED - AGENTS.md forbids depending on the foregone tree, and the unit
+# can never read the root-only /etc file. The replacement is the house
+# Bitwarden mirror, verified to resolve the SAME key id (equality-checked
+# against the old value, never printed) and, in kalshi_gpt_rsa_key.json,
+# the very PEM used as KEY_PATH above. Resolution order: the unit's own
+# environment, the mirror, then the operative /etc env file. A key value is
+# never logged here or anywhere.
+KEY_ID_MIRROR = os.path.expanduser("~/.secrets/bw/kalshi_gpt_api_key.json")
+KEY_ID_ENV_FILE = "/etc/hydrogenbot/kalshi.env"
 
 
 def _key_id_from_file(path):
@@ -86,16 +91,31 @@ def _key_id_from_file(path):
     return None
 
 
+def _key_id_from_mirror(path):
+    """Key id from the ~/.secrets/bw mirror (same refusal rule as the venue
+    clients' _read_mirror_value: a file any other user could read is refused).
+    None when absent, unreadable, insecure or empty."""
+    try:
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+        if mode & 0o077:
+            log("KEY_ID_MIRROR_INSECURE mode=%o path=%s" % (mode, path))
+            return None
+        with open(path) as f:
+            return (json.load(f).get("value") or "").strip() or None
+    except (OSError, ValueError):
+        return None
+
+
 def kalshi_key_id():
-    """Key id from the operative environment first, legacy path last."""
+    """Key id: the unit's own environment, then the BW mirror, then the
+    operative /etc env file. Never the foregone tree."""
     from_env = os.environ.get("KALSHI_KEY_ID")
     if from_env:
         return from_env
-    for path in KEY_ID_ENV_FILES:
-        key_id = _key_id_from_file(path)
-        if key_id:
-            return key_id
-    return None
+    from_mirror = _key_id_from_mirror(KEY_ID_MIRROR)
+    if from_mirror:
+        return from_mirror
+    return _key_id_from_file(KEY_ID_ENV_FILE)
 
 
 def ws_auth_headers():
@@ -187,6 +207,19 @@ class Recorder:
         self.books_logged = 0
         self.trades_logged = 0
         self.seq_gaps = 0
+        self.last_data_ms = 0      # last data message, across connections
+        self.gap_pending = False   # a reconnect happened, hole not yet closed
+        self.gaps = 0              # measured reconnect holes
+        self.gap_max_ms = 0
+        self.refreshes = 0        # 5-min refresh ticks that ran
+        self.resyncs = 0          # refresh ticks that actually changed the set
+        # A restart used to cost a measured 25-35s hole. Two processes run
+        # against one lock: the standby keeps its websocket live and discards
+        # rows; when the primary dies it takes the lock and starts writing
+        # within ~100ms. Discarding (rather than buffering) is what guarantees
+        # the tape can never contain a duplicate row from two writers.
+        self.standby = False
+        self.promoted_ms = None
         self.tick_count = 0
         self._size_checked = {}  # (series, kind) -> ms of the last getsize
         # GAP 2026-12-04: books_logged/trades_logged used to count rows the
@@ -256,6 +289,8 @@ class Recorder:
         logged with its path and errno and never propagates into the event
         loop, so one bad volume cannot turn into a silent capture gap
         (GAP 2026-12-04)."""
+        if self.standby:
+            return False  # discard: the primary owns the file
         path = os.path.join(OUT_DIR, "%s_%s.jsonl" % (kind, series.lower()))
         fh = self._fh(series, kind)
         if fh is None:
@@ -438,6 +473,61 @@ def subscribe_payload(tickers):
     }
 
 
+def ack_sid(m):
+    """(sid, channel) from a subscribe ack. Kalshi nests both:
+    {"type":"subscribed","msg":{"channel":"orderbook_delta","sid":1}}.
+    Reading only the top level logged sid=None on every ack and left the
+    no-drop update_subscription path with no id to target."""
+    msg = m.get("msg") if isinstance(m.get("msg"), dict) else {}
+    sid = m.get("sid") if m.get("sid") is not None else msg.get("sid")
+    return sid, msg.get("channel")
+
+
+def update_payload(sid, tickers, action, req_id=2):
+    """The documented no-drop rotation path (docs.kalshi.com orderbook-updates):
+    update_subscription add_markets/delete_markets changes the market set on
+    the EXISTING subscription, so the 5-minute ticker refresh no longer costs
+    a reconnect. A repeated subscribe does NOT resend snapshots for markets
+    already subscribed; add_markets does send a snapshot for each added one."""
+    return {
+        "id": req_id,
+        "cmd": "update_subscription",
+        "params": {"sids": [sid], "market_tickers": sorted(tickers),
+                   "action": action},
+    }
+
+
+def refresh_diff(current, fresh):
+    """(add, drop) between the subscribed set and the freshly discovered one.
+    Both empty means the market set is unchanged, so the refresh must NOT
+    touch the connection at all."""
+    cur, new = set(current), set(fresh)
+    return sorted(new - cur), sorted(cur - new)
+
+
+LOCK_PATH = os.path.join(OUT_DIR, ".recorder.lock")
+
+
+def try_primary():
+    """Take the writer lock, or None if another recorder already holds it.
+
+    flock is released by the kernel when the process dies, so a killed
+    primary cannot leave a stale lock behind.
+    """
+    try:
+        os.makedirs(OUT_DIR, exist_ok=True)
+        fd = os.open(LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o644)
+    except OSError as e:
+        log("LOCK_OPEN_FAIL %r" % (e,))
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fd
+    except OSError:
+        os.close(fd)
+        return None
+
+
 class Reconnect(Exception):
     pass
 
@@ -451,9 +541,53 @@ async def run_connection(rec, tickers, deadline_ms):
         log("CONNECTED tickers=%d" % len(tickers))
         await ws.send(json.dumps(subscribe_payload(tickers)))
         last_seq = {}  # sid -> seq
+        sid = None
+        sids = {}  # channel -> sid: orderbook_delta and trade are SEPARATE
+        current = set(tickers)
         while True:
             if now_ms() > deadline_ms:
-                raise Reconnect("refresh")
+                # Kalshi: a repeated subscribe does not resend snapshots for
+                # markets already subscribed, so the old code's 5-minute
+                # reconnect was the only way to pick up a rotated window - at
+                # the cost of ~2-3s of missing book data 288 times a day.
+                # update_subscription changes the set on the SAME connection.
+                fresh = await asyncio.to_thread(discover)
+                rec.refreshes += 1
+                add, drop = refresh_diff(current, fresh)
+                if not add and not drop:
+                    # A silent no-op is indistinguishable from a path that
+                    # never ran, so the tick is counted and reported.
+                    log("REFRESH_NOOP tickers=%d" % len(current))
+                    deadline_ms = now_ms() + REFRESH_S * 1000
+                    continue
+                # update_subscription targets exactly ONE subscription, and
+                # orderbook_delta and trade have different sids: sending only
+                # to the last ack (trade) would leave the BOOK subscription
+                # without the rotated window and the book tape silent.
+                targets = [sids[c] for c in ("orderbook_delta", "trade")
+                           if c in sids]
+                if not targets:
+                    raise Reconnect("no_sid")
+                try:
+                    req_id = 2
+                    for s_ in targets:
+                        if add:
+                            await ws.send(json.dumps(
+                                update_payload(s_, add, "add_markets", req_id)))
+                            req_id += 1
+                        if drop:
+                            await ws.send(json.dumps(
+                                update_payload(s_, drop, "delete_markets", req_id)))
+                            req_id += 1
+                    current = set(fresh)
+                    rec.resyncs += 1
+                    log("RESYNC add=%d drop=%d tickers=%d"
+                        % (len(add), len(drop), len(current)))
+                except Exception as e:
+                    log("RESYNC_FAIL %r" % (e,))
+                    raise Reconnect("resync_failed")
+                deadline_ms = now_ms() + REFRESH_S * 1000
+                continue
             try:
                 raw = await asyncio.wait_for(ws.recv(), timeout=SILENCE_S)
             except asyncio.TimeoutError:
@@ -466,7 +600,12 @@ async def run_connection(rec, tickers, deadline_ms):
                 continue
             typ = m.get("type")
             if typ in ("subscribed", "ok"):
-                log("SUBSCRIBED sid=%s" % m.get("sid"))
+                got, chan = ack_sid(m)
+                if got is not None:
+                    sid = got
+                    if chan:
+                        sids[chan] = got
+                log("SUBSCRIBED sid=%s channel=%s" % (sid, chan))
                 continue
             if typ == "error":
                 log("WS_ERROR %s" % json.dumps(m)[:300])
@@ -474,8 +613,29 @@ async def run_connection(rec, tickers, deadline_ms):
             if typ == "unsubscribed":
                 log("UNSUBSCRIBED %s" % json.dumps(m)[:200])
                 raise Reconnect("unsubscribed")
+            if rec.standby and recv_ms - (rec.promoted_ms or 0) >= 100:
+                # 100ms throttle: the check is a non-blocking flock, but there
+                # is no reason to attempt it per message.
+                fd = try_primary()
+                if fd is not None:
+                    rec.standby = False
+                    rec.promoted_ms = recv_ms
+                    log("PROMOTED standby->primary pid=%d" % os.getpid())
             if typ not in ("orderbook_snapshot", "orderbook_delta", "trade"):
                 continue
+            if rec.gap_pending and rec.standby:
+                rec.gap_pending = False  # a standby's own reconnects are not
+                # the tape's gaps; promotion starts from a live connection
+            if rec.gap_pending:
+                if rec.last_data_ms:
+                    hole = recv_ms - rec.last_data_ms
+                    rec.gaps += 1
+                    rec.gap_max_ms = max(rec.gap_max_ms, hole)
+                    log("GAP_END ms=%d" % hole)
+                else:
+                    log("GAP_END ms=unknown (no prior data)")
+                rec.gap_pending = False
+            rec.last_data_ms = recv_ms
             sid = m.get("sid")
             seq = m.get("seq")
             if sid is not None and seq is not None:
@@ -512,8 +672,11 @@ def heartbeat_fields(rec, last_b, last_t):
              if rec.last_write_ms else -1.0)
     return (
         "HEARTBEAT books_logged=%d trades_logged=%d books/s=%.1f trades/s=%.1f "
-        "seq_gaps=%d tickers=%d row_age_s=%.1f write_fails=%d"
-        % (rec.books_logged, rec.trades_logged, bps, tps, rec.seq_gaps,
+        "mode=%s seq_gaps=%d gaps=%d gap_max_ms=%d refreshes=%d resyncs=%d "
+        "tickers=%d row_age_s=%.1f write_fails=%d"
+        % (rec.books_logged, rec.trades_logged, bps, tps,
+           "standby" if rec.standby else "primary", rec.seq_gaps,
+           rec.gaps, rec.gap_max_ms, rec.refreshes, rec.resyncs,
            rec.tick_count, age_s, rec.write_fails)
     )
 
@@ -530,6 +693,12 @@ async def main():
     with open(PID_PATH, "w") as f:
         f.write(str(os.getpid()))
     rec = Recorder()
+    lock_fd = try_primary()
+    if lock_fd is None:
+        rec.standby = True
+        log("STANDBY another recorder holds the lock pid=%d" % os.getpid())
+    else:
+        log("PRIMARY lock acquired pid=%d" % os.getpid())
     hb = asyncio.create_task(heartbeat(rec))
     while True:
         tickers = discover()
@@ -543,6 +712,7 @@ async def main():
             await run_connection(rec, tickers, deadline)
         except Reconnect as e:
             log("RECONNECT reason=%s" % e)
+            rec.gap_pending = True
         except Exception as e:
             log("CONN_ERR %s" % str(e)[:200])
         await asyncio.sleep(2)
