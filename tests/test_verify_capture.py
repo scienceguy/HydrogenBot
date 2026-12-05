@@ -91,13 +91,13 @@ def test_an_identical_L1_re_log_is_informational(tmp_path, capsys):
     assert "identical_rows=1" in out
 
 
-def test_a_truncated_rolled_tail_fails_loudly(tmp_path, capsys):
-    """The one genuine duplicate/truncation defect the real tape has: a rolled
-    segment whose final line is cut mid-token. Only the LIVE writer's tail may
-    warn; a rolled segment must fail."""
-    # a ROLLED generation (not the live writer), so the cut tail must fail.
-    # The bytes are compressed as they are - zstd has no notion of "invalid
-    # JSON" - which is exactly how a real roll hands off a cut last line.
+def test_a_truncated_rolled_tail_warns_and_is_counted(tmp_path, capsys):
+    """A cut LAST line is the writer's mid-line flush boundary, not corruption:
+    __roll__ renames the OPEN handle (os.replace), so a rolled generation
+    inherits the cut tail. It WARNS and is COUNTED so a roll handoff with a
+    hole stays visible, but it does not fail an otherwise clean multi-GB tape.
+    The bytes are compressed as they are - zstd has no notion of "invalid JSON".
+    """
     path = tmp_path / (PREFIX + ".jsonl.1.zst")
     src = tmp_path / "cut_source.jsonl"
     src.write_bytes(b'{"ts": 1000, "ticker": "T1", "yes_bid": 1, "yes_ask": 2}\n'
@@ -105,8 +105,25 @@ def test_a_truncated_rolled_tail_fails_loudly(tmp_path, capsys):
     with open(path, "wb") as fh:
         subprocess.run(["zstd", "-q", "-c", str(src)], stdout=fh, check=True)
     rc, out = _run(tmp_path, capsys, PREFIX)
-    assert rc == 1
+    assert rc == 0, out
+    assert "VERIFY_WARN truncated_tail" in out
+    assert PREFIX + ".jsonl.1.zst" in out            # names the segment
+    assert "VERIFY_OK rows=1 segments=1" in out
+    assert "truncated_tail_rows=1" in out            # counted, not silent
+
+
+def test_a_truncated_midfile_line_still_fails(tmp_path, capsys):
+    # Only the LAST line may be cut. A partial line followed by more rows is
+    # real corruption and must fail loudly.
+    (tmp_path / (PREFIX + ".jsonl")).write_text(
+        '{"ts": 1000, "ticker": "T1", "yes_bid": 1, "yes_ask": 2}\n'
+        '{"ts": 1001, "ticker": "T1", "yes_bid\n'
+        '{"ts": 1002, "ticker": "T1", "yes_bid": 3, "yes_ask": 4}\n'
+    )
+    rc, out = _run(tmp_path, capsys, PREFIX)
+    assert rc == 1, out
     assert "VERIFY_FAIL parse_error" in out
+    assert "VERIFY_WARN" not in out
 
 
 def test_zero_segments_fails(tmp_path, capsys):
@@ -126,6 +143,7 @@ def test_truncated_tail_warns_but_passes(tmp_path, capsys):
     assert rc == 0, out
     assert "VERIFY_WARN truncated_tail" in out
     assert "VERIFY_OK rows=2 segments=1" in out
+    assert "truncated_tail_rows=1" in out
 
 
 def test_ts_decrease_inside_segment_fails(tmp_path, capsys):
@@ -136,21 +154,43 @@ def test_ts_decrease_inside_segment_fails(tmp_path, capsys):
     assert "prev_ts=1000 ts=999" in out
 
 
-def test_a_wholly_empty_book_fails_but_a_one_sided_book_passes(
-        tmp_path, capsys):
-    """An empty SIDE is a real market state (a one-sided book); only a book
-    with neither bid nor ask is a capture defect. The old check failed 1.63 M
-    legitimate one-sided rows on the real tape and would have buried the
-    defects that matter."""
+def test_empty_side_empty_book_and_zero_price_are_not_defects(tmp_path, capsys):
+    """An empty side, an all-None snapshot and a $0.00 resting level are all
+    measured market states (269,279 both-sides-$0.00 rows and 44 all-None rows
+    on book_kxbtc15m.jsonl.0.zst). They are counted, never failed."""
     _jsonl(
         tmp_path / (PREFIX + ".jsonl"),
-        [_book(1000, "T1", bid=None), _book(1001, "T1", bid=None, ask=None)],
+        [
+            _book(1000, "T1", bid=None),            # empty bid side
+            _book(1001, "T1", bid=None, ask=None),  # empty snapshot
+            _book(1002, "T1", bid=0, ask=0),        # locked at $0.00
+            _book(1003, "T1", bid=5, ask=None),     # empty ask side
+        ],
     )
     rc, out = _run(tmp_path, capsys, PREFIX)
-    assert rc == 1
+    assert rc == 0, out
+    assert "VERIFY_FAIL" not in out
+    assert "VERIFY_OK rows=4 segments=1" in out
+    assert "one_sided_rows=2" in out
+    assert "zero_price_rows=1" in out
+
+
+def test_a_zero_price_both_sides_row_passes_and_is_counted(tmp_path, capsys):
+    _jsonl(tmp_path / (PREFIX + ".jsonl"), [_book(1000, "T1", bid=0, ask=0)])
+    rc, out = _run(tmp_path, capsys, PREFIX)
+    assert rc == 0, out
+    assert "VERIFY_FAIL" not in out
+    assert "zero_price_rows=1" in out
+
+
+def test_only_an_unpriceable_book_row_fails(tmp_path, capsys):
+    # A price that is PRESENT and not a number is a row the recorder could not
+    # price: the one genuine book_empty failure mode left.
+    _jsonl(tmp_path / (PREFIX + ".jsonl"), [_book(1003, "T1", bid="x", ask=5)])
+    rc, out = _run(tmp_path, capsys, PREFIX)
+    assert rc == 1, out
     assert "VERIFY_FAIL book_empty" in out
-    assert "yes_bid=None yes_ask=None" in out
-    assert out.count("VERIFY_FAIL book_empty") == 1
+    assert "yes_bid='x' ticker='T1' (price is present but not a number)" in out
 
 
 def test_a_one_sided_book_is_reported_not_failed(tmp_path, capsys):

@@ -14,7 +14,10 @@ Checks ( VERIFY_FAIL <check> <file>:<line> <detail>, exit 1 ):
   dup_row        identical book row logged twice inside a segment (same ts,
                  ticker AND content -- a re-log, not a second delta in the
                  same millisecond, which is normal per-message recording)
-  book_empty     book row whose yes_bid/yes_ask is missing or non-positive
+  book_empty     book price that is PRESENT but not a number (a row the
+                 recorder could not price). A $0.00 resting level (the grid is
+                 fixed-point dollars 0..100) and an empty side (None) are
+                 measured market states, counted not failed.
   parse_error    unparseable non-tail line (or a .zst that will not decompress)
   no_segments    zero segments discovered -- never a silent exit 0
 
@@ -22,10 +25,15 @@ The VERIFY_OK line also carries informational same_ms_max=<n>: the most rows
 sharing one (ts, ticker) millisecond. It never affects the verdict (see the
 NOTE line printed beside it) -- it is reported because a recorder that
 collapsed to one row per interval would hide its multiplicity, and the metric
-would silently fall to 1.
+would silently fall to 1. zero_price_rows= and truncated_tail_rows= are
+likewise informational counters on the same line.
 
-Warnings: VERIFY_WARN truncated_tail for a truncated LAST line of the live
-.jsonl (live writers flush mid-line; it does not fail).
+Warnings: VERIFY_WARN truncated_tail for a truncated LAST line of ANY segment,
+rolled or live. The writer flushes mid-line and __roll__ renames an OPEN
+handle, so a cut boundary lands as the final line of a rolled generation too;
+each one names its segment and adds to truncated_tail_rows= on the VERIFY_OK
+line, so a roll that hands off with a hole stays visible and countable. A
+partial line anywhere but the last is a parse_error and still fails.
 
 Deliberately NOT flagged: locked/crossed public books (best bid >= best ask)
 and ts decreasing between orderbook_delta flushes. Per Kalshi's docs the
@@ -61,6 +69,8 @@ class Seg:
     first_ts = None
     last_ts = None
     same_ms_max: int = 0
+    zero_price_rows: int = 0
+    truncated_tail_rows: int = 0
 
 
 @dataclass
@@ -165,22 +175,27 @@ def scan_segment(seg, findings, is_live):
     ms_counts = {}  # (ts, ticker) -> rows sharing that millisecond
     same_ms_max = 0  # informational fan-in metric; never a failure
     identical_rows = 0  # L1 rows re-logged by a delta that moved deeper levels
-    one_sided_rows = 0   # books with one side empty: a real market state
+    one_sided_rows = 0   # books with exactly one side empty: a market state
+    zero_price_rows = 0  # rows carrying a $0.00 resting level: measured, real
+    truncated_tail_rows = 0  # cut final lines: visible and countable, never fatal
     pending = None  # one-line lookahead so only the LAST line may be truncated
 
     def handle(lineno, text, allow_trunc):
         nonlocal prev_ts, cur_ts, same_ms_max, identical_rows, one_sided_rows
+        nonlocal zero_price_rows, truncated_tail_rows
         try:
             rec = json.loads(text)
             if not isinstance(rec, dict):
                 raise ValueError("row is not an object")
         except (ValueError, json.JSONDecodeError):
             if allow_trunc:
+                truncated_tail_rows += 1
                 findings.warn(
                     "truncated_tail",
                     seg.path,
                     lineno,
-                    "live writer flush cut the final line: %r" % text[:80],
+                    "%s flush cut the final line: %r"
+                    % ("live writer" if is_live else "roll handoff", text[:80]),
                 )
                 return
             findings.fail(
@@ -222,21 +237,29 @@ def scan_segment(seg, findings, is_live):
             )
         prev_ts = ots
         if any(k in rec for k in BOOK_KEYS):
-            # An empty SIDE is a real market state (a one-sided book), so only
-            # a wholly empty book - neither bid nor ask - is a capture defect.
+            # The price grid is fixed-point dollars 0..100: a resting $0.00
+            # level is measured and real (269,279 both-sides-$0.00 rows on
+            # book_kxbtc15m.jsonl.0.zst, bid sizes up to 35,935.18), and an
+            # empty side (None) is a market state (an all-None snapshot is a
+            # just-opened market's first row). Only a price that is PRESENT and
+            # NOT a number is a row the recorder could not price.
             yes_bid = _num(rec.get("yes_bid"))
             yes_ask = _num(rec.get("yes_ask"))
-            if (yes_bid is None or yes_bid <= 0) and (
-                    yes_ask is None or yes_ask <= 0):
+            bad = [
+                k for k in BOOK_KEYS
+                if rec.get(k) is not None and _num(rec.get(k)) is None
+            ]
+            if bad:
                 findings.fail(
                     "book_empty",
                     seg.path,
                     lineno,
-                    "yes_bid=%r yes_ask=%r ticker=%r (empty book is a capture "
-                    "defect)" % (rec.get("yes_bid"), rec.get("yes_ask"), ticker),
+                    "%s ticker=%r (price is present but not a number)"
+                    % (" ".join("%s=%r" % (k, rec.get(k)) for k in bad), ticker),
                 )
-            elif (yes_bid is None or yes_bid <= 0) or (
-                    yes_ask is None or yes_ask <= 0):
+            if yes_bid == 0 or yes_ask == 0:
+                zero_price_rows += 1
+            if (yes_bid is None) != (yes_ask is None):
                 one_sided_rows += 1
             key = (ts, ticker)
             texts = seen.setdefault(key, set())
@@ -259,10 +282,17 @@ def scan_segment(seg, findings, is_live):
                 handle(pending[0], pending[1], False)
             pending = (lineno, line)
         if pending is not None:
-            handle(pending[0], pending[1], is_live)
+            # The LAST line of ANY segment may be cut mid-line: the writer
+            # flushes per row and __roll__ renames the OPEN handle
+            # (os.replace), so a mid-line flush boundary lands as the final
+            # line of a rolled generation too. It warns and is counted; a
+            # partial line anywhere else is a parse_error and still fails.
+            handle(pending[0], pending[1], True)
     seg.same_ms_max = same_ms_max
     seg.identical_rows = identical_rows
     seg.one_sided_rows = one_sided_rows
+    seg.zero_price_rows = zero_price_rows
+    seg.truncated_tail_rows = truncated_tail_rows
 
 
 def main(argv=None):
@@ -369,7 +399,8 @@ def verify_prefix(directory, prefix):
         span = ordered[-1].last_ts - ordered[0].first_ts
     print(
         "VERIFY_OK rows=%s segments=%s span_ms=%s max_boundary_gap_ms=%s "
-        "same_ms_max=%s identical_rows=%s one_sided_rows=%s"
+        "same_ms_max=%s identical_rows=%s one_sided_rows=%s zero_price_rows=%s "
+        "truncated_tail_rows=%s"
         % (
             sum(s.rows for s in ordered),
             len(ordered),
@@ -378,6 +409,8 @@ def verify_prefix(directory, prefix):
             max(s.same_ms_max for s in ordered),
             sum(s.identical_rows for s in ordered),
             sum(s.one_sided_rows for s in ordered),
+            sum(s.zero_price_rows for s in ordered),
+            sum(s.truncated_tail_rows for s in ordered),
         )
     )
     # Informational only: never a failure (max_boundary_gap_ms / same_ms_max
