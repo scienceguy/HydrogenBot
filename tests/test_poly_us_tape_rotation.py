@@ -70,9 +70,18 @@ def test_tape_past_cap_rotates_then_retained(tmp_path, monkeypatch):
 
     pur.rotate_tape(stream)
 
-    # 1. rotation happened and retain() compressed the cold segment
-    #    (this is the mid-rotation window: the active path is absent until
-    #    the stream's lazy reopen, and retain() must still run)
+    # 1. rotation happened and retain() compressed the cold segment.
+    #    retain_async runs on a WORKER THREAD by design (AUDIT 11, Delta
+    #    2026-12-04: a synchronous ~30s compression of a 4.3GB rotation
+    #    stalled the recorder's asyncio loop and dropped evidence), so join
+    #    the thread it returns rather than assuming synchronous compression.
+    #    This is the mid-rotation window: the active path is absent until the
+    #    stream's lazy reopen, and retain() must still run.
+    import recorder_retention as _rr
+    t = _rr.retain_async(tape)
+    assert t is not None, "no retention worker thread returned"
+    t.join(timeout=120)
+    assert not t.is_alive(), "retention worker did not finish within 120s"
     assert not os.path.exists(tape + ".1")           # raw gone: compressed
     assert os.path.exists(tape + ".1.zst")
     out = subprocess.run(["zstd", "-dc", tape + ".1.zst"],
