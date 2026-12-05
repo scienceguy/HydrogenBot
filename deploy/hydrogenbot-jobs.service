@@ -1,10 +1,12 @@
 [Unit]
 Description=HydrogenBot scheduled jobs (digest, heartbeats, position-watchdog, db-prune, CRSI dry round, l2-archive-bitrot, research-round)
-# Reliability bound (systemd documented pattern, 2026-12-04 research): refuse a
-# silent crash-loop -- at most 3 start attempts in any 10 min window, then fail
-# until the window clears. Same shape as the recorder units.
-StartLimitIntervalSec=600
-StartLimitBurst=3
+# No rate limiting here, unlike the recorder units. Measured 2026-12-05: with
+# StartLimitBurst=3/600s, a pass that outlives its 60s window (l2-terabox-export
+# takes ~5 min) makes the queued OnCalendar ticks fire back-to-back when the
+# service finishes, and the unit died permanently with 'start-limit-hit'
+# (ActiveState=failed) -- a oneshot minutely scheduler must not be able to
+# crash-loop into a dead jobs plane. StartLimitIntervalSec=0 disables it.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

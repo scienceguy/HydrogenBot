@@ -60,7 +60,7 @@ tuning, martingale/doubling, wider bands, or looser limits.
    (`*_API_KEY_FILE`, which resolves through `~/.secrets/bw`). `/etc/hydrogenbot/
    llm.env` is root-only and is the LIVE units' env; the repo `.env` is the
    test baseline and must stay at production defaults.
-9. **Delegation.** The Orchestrator and the four rolling lanes work
+9. **Delegation.** The Orchestrator and the three rolling lanes work
    autonomously; see section 9.
 10. **Money is real even in dry-run.** A paper trade recorded with a wrong fee,
     a wrong fill, or a selection that never fired is a false claim about the
@@ -100,6 +100,11 @@ systemctl --user restart hydrogenbot-watcher.service
 ```
 
 - Use `.venv/bin/python`, not a system or Termux interpreter.
+- TIME: run `.venv/bin/python scripts/utc_now.py` and quote its output before any
+  date/time claim or dispatch - it is the one authoritative clock (UTC ISO-8601,
+  epoch s/ms, US/Eastern for the venue's funding and payout clocks, and seconds to
+  the next UTC midnight, which the daily P&L reset and every daily test depend
+  on). Never assume the date: two gate failures on 2026-12-05 were clock-dependent.
 - Live loops require both explicit operator approval and the confirm flags.
   Do not run them as part of agent validation.
 - Recorders are supervised units (`hydrogenbot-recorder-{kalshi-depth,
@@ -178,8 +183,11 @@ After each edit: the relevant ASCII check and focused tests. Before each commit:
 
 1. Sweep the logstream inbox, read this file, and query MemPalace before work.
 2. `git status` before editing. Another lane's uncommitted file is not yours.
-3. **A rolling total of four lanes** over time: Alpha (strategy), Beta
-   (execution/risk), Gamma (CRSI/infra/QA), Delta (evidence plane). Fresh
+3. **A rolling total of three concurrent subagents** (MIN 3 MAX 3, operator
+   2026-12-05, amending the earlier six-, five- and four-lane counts; provider
+   rate limits on this host): Alpha (strategy), Beta (execution/risk), Gamma (CRSI/infra/QA),
+   Delta (evidence plane), Epsilon (special-ops), Zeta (venue wiring). Review
+   subagents COUNT toward the three; only the Orchestrator is excluded. Fresh
    contexts replace completed or stale lanes. Disjoint scopes.
 4. **Lanes never stage.** A lane that runs `git add` mid-commit can sweep
    another lane's lines into an unrelated commit (it happened). The
@@ -244,9 +252,9 @@ line is not to be lowered to manufacture a promotion.
 ## 13. Standing operator authorizations
 
 All of the following are in the goal objective verbatim and are binding on the
-Orchestrator and all four lanes:
+Orchestrator and all three lanes:
 
-1. **Full autonomy (2026-12-04).** The Orchestrator and the four rolling lanes
+1. **Full autonomy (2026-12-04).** The Orchestrator and the three rolling lanes
    complete tasks fully autonomously; blockers are resolved by the judgment
    principle with the choice recorded the same turn. Autonomy does NOT widen
    into live orders, larger sizes, relaxed risk caps, or harness-control
@@ -258,8 +266,10 @@ Orchestrator and all four lanes:
    measured that confirmed or refuted it), and an explicit verdict either way
    including "no change warranted" with the condition that would change it.
    Contradictions are recorded with their resolution, never quietly dropped.
-3. **Rolling total of 4 lanes (2026-12-04).** Alpha/Beta/Gamma plus Delta; the
-   total is sustained over time, not a frozen roster.
+3. **Rolling total of 3 concurrent subagents (2026-12-05).** Alpha/Beta/
+   Gamma/Delta/Epsilon/Zeta scopes are unchanged (a lane is re-tasked rather
+   than a session added); reviewers count toward the three, the Orchestrator
+   does not. The total is sustained over time, not a frozen roster.
 4. **CRSI continuous improvement (2026-12-04).** The bounded self-improvement
    loop must produce CONCRETE, MEASURED improvements; running is not improving.
    Each round has a named verification signal that can fail, a candidate
@@ -268,7 +278,7 @@ Orchestrator and all four lanes:
    with no measurable improvement is reported as a no-op WITH its evidence.
    MemPalace is the loop's SIM. The mandate covers the Orchestrator too: keep
    the named signal current, drive one measured improvement per round, record
-   it, and keep all four lanes busy on disjoint scopes; a lane that idles
+   it, and keep all three subagent slots busy on disjoint scopes; a slot that idles
    while a named signal is unfixed is a loop failure.
 5. **LLM consensus powers (2026-12-04).** PICK, SELL and VETO. VETO exists.
    PICK may re-rank within the already-gate-passed set only. SELL is dry-run
