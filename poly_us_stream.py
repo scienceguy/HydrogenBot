@@ -21,6 +21,7 @@ Usage:
 """
 
 import asyncio
+import itertools
 import json
 import logging
 import os
@@ -39,6 +40,27 @@ WS_RECONNECT_BASE = 1.0
 WS_RECONNECT_MAX = 30.0
 WS_SUBSCRIBE_BATCH = 50
 WS_IDLE_POLL_SECONDS = 0.5
+
+# WS request ids must be unique per connection: the venue answers a duplicate
+# with WebSocketError('request id already exists') and that subscription is
+# silently lost. Ids were built from the wall clock, so a reconnect that
+# re-subscribed inside the same millisecond reused the previous id (measured
+# once per recorder restart). Uniqueness now comes from a process-global
+# monotonic counter that never resets - not per connection - so a reconnect,
+# a same-millisecond burst, and two instances in one process all draw
+# strictly increasing values. The millisecond stays in the id as a
+# log-correlation hint; nothing may depend on it for uniqueness.
+# itertools.count().__next__ is a single C-level step, atomic under the GIL.
+_WS_REQUEST_SEQ = itertools.count(1)
+
+
+def _stream_request_id(prefix: str, tag: str = "") -> str:
+    """Build one request id: <prefix>-<ms hint>[-<tag>]-<monotonic sequence>."""
+    parts = [prefix, str(int(time.time() * 1000))]
+    if tag:
+        parts.append(tag)
+    parts.append(str(next(_WS_REQUEST_SEQ)))
+    return "-".join(parts)
 
 @dataclass
 class BBO:
@@ -232,14 +254,14 @@ class PolyStream:
             return
         for i in range(0, len(slugs), WS_SUBSCRIBE_BATCH):
             batch = slugs[i : i + WS_SUBSCRIBE_BATCH]
-            req_id = f"stream-{int(time.time() * 1000)}-{i}"
+            req_id = _stream_request_id("stream", str(i))
             # Subscribe to both lite (BBO) and full orderbook
             await markets_ws.subscribe_market_data_lite(req_id, batch)
             await markets_ws.subscribe_market_data(f"{req_id}-full", batch)
             await markets_ws.subscribe_trades(f"{req_id}-trd", batch)
             await private_ws.subscribe_orders(req_id, batch)
             await private_ws.subscribe_positions(req_id, batch)
-        await private_ws.subscribe_account_balance(f"stream-balance-{int(time.time() * 1000)}")
+        await private_ws.subscribe_account_balance(_stream_request_id("stream-balance"))
 
     def track(self, slug: str) -> None:
         """Add a slug to the streaming subscription set."""
@@ -254,7 +276,7 @@ class PolyStream:
     async def _subscribe_slug(self, slug: str) -> None:
         if not self._markets_ws or not self._private_ws:
             return
-        req_id = f"stream-single-{int(time.time() * 1000)}"
+        req_id = _stream_request_id("stream-single")
         await self._markets_ws.subscribe_market_data_lite(req_id, [slug])
         await self._markets_ws.subscribe_market_data(f"{req_id}-full", [slug])
         await self._markets_ws.subscribe_trades(f"{req_id}-trd", [slug])
