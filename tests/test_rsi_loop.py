@@ -463,3 +463,51 @@ def test_prior_journal_verdicts_reach_proposer(tmp_path, monkeypatch):
     assert '"verdict": "reverted"' in seen["prior_evidence"]
     assert "artifact-7" in seen["prior_evidence"]
     assert "palace kept verdict" in seen["prior_evidence"]
+
+
+def test_a_named_signal_can_trigger_a_round_on_a_green_baseline():
+    """The mandate names a test, a gate, a live-readiness item AND an audit
+    finding as verification signals. The loop's only trigger was a test failure,
+    so a green baseline meant no round could ever run - which is why it produced
+    0 patches and 0 rounds while G1/G4/G6/G7 sat UNPROVEN."""
+    from scripts.rsi_loop import CRSILoop
+    eng = CRSILoop(max_rounds=1)
+    # a green test baseline is NOT itself a trigger
+    assert eng.trigger_on_verification_status(True) is False
+    # a NAMED live-readiness signal that fails IS
+    assert eng.trigger_on_named_signal("G1_trade_count", True) is True
+    assert eng.trigger_on_named_signal("G1_trade_count", False) is False
+    # an unnamed signal cannot manufacture a round
+    assert eng.trigger_on_named_signal("", True) is False
+    assert eng.trigger_on_named_signal("   ", True) is False
+    assert eng.trigger_on_named_signal(None, True) is False
+
+
+def test_liveness_separates_spinning_from_advancing():
+    """A fresh heartbeat with no state movement is SPINNING, not healthy."""
+    import json
+    import tempfile
+    from pathlib import Path
+    from scripts.rsi_loop import CRSILoop
+
+    with tempfile.TemporaryDirectory() as td:
+        jp = Path(td) / "journal.jsonl"
+        # a journal of nothing but no-op green baselines = spinning
+        with jp.open("a", encoding="utf-8") as fh:
+            for _ in range(3):
+                fh.write(json.dumps(
+                    {"ts": 1.0, "triggered": False, "rounds": 0, "patches": 0,
+                     "verdict": "green_baseline", "head": "abc"}) + "\n")
+        eng = CRSILoop(journal_path=jp)
+        assert eng.liveness() == "SPINNING"
+
+        # one round that moved ground truth = advancing
+        with jp.open("a") as fh:
+            fh.write(json.dumps({"ts": 2.0, "triggered": True, "rounds": 1,
+                                 "patches": 1, "verdict": "kept",
+                                 "head": "abc"}) + "\n")
+        assert eng.liveness() == "ADVANCING"
+
+        # no journal at all = stalled, not spinning
+        eng2 = CRSILoop(journal_path=Path(td) / "missing.jsonl")
+        assert eng2.liveness() == "STALLED"

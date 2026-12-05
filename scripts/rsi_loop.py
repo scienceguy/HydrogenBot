@@ -172,6 +172,24 @@ class CRSILoop:
             return False  # CRSI must NOT trigger on success
         return True  # Trigger on failure
 
+    def trigger_on_named_signal(self, signal: Optional[str],
+                                signal_fails: bool) -> bool:
+        """A NAMED SIGNAL that can fail is also a legitimate trigger.
+
+        The mandate names three kinds of verification signal - "a test, a gate, a
+        live-readiness item, an audit finding" - but the loop's only trigger was
+        a test/gate FAILURE, so a green test baseline meant no round could run at
+        all and the loop could never pursue a live-readiness gate (G1/G4/G6/G7
+        UNPROVEN, G2/G5/G10 FAIL) or an audit finding, which are exactly the
+        signals that most need improving and are not test failures.
+
+        A named signal must be NAMED (not an empty string) and must be reported
+        as FAILING, so this cannot be used to manufacture a round.
+        """
+        if not signal or not signal.strip():
+            return False
+        return bool(signal_fails)
+
     def check_verification_failure(self, test_results: Dict[str, any]) -> bool:
         """Check if test results indicate a verification failure."""
         # Look for failures in test results
@@ -367,6 +385,39 @@ class CRSILoop:
             self.reverted_patches.extend(reverted)
 
     # -- Cross-round evidence and no-op traversal skips -------------------
+
+    def liveness(self) -> str:
+        """Classify this invocation: ADVANCING, SPINNING or STALLED.
+
+        (Research round 33; provenance in goal_objective.txt.) A loop whose
+        heartbeat is fresh but whose state is not moving is SPINNING, not
+        healthy, and it must not be recorded as if it were: "ADVANCING =
+        ground-truth state moved since the run started; SPINNING = the run is
+        active (heartbeat fresh) but state is NOT moving; STALLED = no
+        heartbeat". Our own journal showed the failure directly - every entry
+        reads verdict=green_baseline, patches=0, rounds=0, so a spinning loop
+        and a healthy one were indistinguishable.
+        """
+        try:
+            entries = self._journal_entries()
+        except OSError:
+            # No journal at all is a MISSING heartbeat - STALLED, not an
+            # exception. My first version let the FileNotFoundError escape here,
+            # which made the STALLED branch unreachable and the test that
+            # asserts it fail.
+            return "STALLED"
+        if not entries:
+            return "STALLED"
+        recent = entries[-10:]
+        # ADVANCING: any recent entry moved ground truth (a patch, or a verdict
+        # that is not the no-op green baseline).
+        for e in recent:
+            if (e.get("patches") or 0) > 0 or e.get("rounds", 0) > 0:
+                return "ADVANCING"
+            if str(e.get("verdict", "")) not in ("green_baseline", "skipped"):
+                return "ADVANCING"
+        # A fresh heartbeat with no state movement: the run is alive, spinning.
+        return "SPINNING"
 
     def _journal_entries(self) -> List[Dict]:
         try:
@@ -635,7 +686,9 @@ Review date: {__import__("time").time()}
 
     # ── Main loop execution ──────────────────────────────────────────────
 
-    def run_crsi_loop(self, verification_status: bool, test_analysis: Optional[Dict] = None) -> Dict:
+    def run_crsi_loop(self, verification_status: bool, test_analysis: Optional[Dict] = None,
+                       named_signal: Optional[str] = None,
+                       named_signal_fails: bool = False) -> Dict:
         """Run the full CRSI loop given a verification status and test analysis."""
         result = {
             "triggered": False,
@@ -649,9 +702,17 @@ Review date: {__import__("time").time()}
             "skipped": [],
         }
 
-        # Step 1: Check if we should trigger
-        should_trigger = self.trigger_on_verification_status(verification_status)
+        # Step 1: Check if we should trigger - a test/gate failure OR a named
+        # verification signal that can fail (a live-readiness item, an audit
+        # finding), never an unnamed or passing one.
+        signal_trigger = self.trigger_on_named_signal(named_signal, named_signal_fails)
+        should_trigger = (self.trigger_on_verification_status(verification_status)
+                          or signal_trigger)
         result["triggered"] = should_trigger
+        result["liveness"] = self.liveness()
+        result["trigger_kind"] = (
+            "named_signal:%s" % named_signal if signal_trigger
+            else "verification_failure" if should_trigger else "green_baseline")
 
         if not should_trigger:
             # Green baseline: record it as evidence, generate no patch.
@@ -664,6 +725,7 @@ Review date: {__import__("time").time()}
                 "rounds": self.round_num,
                 "patches": 0,
                 "verdict": "green_baseline",
+                "liveness": self.liveness(),
                 "head": subprocess.check_output(
                     ["git", "rev-parse", "HEAD"], cwd=str(PROJECT_ROOT)
                 ).decode().strip(),
