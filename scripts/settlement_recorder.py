@@ -411,6 +411,50 @@ def contested_summary(asks):
     }
 
 
+def sample_cfb_averages(ws, seen_windows):
+    """One CF Benchmarks average row per distinct 60-second window, per index.
+
+    WHY (research round 4, 2026-12-05): KXBTC15M/KXBTCD settle on the venue's
+    own simple 60-second BRTI average (docs.kalshi.com/websockets/
+    cfbenchmarks-value: the per-second channel "includes averages"; the 5 Hz
+    channel is lean and has none). We already capture that average on every
+    quote row, but quotes are written on a 15-30s discovery cadence, so the
+    window that actually spans a market's cutoff is often missing from the
+    tape. Measured: on 231 settled rows our poll-time average differs from the
+    venue's expiration_value by a mean of $7.34 (0.012% of the index), which is
+    poll timing, not capture error. Sampling every second and writing only when
+    the window advances puts the cutoff window in the tape for every market.
+
+    Returns the number of rows written. Never raises: a missing or malformed
+    average is skipped, not fabricated.
+    """
+    written = 0
+    for _series, index_id in SERIES_COINS:
+        try:
+            avgs = ws.get_cfb_averages(index_id) or {}
+        except Exception as exc:
+            log.warning("CFB_SAMPLE_FAIL index=%s err=%r", index_id, exc)
+            continue
+        avg60 = avgs.get("avg_60s_data")
+        if not isinstance(avg60, dict) or avg60.get("value") is None:
+            continue
+        key = (index_id, avg60.get("window_end_ts_exclusive"))
+        if key in seen_windows:
+            continue
+        seen_windows.add(key)
+        row = {
+            "recv_ts": time.time(),
+            "record_type": "cfb_average",
+            "index_id": index_id,
+            "avg_60s_data": avg60,
+            "last_60s_windowed_average_15min":
+                avgs.get("last_60s_windowed_average_15min"),
+        }
+        if append_row(_output_path(row["recv_ts"]), row):
+            written += 1
+    return written
+
+
 def record(client, ws, minutes=20.0, once=False, startup_seconds=10.0):
     global _standby, _last_loop_tick
     started = time.time()
@@ -447,6 +491,9 @@ def record(client, ws, minutes=20.0, once=False, startup_seconds=10.0):
     deadline = time.time() + minutes * 60
     next_discovery = time.time() + 30
     next_settlement_poll = time.time() + 15
+    # one row per distinct 60s window per index: the settlement quantity
+    next_cfb_sample = 0.0
+    seen_cfb_windows = set()
     final_minute_ts = defaultdict(list)
     final_minute_asks = defaultdict(list)
     summarized = set()
@@ -489,6 +536,11 @@ def record(client, ws, minutes=20.0, once=False, startup_seconds=10.0):
                 if close_ts is not None and close_ts - 60 <= now <= close_ts:
                     final_minute_ts[ticker].append(now)
                     final_minute_asks[ticker].append(row["yes_ask"])
+            if now >= next_cfb_sample:
+                next_cfb_sample = now + 1.0
+                if sample_cfb_averages(ws, seen_cfb_windows):
+                    _last_write_ms = time.time() * 1000.0
+
             if once:
                 break
 

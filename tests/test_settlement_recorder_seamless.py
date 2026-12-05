@@ -212,3 +212,33 @@ def test_an_unreadable_tape_seed_fails_loudly(tmp_path, monkeypatch, caplog):
     assert MOD._seed_fails == 1
     assert any("SEED_FAIL path=" in r.message for r in caplog.records)
     assert "seed_fails=1" in MOD.heartbeat_fields()
+
+
+def test_one_cfb_average_row_per_distinct_window(tmp_path, monkeypatch):
+    """Research round 4: the market settles on the venue's own 60-second BRTI
+    average, and our quotes are only written on a 15-30s poll, so the window
+    that spans a cutoff can be missing. The sampler writes one row per distinct
+    window, per index, and never fabricates a row for a missing average."""
+    monkeypatch.setattr(MOD, "OUT_DIR", tmp_path)
+
+    class _WS:
+        def __init__(self):
+            self.win = 1000
+
+        def get_cfb_averages(self, index_id):
+            if index_id != "BRTI":
+                return {}
+            return {"avg_60s_data": {"value": "60000.5", "window_size": 60,
+                                     "window_end_ts_exclusive": self.win},
+                    "last_60s_windowed_average_15min": None}
+
+    ws = _WS()
+    seen = set()
+    assert MOD.sample_cfb_averages(ws, seen) == 1     # first window
+    assert MOD.sample_cfb_averages(ws, seen) == 0     # same window: no duplicate
+    ws.win = 2000
+    assert MOD.sample_cfb_averages(ws, seen) == 1     # advanced window
+    rows = [json.loads(l) for l in (tmp_path / "2026-12-05.jsonl").read_text().splitlines()
+            if l.strip()] if (tmp_path / "2026-12-05.jsonl").exists() else []
+    cfb = [r for r in rows if r.get("record_type") == "cfb_average"]
+    assert len(cfb) == 2 and all(r["index_id"] == "BRTI" for r in cfb)
