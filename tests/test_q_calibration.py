@@ -11,12 +11,15 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 import q_calibration as Q  # noqa: E402
 
 
-def test_pairs_use_the_side_actually_taken():
+def test_q_is_already_the_probability_of_the_taken_side_winning():
+    """gates.py records q as P(side wins): net_ev = q*(1-price) - (1-q)*price
+    - fee reproduces the logged net_ev exactly. Inverting q on NO rows was a
+    real defect (Brier 0.2996 wrong vs 0.1538 correct, direction flipped), so
+    both sides must predict q unchanged."""
     gates = {"A": (0.70, "yes"), "B": (0.70, "no")}
     outcomes = {"A": "yes", "B": "no"}
-    # the yes side at q=0.70 is predicted 0.70; the no side at q=0.70 is 0.30
     got = sorted((round(p, 2), y) for p, y in Q.pairs(gates, outcomes))
-    assert got == [(0.3, 1), (0.7, 1)]
+    assert got == [(0.7, 1), (0.7, 1)]
 
 
 def test_a_perfect_forecast_scores_zero_brier():

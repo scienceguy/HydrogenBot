@@ -87,7 +87,13 @@ def pairs(gates, outcomes):
         res = outcomes.get(ticker)
         if res is None:
             continue
-        p = q if side == "yes" else 1.0 - q
+        # gates.py records q as P(the side taken wins): net_ev = q*(1-price)
+        # - (1-q)*price - fee, which reproduces the logged net_ev exactly
+        # (row 1: side=no price=0.94 q=0.6749 -> -0.265). So p is q for BOTH
+        # sides; inverting q on NO rows was a defect measured by Alpha on
+        # 2026-12-05 (Brier 0.2996 wrong vs 0.1538 correct, and the
+        # calibration direction flipped from over- to under-confident).
+        p = q
         y = 1 if res == side else 0
         out.append((p, y))
     return out
