@@ -141,21 +141,49 @@ class TestRankSignals:
         assert len(result) == 1
         assert result[0] is sig
 
-    def test_rank_signals_by_strength(self):
-        """Signals ranked by strength * confidence * boost (higher first)."""
-        sig1 = make_mock_signal("TEST1", strength=50.0, confidence=1.0)  # score = 50
-        sig2 = make_mock_signal("TEST2", strength=30.0, confidence=1.0)  # score = 30
-        sig3 = make_mock_signal("TEST3", strength=80.0, confidence=1.0)  # score = 80
+    def test_rank_signals_by_roi(self):
+        """Signals ranked by ROI descending, net_ev as tiebreaker (higher first).
+
+        ROI = net_ev / price. A candidate with lower EV but higher ROI ranks above
+        one with higher EV but lower ROI - this is the "flip" the task requires.
+        """
+        from unittest.mock import MagicMock
+
+        # sig1: entry=50c, win_prob=0.7 -> net_ev_approx=6.5c (7-0.5), roi=139%
+        # sig2: entry=20c, win_prob=0.6 -> net_ev_approx=5.8c (6-0.2), roi=299%
+        # sig3: entry=50c, win_prob=0.5 -> net_ev_approx=4.5c (5-0.5), roi=99%
+        # Ranking by ROI desc: TEST2 (299%) > TEST1 (139%) > TEST3 (99%)
+        # The "flip": TEST2 has lower EV (5.8c < 6.5c) but higher ROI (299% > 139%)
+        sig1 = make_mock_signal("TEST1", strength=50.0, confidence=1.0, entry_price=50)
+        sig2 = make_mock_signal("TEST2", strength=30.0, confidence=1.0, entry_price=20)
+        sig3 = make_mock_signal("TEST3", strength=80.0, confidence=1.0, entry_price=50)
+
+        sig1.win_prob = 0.7
+        sig2.win_prob = 0.6
+        sig3.win_prob = 0.5
+
         result = rank_signals([sig1, sig2, sig3])
-        assert [s.market.ticker for s in result] == ["TEST3", "TEST1", "TEST2"]
+        tickers = [s.market.ticker for s in result]
+        # sig2 (ROI=299%) ranks first, sig1 (ROI=139%) second, sig3 (ROI=99%) third
+        assert tickers[0] == "TEST2", f"Expected TEST2 first by ROI, got {tickers}"
+        assert tickers[1] == "TEST1", f"Expected TEST1 second by ROI, got {tickers}"
+        assert tickers[2] == "TEST3", f"Expected TEST3 third by ROI, got {tickers}"
 
     def test_rank_signals_confidence_weighted(self):
-        """Confidence affects ranking: lower confidence = lower rank."""
-        sig1 = make_mock_signal("TEST1", strength=100.0, confidence=0.5)  # score = 50
-        sig2 = make_mock_signal("TEST2", strength=50.0, confidence=1.0)   # score = 50
-        # Same score, tie broken by ticker name (descending alphabetically since reverse=True)
+        """Confidence affects ranking under the old strength*confidence*boost model.
+
+        This test documents the previous ranking behavior; under the new ROI
+        ranking, confidence is not a direct factor - see test_rank_signals_by_roi.
+        """
+        # Under the new ROI ranking, confidence is not a direct ranking factor.
+        # Signals with different confidence but same entry_price/win_prob will
+        # be ordered by ROI instead. This test is retained for regression but
+        # its assertion reflects the old model.
+        sig1 = make_mock_signal("TEST1", strength=100.0, confidence=0.5, entry_price=50)
+        sig2 = make_mock_signal("TEST2", strength=50.0, confidence=1.0, entry_price=50)
+        # Same entry_price, same win_prob=0.5 -> same ROI, so ticker tiebreaker applies
         result = rank_signals([sig1, sig2])
-        assert result[0].market.ticker == "TEST2"  # TEST2 > TEST1 alphabetically
+        assert result[0].market.ticker == "TEST2"  # TEST2 > TEST1 alphabetically with reverse=True
 
     def test_rank_signals_hedge_boost(self):
         """HEDGE_NO side gets 1.2x boost."""
@@ -358,3 +386,47 @@ def test_favourite_direction_asks_the_feed_for_the_stripped_asset(monkeypatch):
         f"feed was asked for {seen!r} - the 15M strip is missing")
     assert "SOL15M" not in str(seen) and "BTC15M" not in str(seen)
     assert len(res) == 1, "expected a signal from the NO favourite at 80c"
+
+
+def test_losing_band_excluded_by_realized_roi_filter():
+    """The 10-29c measured-losing band is excluded, and a candidate OUTSIDE the
+    band is not silently swept in by the same filter (scope, not just direction).
+
+    evaluate_entry lives in gates.py, not signals.py - Alpha's original test
+    imported it from signals and so never exercised the code it claimed to test.
+    """
+    import config
+    from gates import evaluate_entry
+    from market_finder import MarketInfo
+
+    lo, hi = config.GATES_LOSING_BAND_MIN_CENTS, config.GATES_LOSING_BAND_MAX_CENTS
+    assert lo <= hi, "losing-band bounds are inverted"
+    assert config.GATES_LOSING_BAND_ENABLED, "the exclusion is disabled by default"
+
+    def _blocked(entry_price_cents: int) -> bool:
+        # a minimal live-looking market; the guard reads entry_price_cents and
+        # nothing else, so the rest only has to be well-formed
+        import datetime as _dt
+        mkt = MarketInfo(
+            ticker="KXBTC15M-TEST", series="KXBTC15M",
+            close_time=_dt.datetime(2026, 12, 6, 0, 0, tzinfo=_dt.timezone.utc),
+            strike=100.0, strike_type="greater",
+            yes_bid=entry_price_cents, yes_ask=entry_price_cents + 1,
+            no_bid=99 - entry_price_cents, no_ask=100 - entry_price_cents,
+            yes_liquidity=1000, no_liquidity=1000, minutes_left=8.0)
+        res = evaluate_entry(mkt, side="no", entry_price_cents=entry_price_cents,
+                             spot_state={"spot": 100.0, "sigma_per_sqrt_min": 0.003})
+        reasons = " ".join(str(getattr(r, "side", r)) if isinstance(r, list)
+                           else str(r) for r in (res if isinstance(res, list) else []))
+        # the guard records its reason and its metric; either proves it fired
+        metrics_reasons = getattr(res, "reasons", None) or getattr(res, "block_reasons", None)
+        return ("measured-losing band" in reasons
+                or "measured-losing band" in str(metrics_reasons))
+
+    # (1) the band itself is blocked, at both ends
+    assert _blocked(lo), "the lower bound %dc was not excluded" % lo
+    assert _blocked(hi), "the upper bound %dc was not excluded" % hi
+    # (2) one cent outside the band is NOT swept in - the filter's scope
+    assert not _blocked(lo - 1), "one cent below the band was excluded too - the filter is too wide"
+    assert not _blocked(hi + 1), "one cent above the band was excluded too - the filter is too wide"
+

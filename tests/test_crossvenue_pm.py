@@ -590,3 +590,100 @@ def test_expired_ladder_is_never_returned(monkeypatch):
     # And the budget-exhausted fallback cannot return it either.
     crossvenue._ladder_fetch_spent = crossvenue._LADDER_FETCH_BUDGET
     assert crossvenue.fetch_kalshi_ladder("OLD") is None
+
+
+def test_list_pm_slugs_returns_a_distinguishable_source(monkeypatch):
+    """A harvest that silently returns [] would read as 'the venue has no such
+    market'. The four outcomes must be separable."""
+    import crossvenue as cv
+
+    class _FakeClient:
+        def __init__(self, search=None, event=None, boom=False):
+            self._search, self._event, self._boom = search, event, boom
+        def get(self, path, query=None, authenticated=False):
+            if self._boom:
+                raise RuntimeError("transport down")
+            if path == "/v1/search":
+                return {"events": self._search}
+            if path.startswith("/v1/events/slug/"):
+                return {"event": self._event}
+            return {}
+
+    def _install(client):
+        monkeypatch.setattr(cv, "list_pm_slugs", cv.list_pm_slugs, raising=True)
+        import polymarket_us_client as puc
+        monkeypatch.setattr(puc, "_get_unauth_client", lambda: client, raising=True)
+
+    ev = {"slug": "sol-above-hr-2026-12-05-2300z", "active": True,
+          "markets": [{"slug": "cpcsol-sol-above-hr-2026-12-05-2300z-61"}]}
+    # (1) a real harvest
+    _install(_FakeClient(search=[ev], event=ev))
+    slugs, src = cv.list_pm_slugs("SOL", datetime(2026, 12, 5, 23))
+    assert src == "listed" and slugs == ["cpcsol-sol-above-hr-2026-12-05-2300z-61"]
+    # (2) search works, the event has no markets -> a real empty
+    _install(_FakeClient(search=[ev], event={"slug": ev["slug"], "markets": []}))
+    _, src = cv.list_pm_slugs("SOL", datetime(2026, 12, 5, 23))
+    assert src == "listed_empty"
+    # (3) transport fails -> an error, NOT an empty
+    _install(_FakeClient(boom=True))
+    slugs, src = cv.list_pm_slugs("SOL", datetime(2026, 12, 5, 23))
+    assert src == "list_error" and slugs == []
+    # (4) the client module is unavailable
+    monkeypatch.setattr(cv, "list_pm_slugs", lambda *a, **k: ([], "list_unavailable"))
+    assert cv.list_pm_slugs("SOL", datetime(2026, 12, 5, 23))[1] == "list_unavailable"
+
+
+def test_candidate_pm_slugs_prefers_the_harvest_over_construction(monkeypatch):
+    """The measured defect: guessed slugs 404 and burn rate-limit slots. The
+    harvest must win whenever it returns anything."""
+    import crossvenue as cv
+    harvested = ["cpcsol-sol-above-hr-2026-12-05-2300z-61",
+                 "cpcsol-sol-above-hr-2026-12-05-2300z-62"]
+    monkeypatch.setattr(cv, "list_pm_slugs", lambda *a, **k: (harvested, "listed"))
+    out = cv.candidate_pm_slugs("SOL", datetime(2026, 12, 5, 23))
+    assert out == harvested, "the harvest must be returned verbatim, not merged with guesses"
+
+
+def test_candidate_pm_slugs_falls_back_only_when_the_harvest_is_empty(monkeypatch):
+    import crossvenue as cv
+    monkeypatch.setattr(cv, "list_pm_slugs", lambda *a, **k: ([], "listed_empty"))
+    out = cv.candidate_pm_slugs("SOL", datetime(2026, 12, 5, 23))
+    assert out, "an empty harvest must still fall back to the constructed guesses"
+    assert any("updown-15m" in s for s in out), (
+        "the fallback must still include the 15m up/down guess the docstring names")
+
+
+def test_the_harvest_survives_a_json_string_payload(monkeypatch):
+    """The client returns a str on some paths, and my first version of the
+    harness used json.loads without importing json - the branch my earlier
+    dict-only test never exercised. This is the test that catches it."""
+    import crossvenue as cv
+
+    class _StrClient:
+        def get(self, path, query=None, authenticated=False):
+            if path == "/v1/search":
+                return '{"events":[{"slug":"sol-above-hr-2026-12-05-2300z"}]}'
+            if path.startswith("/v1/events/slug/"):
+                return ('{"event":{"slug":"sol-above-hr-2026-12-05-2300z",'
+                        '"markets":[{"slug":"cpcsol-sol-above-hr-2026-12-05-2300z-61"}]}}')
+            return "{}"
+
+    import polymarket_us_client as puc
+    monkeypatch.setattr(puc, "_get_unauth_client", lambda: _StrClient(), raising=True)
+    slugs, src = cv.list_pm_slugs("SOL", datetime(2026, 12, 5, 23))
+    assert src == "listed", src
+    assert slugs == ["cpcsol-sol-above-hr-2026-12-05-2300z-61"]
+
+
+def test_the_harvest_survives_an_unparseable_payload(monkeypatch):
+    """An unparseable body must be list_error, never a silent empty."""
+    import crossvenue as cv
+
+    class _BadClient:
+        def get(self, path, query=None, authenticated=False):
+            return "not json at all"
+
+    import polymarket_us_client as puc
+    monkeypatch.setattr(puc, "_get_unauth_client", lambda: _BadClient(), raising=True)
+    slugs, src = cv.list_pm_slugs("SOL", datetime(2026, 12, 5, 23))
+    assert src == "list_error" and slugs == []

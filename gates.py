@@ -783,6 +783,24 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
                             metrics["q_measured_floor"] = True
                 metrics["q"] = q
 
+    # Measured-losing band, excluded with evidence per the goal's REALIZED ROI
+    # clause ("a band that measures as losing is removed from admission with its
+    # evidence rather than argued with the model").
+    # ALPHA_JOIN_20261205, settled outcomes joined to our own tape:
+    #   10-19c (n=11): realized ROI -49.49%, win rate 9.1%
+    #   20-29c (n=3):  realized ROI -100.00%, win rate 0.0%
+    # The bounds come from config (10-29 by default) so the band is set by the
+    # cells that measured negative, not by round numbers.
+    if (entry_price_cents is not None and config.GATES_LOSING_BAND_ENABLED
+            and config.GATES_LOSING_BAND_MIN_CENTS <= entry_price_cents
+            <= config.GATES_LOSING_BAND_MAX_CENTS):
+        block_reasons.append(
+            "gate3: %d-%dc measured-losing band: realized ROI negative, "
+            "excluded (see ALPHA_JOIN_20261205)"
+            % (config.GATES_LOSING_BAND_MIN_CENTS, config.GATES_LOSING_BAND_MAX_CENTS)
+        )
+        metrics["blocked_by_losing_band"] = True
+
     # ── Gate 4: Momentum (Coinbase lead/lag) ───────────────────────────────
     # Coinbase spot momentum leads Kalshi pricing — when change_5m and 
     # velocity_1m are aligned (same sign), Kalshi lags the move, creating an edge.

@@ -135,6 +135,16 @@ BINANCE_US_API_SECRET = _env_str("BINANCE_US_API_SECRET", "")
 # one x-api-key, the same auth scheme binance_feed._redstone_ws_loop uses.
 # Resolved in redstone_client: config knob -> env -> ~/.secrets/bw mirror -> "".
 REDSTONE_API_KEY = _env_str("REDSTONE_API_KEY", "")
+# Coinbase reference feed (a CF BRTI constituent; redstone_feed degrades to it).
+# Credentials resolve BY REFERENCE (rule 8): the default is the Bitwarden mirror
+# JSON path, never a literal. Only the account/order path needs them; dry-run
+# reference pricing uses the PUBLIC Coinbase ticker/WS, which needs no key.
+COINBASE_API_KEY_FILE = os.environ.get(
+    "COINBASE_API_KEY_FILE",
+    str(Path.home() / ".secrets" / "bw" / "coinbase_api_key.json"))
+COINBASE_PRIVATE_KEY_FILE = os.environ.get(
+    "COINBASE_PRIVATE_KEY_FILE",
+    str(Path.home() / ".secrets" / "bw" / "coinbase_private_key.json"))
 # Empty = the client's DEFAULT_BASE_URL (the authenticated gateway host).
 REDSTONE_BASE_URL = os.environ.get("REDSTONE_BASE_URL", "")
 
@@ -264,6 +274,13 @@ POLY_GUARD_FEED_STALE_SECONDS = _env_float("POLY_GUARD_FEED_STALE_SECONDS", 30.0
 # J5: pause_entries cache refresh interval (seconds) — background thread
 # reads from DB and updates in-memory cache so guard tick never hits DB.
 POLY_PAUSE_CACHE_REFRESH_S = _env_float("POLY_PAUSE_CACHE_REFRESH_S", 0.25)
+# Shared-exposure snapshot publisher cadence (seconds). The cross-venue
+# interlock needs THIS venue's row <5.0s fresh when the peer reserves
+# (local_db._fresh_snapshots), and the trading cycle is 15s nominal but
+# 429-backoff can stretch it to minutes. A state-derived heartbeat keeps the
+# row fresh on the cadence that trades; it costs one local DB write. Must stay
+# below the 5.0s freshness window - the window is the safety property.
+PM_SNAPSHOT_PUBLISH_INTERVAL_S = _env_float("PM_SNAPSHOT_PUBLISH_INTERVAL_S", 2.0)
 PM_TICK_DOLLARS = _env_float("PM_TICK_DOLLARS", 0.01)
 # A13: venue reconciliation (live mode only). Every N cycles, compare internal
 # cash/positions to the venue balance and positions endpoint. A mismatch beyond
@@ -367,6 +384,16 @@ GATES_MIN_EDGE = _env_float("GATES_MIN_EDGE", 0.005)
 GATES_MEASURED_Q = _env_float("GATES_MEASURED_Q", 0.9928)
 GATES_MEASURED_BAND_MIN_CENTS = _env_int("GATES_MEASURED_BAND_MIN_CENTS", 95)
 GATES_MEASURED_BAND_MAX_CENTS = _env_int("GATES_MEASURED_BAND_MAX_CENTS", 99)
+# Measured-losing band, excluded from admission with evidence (operator rule:
+# "a band that measures as losing is removed from admission with its evidence").
+# BOUNDS ARE SET BY THE MEASUREMENT, NOT BY ROUND NUMBERS: the lower bound 10 is
+# the lowest cell in the 10-19c band that measured -49.49% realized ROI (n=11),
+# and the upper bound 29 is the top of the 20-29c band that measured -100.00%
+# (n=3). The earlier 15c lower bound left 10-14c admissible inside a band the
+# same evidence says loses - that was defect D1 in review, corrected here.
+GATES_LOSING_BAND_MIN_CENTS = _env_int("GATES_LOSING_BAND_MIN_CENTS", 10)
+GATES_LOSING_BAND_MAX_CENTS = _env_int("GATES_LOSING_BAND_MAX_CENTS", 29)
+GATES_LOSING_BAND_ENABLED = _env_bool("GATES_LOSING_BAND_ENABLED", True)
 GATES_MEASURED_FLOOR_ENABLED = _env_bool("GATES_MEASURED_FLOOR_ENABLED", False)
 # Taker fee by default (conservative: an exit may cross the book).
 # Set false when every fill and exit is a maker order.
@@ -646,6 +673,27 @@ MODEL_VOL_MAX = _env_float("MODEL_VOL_MAX", 5.00)
 # a conscious decision; scripts/measure_index_basis.py measures them.
 MODEL_INDEX_BIAS_BPS = _env_float("MODEL_INDEX_BIAS_BPS", 0.0)
 MODEL_INDEX_DISPERSION_FRAC = _env_float("MODEL_INDEX_DISPERSION_FRAC", 0.0)
+# Final-minute settlement pricer wiring (scripts/final_minute_pricer.py prices
+# the partly observed BRTI 60-print settlement average). OFF by default: with
+# it off the gbm wrap keeps today's behaviour. Measured on the dry log
+# (2026-12-05, 131 final-minute evals, 7 markets): the locked-share wrap
+# mints median +2.94c of edge (p10 +0.31c, p90 +4.90c, max +10.36c) and 2 of
+# 38 net-positive evals were 100% manufactured. ON replaces that amplification
+# with the pricer; gates.py (the safety net) is untouched either way.
+FINAL_MINUTE_PRICER_ENABLED = _env_bool("FINAL_MINUTE_PRICER_ENABLED", False)
+# Per-second log-volatility clamp for the pricer's realized-sigma source,
+# seeded from our own settlement tape (2026-12-01..04, 139 gap-safe windows):
+# BTC median 5.62e-05/s (p10 3.42e-05, p90 1.33e-04), ETH median 1.52e-04/s
+# (p10 9.03e-05, p90 2.58e-04); window-to-window spread 19-82% annualized.
+# Not env-driven: the clamp is evidence, not a per-env tuning knob.
+FINAL_MINUTE_SIGMA_CLAMP = {
+    "BTC": (3.42e-05, 1.33e-04),
+    "ETH": (9.03e-05, 2.58e-04),
+}
+# Pooled cross-asset p10/p90 (19%..82% annualized = 0.19/sqrt(31536000) ..
+# 0.82/sqrt(31536000) per second) for assets with no measured clamp yet
+# (SOL/XRP/DOGE/BNB/HYPE settlement coverage is the open blocker).
+FINAL_MINUTE_SIGMA_CLAMP_DEFAULT = (3.38e-05, 1.46e-04)
 
 # ═════════════════════════════════════════════════════════════════════
 # HIGH-EV HURDLE (HF backtest, 1,890-combo sweep, papylove/kalshi-15m-data)
@@ -722,9 +770,19 @@ MIN_CASH_ABSOLUTE = _env_float("MIN_CASH_ABSOLUTE", 0.02)
 
 # Sizing parameters — shared between dry (paper) and live modes.
 # PER_TRADE_PCT is the per-trade percentage of cash used for each trade.
-# Default 5% (quarter-Kelly-ish). Live and dry use the SAME value;
-# any .env override applies to both modes uniformly.
-PER_TRADE_PCT = _env_float("PER_TRADE_PCT", 0.05)  # quarter-Kelly-ish, up to 5%
+# MEASURED 2026-12-05 (Alpha, tools/edge_floor_sweep.py --sizing-grid on the
+# 260-row gates tape): the whole-tape all-lose premium is prem% = f% x 21.7, so
+# the directive's <=4%-of-bankroll constraint is satisfiable ONLY at
+# f <= 4%/21.7 = 0.184%. Every fraction >= 0.20% (including 0.25% and the old
+# 5% default) fails it; N>=20 still survives at 0.18% (22/22 trade) and only
+# collapses below ~0.08-0.10% where the cent-grid cash clamp rounds a trade to
+# nothing. The taker path is worse: its per-trade cent-floor drag is 1.70-2.13%
+# of bankroll, so fees bind FIRST on taker and no taker fraction satisfies it at
+# 15-27c entries. This is the only feasible fraction while the constraint is
+# based on whole-tape all-lose; re-base to concurrent-cluster all-lose
+# (clust% = f% x 2.96) and 1% becomes viable - recorded, not assumed.
+# Live and dry use the SAME value; any .env override applies to both uniformly.
+PER_TRADE_PCT = _env_float("PER_TRADE_PCT", 0.0018)  # 0.18%, the DD<=4% bound
 
 # Cash floor — minimum cash remaining after a trade.
 # Same default (70%) for both dry and live; overridden via CASH_FLOOR_PCT env.
@@ -736,6 +794,30 @@ EXPOSURE_CEILING_PCT = _env_float("EXPOSURE_CEILING_PCT", 0.30)
 
 # Absolute cash floor — minimum cash remaining in dollara, never.
 MIN_CASH_ABSOLUTE = _env_float("MIN_CASH_ABSOLUTE", 0.02)
+
+# --- Microstructure bootstrap (small-balance sizing mode) ---
+# Below BOOTSTRAP_BALANCE_THRESHOLD dollars of total portfolio the normal
+# percentage-of-portfolio caps (a 5% per-trade cap on a $12 bankroll is $0.60,
+# which floors to ZERO contracts) starve the account of any admissible trade.
+# Bootstrap replaces the cash-floor/exposure-ceiling/per-trade caps with a
+# single BOOTSTRAP_MAX_FRACTION of available cash, and reports itself in the
+# sizing result so every bootstrap-sized trade is identifiable in evidence.
+# Operator directive 2026-12-05; the external sizing evidence (quarter-Kelly
+# 10-12% expected drawdown vs full-Kelly 50%+, and a 1-2%-per-position
+# standard) is recorded in TASK_LEDGER.MD. Defaults preserve the previous
+# hardcoded 10.00 / 0.50 behaviour exactly.
+BOOTSTRAP_ENABLED = _env_bool("BOOTSTRAP_ENABLED", True)
+# The threshold must cover the ACTUAL account, not a hypothetical one: the
+# measured dry bankrolls are $10.34-$12.96 (and the replay tape used $12.55),
+# so the old hardcoded 10.00 left the real account ABOVE the threshold and the
+# bootstrap never engaged. 25.0 sits above every measured balance with margin.
+BOOTSTRAP_BALANCE_THRESHOLD = _env_float("BOOTSTRAP_BALANCE_THRESHOLD", 25.0)
+# The bootstrap fraction must equal PER_TRADE_PCT's measured bound, not an
+# arbitrary larger share: bootstrap replaces the percentage caps, so a larger
+# fraction here silently re-breaks the drawdown constraint the pair exists to
+# satisfy (0.50 would book a 1099% all-lose premium, 275x the 4% budget).
+# MEASURED 2026-12-05 - see PER_TRADE_PCT for the derivation.
+BOOTSTRAP_MAX_FRACTION = _env_float("BOOTSTRAP_MAX_FRACTION", 0.0018)
 
 # Drawdown halt — percentage drawdown that triggers halt.
 DRAWDOWN_HALT_PCT = _env_float("DRAWDOWN_HALT_PCT", 0.08)
@@ -785,6 +867,10 @@ MAX_POSITION_TOTAL_PCT = _env_float("MAX_POSITION_TOTAL_PCT", 0.30)
 KELLY_FRACTION = _env_float("KELLY_FRACTION", 0.25)
 # Minimum EV edge after fees required to trade (5% = 0.05).
 MIN_EV_EDGE_PCT = _env_float("MIN_EV_EDGE_PCT", 0.05)
+# Minimum ROI after fees required to trade (5% = 0.05).
+# ROI = net_ev / price_dollars; guards against positive-EV trades that
+# tie up too much capital per cent of expected edge.
+MIN_ROI_PCT = _env_float("MIN_ROI_PCT", 0.05)
 # Maximum spread in cents for liquidity protection (reject wide-spread orders).
 MAX_SPREAD_CENTS = _env_int("MAX_SPREAD_CENTS", 10)
 # Minimum orderbook depth (contracts) on the side we're buying for liquidity check.
@@ -1292,9 +1378,35 @@ def validate_bands():
         errors.append(
             f"MIN_EV_EDGE_PCT ({MIN_EV_EDGE_PCT}) must be in [0, 1]."
         )
+    if not 0.0 <= MIN_ROI_PCT <= 1.0:
+        errors.append(
+            f"MIN_ROI_PCT ({MIN_ROI_PCT}) must be in [0, 1]."
+        )
+    # The edge floor is evaluated NET of venue fees (signals.py:
+    # edge_cents(p, ask, fee) = p*100 - ask - fee, then `edge <
+    # MODEL_MIN_EDGE_CENTS` rejects), so 0.0 admits every fee-breakeven
+    # candidate with no buffer for adverse selection or model-calibration
+    # noise. Dry runs warn (flat evidence gathering may be legitimate); a
+    # live start refuses rather than trade a zero buffer.
+    if MODEL_MIN_EDGE_CENTS <= 0.0:
+        msg = (f"MODEL_MIN_EDGE_CENTS ({MODEL_MIN_EDGE_CENTS}) is <= 0.0; a "
+               f"fee-net edge needs a positive adverse-selection buffer "
+               f"(set >= 1.5)")
+        if DRY_RUN:
+            log.warning(msg + "; dry run continues")
+        else:
+            errors.append(msg)
     if not 0 < MAX_SPREAD_CENTS < 100:
         errors.append(
             f"MAX_SPREAD_CENTS ({MAX_SPREAD_CENTS}) must be in (0, 100)."
+        )
+    if not 0.0 < BOOTSTRAP_BALANCE_THRESHOLD:
+        errors.append(
+            f"BOOTSTRAP_BALANCE_THRESHOLD ({BOOTSTRAP_BALANCE_THRESHOLD}) must be > 0."
+        )
+    if not 0.0 < BOOTSTRAP_MAX_FRACTION <= 1.0:
+        errors.append(
+            f"BOOTSTRAP_MAX_FRACTION ({BOOTSTRAP_MAX_FRACTION}) must be in (0, 1]."
         )
     if MIN_DEPTH_CONTRACTS < 0:
         errors.append(

@@ -17,6 +17,7 @@ Read-only. No orders are placed anywhere.
 
 from __future__ import annotations
 
+import json
 import bisect
 import logging
 import re
@@ -514,14 +515,104 @@ def discover_kalshi_events(series: Tuple[str, ...] = ("KXBTCD", "KXETHD", "KXBTC
             log.warning("kalshi events %s failed: %s", s, e)
     return out
 
-def candidate_pm_slugs(asset: str, expiry_et: datetime) -> List[str]:
-    """Slug guesses for the Polymarket ladder that expires at the same ET time.
+def list_pm_slugs(asset: str, expiry_et: datetime,
+                  timeout: int = 20) -> tuple[List[str], str]:
+    """HARVEST Polymarket market slugs from the venue's own event -> markets list.
 
-    The first guess is the 15M up/down market whose window ends at expiry_et
-    (cpc- market slug; verified live 2026-11-21). Against a ladder event that
-    guess resolves to a one-rung ladder, which three_way rejects on the
-    strike, so it never produces a bogus pair.
+    Returns (slugs, source) where source is one of "listed", "listed_empty",
+    "list_unavailable" or "list_error" - a DISTINGUISHABLE outcome, because a
+    harvest that silently returns [] is indistinguishable from "the venue has no
+    such market" and would be read as a real absence.
+
+    WHY THIS EXISTS (research round 32; provenance in goal_objective.txt), and
+    what OUR OWN probe of the venue refuted in the obvious version of it:
+      * The live unit's log shows ".../cpcsol-sol-above-hr-2026-12-05-2300z-{53,
+        52,51,50}/bbo" -> 404 Not Found, then 429 Too Many Requests on the calls
+        that mattered. The published guidance is direct: "Enumeration that
+        invents random ids is noisy. Prefer candidates harvested from authorized
+        responses: List endpoints, Create responses, Search results."
+      * REFUTED FOR THIS VENUE'S /v1/markets: probed live 2026-12-05, that list
+        returns 200 rows of which ALL 200 are category=sports and the first page
+        is NFL fixtures from November 2025 - it does not surface crypto at all.
+        So harvesting from it returns "listed_empty" for every crypto request,
+        which would be read as "the venue has no crypto market" and is false.
+      * THE PATH THAT WORKS, verified live the same minute: /v1/search?query=SOL
+        returns events including "sol-above-hr-2026-12-05-2300z"
+        (active=true, category=crypto), and /v1/events/slug/<that event> returns
+        event.markets[] carrying the REAL market slugs - e.g.
+        "cpcsol-sol-above-hr-2026-12-05-2300z-61", with the true strike set. The
+        404s were strikes BEYOND that set, enumerated by guesswork.
+    So the harvest is: search for the asset's events on the expiry date, then
+    read each event's own markets[] - no identifier is invented.
     """
+    try:
+        from polymarket_us_client import _get_unauth_client  # type: ignore
+        client = _get_unauth_client()
+    except Exception:
+        return [], "list_unavailable"
+
+    def _as_dict(payload):
+        if isinstance(payload, str):
+            try:
+                return json.loads(payload)
+            except ValueError:
+                return {}
+        return payload or {}
+
+    want = asset.lower()
+    day = expiry_et.strftime("%Y-%m-%d")
+    ymd = expiry_et.strftime("%Y%m%d")
+    slugs: List[str] = []
+    saw_event = False
+    for q in ("%s-above" % want, "%s-updown" % want, want):
+        try:
+            res = _as_dict(client.get("/v1/search", query={"query": q},
+                                      authenticated=False))
+        except Exception as exc:
+            log.debug("pm search %r failed: %s", q, exc)
+            continue
+        for ev in (res.get("events") or [])[:10]:
+            slug = str(ev.get("slug") or "")
+            if not slug or (day not in slug and ymd not in slug):
+                continue
+            saw_event = True
+            try:
+                det = _as_dict(client.get("/v1/events/slug/%s" % slug, query={},
+                                          authenticated=False))
+            except Exception as exc:
+                log.debug("pm event %s failed: %s", slug, exc)
+                continue
+            for m in ((det.get("event") or {}).get("markets") or []):
+                ms = str(m.get("slug") or "")
+                if ms:
+                    slugs.append(ms)
+        if slugs:
+            break
+    slugs = sorted(set(slugs))
+    if slugs:
+        return slugs, "listed"
+    return [], ("listed_empty" if saw_event else "list_error")
+
+
+def candidate_pm_slugs(asset: str, expiry_et: datetime,
+                       use_listing: bool = True) -> List[str]:
+    """Market slugs for the Polymarket ladder that expires at the same ET time.
+
+    PREFERS THE HARVEST (list_pm_slugs) over construction. The guessed form is
+    kept only as a fallback for when the listing is unavailable, and the caller
+    logs the source - because a guessed slug that 404s costs a rate-limit slot
+    (measured: the live unit burned 429s on exactly this), while a harvested slug
+    is one the venue has already told us exists.
+    """
+    if use_listing:
+        harvested, source = list_pm_slugs(asset, expiry_et)
+        if harvested:
+            log.info("polymarket slugs: %d harvested from the venue (source=%s)",
+                     len(harvested), source)
+            return harvested
+        log.warning("polymarket slug harvest returned nothing (source=%s); "
+                    "falling back to constructed guesses, which 404 when the "
+                    "guess is wrong and cost rate-limit slots", source)
     name = "bitcoin" if asset == "BTC" else "ethereum"
     month = expiry_et.strftime("%B").lower()
     base = f"{name}-above-on-{month}-{expiry_et.day}-{expiry_et.year}"
