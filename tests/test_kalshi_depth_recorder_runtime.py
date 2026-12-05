@@ -470,3 +470,59 @@ def test_heartbeat_reports_the_recorder_mode():
     assert "mode=standby" in MOD.heartbeat_fields(rec, 0, 0)
     rec.standby = False
     assert "mode=primary" in MOD.heartbeat_fields(rec, 0, 0)
+
+
+def test_l2_enabled_still_writes_the_book_series(tmp_path, monkeypatch):
+    """L2 is additional, never instead. A unit with KALSHI_L2_RECORD=1 used
+    to stop writing book_*.jsonl while the heartbeat counted l2 rows as
+    "books" and reported health (measured live 2026-12-05)."""
+    monkeypatch.setattr(MOD, "OUT_DIR", str(tmp_path))
+    monkeypatch.setattr(MOD, "L2_RECORD", True)
+    rec = MOD.Recorder()
+    msg = {"market_ticker": "KXBTC15M-26DEC050430-30",
+           "yes_dollars_fp": [["0.50", "10.00"]],
+           "no_dollars_fp": [["0.50", "10.00"]]}
+    MOD.record_book_msg(rec, "orderbook_snapshot", msg, 1000)
+    book = list(tmp_path.glob("book_*.jsonl"))
+    l2 = list(tmp_path.glob("l2_*.jsonl"))
+    assert book and l2, "both series must exist"
+    assert rec.books_logged == 1 and rec.l2_logged == 1
+    for fp in list(book) + list(l2):
+        rec.files.clear()  # close handles before the tmp dir is removed
+        break
+    for fh in rec.files.values():
+        fh.close()
+    rec.files.clear()
+
+
+def test_the_heartbeat_separates_book_and_l2_counts():
+    rec = MOD.Recorder()
+    rec.books_logged = 7
+    rec.l2_logged = 11
+    line = MOD.heartbeat_fields(rec, 0, 0)
+    assert "books_logged=7" in line and "l2_logged=11" in line
+
+
+def test_get_snapshot_is_the_documented_resync_shape():
+    """docs.kalshi.com/websockets/orderbook-updates: on a seq gap request
+    get_snapshot for all subscribed markets; the socket stays up."""
+    p = MOD.update_payload(1, ["B", "A"], "get_snapshot", 3)
+    assert p["cmd"] == "update_subscription"
+    assert p["params"]["action"] == "get_snapshot"
+    assert p["params"]["market_tickers"] == ["A", "B"]
+    assert p["params"]["sids"] == [1]
+
+
+def test_heartbeat_reports_snapshot_resyncs():
+    rec = MOD.Recorder()
+    rec.snapshot_resyncs = 2
+    assert "snap_resyncs=2" in MOD.heartbeat_fields(rec, 0, 0)
+
+
+def test_gap_action_resyncs_the_book_but_reconnects_the_trade_channel():
+    """A book gap is repaired in place; a trade gap has no in-place repair
+    (and clearing the book for it would be a needless hole)."""
+    assert MOD.gap_action(1, 1, 1) == "resync"
+    assert MOD.gap_action(2, 1, 1) == "reconnect"   # trade sid
+    assert MOD.gap_action(1, None, 1) == "reconnect"
+    assert MOD.gap_action(1, 1, MOD.MAX_SNAPSHOT_RESYNCS + 1) == "reconnect"

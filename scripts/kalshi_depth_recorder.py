@@ -145,6 +145,7 @@ OUT_DIR = os.environ.get("KALSHI_DEPTH_OUT_DIR", "/tmp/opencode/collected/kalshi
 SERIES = ["KXBTC15M", "KXETH15M"]
 REFRESH_S = 300
 SILENCE_S = 60
+MAX_SNAPSHOT_RESYNCS = 5  # per connection, then a reconnect is the safer path
 HEARTBEAT_S = 60
 
 # L2 capture: record the FULL reconstructed ladder (every level per side) on
@@ -205,6 +206,7 @@ class Recorder:
         self.books = {}  # ticker -> {"yes": {cents: size}, "no": {...}}
         self.files = {}
         self.books_logged = 0
+        self.l2_logged = 0
         self.trades_logged = 0
         self.seq_gaps = 0
         self.last_data_ms = 0      # last data message, across connections
@@ -220,6 +222,7 @@ class Recorder:
         # the tape can never contain a duplicate row from two writers.
         self.standby = False
         self.promoted_ms = None
+        self.snapshot_resyncs = 0   # seq gaps repaired without a reconnect
         self.tick_count = 0
         self._size_checked = {}  # (series, kind) -> ms of the last getsize
         # GAP 2026-12-04: books_logged/trades_logged used to count rows the
@@ -385,7 +388,7 @@ class Recorder:
             "ts_ms": msg.get("ts_ms"),
         }
         if self._write(series, "l2", rec):
-            self.books_logged += 1
+            self.l2_logged += 1
 
     def log_book(self, ticker, recv_ms):
         series = self._series(ticker)
@@ -532,6 +535,33 @@ class Reconnect(Exception):
     pass
 
 
+def gap_action(sid, book_sid, resyncs, cap=MAX_SNAPSHOT_RESYNCS):
+    """A book gap is repairable in place with get_snapshot; the trade
+    channel has no documented in-place repair, so a trade gap reconnects
+    (a get_snapshot there would clear the book for nothing)."""
+    if book_sid is None or sid != book_sid or resyncs > cap:
+        return "reconnect"
+    return "resync"
+
+
+def record_book_msg(rec, typ, msg, recv_ms):
+    """Apply one book message and write BOTH series.
+
+    The old if/else made L2 a replacement for the L1 book tape, so a unit
+    with KALSHI_L2_RECORD=1 stopped writing book_*.jsonl entirely while the
+    heartbeat (which counted l2 rows as "books") still reported health.
+    Measured 2026-12-05: the promoted primary's book file was dead for
+    minutes while it reported 422 books/s.
+    """
+    if typ == "orderbook_snapshot":
+        rec.apply_snapshot(msg)
+    elif not rec.apply_delta(msg):
+        return
+    rec.log_book(msg["market_ticker"], recv_ms)
+    if L2_RECORD:
+        rec.log_l2(msg, recv_ms)
+
+
 async def run_connection(rec, tickers, deadline_ms):
     headers = ws_auth_headers()
     if not headers:
@@ -642,21 +672,28 @@ async def run_connection(rec, tickers, deadline_ms):
                 exp = last_seq.get(sid)
                 if exp is not None and seq != exp + 1:
                     rec.seq_gaps += 1
-                    log("SEQ_GAP sid=%s expected=%d got=%s" % (sid, exp + 1, seq))
-                    raise Reconnect("seq_gap")
+                    rec.snapshot_resyncs += 1
+                    book_sid = sids.get("orderbook_delta")
+                    action = gap_action(sid, book_sid, rec.snapshot_resyncs)
+                    log("SEQ_GAP sid=%s expected=%d got=%s action=%s resync=%d"
+                        % (sid, exp + 1, seq, action, rec.snapshot_resyncs))
+                    # docs.kalshi.com/websockets/orderbook-updates: "If you
+                    # detect a gap, request get_snapshot for all subscribed
+                    # markets". A reconnect also resyncs but costs the whole
+                    # connection; get_snapshot keeps the socket and replaces
+                    # the book from the venue's own snapshot. Cap the retries
+                    # so a broken subscription still escalates to a reconnect.
+                    if action == "reconnect":
+                        raise Reconnect("seq_gap")
+                    rec.books.clear()  # never apply a delta to a stale book
+                    await ws.send(json.dumps(
+                        update_payload(book_sid, current, "get_snapshot",
+                                       req_id=3)))
+                    last_seq.pop(sid, None)
+                    continue
                 last_seq[sid] = seq
-            if typ == "orderbook_snapshot":
-                rec.apply_snapshot(m["msg"])
-                if L2_RECORD:
-                    rec.log_l2(m["msg"], recv_ms)
-                else:
-                    rec.log_book(m["msg"]["market_ticker"], recv_ms)
-            elif typ == "orderbook_delta":
-                if rec.apply_delta(m["msg"]):
-                    if L2_RECORD:
-                        rec.log_l2(m["msg"], recv_ms)
-                    else:
-                        rec.log_book(m["msg"]["market_ticker"], recv_ms)
+            if typ in ("orderbook_snapshot", "orderbook_delta"):
+                record_book_msg(rec, typ, m["msg"], recv_ms)
             elif typ == "trade":
                 rec.log_trade(m["msg"], recv_ms)
 
@@ -671,12 +708,15 @@ def heartbeat_fields(rec, last_b, last_t):
     age_s = ((now_ms() - rec.last_write_ms) / 1000.0
              if rec.last_write_ms else -1.0)
     return (
-        "HEARTBEAT books_logged=%d trades_logged=%d books/s=%.1f trades/s=%.1f "
-        "mode=%s seq_gaps=%d gaps=%d gap_max_ms=%d refreshes=%d resyncs=%d "
+        "HEARTBEAT books_logged=%d trades_logged=%d l2_logged=%d "
+        "books/s=%.1f trades/s=%.1f "
+        "mode=%s seq_gaps=%d snap_resyncs=%d gaps=%d gap_max_ms=%d "
+        "refreshes=%d resyncs=%d "
         "tickers=%d row_age_s=%.1f write_fails=%d"
-        % (rec.books_logged, rec.trades_logged, bps, tps,
+        % (rec.books_logged, rec.trades_logged, rec.l2_logged, bps, tps,
            "standby" if rec.standby else "primary", rec.seq_gaps,
-           rec.gaps, rec.gap_max_ms, rec.refreshes, rec.resyncs,
+           rec.snapshot_resyncs, rec.gaps, rec.gap_max_ms, rec.refreshes,
+           rec.resyncs,
            rec.tick_count, age_s, rec.write_fails)
     )
 
