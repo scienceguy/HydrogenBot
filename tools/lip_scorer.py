@@ -217,6 +217,133 @@ def rank_surface(rows, books_by_id, quotes, unexcluded_share=1.0):
     return out
 
 
+# ------------------------------------------- retail payout economics ----
+# The three lessons from the nickbitzis/kalshi-maker post-mortem (recorded
+# 2026-12-04/05): model the PAYOUT RULES, not just the scoring rule; market
+# selection beats quote placement; paper fills understate adverse selection.
+# Sources: the post-mortem's two live runs (modeled ~$310/day vs $6.69 actual
+# in 24h, ~$2/day at the $220 72h cap) and the venue's $1 per-period minimum
+# already recorded in this module's docstring (POLY_MIN_PAYOUT_USD and the
+# Kalshi CFTC filing line "$10-$10,000/business day"). The 4x timing haircut
+# is the post-mortem's own accounting of timing + minimum; it is a PARAMETER,
+# never silently baked into a score.
+PAYOUT_MIN_PER_PERIOD_USD = 1.0
+TIMING_HAIRCUT_DEFAULT = 0.25  # post-mortem: rules cut real rewards ~4x
+NEWS_FAMILIES = ("politics", "elections")  # news-driven: adverse selection lives here
+
+
+def visible_score_at_reference(share_ref, size_ref):
+    """Visible book score implied by a reference-size run: share = s / (s + V)."""
+    if share_ref is None or size_ref is None or size_ref <= 0:
+        return None
+    if share_ref <= 0.0 or share_ref >= 1.0:
+        return None
+    return size_ref * (1.0 - share_ref) / share_ref
+
+
+def share_at_size(share_ref, size_ref, our_size):
+    """Rescale a reference-size score share to OUR quoting size.
+
+    Reward score is linear in resting size at a fixed tick distance, so
+    share(our) = our / (our + V) with V the implied visible score. Callers
+    that cannot derive V fall back to the reference share (an upper bound).
+    """
+    v = visible_score_at_reference(share_ref, size_ref)
+    if v is None or our_size is None or our_size < 0:
+        return share_ref
+    return our_size / (our_size + v)
+
+
+def payout_adjusted_per_period(reward_per_period_usd,
+                               min_payout_usd=PAYOUT_MIN_PER_PERIOD_USD,
+                               timing_haircut=1.0):
+    """Apply the payout RULES: a per-period minimum, then a timing haircut.
+
+    A period reward below the minimum pays nothing (the venue's $1 rule); the
+    haircut models payout timing (post-mortem ~4x). Returns dollars paid.
+    """
+    if reward_per_period_usd is None or reward_per_period_usd <= 0.0:
+        return 0.0
+    paid = reward_per_period_usd if reward_per_period_usd >= min_payout_usd else 0.0
+    return paid * timing_haircut
+
+
+def event_date_from_market_id(market_id):
+    """Derive the event expiry from the ticker suffix (e.g.
+    'KXBNBMINMON-BNB-26DEC31-48000' -> date(2026, 12, 31)).
+
+    Derived from the recorded ticker convention (KXBTC15M-26DEC041745-45 =
+    Dec-4 17:45 ET), not from any venue field; None when unparseable.
+    """
+    if not market_id or "-" not in market_id:
+        return None
+    parts = market_id.split("-")
+    if len(parts) < 3:
+        return None
+    token = parts[-2]
+    months = {"JAN": 1, "FEB": 2, "MAR": 3, "APR": 4, "MAY": 5, "JUN": 6,
+              "JUL": 7, "AUG": 8, "SEP": 9, "OCT": 10, "NOV": 11, "DEC": 12}
+    try:
+        yy = int(token[0:2])
+        mon = months[token[2:5].upper()]
+        dd = int(token[5:7])
+    except (ValueError, KeyError, IndexError):
+        return None
+    return datetime.date(2000 + yy, mon, dd)
+
+
+def select_markets(rows, now=None, min_per_period_usd=2.0, skip_close_days=7,
+                   timing_haircut=TIMING_HAIRCUT_DEFAULT, our_size=None):
+    """Apply the post-mortem's market-selection rules to a ranked surface.
+
+    rows: normalized rows carrying market_id, series_id, family,
+          reward_per_day_usd and period_days (scripts/lip_programs.py shape).
+    Returns (kept, rejected) with a reason per rejected row:
+      news family       - Politics/Elections are news-driven (skip)
+      closes soon       - event expiry within skip_close_days of now
+      under minimum     - payout-adjusted per-period reward under min_per_period_usd
+      duplicate event   - one market per event (series + event expiry); the best
+                          reward_per_day row per event survives
+    Reward shares are rescaled to our_size when the row carries
+    share_at_reference plus reference_size.
+    """
+    now = now or datetime.date(2026, 12, 5)
+    if isinstance(now, str):
+        now = datetime.date.fromisoformat(now[:10])
+    kept, rejected = [], []
+    by_event = {}
+    for row in rows:
+        rid = row.get("market_id", "")
+        fam = (row.get("family") or "").lower()
+        if any(f in fam for f in NEWS_FAMILIES):
+            rejected.append({"market_id": rid, "reason": "news family"})
+            continue
+        ev_date = event_date_from_market_id(rid)
+        if ev_date is not None and (ev_date - now).days < skip_close_days:
+            rejected.append({"market_id": rid, "reason": "closes soon (%s, %dd)"
+                             % (ev_date.isoformat(), (ev_date - now).days)})
+            continue
+        per_period = (row.get("reward_per_day_usd") or 0.0) * (row.get("period_days") or 0.0)
+        if our_size is not None:
+            per_period *= share_at_size(row.get("share_at_reference"),
+                                        row.get("reference_size"), our_size)
+        adj = payout_adjusted_per_period(per_period, timing_haircut=timing_haircut)
+        if adj < min_per_period_usd:
+            rejected.append({"market_id": rid, "reason": "under $%.2f/period (adj $%.4f)"
+                             % (min_per_period_usd, adj)})
+            continue
+        key = (row.get("series_id") or rid, ev_date)
+        prev = by_event.get(key)
+        if prev is None or (row.get("reward_per_day_usd") or 0.0) > (prev.get("reward_per_day_usd") or 0.0):
+            if prev is not None:
+                rejected.append({"market_id": prev["market_id"], "reason": "duplicate event"})
+            by_event[key] = dict(row, adj_per_period_usd=adj)
+        else:
+            rejected.append({"market_id": rid, "reason": "duplicate event"})
+    kept = sorted(by_event.values(), key=lambda r: -r.get("adj_per_period_usd", 0.0))
+    return kept, rejected
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--surface", required=True,

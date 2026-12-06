@@ -2,18 +2,28 @@
 
 Kalshi rule: reference-price walk, discount^k per side, share arithmetic.
 Polymarket rule: ((v - s) / v)^2 * size, two-sided minimum, $1 payout floor.
+Retail payout economics: share rescale, $1 per-period minimum, timing
+haircut, event-date parse and the post-mortem selection rules.
 """
+import datetime
+
 import pytest
 
 from tools.lip_scorer import (
     HOLDING_REWARD_ANNUAL_PCT,
     MAKER_REBATE_BPS_BY_CATEGORY,
+    TIMING_HAIRCUT_DEFAULT,
+    event_date_from_market_id,
     kalshi_reference_price,
     kalshi_side,
+    payout_adjusted_per_period,
     poly_adjusted_midpoint,
     poly_side,
     rank_surface,
     score_market,
+    select_markets,
+    share_at_size,
+    visible_score_at_reference,
 )
 
 # A resting ladder, best-first, in dollars.
@@ -216,3 +226,82 @@ def test_poly_family_rebate_lookup_crypto():
     prog = dict(P_PROG, family="crypto,15m")
     out = score_market("polymarket", prog, P_BOOK, {"yes": (0.51, 100.0)})
     assert out["maker_rebate_bps"] == 2000
+
+# ------------------------------------- retail payout economics (2026-12-05) ----
+# nickbitzis/kalshi-maker post-mortem lessons, modelled against the ranked
+# surface (share = s/(s+V), $1 per-period minimum, ~4x timing haircut) and our
+# own measured maker markout (-6.08c/contract, tools/honest_fill_simulator on
+# KXETH15M, 25 fills).
+def test_visible_score_at_reference_roundtrip():
+    # share 0.4317 at size 1000 -> V = 1000*(1-s)/s, and s/(s+V) == share
+    v = visible_score_at_reference(0.4317, 1000.0)
+    assert v == pytest.approx(1000.0 * (1 - 0.4317) / 0.4317)
+    assert share_at_size(0.4317, 1000.0, 1000.0) == pytest.approx(0.4317)
+
+
+def test_share_at_size_is_smaller_at_retail_size():
+    v_share = share_at_size(0.4317, 1000.0, 25.0)
+    far_share = share_at_size(0.0311, 1000.0, 25.0)
+    assert v_share == pytest.approx(25.0 / (25.0 + 1000.0 * (1 - 0.4317) / 0.4317))
+    assert v_share > far_share
+
+
+def test_share_at_size_falls_back_when_unresolvable():
+    assert share_at_size(None, 1000.0, 25.0) is None
+    assert share_at_size(1.0, 1000.0, 25.0) == 1.0
+
+
+def test_payout_minimum_zeroes_sub_dollar_periods():
+    assert payout_adjusted_per_period(0.99) == 0.0
+    assert payout_adjusted_per_period(1.0) == 1.0
+    assert payout_adjusted_per_period(0.0) == 0.0
+
+
+def test_payout_timing_haircut_applies_after_minimum():
+    assert payout_adjusted_per_period(8.0, timing_haircut=TIMING_HAIRCUT_DEFAULT) == 2.0
+    assert payout_adjusted_per_period(8.0, timing_haircut=1.0) == 8.0
+
+
+def test_event_date_parsed_from_ticker_suffix():
+    assert event_date_from_market_id("KXBNBMINMON-BNB-26DEC31-48000") == datetime.date(2026, 12, 31)
+    assert event_date_from_market_id("KXTXOIL-27MAR31-T5.8") == datetime.date(2027, 3, 31)
+    assert event_date_from_market_id("garbage") is None
+
+
+def _family_row(mid, per_day, days, series=None, family="crypto", share=None):
+    return {"market_id": mid, "series_id": series or mid.split("-")[0], "family": family,
+            "reward_per_day_usd": per_day, "period_days": days,
+            "share_at_reference": share, "reference_size": 1000.0}
+
+
+def test_select_markets_skips_news_family_and_close_soon():
+    rows = [_family_row("KXSEC-X-26DEC31-1", 100.0, 4.0, family="politics"),
+            _family_row("KXNEWYEAR-26DEC07-1", 100.0, 4.0)]
+    kept, rejected = select_markets(rows, now="2026-12-05", min_per_period_usd=2.0)
+    assert kept == []
+    reasons = {r["market_id"]: r["reason"] for r in rejected}
+    assert reasons["KXSEC-X-26DEC31-1"] == "news family"
+    assert reasons["KXNEWYEAR-26DEC07-1"].startswith("closes soon")
+
+
+def test_select_markets_one_per_event_keeps_best():
+    rows = [_family_row("KXSERIES-26DEC31-A", 10.0, 4.0),
+            _family_row("KXSERIES-26DEC31-B", 20.0, 4.0)]
+    kept, rejected = select_markets(rows, now="2026-12-05", min_per_period_usd=2.0,
+                                    timing_haircut=1.0)
+    assert [r["market_id"] for r in kept] == ["KXSERIES-26DEC31-B"]
+    assert any(r["reason"] == "duplicate event" for r in rejected)
+
+
+def test_select_markets_retail_size_fails_the_two_dollar_floor():
+    # the real ranked family market: $11.02/day at share 0.4317 and size 1000
+    row = _family_row("KXBNBMINMON-BNB-26DEC31-48000", 25.5349, 3.9162,
+                      series="KXBNBMINMON", share=0.4317)
+    kept, rejected = select_markets(rows=[row], now="2026-12-05", min_per_period_usd=2.0,
+                                    timing_haircut=TIMING_HAIRCUT_DEFAULT, our_size=25)
+    assert kept == []
+    assert rejected[0]["reason"].startswith("under $2.00/period")
+    # at the reference size the same row would have cleared the floor
+    kept_ref, _ = select_markets(rows=[row], now="2026-12-05", min_per_period_usd=2.0,
+                                 timing_haircut=TIMING_HAIRCUT_DEFAULT, our_size=1000)
+    assert [r["market_id"] for r in kept_ref] == ["KXBNBMINMON-BNB-26DEC31-48000"]
