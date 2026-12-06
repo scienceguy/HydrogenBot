@@ -181,6 +181,38 @@ log = logging.getLogger("poly_us_trader")
 _SCAN_PAGE_SIZE = 100
 _SCAN_MAX_PAGES = 10
 
+# == Alpha 429 remedy (b): TTL on the two /v1/markets list calls ==
+# Measured on the 60-min AFTER journal (66 cycles): the crypto list and the
+# general list in scan_markets are 1,321 of 3,962 venue GETs = 22.0/min =
+# 33% of all traffic (20 calls per cycle). The same journal's events path
+# (search_events/get_event_by_slug) is 11.9/min and carries the near-expiry
+# rows, so it is deliberately NOT throttled. On the real 1,500-row tree NO
+# row expires within 240 min and 100% of admitted opportunities are day
+# markets at 702-738 min (11.7-12.3h) left, so 300s ages the tree by
+# 0.68-0.71% of the remaining life of any row it can still admit; a row that
+# does expire inside the TTL is still surfaced by the events path below.
+_DISCOVERY_TTL_SECONDS = float(getattr(config, "POLY_DISCOVERY_TTL_SECONDS", 300))
+_discovery_lists_cache: dict = {}
+_discovery_lists_lock = threading.Lock()
+
+
+def _discovery_lists_get() -> Optional[dict]:
+    """Merged crypto+general list tree, or None when absent or older than the TTL."""
+    with _discovery_lists_lock:
+        hit = _discovery_lists_cache.get("tree")
+        if hit is None:
+            return None
+        stored_at, tree = hit
+        if (time.monotonic() - stored_at) > _DISCOVERY_TTL_SECONDS:
+            _discovery_lists_cache.pop("tree", None)
+            return None
+        return tree
+
+
+def _discovery_lists_put(tree: dict) -> None:
+    with _discovery_lists_lock:
+        _discovery_lists_cache["tree"] = (time.monotonic(), tree)
+
 # A9: run-path lock retries (systemd restart races); --reset uses a single try.
 _LOCK_ATTEMPTS = 5
 
@@ -266,21 +298,74 @@ def _book_yes_prices(book: dict):
         return None, None
 
 
+# == Alpha 429 remedy (a): per-slug BBO TTL cache in front of the REST
+# fallback. ====================================================
+# Measured on the 60-min AFTER journal (66 cycles): 58.5% of all bbo polls
+# (1,010/1,727) are intra-cycle same-slug repeats (25.8 polls/cycle over 10.7
+# slugs) and 64.1% of the 551 recorded 429s are those repeats, so the cache
+# deletes repeat traffic without touching the scan. The measured re-poll gaps
+# are p10=1.0s p50=9.0s p90=38.0s: a 5.0s TTL removes 286 of the 1,010
+# repeats (16.6% of all bbo polls, 39 of the 551 429s).
+# The cache key is the slug: the venue's /bbo response carries the whole book
+# (yes bid/ask, from which the NO side is derived), so a (slug, side) key
+# would hold two copies of one response.
+# Quote-age bound: at adj_sigma 0.80 annualised, a 5.0s move is
+# 0.80*sqrt(5.0/31,536,000) = 3.2e-4 = 0.032% of price (0.030c at 95c),
+# sub-tick on the cent grid for the admitted day-market band at 702-738 min
+# (11.7-12.3h) to expiry, whose own remaining vol is 8.5e-3. Only a 200 with
+# a readable quote populates the cache: a 429 or an unreadable book leaves
+# the entry absent, so the next call retries the venue instead of inheriting
+# a failure for the TTL. An entry older than the TTL is dropped on read, so
+# the cache never serves a stale quote into a fill path. The WS stream (L4/
+# S-7) is preferred above and bypasses the cache entirely; this cache only
+# serves while the stream is down.
+_BBO_TTL_SECONDS = float(getattr(config, "POLY_BBO_TTL_SECONDS", 5.0))
+_bbo_ttl_cache: dict = {}
+_bbo_ttl_lock = threading.Lock()
+
+
+def _bbo_ttl_get(slug: str) -> Optional[tuple]:
+    """Cached REST quote for a slug, or None when absent or older than the TTL."""
+    with _bbo_ttl_lock:
+        hit = _bbo_ttl_cache.get(slug)
+        if hit is None:
+            return None
+        stored_at, quote = hit
+        if (time.monotonic() - stored_at) > _BBO_TTL_SECONDS:
+            _bbo_ttl_cache.pop(slug, None)
+            return None  # never serve a quote older than the TTL
+        return quote
+
+
+def _bbo_ttl_put(slug: str, quote: tuple) -> None:
+    with _bbo_ttl_lock:
+        _bbo_ttl_cache[slug] = (time.monotonic(), quote)
+
+
 def _bbo_for_slug(slug: str) -> tuple[Optional[float], Optional[float]]:
     """Return (yes_bid, yes_ask) for a slug from the WebSocket stream cache,
-    falling back to REST get_market_book() when the stream is unavailable or
-    has no data for the slug. L4: streaming price feed with REST fallback."""
+    falling back to a TTL-cached REST get_market_book() when the stream is
+    unavailable or has no data for the slug. L4: streaming price feed with
+    REST fallback; Alpha 429 remedy (a): the REST fallback is TTL-cached."""
     stream = poly_us_stream.get_poly_stream()
     if stream is not None and stream.is_connected():
         bbo = stream.get_bbo(slug)
         if bbo is not None and (bbo.yes_bid is not None or bbo.yes_ask is not None):
             return bbo.yes_bid, bbo.yes_ask
+    hit = _bbo_ttl_get(slug)
+    if hit is not None:
+        return hit
     # REST fallback (same shape as _book_yes_prices input)
+    book, ok = {}, False
     try:
         book = polymarket_us_client.get_market_book(slug)
+        ok = True
     except Exception:
         book = {}
-    return _book_yes_prices(book)
+    quote = _book_yes_prices(book)
+    if ok and (quote[0] is not None or quote[1] is not None):
+        _bbo_ttl_put(slug, quote)
+    return quote
 
 
 def _bbo_for_slug_cached(slug: str) -> tuple[Optional[float], Optional[float]]:
@@ -1762,18 +1847,28 @@ class PolyUSPaperTrader:
         if not self.client:
             return []
         markets_by_slug = {}
-        # 1. Fetch active crypto price markets (paginated)
-        for m in self._paged_market_list({"active": "true", "closed": "false",
-                                          "categories": "crypto"}):
-            slug = m.get("slug")
-            if slug:
-                markets_by_slug[slug] = m
+        # 1+2. Crypto and general /v1/markets lists, TTL-cached as one merged
+        # tree (Alpha 429 remedy (b); see _discovery_lists_get). Within the
+        # TTL both list calls are skipped and the cached tree is reused; past
+        # it both re-fetch. The events path below is never throttled, so a
+        # row expiring inside the TTL is still surfaced there.
+        cached_tree = _discovery_lists_get()
+        if cached_tree is not None:
+            markets_by_slug = dict(cached_tree)
+        else:
+            # 1. Fetch active crypto price markets (paginated)
+            for m in self._paged_market_list({"active": "true", "closed": "false",
+                                              "categories": "crypto"}):
+                slug = m.get("slug")
+                if slug:
+                    markets_by_slug[slug] = m
 
-        # 2. Fetch general active markets (paginated)
-        for m in self._paged_market_list({"active": "true", "closed": "false"}):
-            slug = m.get("slug")
-            if slug:
-                markets_by_slug[slug] = m
+            # 2. Fetch general active markets (paginated)
+            for m in self._paged_market_list({"active": "true", "closed": "false"}):
+                slug = m.get("slug")
+                if slug:
+                    markets_by_slug[slug] = m
+            _discovery_lists_put(markets_by_slug)
 
         # 3. Fetch active fast-expiring crypto threshold & up/down markets via events
         for symbol in ("BTC", "ETH", "SOL"):
@@ -4025,6 +4120,36 @@ def _prewarm_order_session(live_mode: bool) -> None:
         pass
 
 
+def _start_poly_stream(trader) -> None:
+    """L4/S-7: start the Polymarket US WebSocket stream in BOTH dry and live.
+
+    Parity (AGENTS.md 11b a) is ONE wiring. The public market-data channel is
+    read-only and carries no orders, so the dry-run evidence plane is exactly
+    where it belongs; a connected channel removes the per-slug BBO REST
+    re-polling that dominates 429s. Only the adapter/credentials/namespace and
+    log paths differ by mode - never the stream start, which is why this runs
+    regardless of args.live. The private channel (orders/positions/balance) is
+    inert in dry: no live orders exist there and reconcile_live_orders stays
+    live-only (see cycle()), so starting it costs one connection and nothing
+    else.
+    """
+    try:
+        import poly_us_stream as _pus
+        stream = _pus.get_poly_stream()
+        if stream is not None and stream.has_credentials():
+            # Order-state callback feeds reconcile_live_orders' stream cache;
+            # a debug no-op in dry when no real orders exist.
+            stream.set_order_callback(trader._on_order_update)
+            stream.start()
+            log.info("Polymarket US WebSocket stream started (public market-data + private orders/positions/balance)")
+        else:
+            # Only reached when no credentials are configured: naming the real
+            # reason matters - a stale dry/live cause costs a false diagnosis.
+            log.info("Polymarket US stream not started (no Polymarket US credentials configured; BBO falls back to REST)")
+    except Exception as e:
+        log.warning("Polymarket US stream unavailable (%s) - reconcile will fall back to REST", type(e).__name__)
+
+
 def _configure_logging():
     """Attach console + rotating file handlers (B16 parity with trader.py).
 
@@ -4133,21 +4258,9 @@ def main():
     except Exception as e:
         log.warning("Spot WS streams unavailable (%s) - guard spot will be stale", type(e).__name__)
 
-    # J2: start Polymarket US private WebSocket stream for order/position/balance updates.
-    # The reconcile_live_orders method uses stream.get_order() instead of REST polling.
-    _poly_stream = None
-    try:
-        import poly_us_stream as _pus
-        _poly_stream = _pus.get_poly_stream()
-        if args.live and _poly_stream is not None and _poly_stream.has_credentials():
-            # Set up order callback to track order state changes
-            _poly_stream.set_order_callback(trader._on_order_update)
-            _poly_stream.start()
-            log.info("Polymarket US private WebSocket stream started (orders/positions/balance)")
-        else:
-            log.info("Polymarket US stream not started (no credentials)")
-    except Exception as e:
-        log.warning("Polymarket US stream unavailable (%s) - reconcile will fall back to REST", type(e).__name__)
+    # J2/L4/S-7: start the Polymarket US WebSocket stream. Identical wiring in
+    # dry and live (parity, AGENTS.md 11b a); only the adapter differs.
+    _start_poly_stream(trader)
 
     # L6: authenticated prewarm is live-only; dry mode must not read balances.
     _prewarm_order_session(args.live)

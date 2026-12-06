@@ -294,6 +294,31 @@ POLY_GUARD_FEED_STALE_SECONDS = _env_float("POLY_GUARD_FEED_STALE_SECONDS", 30.0
 # J5: pause_entries cache refresh interval (seconds) — background thread
 # reads from DB and updates in-memory cache so guard tick never hits DB.
 POLY_PAUSE_CACHE_REFRESH_S = _env_float("POLY_PAUSE_CACHE_REFRESH_S", 0.25)
+# Alpha 429 remedy (a): per-slug BBO TTL cache in front of the REST fallback in
+# poly_us_trader._bbo_for_slug. Measured on the 60-min AFTER journal (66
+# cycles): 58.5% of all bbo polls (1,010/1,727) are intra-cycle same-slug
+# repeats and 64.1% of the 551 recorded 429s are those repeats; the measured
+# intra-cycle re-poll gaps are p10=1.0s p50=9.0s p90=38.0s, so a 5.0s TTL
+# removes 286 of the 1,010 repeats (16.6% of all bbo polls, 39 of the 551
+# 429s) while every quote it serves is <=5.0s old.
+# Quote-age bound: at adj_sigma 0.80 annualised, a 5.0s price move is
+# 0.80*sqrt(5.0/31,536,000) = 3.2e-4 = 0.032% of price (0.030c at 95c),
+# sub-tick on the cent grid for the admitted day-market band, which sits
+# 702-738 min (11.7-12.3h) from expiry with its own vol 8.5e-3. The TTL never
+# serves a quote older than this bound; the WS stream (L4/S-7) is preferred
+# and bypasses the cache entirely, so the cache only serves in the
+# stream-down REST regime.
+POLY_BBO_TTL_SECONDS = _env_float("POLY_BBO_TTL_SECONDS", 5.0)
+# Alpha 429 remedy (b): TTL on the two /v1/markets list calls in
+# poly_us_trader.scan_markets (the crypto list and the general list). Measured
+# on the same journal: those two lists are 1,321 of 3,962 GETs = 22.0/min =
+# 33% of all venue GETs (20 calls per cycle), while the real 1,500-row tree
+# has NO row expiring within 240 min and 100% of admitted opportunities are
+# day markets at 702-738 min left, so 300s is 0.68-0.71% of the remaining
+# life of every row the TTL can age. A row that DOES expire inside the TTL is
+# still surfaced by the events path (search_events/get_event_by_slug), which
+# carries the near-expiry rows and is deliberately NOT throttled.
+POLY_DISCOVERY_TTL_SECONDS = _env_float("POLY_DISCOVERY_TTL_SECONDS", 300)
 # Shared-exposure snapshot publisher cadence (seconds). The cross-venue
 # interlock needs THIS venue's row <5.0s fresh when the peer reserves
 # (local_db._fresh_snapshots), and the trading cycle is 15s nominal but
