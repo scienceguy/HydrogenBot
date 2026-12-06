@@ -1,0 +1,23 @@
+env	key	value
+# The per-environment tracked-key reference for tools/config_fingerprint.py (S-11).
+# One row per (environment, key): env \t key \t value. A row is the reference the
+# ratchet compares against. REGENERATION IS min(old, current) for cap-shaped keys
+#
+# Format note: the value column is a Python repr so a float never loses its
+# precision to a string round-trip.
+dry	PER_TRADE_PCT	0.0018
+dry	BOOTSTRAP_MAX_FRACTION	0.0018
+dry	BOOTSTRAP_BALANCE_THRESHOLD	25.0
+dry	MIN_EV_EDGE_PCT	0.05
+dry	GATES_MIN_CUSHION_Z	1.8
+dry	MIN_DEPTH_CONTRACTS	10.0
+dry	MAX_TRADE_DOLLARS	25000.0
+dry	DRAWDOWN_HALT_PCT	0.08
+live	PER_TRADE_PCT	0.0018
+live	BOOTSTRAP_MAX_FRACTION	0.0018
+live	BOOTSTRAP_BALANCE_THRESHOLD	25.0
+live	MIN_EV_EDGE_PCT	0.05
+live	GATES_MIN_CUSHION_Z	1.8
+live	MIN_DEPTH_CONTRACTS	10.0
+live	MAX_TRADE_DOLLARS	25000.0
+live	DRAWDOWN_HALT_PCT	0.08

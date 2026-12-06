@@ -77,6 +77,18 @@ JOBS = (
     # has the root re-verify and the G10 remediation.
     ("config-hash-drift", ["scripts/ops_env_hash_repro.py", "--check"],
      3600, 500, 180),
+    # Orchestrator 2026-12-06 (S-11's item d): the RATCHETED per-environment
+    # config fingerprint, on a cadence. The hash row above fingerprints the RESOLVED
+    # config as one number; this one compares the individual tracked keys, so a
+    # single key that moved LOOSER is loud even when the overall hash happens to
+    # match, and a key that moved TIGHTER is reported with the reason it needs.
+    # It is the mechanical gate AGENTS.md 11b(a)+(d) lacked: a dry-run lane may
+    # change a tracked key, and this row makes that change visible the same hour
+    # instead of waiting for a human to read a diff. Read-only: it never edits
+    # .env, a unit, a drop-in or the reference - a moved key is a FAIL with the
+    # direction named, and regeneration is a separate explicit action.
+    ("config-fingerprint", ["tools/config_fingerprint.py", "--env", "dry",
+                            "--check"], 3600, 560, 180),
     # Delta 2026-12-05: daily archive bit-rot detector. Byte-compares a
     # BOUNDED weighted sample of the manifest rows against the drive (the
     # recorded digest is the archive's claim; only the downloaded bytes can
@@ -334,6 +346,11 @@ def _alert_summary(name: str, result: dict, alert_type: str) -> dict:
         summary["reason"] = result.get("reason", "")
         summary["unsettled_count"] = result.get("unsettled_count", 0)
         summary["age_s"] = result.get("age_s", 0.0)
+    elif name == "config-fingerprint":
+        # the moved KEY NAMES are the alert identity, so a different key is a new
+        # alert and the same one de-duplicates - the same rule as the hash drift
+        # row above, applied to keys instead of rows
+        summary["reason"] = ",".join(result.get("moved") or []) or "config fingerprint"
     elif name == "config-hash-drift":
         # the drifted row names are the alert identity, so a different drifted
         # row is a new alert and the same one de-duplicates
