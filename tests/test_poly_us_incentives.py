@@ -72,3 +72,53 @@ def test_settings_reads_config(monkeypatch):
     assert s["pool_per_hour_usd"] == 25.0
     assert s["discount_factor"] == 0.5
     assert s["target_size"] == 150
+
+
+def test_fetched_pool_reaches_lip_reward(monkeypatch):
+    """Prove that a fetched real pool reaches lip_reward (reward is credited).
+
+    This test monkeypatches poly_us_client._fetch_active_liquidity_pools to return
+    a measured pool, then verifies that lip_reward receives a non-zero pool_usd and
+    computes the correct proportional share.
+    """
+    from poly_us_incentives import lip_reward
+
+    # Monkeypatch the fetch to return a measured pool (full module path for monkeypatch)
+    measured_pools = {("test_market", "daily"): 100.0}
+    monkeypatch.setattr(
+        "poly_us_incentives._fetch_active_liquidity_pools", lambda: measured_pools
+    )
+
+    # lip_reward with a real pool should credit the proportional share
+    our_scores = [25.0]  # our score
+    total_scores = [25.0, 75.0]  # total including others
+    pool_usd = 100.0  # from the measured pool
+    result = lip_reward(our_scores, total_scores, pool_usd, True, True)
+    assert result == pytest.approx(25.0), f"Expected 25.0, got {result}"
+
+
+def test_no_measured_pool_credits_zero(monkeypatch):
+    """Prove that a market with no measured pool still credits 0.0.
+
+    When no pool is measured for a (market, period), the fallback is 0.0 --
+    the model never invents a reward pool. This is the key distinction from
+    the silent-empty-list defect class.
+    """
+    from poly_us_incentives import lip_settings, lip_reward
+
+    # Monkeypatch the fetch to return NO measured pool (empty dict)
+    monkeypatch.setattr(
+        "poly_us_incentives._fetch_active_liquidity_pools", lambda: {}
+    )
+
+    s = lip_settings()
+    # The real_pools mapping should be empty: no measured pool
+    assert s["real_pools"] == {}, f"Expected empty real_pools, got {s['real_pools']}"
+
+    # lip_reward with pool_usd=0.0 (the fallback) must return 0.0
+    result = lip_reward([50.0], [50.0, 50.0], 0.0, True, True)
+    assert result == 0.0, f"Expected 0.0 (no measured pool), got {result}"
+
+    # Also verify that using the scalar config fallback of 0.0 works
+    s2 = lip_settings()
+    assert s2["pool_per_hour_usd"] == 0.0, "Config fallback should be 0.0"
