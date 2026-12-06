@@ -222,6 +222,27 @@ After each edit: the relevant ASCII check and focused tests. Before each commit:
    the swept set. `--allow-other-lanes` is the explicit opt-in for (a)-(f) above;
    without it the tool refuses a mixed set by default, because refusing is the
    safe default and sweeping must be a decision.
+4d. **THE ORCHESTRATOR MAY DELETE UNCOMMITTED WORK, AFTER COMPREHENSIVE REVIEW
+   (operator directive 2026-12-06).** Rule 6's "never discard uncommitted work"
+   stays the default and is still absolute for anything that IS work: a lane's
+   source, a test, a config, a recorded evidence file. What this adds is the
+   case measured repeatedly this session - debris that blocks the tree and
+   nobody owns. The test is a REVIEW, in this order:
+   (a) PROVE IT IS NOT WORK: read the file's whole content and name its origin.
+       Scratch is provable - e.g. tools/market_finder.py was 71 bytes of one git
+       stderr line ("fatal: path ... exists on disk, but not in 'HEAD'"), while
+       the real module was the tracked root market_finder.py (19,665 bytes,
+       imported by trader/gates/signals/risk + 20+ tests, 16/16 passing).
+   (b) PROVE NOTHING NEEDS IT: whatever the file blocked has an alternative
+       (the tracked module, the test that passes against it), and no test,
+       script or unit references the file by name (grep the tree).
+   (c) PRESERVE THE BYTES: copy the file out of the tree with its sha256
+       recorded before and after, so the deletion is reversible by construction
+       and the evidence survives (e.g.
+       /tmp/opencode/market_finder_git_stderr_scratch.txt, sha256 6d3ace35...).
+       A deletion whose bytes are gone is a guess about what it was.
+   (d) RECORD IT: the path, the sha256, the destination, the reason and the
+       evidence in TASK_LEDGER.MD in the same turn.
 4c. **CONSOLIDATION: THE ORCHESTRATOR COMMITS A LANE'S DELIVERED FILES AS
    PER-LANE LOGICAL COMMITS (operator directive 2026-12-06, extending 4a/4b).**
    The repo carried 144 modified and 80+ untracked files of tested, working
@@ -438,6 +459,57 @@ THE RULE, so a future turn does not spend itself on the wrong cause:
   slugs (200 with empty content), Gemini (401/400).
 - Polymarket US uses Key ID + Ed25519 secret from the protected mirror; keep
   `polymarket_us_client.py` read-only during verification.
+
+## 11b. Dry-run and backtest optimization: position sizes and risk caps
+(operator directive 2026-12-06, superseding the literal reading of rule 1's
+"never raise size or relax a risk cap" for the DRY and BACKTEST paths only).
+
+The goal already authorizes strategy optimization "including entry/exit logic,
+sizing, prediction models, execution assumptions, and new strategy candidates"
+and records that "the former convergence/stop-tuning freeze is revoked". This
+section removes the ambiguity between that authorization and rule 1 by naming
+exactly where the line sits:
+
+  * DRY-RUN AND BACKTEST: a lane MAY change a position-size parameter
+    (PER_TRADE_PCT, BOOTSTRAP_MAX_FRACTION, MIN_CONTRACTS, probe sizes) or
+    RELAX a risk/sizing cap (MIN_EV_EDGE_PCT, GATES_MIN_CUSHION_Z,
+    MIN_DEPTH_CONTRACTS) in the working tree as part of its round, because a
+    dry-run or a backtest is a MEASUREMENT, not money at risk. The point of
+    those knobs in dry-run is to measure what flow a relaxation would admit,
+    which the goal's multiregion directive requires (Phase 1: "relax non-safety
+    gates until >=20 trades/hour flow").
+  * LIVE: unchanged and NOT widened by this section. A live order, a larger
+    live position size and a relaxed live risk cap each keep their own explicit
+    approval gate; nothing here authorizes them, and a dry-run relaxation that
+    reaches the live config is a defect, not a promotion.
+
+THE CONDITIONS, all of which hold for every such change (they are the bar the
+sweep authorization already sets, restated so a dry-run change cannot skip it):
+  (a) DRY/LIVE PARITY IS PRESERVED: one code path and one config; only the
+      adapter, credentials, state namespace and log paths differ. A dry-run
+      knob that exists only in the dry path is a parity break and is refused.
+  (b) IT IS MEASURED, NOT ASSERTED: the change records its before/after on the
+      recorded tape - the admitted count, the net P&L after all frictions, the
+      max drawdown, and the binding-constraint distribution (calibration Item 2
+      says the lane that wants more flow must first read that distribution).
+  (c) IT IS REVERTED WHEN THE MEASUREMENT DOES NOT SUPPORT IT: "every ROI-driven
+      change records its before/after on the recorded tape and is reverted when
+      realized ROI does not improve".
+  (d) THE COMMIT STILL NEEDS ITS OWN RECORD: the Orchestrator reviews the diff
+      before any commit (the operator's 2026-12-05 clause), a money-path
+      approval record binds the diff sha256, base HEAD, test evidence and
+      expiry, and a different-identity review is still mandatory for a change
+      that moves a SIZING BOUND or a RISK CAP - self-review never covers those.
+  (e) NO SAFETY GATE IS RELAXED IN ANY PATH: the kill switch, the daily loss
+      lockout, the exposure caps and the kill-switch tests are not knobs; a
+      change that touches them is out of scope here entirely.
+  (f) NO LIVE-SIZING SIDE EFFECT: "never a live order, a larger position size,
+      or a relaxed risk cap as a side effect".
+
+WHAT THIS SECTION DOES NOT DO: it does not make any cap self-approving, it does
+not let a lane promote a dry-run value into the live config, and it does not
+touch the harness's own enforced controls. A relaxation whose measured benefit
+does not exist is reported as a negative result, which is a complete deliverable.
 
 ## 12. Live-readiness gate status (measured, not asserted)
 
