@@ -14,7 +14,10 @@ import json
 import logging
 import os
 import stat
+import sys
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -174,26 +177,155 @@ def get_market_by_slug(slug: str) -> dict:
     client = _get_unauth_client()
     return client.get(f"/v1/market/slug/{slug}", authenticated=False)
 
+# Lazily-created shared discovery guard (a per-endpoint breaker + negative cache
+# over the venue's discovery surface). None = not yet built; False = the import
+# failed, which must degrade to "unguarded", never to "blocked".
+_GUARD = None
+_THROTTLE_MAX_S = 8.0   # mirrors discovery_guard.THROTTLE_MAX_S; re-read on first use
+
+
+def _guard():
+    """The shared discovery guard, imported lazily so importing this module
+    stays side-effect free (the repo's import discipline)."""
+    global _GUARD, _THROTTLE_MAX_S
+    if _GUARD is None:
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+            from discovery_guard import DiscoveryGuard, THROTTLE_MAX_S as _tmax
+            _THROTTLE_MAX_S = _tmax
+            _GUARD = DiscoveryGuard()
+        except Exception as exc:            # a broken guard must never block a call
+            log.warning("discovery guard unavailable: %s", type(exc).__name__)
+            _GUARD = False                  # sentinel: unavailable, not None-absent
+    return _GUARD or None
+
+
+def _retry_after_seconds(exc: Exception) -> float | None:
+    """The venue's Retry-After as SECONDS, or None.
+
+    MDN (fetched, developer.mozilla.org/.../Headers/Retry-After): the header is
+    either `<http-date>` or `<delay-seconds>`, "a non-negative decimal integer
+    indicating the seconds to delay after the response is received". We parse
+    the seconds form; an http-date is converted against the response's own Date
+    where available, else ignored (the caller then uses the published 1-second
+    default).
+    """
+    resp = getattr(exc, "response", None)
+    headers = getattr(resp, "headers", None) or {}
+    raw = (headers.get("retry-after") or headers.get("Retry-After")
+           or headers.get("RETRY_AFTER"))
+    if raw is None:
+        return None
+    raw = str(raw).strip()
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        pass
+    try:                                    # http-date form: "Wed, 21 Oct 2015 07:28:00 GMT"
+        when = parsedate_to_datetime(raw)
+        if when is None:
+            return None
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+    except (TypeError, ValueError):
+        return None
+
+
+# The 429 remedy the venue publishes (docs.polymarket.us/trader-guide/rate-limits,
+# fetched): "Stop making requests immediately; Wait 1 second before retrying;
+# Implement exponential backoff for repeated 429s". Bounded, so one slug can
+# never park the cycle: the published backoff is 1s, 2s, 4s (2**attempt).
+_BOOK_429_BACKOFF_S = (1.0, 2.0, 4.0)
+_BOOK_429_ATTEMPTS = 3
+
+
 def get_market_book(slug: str) -> dict:
     """Fetch order book / BBO for a market slug.
 
     A4: Uses cached unauthenticated client; fallback to .book() uses separate
     rate limit so a flaky .bbo() cannot double the latency.
+
+    MEASURED WHY THIS ONE FUNCTION GOT THE GUARD AND THE BACKOFF (2026-12-06,
+    from the live unit's own journal, 3h window): 4,287 HTTP 200 against 2,002
+    HTTP 429 - 31.8% of this call site's requests were rate-limited, across 469
+    distinct ladder slugs, because the unit polls BBO for EVERY strike of an
+    hourly ladder. The venue's own rate-limit doc (fetched) names our pattern
+    as an ABUSE pattern - "Requesting the same unchanged data repeatedly",
+    "Automated retry loops without backoff" - that "may result in temporary or
+    permanent restrictions" on credentials. So: consult the guard (a 404'd
+    strike is answered without a network call), and honour 429 as a THROTTLE -
+    stop, wait the published backoff, and record it as a rate answer, never as
+    a dependency failure.
     """
+    path = "/v1/markets/%s/bbo" % slug
+    guard = _guard()
+    if guard is not None:
+        allowed, why = guard.allow(path)
+        if not allowed:
+            log.debug("Poly get_market_book %s skipped by guard: %s", slug, why)
+            return {}
+
     _enforce_rate_limit(lane="reads")
     client = _get_unauth_client()
-    try:
-        res = client.markets.bbo(slug)
-        return res if isinstance(res, dict) else (res.model_dump() if hasattr(res, "model_dump") else {})
-    except Exception:
-        # A4: Fallback gets its own rate limit budget (reads lane)
-        _enforce_rate_limit(lane="reads")
+    last_exc = None
+    throttled = False
+    for attempt in range(_BOOK_429_ATTEMPTS):
         try:
-            res = client.markets.book(slug)
+            res = client.markets.bbo(slug)
+            if guard is not None:
+                guard.record(path, "ok")
             return res if isinstance(res, dict) else (res.model_dump() if hasattr(res, "model_dump") else {})
         except Exception as e:
-            log.warning("Poly get_market_book %s failed: %s", slug, type(e).__name__)
+            last_exc = e
+            status = getattr(e, "status_code", None)
+            wait = _retry_after_seconds(e)
+        else:
+            status = None
+            wait = None
+        if status == 429:
+            # a throttle, not a failure: honour Retry-After, else the
+            # published exponential backoff; never a tight retry loop.
+            throttled = True
+            if wait is None:
+                wait = _BOOK_429_BACKOFF_S[min(attempt, len(_BOOK_429_BACKOFF_S) - 1)]
+            if guard is not None:
+                guard.record(path, "throttled", retry_after_s=wait)
+            log.warning("Poly get_market_book %s throttled (429): waiting %.1fs "
+                        "(attempt %d/%d)", slug, wait, attempt + 1, _BOOK_429_ATTEMPTS)
+            if attempt + 1 < _BOOK_429_ATTEMPTS:
+                time.sleep(min(wait, _THROTTLE_MAX_S))
+            continue
+        if status == 404:
+            if guard is not None:
+                guard.record(path, "not_found")
+            log.debug("Poly get_market_book %s not found (404)", slug)
             return {}
+        if guard is not None:
+            guard.record(path, "failure")
+        log.warning("Poly get_market_book %s failed: %s", slug,
+                    type(last_exc).__name__)
+        break
+    if throttled:
+        # still throttled after the published backoff ladder: STOP (the venue's
+        # own remedy step 1) instead of also paying a .book() call on the same
+        # shared endpoint bucket.
+        log.warning("Poly get_market_book %s still throttled after %d attempts: %s",
+                    slug, _BOOK_429_ATTEMPTS, type(last_exc).__name__)
+        return {}
+    # A4: Fallback gets its own rate limit budget (reads lane)
+    _enforce_rate_limit(lane="reads")
+    try:
+        res = client.markets.book(slug)
+        if guard is not None:
+            guard.record(path, "ok")
+        return res if isinstance(res, dict) else (res.model_dump() if hasattr(res, "model_dump") else {})
+    except Exception as e:
+        status = getattr(e, "status_code", None)
+        if guard is not None:
+            guard.record(path, "not_found" if status == 404 else "failure")
+        log.warning("Poly get_market_book %s failed: %s", slug, type(e).__name__)
+        return {}
 
 def get_market_settlement(slug: str) -> dict | None:
     """Fetch settlement outcome for a market slug.
@@ -639,3 +771,41 @@ def close_position(slug: str) -> bool:
     except Exception as e:
         log.warning("Poly close_position %s failed: %s", slug, type(e).__name__)
         return False
+
+
+def get_active_liquidity_programs() -> dict:
+    """Read-only fetch of active LIP programs from Polymarket US incentives API.
+
+    Returns a dict with:
+      - 'programs': list of program rows, each containing per-period fields
+        (programId, period, rewardPool, discountFactor, targetSize, maxSpread,
+         status, start, end, category, subcategory, eventStartTime, marketSlug)
+        or 'error': string describing the failure reason.
+      - 'never_credited': always True — this is a read-only fetch that never
+        silently credits rewards; callers must check for 'error' key and for
+        pool_usd == 0 in lip_settings fallback.
+
+    The 'error' key distinguishes a failed fetch from an empty but valid result,
+    preventing the silent-empty-list defect class.
+    """
+    _enforce_rate_limit(lane="reads")
+    client = _get_client()
+    if client is None:
+        return {"error": "no_authenticated_client", "never_credited": True}
+    try:
+        res = client.get("/v1/incentives", authenticated=True)
+        programs = res.get("programs") or []
+        # Collect all time periods with parent program metadata
+        program_map = {p.get("marketSlug"): p for p in programs if p.get("marketSlug")}
+        all_periods = []
+        for p in programs:
+            tps = p.get("timePeriods", [])
+            for tp in tps:
+                mp = program_map.get(p.get("marketSlug", ""), {})
+                tp_with_parent = {**tp, **mp}
+                all_periods.append(tp_with_parent)
+        # Filter to only liquidityProgram periods
+        liquidity_periods = [tp for tp in all_periods if tp.get("programType") == "liquidityProgram"]
+        return {"programs": liquidity_periods, "never_credited": True}
+    except Exception as e:
+        return {"error": f"{type(e).__name__}: {str(e)[:200]}", "never_credited": True}

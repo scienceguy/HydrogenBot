@@ -59,6 +59,17 @@ FAILURE_THRESHOLD = 3          # consecutive dependency failures before opening
 COOLDOWN_S = 60.0              # open -> half-open wait
 MIN_SAMPLE_FOR_RATE = 5        # invariant 3: no rate-based transition before this
 NEGATIVE_CACHE_TTL_S = 900.0   # a NOT-FOUND is not re-paid for within 15 min
+
+# A 429 is a THROTTLE, not a failure (research round 22 + the venue's own
+# rate-limit doc, fetched https://docs.polymarket.us/trader-guide/rate-limits:
+# "GetBBO and GetOrderBook have SHARED endpoint limits", its 429 remedy is
+# "Stop making requests immediately; Wait 1 second before retrying; implement
+# exponential backoff", and MDN's Retry-After page defines `<delay-seconds>`
+# as "a non-negative decimal integer"). So: short window, never a breaker
+# failure, never long-cached - caching a transient error for minutes "turns a
+# blip into an outage of your own making" (designgurus, fetched).
+THROTTLE_BACKOFF_S = 1.0       # the published "wait 1 second before retrying"
+THROTTLE_MAX_S = 8.0           # cap on any Retry-After we honour
 PROBE_LIMIT = 1                # invariant 4: exactly one probe at a time
 
 
@@ -90,6 +101,7 @@ class DiscoveryGuard:
                     "consecutive_failures": int(v.get("consecutive_failures", 0)),
                     "open_until": float(v.get("open_until", 0.0)),
                     "probes_in_flight": int(v.get("probes_in_flight", 0)),
+                    "throttle_until": float(v.get("throttle_until", 0.0)),
                     "not_found": {k: float(t) for k, t in (v.get("not_found") or {}).items()
                                   if now - float(t) < self.negative_ttl_s},
                 }
@@ -108,16 +120,26 @@ class DiscoveryGuard:
     def _ep(self, endpoint: str) -> dict:
         return self._state.setdefault(endpoint, {
             "consecutive_failures": 0, "open_until": 0.0,
-            "probes_in_flight": 0, "not_found": {}})
+            "probes_in_flight": 0, "not_found": {}, "throttle_until": 0.0})
 
     # -- the two decisions -------------------------------------------------
     def key_for(self, path: str) -> str:
-        """Endpoint scope: the first two path segments, so /v1/markets/<slug>/bbo
-        and /v1/markets/<other>/book share a breaker, while /v1/search does not."""
-        parts = [p for p in path.split("/") if p]
+        """Endpoint scope: the first TWO path segments, so /v1/markets/<slug>/bbo
+        and /v1/markets/<other>/book share a breaker, while /v1/search does not.
+
+        MEASURED REASON THE TWO-SEGMENT SCOPE IS THE RIGHT ONE, and it is a bug
+        the old three-segment key had: the venue's own rate-limit doc (fetched
+        this round, docs.polymarket.us/trader-guide/rate-limits) says GetBBO and
+        GetOrderBook "have SHARED endpoint limits" that apply BEFORE any per-firm
+        limit. A shared limit is ONE dependency - so a per-slug breaker let one
+        slug's throttle sequence accumulate in isolation while the shared bucket
+        was the thing actually throttling us, and the breaker could never open on
+        the endpoint that was failing. The negative cache stays per FULL PATH
+        (a dead strike is per-slug); only the dependency/throttle scope is the
+        endpoint family."""
+        parts = [p.split("?", 1)[0] for p in path.split("/") if p]
         # keep the leading slash so a breaker key matches the path a caller sees
-        key = "/".join(parts[:3]) if len(parts) >= 3 else "/".join(parts)
-        return "/" + key
+        return "/" + "/".join(parts[:2])
 
     def allow(self, path: str) -> tuple[bool, str]:
         """May I call this? (allowed, reason). A cached NOT-FOUND is answered
@@ -130,6 +152,8 @@ class DiscoveryGuard:
             return False, "cached_not_found"
         if cached is not None:
             st["not_found"].pop(path, None)      # expired: forget, do not re-block
+        if now < st.get("throttle_until", 0.0):
+            return False, "throttled_backoff"
         if now < st["open_until"]:
             if st["probes_in_flight"] >= PROBE_LIMIT:
                 return False, "breaker_open_probe_in_flight"
@@ -137,13 +161,30 @@ class DiscoveryGuard:
             return True, "breaker_half_open_probe"
         return True, "ok"
 
-    def record(self, path: str, outcome: str) -> None:
-        """outcome: 'ok' | 'not_found' | 'failure' (5xx/timeout/transport)."""
+    def record(self, path: str, outcome: str,
+               retry_after_s: float | None = None) -> None:
+        """outcome: 'ok' | 'not_found' | 'failure' (5xx/timeout/transport)
+        | 'throttled' (a 429 - the upstream is healthy and answering; the venue
+        is telling us to slow down, not that it is broken)."""
         ep = self.key_for(path)
         st = self._ep(ep)
         if outcome == "not_found":
             # invariant 2: a business 404 is not a dependency failure.
             st["not_found"][path] = time.time()
+            st["throttle_until"] = 0.0
+            st["consecutive_failures"] = 0
+        elif outcome == "throttled":
+            # A 429 is a RATE answer, not a dependency failure: it must never
+            # open the breaker, never enter the negative cache, and must be
+            # remembered only briefly - honour the venue's Retry-After when it
+            # sends one, else the published 1-second default, clamped.
+            wait = THROTTLE_BACKOFF_S if retry_after_s is None else retry_after_s
+            try:
+                wait = float(wait)
+            except (TypeError, ValueError):
+                wait = THROTTLE_BACKOFF_S
+            st["throttle_until"] = (time.time()
+                                    + max(0.0, min(wait, THROTTLE_MAX_S)))
             st["consecutive_failures"] = 0
         elif outcome == "failure":
             st["consecutive_failures"] += 1
@@ -154,6 +195,7 @@ class DiscoveryGuard:
                 st["probes_in_flight"] = 0
         else:
             st["consecutive_failures"] = 0
+            st["throttle_until"] = 0.0
             st["probes_in_flight"] = max(0, st["probes_in_flight"] - 1)
 
     def _sample_ok(self, st: dict) -> bool:
@@ -165,6 +207,8 @@ class DiscoveryGuard:
         return {"endpoints": len(self._state),
                 "open": sorted(ep for ep, v in self._state.items()
                                if now < v["open_until"]),
+                "throttled": sorted(ep for ep, v in self._state.items()
+                                    if now < v.get("throttle_until", 0.0)),
                 "cached_not_found": sum(len(v["not_found"]) for v in self._state.values()),
                 "consecutive_failures": {ep: v["consecutive_failures"]
                                          for ep, v in self._state.items()
