@@ -181,6 +181,30 @@ After each edit: the relevant ASCII check and focused tests. Before each commit:
 
 ## 9. Inter-agent protocol
 
+0. **A TURN DOES NOT END WHILE WORK REMAINS (operator directive 2026-12-06).**
+   The Orchestrator ends a turn only when one of these holds, and the turn says
+   which:
+   (a) A named signal in task-reports/NEXT_SIGNALS.md is unfixed AND no lane can
+       take it (a recorded blocker with its exact error, not a preference);
+   (b) Every lane slot is live on disjoint scopes, every lane that finished has
+       been integrated and its files consolidated, and no unfixed signal is
+       lane-less - so the next prompt is genuinely the next event, not idle wait;
+   (c) Both of the goal's conditions are met.
+   If none holds, the turn does not end: it does the work, or it ARMS the
+   mechanism that will resume it. The resume mechanism is the
+   `orchestrator-resume-watch` automation (every 5 minutes): it integrates any
+   lane/shell result that completed since the last recorded event id, fills an
+   idle slot from the named-signal queue, consolidates a finished lane's
+   integrated files, and otherwise records a one-line no-op and stops. It is a
+   CONTINUITY check, not a research round: the hourly
+   research-and-state-monitor owns the 12-search cadence, and the resume watch
+   must never re-run it.
+   MEASURED WHY THIS NEEDED A MECHANISM: before it existed, a turn that ended
+   with no pending background result waited up to an hour for the cron - so a
+   finished lane's finding sat unintegrated for up to an hour, and an idle slot
+   sat empty while a named signal was unfixed. The harness's own background
+   notifications re-prompt promptly, but only when something is pending; the gap
+   was exactly the turn that ended with nothing pending.
 1. Sweep the logstream inbox, read this file, and query MemPalace before work.
 2. `git status` before editing. Another lane's uncommitted file is not yours.
 3. **A rolling total of three concurrent subagents** (MIN 3 MAX 3, operator
