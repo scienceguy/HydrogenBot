@@ -85,6 +85,12 @@ def test_liquidity_guard_matches_with_paper_guards_disabled(monkeypatch, paper):
 @pytest.mark.parametrize("paper", [False, True])
 def test_allowed_non_halted_decision_matches_with_paper_guards_disabled(monkeypatch, paper):
     monkeypatch.setattr(config, "PAPER_GUARDS_ENABLED", False)
+    # Assert dry/live both ALLOW an unimpeded $1.00 trade. The default
+    # drawdown-bound per-trade cap (0.18% => $0.18 on $100) would additionally
+    # reject it via max_trade_dollars in BOTH modes, which is a sizing bound,
+    # not the parity this test checks. Pin 5% so the parity is observable; the
+    # drawdown contract lives in test_bootstrap_sizing/test_parity_sizing.
+    monkeypatch.setattr(config, "PER_TRADE_PCT", 0.05)
     assert risk.RiskManager().check(
         100.0, 0.0, 1.0, "KXBTC15M-ALLOWED", total_value=100.0,
         paper=paper) == (True, "ok")

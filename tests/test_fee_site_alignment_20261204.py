@@ -74,25 +74,35 @@ def test_sizing_divisor_and_ev_gate_use_the_grid_fee(monkeypatch):
 def test_sub_one_contract_size_is_not_silently_dropped():
     """AUDIT must-fix 1: the operating bankroll case.
 
-    cash $10, 85c entry, win_prob 0.97: per-trade cap $0.50 (5% of cash) is
-    smaller than one contract's executed cash ($0.87). int() truncated the
-    fee-inclusive size to ZERO contracts and the caller zeroed the signal, so
-    every sub-$1 entry was silently dropped while the gate log still said the
-    strategy passed. The venue's 0.01 lot must still size the entry, and the
-    cent-grid clamp keeps it inside the cap.
+    cash $10, 85c entry, win_prob 0.97: the per-trade cap is SMALLER than one
+    contract's executed cash ($0.87). int() truncated the fee-inclusive size to
+    ZERO contracts and the caller zeroed the signal, so every sub-$1 entry was
+    silently dropped while the gate log still said the strategy passed. The
+    venue's 0.01 lot must still size the entry, and the cent-grid clamp keeps it
+    inside the cap.
+
+    The cap MAGNITUDE was recalibrated 2026-12-05 from 5% of cash to the measured
+    0.18% drawdown bound (config.PER_TRADE_PCT), and at a $10 portfolio bootstrap
+    mode engages instead (portfolio < BOOTSTRAP_BALANCE_THRESHOLD $25), so the cap
+    is now 0.18% of cash = $0.018. The DEFECT this pins is unchanged and is now
+    tested at a cap 28x smaller than the original: the entry must still size to
+    the 0.01 lot rather than truncate to zero.
     """
     result = sizing.calculate_sizing(sizing.SizingInputs(
         kalshi_balance=sizing.VenueBalance("kalshi", 10.0, 0.0, 10.0, 0.0),
         win_prob=0.97, entry_price_cents=85, side="yes", series="KXBTC15M",
         depth_at_price=200.0, aggressive_fill=True))
-    # the defect this pins: int(0.50 / 0.86) == 0 contracts
-    assert int(0.50 / 0.86) == 0
-    assert result.size_contracts == 0.58
+    # the defect this pins: int(cap / executed_price) == 0 contracts
+    cap = result.bootstrap_cap_dollars or result.per_trade_cap_dollars
+    assert cap < 0.87, "this case requires a cap smaller than one contract"
+    assert int(cap / 0.86) == 0
+    assert result.size_contracts == 0.01, (
+        "a sub-$1 cap must still size the 0.01 lot, never truncate to zero")
     assert result.size_dollars == fees.buy_cash_out(
-        0.58, 0.85, taker=True, series="KXBTC15M")
-    assert result.size_dollars == pytest.approx(0.50)
+        0.01, 0.85, taker=True, series="KXBTC15M")
     # never more than the binding cap allowed
-    assert result.size_dollars <= result.per_trade_cap_dollars + 1e-9
+    assert result.size_dollars <= (result.bootstrap_cap_dollars
+                                   or result.per_trade_cap_dollars) + 1e-9
 
 
 def test_sites_price_the_series_multiplier_the_executed_buy_pays(monkeypatch):

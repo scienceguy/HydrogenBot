@@ -26,7 +26,11 @@ UNITS = {
 SWEEP_UNITS = {"hydrogenbot-sweep.service"}
 
 # Every unit this repo ships is dry; a live unit appearing here is a defect.
-DRY_UNITS = set(UNITS) | SWEEP_UNITS
+# hydrogenbot-jobs.service is a oneshot scheduled-jobs unit (runs
+# scripts/scheduled_jobs.py minutely): it is dry, places no orders, and
+# carries no venue credentials, so it belongs in DRY_UNITS alongside the
+# other dry units.
+DRY_UNITS = set(UNITS) | SWEEP_UNITS | {"hydrogenbot-jobs.service"}
 
 # Live drop-in parity (Gamma lane 2026-12-05): every live drop-in under
 # /etc/systemd/system/hydrogenbot-*.service.d/ must have a deploy template with
@@ -34,6 +38,38 @@ DRY_UNITS = set(UNITS) | SWEEP_UNITS
 # silently lose a live Environment line (the DRY_REFERENCE_HASH pin included).
 DROPINS = DEPLOY / "dropins"
 LIVE_DROPINS = Path("/etc/systemd/system")
+REFERENCES = DEPLOY / "config-hash.references"
+
+# Gamma 2026-12-05: templates that ship ahead of their root install. The live
+# install of /etc unit files is an operator action (rule: agents never edit
+# /etc), so a template may exist before its counterpart. Every entry records
+# its exact unblock, the pin is cross-checked against the references file, and
+# the moment the live file appears it is held to the same effective-line parity
+# - so this set exists to be emptied.
+PENDING_LIVE_INSTALL = {
+    ("hydrogenbot-job-bridge.service", "zz-config-hash.conf"): (
+        "sudo -n install -m 0644 deploy/dropins/hydrogenbot-job-bridge.service/"
+        "zz-config-hash.conf /etc/systemd/system/hydrogenbot-job-bridge.service.d/"),
+}
+
+
+def _reference_hashes():
+    """name -> hash from deploy/config-hash.references (comments skipped)."""
+    rows = {}
+    for line in REFERENCES.read_text().splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and not line.lstrip().startswith("#"):
+            rows[parts[0]] = parts[1]
+    return rows
+
+
+def _pinned_dry_reference(text):
+    """The DRY_REFERENCE_HASH a drop-in template pins, or ""."""
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("Environment=DRY_REFERENCE_HASH="):
+            return line.split("=", 2)[2]
+    return ""
 
 
 def _raw(unit):
@@ -213,6 +249,16 @@ def test_every_dropin_template_has_a_live_counterpart():
         assert unit.endswith(".service"), \
             f"template is not in a <unit>.service directory: {template}"
         live = LIVE_DROPINS / f"{unit}.d" / template.name
+        if not live.is_file() and (unit, template.name) in PENDING_LIVE_INSTALL:
+            # shipped ahead of the operator's root install: the unblock must be
+            # recorded, and the pin must agree with the repo-side references so
+            # the install cannot put a stale hash into /etc.
+            assert PENDING_LIVE_INSTALL[(unit, template.name)].startswith("sudo -n ")
+            refs = _reference_hashes()
+            pinned = _pinned_dry_reference(template.read_text())
+            assert pinned and pinned == refs.get("bridge"), \
+                f"{template} pins {pinned!r}, references say {refs.get('bridge')!r}"
+            continue
         assert live.is_file(), \
             f"deploy template {template} has no live counterpart {live}"
         assert _effective(live.read_text()) == _effective(template.read_text()), \
