@@ -58,7 +58,112 @@ JOBS = (
     # nothing new. Mount-down exits 2, per-file failure exits 1 with
     # {"alert": true}; stdout is ONE json object so a clean run never raises
     # a jobs alert.
-    ("l2-terabox-export", ["scripts/l2_terabox_export.py"], 1800, 450, 1800),
+    # Operator directive 2026-12-05: export compressed data at 300 MB. The
+    # kalshi-depth recorder now rolls at RECORDER_ROLL_MB=300 (was 400), so a
+    # segment is cold - and therefore shippable - at 300 MB, which at the
+    # measured ~62 MB/min BTC ladder rate is every ~5 min. Cadence 1800 -> 300
+    # so a rolled segment reaches the archive within ~5 min instead of up to 30:
+    # the local disk is the in-flight window, not the store.
+    # shortcut: offset 450 was valid at the old 1800s period; at the operator's
+# 300s cadence it is 450 % 300 = 150, so pin 150 to keep the SAME slot and
+# satisfy the registry's offset < period guard (18 rows now).
+    ("l2-terabox-export", ["scripts/l2_terabox_export.py"], 300, 150, 1800),
+    # Gamma 2026-12-05: hourly config-hash drift check. ALERT-ONLY: it
+    # recomputes each row of deploy/config-hash.references and compares, so a
+    # repo .env edit that moves the fingerprint is loud instead of silent. It
+    # never edits .env, a unit or a drop-in. The three pid rows need root
+    # (unit processes are non-dumpable) and report as "unverifiable" here, so
+    # from this unit the live signal is the bridge row; docs/OPS_CONFIG_HASH.md
+    # has the root re-verify and the G10 remediation.
+    ("config-hash-drift", ["scripts/ops_env_hash_repro.py", "--check"],
+     3600, 500, 180),
+    # Delta 2026-12-05: daily archive bit-rot detector. Byte-compares a
+    # BOUNDED weighted sample of the manifest rows against the drive (the
+    # recorded digest is the archive's claim; only the downloaded bytes can
+    # falsify it). Read-only: it never deletes, re-uploads or rewrites the
+    # manifest. Sizing is MEASURED, not guessed: the 23:11Z real run shipped 6
+    # generations (48.5 MB of .zst) in 162 s = ~27 s/ship, and the detector's
+    # 7-row full pass (62.6 MB) took 48 s, so sample=20 -> ~140 MB -> ~2 min;
+    # the 900 s timeout keeps >4x headroom for a slow drive or a fat sample.
+    # Offset 900 puts it 7.5 min after the export's slot, so the two never
+    # contend for the drive. Exit 2 = digest mismatch (bit rot), exit 1 = the
+    # archive is unreadable; both emit {"alert": true} as ONE json object.
+    ("l2-archive-bitrot", ["scripts/l2_archive_bitrot.py", "--sample", "20"],
+     86400, 900, 900),
+    # Delta 2026-12-05: hourly watch for a crypto-15M liquidity program. The
+    # maker thesis needs a reward to quote into and ZERO exist for the 15M
+    # series (measured 2026-12-04), so each observation is appended to a durable
+    # jsonl and an appearance raises {"alert": true}. Read-only: one public GET,
+    # no auth, no orders. An unreadable surface exits 1 rather than recording a
+    # silent zero.
+    ("incentive-monitor", ["scripts/incentive_monitor.py"], 3600, 120, 300),
+    # Epsilon 2026-12-05: the durable research round (goal research-to-implementation
+    # mandate) so it no longer depends on a human turn. Each run walks every
+    # available search tool over the standing query list, encodes the measured
+    # health matrix (tavily search quota-dead -> tavily-extract fallback,
+    # arctic-shift 422 + DDG IP throttling put the tool in cooldown instead of
+    # hammering it), appends the round section to docs/RESEARCH_ROUNDS.md and
+    # lands the round to MemPalace (artifact put). Cadence HOURLY, offset 300:
+    # the throttled tools need the spacing and one round fits 900 s even with
+    # cooldowns. Exit 1 (no tool served) is the alert case.
+    # MEASURED CAVEAT (01:05Z round): this unit's env has no EXA/TAVILY/TINYFISH
+    # keys, and the MCP servers are key-driven, so from this unit exa 401s,
+    # tavily falls back keyless and tinyfish exits 1 until the keys are in
+    # /etc/hydrogenbot/jobs.env (resolved from ~/.secrets/bw - Orchestrator's
+    # system change, values never in the repo). The round still serves through
+    # whichever lane holds a key; the recorded matrix shows the dependency.
+    ("research-round",
+     ["scripts/research_round.py", "--queries-file", "scripts/research_queries.txt",
+      "--report", "docs/RESEARCH_ROUNDS.md", "--artifact"],
+     3600, 300, 900),
+    # Epsilon 2026-12-05: NICE-TO-HAVE 5 - the five one-shot tools the audit
+    # named now have a scheduled caller. Each row measured before it landed:
+    # its own argv was run by hand on this host (runtime + JSON stdout), and
+    # every one keeps the dry-run/read-only posture of the jobs unit.
+    # Hourly universe snapshot (cold path). --out pins the snapshot inside the
+    # repo because the unit's ProtectSystem=strict only allows
+    # ReadWritePaths=/tmp/opencode/HydrogenBot; the service's own DEFAULT_OUT
+    # (/tmp/opencode/collected/...) is NOT writable from this unit, measured.
+    # Measured 2026-12-05: one pass in 34s, snapshot 10 entries,
+    # cross=4 single=6 dormant=43 unknown_idx=11.
+    ("universe-discovery",
+     ["scripts/universe_discovery.py", "--once",
+      "--out", "local_data/universe/universe_snapshot.json"],
+     3600, 660, 300),
+    # Daily multi-region latency matrix, this node only. --no-peers skips the
+    # BENCH_SSH_* peers (the unit holds no peer SSH config) and --json-only
+    # prints this node's report as one JSON object instead of the human
+    # ranking table run_job cannot parse. Measured 2026-12-05: 41s.
+    ("bench-region-latency", ["scripts/bench_region_latency.py",
+                              "--quick", "--no-peers", "--json-only"],
+     86400, 780, 1800),
+    # Daily KG single-valued boundary scan. Read-only (mode=ro) against the
+    # hub DB, which the unit may write only under /var/lib/superbot/mempalace.
+    # It ALERTS: the first scan on 2026-12-05 found real violations (two
+    # poly_us_trader/measured_win_rate_92_99c rows current at once, plus two
+    # expired-without-successor pairs), which the exit code alone would have
+    # hidden from run_due.
+    ("kg-boundary-scan", ["scripts/kg_boundary_check.py", "--scan"],
+     86400, 1020, 300),
+    # Daily logstream retention PLAN only - no --apply. The archive+prune is an
+    # operator action; the scheduled row is the growth evidence (measured
+    # 2026-12-05: 2,229,493 events, oldest 2026-11-09, would_delete 0 at the
+    # 30-day window) and it takes 94s on that DB. Adding --apply here would put
+    # a DELETE on a timer, which this repo does not do.
+    ("logstream-retention-plan", ["scripts/logstream_retention.py"],
+     86400, 1140, 900),
+    # Eta 2026-12-05: repo-vs-live n8n webhook parity (D2/D3 guard). Read-only:
+    # one GET per declared repo webhook path (a GET never fires a webhook - n8n
+    # answers 404 for a POST-only node), no credentials, no writes, no workflow
+    # execution. It FAILS when the repo declares active:true for a path the live
+    # instance does not serve, or active:false for one it does - the two states
+    # that diverged silently before. argv measured by hand first: exit 0 in
+    # <2s, 9 paths checked, 7 ok, 2 reported as blocked-known with their
+    # evidence (a stale in-memory n8n registration that needs an n8n.service
+    # restart, see scripts/check_n8n_workflow_parity.py KNOWN_BLOCKED).
+    ("n8n-workflow-parity",
+     ["scripts/check_n8n_workflow_parity.py", "--json-only"],
+     1800, 1260, 120),
 )
 
 GLOBAL_TIMEOUT_SECONDS = float(os.environ.get("SUPERBOT_JOB_TIMEOUT_SECONDS", "300"))
@@ -128,6 +233,12 @@ def _alert_type_from_job(name: str, result: dict) -> str:
         return "prune"
     if name == "crsi-dry":
         return "crsi"
+    if name == "research-round":
+        return "research"
+    if name == "config-hash-drift":
+        return "config-hash"
+    if name == "l2-archive-bitrot":
+        return "archive-bitrot"
     return "unknown"
 
 
@@ -223,6 +334,24 @@ def _alert_summary(name: str, result: dict, alert_type: str) -> dict:
         summary["reason"] = result.get("reason", "")
         summary["unsettled_count"] = result.get("unsettled_count", 0)
         summary["age_s"] = result.get("age_s", 0.0)
+    elif name == "config-hash-drift":
+        # the drifted row names are the alert identity, so a different drifted
+        # row is a new alert and the same one de-duplicates
+        summary["reason"] = ",".join(result.get("drift") or []) or "config hash drift"
+    elif name == "l2-archive-bitrot":
+        # the verdict text IS the alert identity (BITROT n rows / UNREADABLE n
+        # rows), so a new finding is a new alert and a repeat de-duplicates
+        summary["reason"] = result.get("error") or "archive bitrot"
+        summary["checked"] = result.get("checked", 0)
+        summary["mismatch"] = result.get("mismatch", 0)
+    elif name == "research-round":
+        # the served/queried counts ARE the alert identity: a round with zero
+        # served hits is the alert, and the tag field makes each failed round
+        # distinguishable from the previous one
+        summary["reason"] = "no research tool served this round"
+        summary["served"] = len(result.get("served") or [])
+        summary["queries"] = len(result.get("queries") or [])
+        summary["tag"] = result.get("tag", "")
     return summary
 
 
