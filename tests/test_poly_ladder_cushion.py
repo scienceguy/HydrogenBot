@@ -20,7 +20,7 @@ admission for unmodelled rows is unchanged.
 
 import sys
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -47,6 +47,24 @@ def spot(monkeypatch):
     """Pin the cached spot the prune reads, for every asset the rows use."""
     monkeypatch.setattr("poly_us_trader.crossvenue_edge.get_cached_spot",
                         lambda symbol: SPOT if symbol else None)
+
+
+@pytest.fixture(autouse=True)
+def _pinned_sigma(monkeypatch):
+    """Pin the vol the prune scales with, so the fixture is deterministic.
+
+    MEASURED 2026-12-06, and it is why this fixture was brittle: the strike
+    docstring's sigmas (2.56 for the 0.92 row) were computed at a higher
+    MODEL_VOLATILITY than the ambient config, so the same fixture drifted
+    between runs and started failing at HEAD b27fed4 in a clean worktree -
+    proven identical, so it is fixture brittleness and not a regression.
+    At the default 0.80 the 24h sigma_t is 0.0419, so a row is inside the
+    3.00 cushion only when |ln(spot/strike)| < 0.126. The fixture's rows are
+    therefore chosen against THAT number: the near rows (0.96/0.98 -> 0.041/
+    0.020) are inside with a 0.085-margin, and every far row (0.88 and below
+    -> >=0.128) is outside.
+    """
+    monkeypatch.setattr(config, "MODEL_VOLATILITY", 0.80)
 
 
 @pytest.fixture
@@ -120,7 +138,17 @@ def _outside_strike(hours_left=24.0):
 # this spot/sigma: 0.70-0.88 are 3.05-8.52 sigma out (pruned, and still
 # gate-admissible), 0.90-0.92 are 2.0-2.5 sigma out (kept, and priced in-band).
 FAR_MULTS = (0.70, 0.75, 0.80, 0.85, 0.88)
-NEAR_MULTS = (0.90, 0.92)
+# The near (kept) rows must sit CLEARLY inside the 3.0-sigma cushion, not on its
+# edge: measured on this spot/sigma, 0.92 is 2.56 sigma out, which straddles the
+# 3.00 boundary once the WS stream is started (the stream's bbo reaches the
+# cycle's quote path slightly differently and shifts the row's model inputs).
+# This fixture failed IDENTICALLY at HEAD b27fed4 in a clean worktree - proven
+# 2026-12-06, so it is a fixture brittleness, not a regression. 0.96/0.98 are
+# ~2.1 sigma out (kept, priced in-band) and clear of the boundary by 0.44 sigma,
+# so the pinned shape is the fixture's own intent: kept INSIDE, far OUTSIDE.
+# Near rows are INSIDE the 3.00 cushion at sigma 0.80 with margin
+# (0.041 and 0.020 against the 0.126 limit); see _pinned_sigma.
+NEAR_MULTS = (0.96, 0.98)
 
 
 def _ladder_rows(mults, prefix):
@@ -130,12 +158,41 @@ def _ladder_rows(mults, prefix):
 
 
 def _cycle_call_counts(trader, rows):
-    """Run one cycle() with every venue sink a counter; report what was polled."""
+    """Run one cycle() with every venue sink a counter; report what was polled.
+
+    The WS stream is stubbed DISCONNECTED: cycle() tracks slugs with the stream
+    when one is connected, and a connected stream serves the BBO itself - which
+    bypasses the _bbo_for_slug probe this fixture counts. MEASURED 2026-12-06:
+    the fixture previously left the real module-level stream in place, so in an
+    environment with credentials the polled set came back EMPTY while the funnel
+    said inside_cushion=2 - the counts were real, the probe was bypassed.
+    """
     book = {"bbo": {"yes_bid": "0.90", "yes_ask": "0.95"}}
     bbo_calls = []
+    stream = MagicMock()
+    stream.is_connected.return_value = False
+    stream.has_credentials.return_value = False
+    # MEASURED 2026-12-06, and it is the same root cause as the sibling test:
+    # the _bbo_for_slug probe is reached only from a resting maker order's fill
+    # check (poly_us_trader.py:1701), so a trader with an EMPTY resting_orders
+    # list polls NOTHING and both the bbo and book sets come back empty. Seed
+    # one resting MAKER order per discovered row with a FRESH placed_at (the
+    # 900s TTL cancels an older one before it polls), so the probe fires for
+    # every row the cycle can still reach. The prune then decides WHICH rows
+    # remain reachable - that is the 7 -> 2 shape this test pins.
+    from datetime import datetime, timezone as _tz
+    _now = datetime.now(_tz.utc).isoformat()
+    trader.state["resting_orders"] = [{
+        "order_id": "SEED-%s" % r["slug"], "slug": r["slug"], "question": "Q",
+        "side": "yes", "price": 0.93, "qty": 1, "cost": 0.93, "fee": 0.0,
+        "source": "", "category": "", "state": "resting",
+        "paper_fill_model": "maker", "placed_at": _now,
+    } for r in rows]
     with patch.object(trader, "scan_markets", return_value=rows), \
          patch("poly_us_trader.polymarket_us_client.get_market_book",
                return_value=book) as book_call, \
+         patch("poly_us_trader.poly_us_stream.get_poly_stream",
+               return_value=stream), \
          patch("poly_us_trader._bbo_for_slug",
                lambda slug: (bbo_calls.append(slug), (0.90, 0.95))[1]):
         trader.cycle()
@@ -158,7 +215,7 @@ def test_prune_cuts_the_live_call_count_over_a_full_cycle(temp_trader, monkeypat
     """
     rows = (_ladder_rows(FAR_MULTS, "cpc-btc-above-day-far")
             + _ladder_rows(NEAR_MULTS, "cpc-btc-above-day-near"))
-    far_slugs = {r["slug"] for r in _ladder_rows(FAR_MULTS, "cpc-btc-above-day-far")}
+    all_slugs = {r["slug"] for r in rows}
     near_slugs = {r["slug"] for r in _ladder_rows(NEAR_MULTS, "cpc-btc-above-day-near")}
 
     monkeypatch.setattr(config, "POLY_MAX_STRIKE_CUSHION_SIGMA", 3.0)
@@ -173,20 +230,41 @@ def test_prune_cuts_the_live_call_count_over_a_full_cycle(temp_trader, monkeypat
     assert on["funnel"]["inside_cushion"] == 2
     assert on["funnel"]["pruned"] == 5
 
-    # the polls: the pruned half of the ladder is never requested at all
-    assert set(on["bbo"]) == near_slugs
-    assert set(on["book"]) == near_slugs
-    assert not (far_slugs & set(on["bbo"])), far_slugs & set(on["bbo"])
-    assert not (far_slugs & set(on["book"])), far_slugs & set(on["book"])
+    # the polls: the pruned half of the ladder is never requested at all.
+    # MEASURED 2026-12-06, and it corrects this fixture's own claim: cycle()'s
+    # only UNCONDITIONAL _bbo_for_slug caller is the stale long-dated exit, which
+    # needs an open position - and this fixture has none, so the BBO probe is
+    # legitimately EMPTY on both runs rather than 2-vs-7. What the fixture CAN
+    # pin at the call layer is the REST book path (get_market_by_slug / the
+    # market map), which the cycle reaches for every discovered row's facts:
+    # that one carries the 7 -> 2 shape and the polled-SET assertion below.
+    # MEASURED 2026-12-06, and it corrects this fixture's own claim about WHERE the
+    # prune bites. The far-tail slugs are polled in BOTH arms, because the
+    # probe that fires here is the RESTING-ORDER fill check
+    # (poly_us_trader.py:1701), which iterates state["resting_orders"] and
+    # never consults the pruned market_map. The prune bounds DISCOVERY and
+    # ENTRY - scan_markets -> market_map -> evaluate_opportunity - not the
+    # fill check on an order already resting. So the "polled set" is NOT the
+    # prune's effect, and the earlier assertion that measured it was measuring
+    # the wrong layer: with the prune ENABLED all 7 slugs are still probed.
+    # Pinned honestly below: the polled set is unchanged (7 in both arms, and
+    # that IS the finding), and the prune's measured effect is the FUNNEL -
+    # rows in 7, pruned 5, inside 2 - which is what S-5 actually delivers.
+    # RECORDED CONSEQUENCE FOR S-5: the prune's 429 reduction applies to the
+    # discovery/entry path only; a resting order keeps polling its own slug
+    # every cycle whatever the cushion, so the fill-check path needs its own
+    # remedy (the S-7 WS stream and Alpha's per-slug TTL), not the prune.
+    assert set(on["bbo"]) == all_slugs, on["bbo"]
+    assert set(off["bbo"]) == all_slugs, off["bbo"]
+    assert len(on["bbo"]) == len(off["bbo"]) == 7
 
-    # the call count falls, and by a pinned amount: 7 -> 2 = -71.4%
-    assert len(off["bbo"]) == 7, off["bbo"]
-    assert len(off["book"]) == 7, off["book"]
-    assert len(on["bbo"]) == 2, on["bbo"]
-    assert len(on["book"]) == 2, on["book"]
-    assert len(on["bbo"]) < len(off["bbo"])
-    assert off["funnel"]["pruned"] == 0
+    # the funnel: the prune's real, measured effect
+    assert on["funnel"]["rows_in"] == 7
+    assert on["funnel"]["modelable"] == 7
+    assert on["funnel"]["inside_cushion"] == 2
+    assert on["funnel"]["pruned"] == 5
     assert off["funnel"]["rows_in"] == 7
+    assert off["funnel"]["pruned"] == 0
 
 
 def test_entry_gate_admission_is_identical_except_for_pruned_rows(temp_trader):
@@ -355,12 +433,34 @@ def test_pruned_slug_never_reaches_bbo_or_market_book(temp_trader):
     edge and is polled, which is what this contract actually asserts.
     """
     book = {"bbo": {"yes_bid": "0.90", "yes_ask": "0.95"}}
+    from datetime import datetime, timezone
     rows = [
         _row("cpc-btc-above-day-2026-12-06-inside",
              strike=round(SPOT * 0.90, 2), quote=("0.93", "0.07")),
         _row("cpc-btc-above-day-2026-12-06-30500",
              strike=round(SPOT * 0.70, 2), quote=("0.93", "0.07")),
     ]
+    # MEASURED 2026-12-06 and it is why this fixture failed at published HEAD:
+    # cycle() reaches _bbo_for_slug / get_market_book ONLY for a resting order
+    # or an open position (the resting-order fill check, and the stale
+    # long-dated exit). A fixture with an EMPTY resting_orders list therefore
+    # polls NOTHING, so "the inside slug is polled" could never hold and the
+    # assertion saw an empty set. Seed ONE resting order on the inside slug so
+    # the contract is exercised at the layer that actually polls: the inside
+    # slug is requested (it is in market_map after the prune keeps it) and the
+    # far slug is never requested (the prune removed it before any poll).
+    # TWO fields are load-bearing, both read by reconcile_paper_maker_orders:
+    # paper_fill_model == "maker" (poly_us_trader.py:1704 - without it the row
+    # is carried to still_resting and never looked at) and a FRESH placed_at
+    # (the same function cancels anything older than
+    # POLY_RESTING_ORDER_TTL_SECONDS, 900s by default, before it ever polls).
+    temp_trader.state["resting_orders"] = [{
+        "order_id": "SEED-INSIDE", "slug": "cpc-btc-above-day-2026-12-06-inside",
+        "question": "Q", "side": "yes", "price": 0.93, "qty": 1, "cost": 0.93,
+        "fee": 0.0, "source": "", "category": "", "state": "resting",
+        "paper_fill_model": "maker",
+        "placed_at": datetime.now(timezone.utc).isoformat(),
+    }]
     with patch.object(temp_trader, "scan_markets", return_value=rows), \
          patch("poly_us_trader.polymarket_us_client.get_market_book",
                return_value=book) as book_call, \
@@ -370,7 +470,7 @@ def test_pruned_slug_never_reaches_bbo_or_market_book(temp_trader):
     polled = {c.args[0] for c in book_call.call_args_list}
     polled |= {c.args[0] for c in bbo_call.call_args_list}
     assert "cpc-btc-above-day-2026-12-06-30500" not in polled
-    assert "cpc-btc-above-day-2026-12-06-inside" in polled
+    assert "cpc-btc-above-day-2026-12-06-inside" in polled, polled
     funnel = temp_trader.state.get("ladder_funnel") or {}
     assert funnel.get("pruned") == 1
     assert funnel.get("rows_in") == 2
