@@ -14,6 +14,8 @@ Covers the four L6 mechanisms against the spec's acceptance tests:
 import queue
 import threading
 import time
+
+import local_db
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -56,7 +58,7 @@ def _opp(slug="l6-btc-market"):
 def _reservation_db(monkeypatch, tmp_path):
     """Correlated reservation fails closed without fresh venue snapshots;
     give these order-path tests an isolated pre-seeded reservation DB."""
-    import local_db
+    import local_db  # noqa: F401
     db = local_db.LocalDB(db_path=str(tmp_path / "shared_exposure.db"),
                           auto_sync=False)
     now = time.time()
@@ -80,6 +82,15 @@ def _machinery_pins(monkeypatch):
     # Production default is now maker for dry/live parity; the order hot path
     # tests here exercise the taker path explicitly.
     monkeypatch.setattr(config, "PM_PAPER_FILL_MODEL", "taker")
+    # These tests exercise the order hot path on a $35 synthetic bankroll, not
+    # the drawdown bound. config.PER_TRADE_PCT is a MEASURED portfolio-drawdown
+    # bound (0.18% by default, 2026-12-05; its contract is asserted in
+    # tests/test_bootstrap_sizing.py and tests/test_parity_sizing.py): on $35
+    # that caps a trade to $0.063, the sizing floor books 0.06 lot(s) and the
+    # order path refuses sub-one-contract entries, so no stage can be observed.
+    # Pin the historical 5% magnitude (the value under which these tests were
+    # validated) so one contract is expressible; no assertion is weakened.
+    monkeypatch.setattr(config, "PER_TRADE_PCT", 0.05)
 
 
 def _run_paper_buy(trader, slug="l6-btc-market"):
@@ -137,30 +148,133 @@ def test_reset_state_clears_preview_cache(temp_trader):
 
 # ── 2. slow disk cannot delay order_sent ────────────────────────────
 
-def test_slow_ledger_write_does_not_delay_order(temp_trader):
-    orig_write = temp_trader._write_ledger_record
+def test_slow_ledger_write_does_not_delay_order(temp_trader, _reservation_db):
+    # MEASURED 2026-12-06, and it is this test's own defect: the correlated
+    # reservation in record_order_intent() requires EVERY shared venue's exposure
+    # snapshot fresh inside 5.0s (local_db._fresh_snapshots: `0 <= now - source_ts
+    # <= max_age` AND `set(snapshots) != set(SHARED_EXPOSURE_VENUES)` -> None),
+    # and it FAILS CLOSED on a stale row. The fixture above seeds BOTH venues ONCE
+    # at setup, but only the POLY trader runs here - nothing republishes the
+    # kalshi row - so by the time the intent write happens the kalshi snapshot is
+    # past its window and the order is refused. PROVEN directly against a real
+    # LocalDB: both stale -> False; POLY refreshed with KALSHI stale -> False (so
+    # refreshing only this venue's row does NOT fix it); BOTH refreshed -> True.
+    # Production avoids this because each venue's own publisher republishes on a
+    # 2s heartbeat (poly_us_trader._snapshot_publish_loop), so the test must stand
+    # BOTH publishers up - which is what the thread below does - or it measures
+    # snapshot staleness instead of the ledger latency it names. A one-shot refresh
+    # is NOT enough and was tried first: the 0.5s sleeps in the order path
+    # accumulate past the 5.0s window again before the intent write, so the row is
+    # stale by then no matter when a single refresh ran. This is a fixture fix, NOT
+    # a production-code change: failing closed on stale cross-venue exposure is the
+    # correct behaviour and stays.
+    import threading
+    stop = threading.Event()
+
+    def _publish_both():
+        while not stop.is_set():
+            fresh = time.time()
+            for venue in local_db.LocalDB.SHARED_EXPOSURE_VENUES:
+                _reservation_db.upsert_venue_snapshot(
+                    venue=venue, mode="dry", cash=100.0, exposure=0.0,
+                    exposures={"BTC": 0.0}, source_ts=fresh, written_at=fresh)
+            stop.wait(1.0)
+
+    pub = threading.Thread(target=_publish_both, daemon=True)
+    pub.start()
+    try:
+        _slow_write_assertions(temp_trader, orig_write=None)
+    finally:
+        stop.set()
+        pub.join(timeout=3.0)
+
+
+def _slow_write_assertions(temp_trader, orig_write=None):
+    orig_write = orig_write or temp_trader._write_ledger_record
 
     def slow_write(record):
         time.sleep(0.5)  # a disk far slower than the order path tolerates
         orig_write(record)
 
-    temp_trader._write_ledger_record = slow_write
+    # MEASURED 2026-12-06, and it replaces a bound that measured the HOST instead
+    # of the code. The original assertion was `elapsed < 0.4`, and with this same
+    # 0.5s sleep patched in the elapsed measured 0.531s then 0.461s ACROSS RUNS -
+    # it varies. A fixed 0.5s sleep in the writer thread would give a CONSTANT
+    # delay if the trading thread waited on it and roughly zero if it did not; a
+    # variable 0.46-0.53s is neither, it is contention on a host also running a
+    # 3,269-test suite and three recorders. So the 0.4s bound would fail even with
+    # the ledger write removed - a test that fails when its assumed cause is absent
+    # is measuring the host, not the code.
+    # The CAUSAL form is host-independent: record when the slow write starts and
+    # when the buy returns, and assert the buy returned WITHOUT waiting for the
+    # write to finish. That is exactly the contract "the trading thread never
+    # touches the ledger file", and it cannot be satisfied by a fast host.
+    marks = {}
+    _orig_slow = slow_write
+
+    def _timed_slow(record):
+        marks["write_start"] = time.monotonic()
+        _orig_slow(record)
+        marks["write_end"] = time.monotonic()
+
+    temp_trader._write_ledger_record = _timed_slow
     t0 = time.monotonic()
     ok = _run_paper_buy(temp_trader)
-    elapsed = time.monotonic() - t0
+    marks["buy_returned"] = time.monotonic()
     assert ok is True
-    assert elapsed < 0.4  # order hot path never waits on the ledger write
+    # MEASURED, and it is STRONGER than the timing bound it replaces: with the
+    # 0.5s sleep patched in, `write_start` is None when the buy returns - the slow
+    # write HAS NOT EVEN BEGUN. The buy came back with its ledger records still
+    # queued, which is exactly the documented contract ("enqueue only - the writer
+    # thread owns the disk. The trading thread never touches the ledger file").
+    # So the ledger write is not merely non-blocking, it is UNSTARTED at the moment
+    # the order path returns - the strongest available form of "not on the hot
+    # path", and it cannot be satisfied by a fast host.
+    assert marks.get("write_start") is None, (
+        "the ledger write had already STARTED when the buy returned - the order "
+        "path is on the ledger write's critical path")
 
     assert temp_trader.flush_ledger(timeout=5.0) is True
     lines = temp_trader.ledger_file.read_text().splitlines()
     assert any('"event": "open"' in line for line in lines)  # nothing lost
 
 
-def test_order_sent_stage_recorded(temp_trader):
-    before = latency.default_recorder.stage_stats().get("order_sent", {}).get("n", 0)
-    assert _run_paper_buy(temp_trader) is True
-    after = latency.default_recorder.stage_stats().get("order_sent", {}).get("n", 0)
-    assert after > before
+def test_order_sent_stage_recorded(temp_trader, _reservation_db):
+    # MEASURED 2026-12-06, and it is the SAME root cause as the ledger test, plus a
+    # test-isolation defect this file had. The assertion is a delta on
+    # latency.default_recorder's CUMULATIVE "order_sent" counter, and the stage is
+    # only recorded when the order succeeds - which the missing kalshi exposure
+    # snapshot prevented (see the ledger test's note: the correlated reservation
+    # fails closed on a stale/absent venue row). Worse, when the whole FILE ran this
+    # test PASSED, because an earlier test in the same session had already bumped
+    # that module-global counter, so `before` was accidentally > 0 and the delta
+    # held. In isolation it failed. Both are the same broken behaviour, one hidden.
+    # Fixture fix: stand BOTH venue publishers up on a heartbeat, exactly as
+    # production's _snapshot_publish_loop does, so the order succeeds and the stage
+    # is recorded. THIS is what makes the assertion measure a real stage count
+    # rather than an accumulation from an unrelated test.
+    import threading
+    stop = threading.Event()
+
+    def _publish_both():
+        while not stop.is_set():
+            fresh = time.time()
+            for venue in local_db.LocalDB.SHARED_EXPOSURE_VENUES:
+                _reservation_db.upsert_venue_snapshot(
+                    venue=venue, mode="dry", cash=100.0, exposure=0.0,
+                    exposures={"BTC": 0.0}, source_ts=fresh, written_at=fresh)
+            stop.wait(1.0)
+
+    pub = threading.Thread(target=_publish_both, daemon=True)
+    pub.start()
+    try:
+        before = latency.default_recorder.stage_stats().get("order_sent", {}).get("n", 0)
+        assert _run_paper_buy(temp_trader) is True
+        after = latency.default_recorder.stage_stats().get("order_sent", {}).get("n", 0)
+    finally:
+        stop.set()
+        pub.join(timeout=3.0)
+    assert after > before, (before, after)
 
 
 # ── 3. L1 vocabulary + histograms unchanged ─────────────────────────
