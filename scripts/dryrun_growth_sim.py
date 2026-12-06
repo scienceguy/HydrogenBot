@@ -269,10 +269,20 @@ class _recorded_feed:
         self._saved = (gates.spot_for, gates.sigma_per_min)
         gates.spot_for = lambda asset: self.spot or None
         gates.sigma_per_min = lambda asset: self.sigma or None
+        # The Coinbase anti-spoof guard compares two LIVE venue feeds
+        # (binance_feed's WS cache); a replay has neither, so with no
+        # reference tick it fails closed on every window and the replay
+        # attempts nothing: no fill rule, fee or settlement contract below it
+        # is ever exercised. The recorded spot pinned above is the price the
+        # gate prices; there is no live feed here to spoof. Restored on exit so
+        # every live path (including trader.py --dry) keeps the guard.
+        self._saved_guard = sig._reference_divergence_block
+        sig._reference_divergence_block = lambda asset: None
         return self
 
     def __exit__(self, *exc):
         gates.spot_for, gates.sigma_per_min = self._saved
+        sig._reference_divergence_block = self._saved_guard
         return False
 
 

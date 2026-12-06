@@ -51,10 +51,23 @@ def _production_no_buys():
     # gates remain active under the mandatory momentum-off safety contract.
     saved_momentum = config.MAKER_MOMENTUM_ENABLED
     config.MAKER_MOMENTUM_ENABLED = False
+    # These tests replay the maker fill rule, the NO-side ask, the taker fee
+    # and settlement P&L on a $35 synthetic bankroll, not the drawdown bound.
+    # config.PER_TRADE_PCT is a MEASURED portfolio-drawdown bound (0.18% by
+    # default, 2026-12-05; its contract is asserted in
+    # tests/test_bootstrap_sizing.py and tests/test_parity_sizing.py): on $35
+    # that caps a trade at $0.063, risk.py:488 then rejects the 0.079 the
+    # signal asks for ("risk cap: $0.08 > max $0.06"), and every fill the fill
+    # rules assert never happens. Pin the historical 5% magnitude (the value
+    # under which these replays were validated) so a contract is expressible;
+    # no fill/settlement assertion is weakened or re-based.
+    saved_per_trade = config.PER_TRADE_PCT
+    config.PER_TRADE_PCT = 0.05
     yield
     config.ALLOW_NO_BUYS = saved
     config.NO_ONLY = saved_no_only
     config.MAKER_MOMENTUM_ENABLED = saved_momentum
+    config.PER_TRADE_PCT = saved_per_trade
 
 
 _TICKERS = iter(range(1, 10_000))
