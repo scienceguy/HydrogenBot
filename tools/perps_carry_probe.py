@@ -23,7 +23,8 @@ corroborates the shape, not the magnitude: hold-all +5.225% net over 181 days
 WINDOW RULE (Delta 2026-12-05, re-derived here): a window is a maximal run of
 consecutive 8h funding periods with rate > 0. The short KXBTCPERP leg collects
 funding when the rate is positive. One round trip per window: two fills, each
-charged Kalshi tier-0 maker 2bps / taker 4bps of notional.
+charged Kalshi tier-0 maker 5bps / taker 12bps of notional (venue fee schedule,
+tier 0 at ~0 volume).
 
 NOTIONAL BASIS (corrected after re-derivation, 2026-12-05): KXBTCPERP is a
 linear USD-margined contract of 0.0001 BTC (BTC contract spec), so a constant
@@ -74,10 +75,25 @@ import sys
 from pathlib import Path
 
 DEFAULT_DIR = Path("/tmp/opencode/collected/perps")
-MAKER_BPS = 2.0   # Kalshi perps tier-0 maker fee per fill
-TAKER_BPS = 4.0   # Kalshi perps tier-0 taker fee per fill
+# VENUE-CONFIRMED tier-0 perps fees (research round 2026-12-04): Kalshi's own
+# fee schedule PDF lists the lowest 30D-trailing-volume tier at taker 12.0bps /
+# maker 5.0bps PER FILL (corroborated by an independent reading of the same
+# PDF). The previous 2/4bps assumption is SUPERSEDED - it understated the
+# round trip by 3x. Our account has never received a funding payment, so its
+# 30D volume is ~0 and tier-0 is certain; a higher tier needs measured volume.
+MAKER_BPS = 5.0
+TAKER_BPS = 12.0
 NOTIONAL = 65630.0  # Delta's measured median 1-BTC notional (USD)
 PROMOTION_LINE = 0.05  # pre-registered promotion line, net-of-fee (AGENTS.md)
+# Collateral interest (kalshi.com/perpetuals/learn + help 13823847): positions
+# held with >=1.5x leverage earn 7% APY on the funds backing them (unbacked
+# cash 3.5%), min average monthly balance $250, accrues daily, paid monthly.
+# Reported as its OWN line - never blended into carry - with the leverage
+# assumption explicit; isolated margin is the app's only mode.
+INTEREST_APY = 0.07
+INTEREST_MIN_LEVERAGE = 1.5
+LEVERAGE = 3.0  # the carry's assumed perp leverage (margin = notional/this)
+DAYS_PER_YEAR = 365.0
 FUNDING_FILE = "KXBTCPERP_funding_20261202T112807Z.json"
 SPOT_FILE = "Coinbase_BTC-USD_hourly_20260603_20261202.json"
 PERP_FILE = "KXBTCPERP_hourly_20260603_20261202.json"
@@ -282,6 +298,14 @@ def summarize(windows, notional=NOTIONAL, maker_bps=MAKER_BPS,
         [x for w in windows for x in w], notional, flat=True)
     hold_maker = 2 * maker_bps / 10000.0 * notional
     hold_taker = 2 * taker_bps / 10000.0 * notional
+    # Collateral interest on the margin behind the short perp over the full
+    # hold span (7% APY, >=1.5x leverage, >=$250 balance - see the constants).
+    span_days = 0.0
+    all_rows = [x for w in windows for x in w]
+    epochs = [r.get("epoch") for r in all_rows if r.get("epoch") is not None]
+    if len(epochs) > 1:
+        span_days = (epochs[-1] - epochs[0]) / 86400.0
+    interest = notional / LEVERAGE * INTEREST_APY * span_days / DAYS_PER_YEAR
     pos_rate = sum(1 for r in (rows or []) if r["rate"] > 0)
     return {
         "window_count": len(nets),
@@ -306,11 +330,16 @@ def summarize(windows, notional=NOTIONAL, maker_bps=MAKER_BPS,
             (hold_carry - hold_taker) / notional >= promotion_line),
         "clears_promotion_flat_taker": (
             (hold_flat - hold_taker) / notional >= promotion_line),
+        "interest_usd": interest,
+        "interest_span_days": span_days,
+        "clears_promotion_with_interest_taker": (
+            (hold_carry - hold_taker + interest) / notional >= promotion_line),
         "windows": nets,
     }
 
 
-def run(tape_dir=DEFAULT_DIR, notional=None, recorder_dir=None):
+def run(tape_dir=DEFAULT_DIR, notional=None, recorder_dir=None,
+        maker_bps=MAKER_BPS, taker_bps=TAKER_BPS):
     if recorder_dir is not None:
         cycles, bad = load_recorder_rows(recorder_dir)
         if cycles is None:
@@ -350,13 +379,15 @@ def run(tape_dir=DEFAULT_DIR, notional=None, recorder_dir=None):
         print("source: snapshot dir %s (%s / %s / %s; notional $%.2f)"
               % (tape_dir, FUNDING_FILE, SPOT_FILE, PERP_FILE, notional))
     windows = carry_windows(rows)
-    s = summarize(windows, notional=notional, rows=rows)
+    s = summarize(windows, notional=notional, rows=rows,
+                  maker_bps=maker_bps, taker_bps=taker_bps)
     ha = s["hold_all"]
     print("perps carry probe: %d funding rows, %d positive periods,"
           " %d positive-funding windows" % (
               len(rows), s["positive_periods"], s["window_count"]))
-    print("  net-positive after fees: %d taker (4bps RT), %d maker (2bps RT)"
-          % (s["net_pos_taker"], s["net_pos_maker"]))
+    print("  net-positive after fees: %d taker (%sbps RT), %d maker (%sbps RT)"
+          % (s["net_pos_taker"], 2 * taker_bps,
+             s["net_pos_maker"], 2 * maker_bps))
     if s["best"]:
         b = s["best"]
         print("  best window: %d periods %s -> %s carry $%.2f net $%.2f taker"
@@ -378,6 +409,13 @@ def run(tape_dir=DEFAULT_DIR, notional=None, recorder_dir=None):
     if s["price_gaps"]:
         print("  price_gaps: %d periods fell back to the median (no joined"
               " candle)" % s["price_gaps"])
+    print("  collateral interest (7%% APY on margin, >=1.5x leverage, >=$250"
+          " balance): $%.2f over %.0f days at %.1fx leverage -> %s the 5%% line"
+          " when added to the taker net" % (
+              s.get("interest_usd", 0.0), s.get("interest_span_days", 0.0),
+              LEVERAGE,
+              "CLEARS" if s.get("clears_promotion_with_interest_taker")
+              else "below"))
     print("  caveat: G5 net-PnL FAIL is frequent re-trading; only patient")
     print("  one-round-trip windows clear fees (corroborated: funding-carry-")
     print("  analysis, one-to-five round trips = the tradable shape)")
@@ -395,5 +433,12 @@ if __name__ == "__main__":
                     help="1-BTC notional USD (default: %s on the snapshot,"
                          " the recorded median in --from-recorder mode)"
                          % NOTIONAL)
+    ap.add_argument("--maker-bps", type=float, default=MAKER_BPS,
+                    help="maker fee per fill, bps of notional"
+                         " (default: %s)" % MAKER_BPS)
+    ap.add_argument("--taker-bps", type=float, default=TAKER_BPS,
+                    help="taker fee per fill, bps of notional"
+                         " (default: %s)" % TAKER_BPS)
     a = ap.parse_args()
-    sys.exit(run(a.dir, a.notional, recorder_dir=a.from_recorder))
+    sys.exit(run(a.dir, a.notional, recorder_dir=a.from_recorder,
+                 maker_bps=a.maker_bps, taker_bps=a.taker_bps))

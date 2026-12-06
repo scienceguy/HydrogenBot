@@ -1,9 +1,13 @@
 """Tests for tools/perps_carry_probe.py (perps carry landing, 2026-12-05).
 
+Fee basis: the venue-confirmed tier-0 schedule (taker 12bps / maker 5bps per
+fill, Kalshi's own fee schedule PDF via the 2026-12-04 research round) - the
+earlier 2/4bps assumption understated the round trip 3x and is superseded.
+
 Pins the arithmetic that Delta's measured verdict rests on, on synthetic rows
 (no files, no venue): the window rule (maximal runs of rate>0), the two
 notional bases (price-valued vs flat median, reported as a bracket), the
-round-trip fee math (tier-0 maker 2bps / taker 4bps per fill, two fills),
+round-trip fee math (tier-0 maker 5bps / taker 12bps per fill, two fills),
 and the price-gap fallback. Real-data provenance lives in the tool docstring;
 these fixtures only pin the math. The recorder-adapter cases pin that the
 live-tape path synthesizes the same join and the same summarize arithmetic as
@@ -56,7 +60,7 @@ def test_price_valued_carry_beats_flat_and_counts_gaps():
     # flat edge on the same window: 0.003 * 65630 = 196.89
     assert abs(w0["flat_carry_usd"] - 0.003 * N) < 1e-9
     # window 2 carry alone (31.5) is below the taker round trip (52.504)
-    assert s["windows"][1]["carry_usd"] < 2 * 4 / 10000.0 * N
+    assert s["windows"][1]["carry_usd"] < 2 * 12 / 10000.0 * N
     assert s["windows"][1]["net_taker_usd"] < 0
     # rows all priced -> no gaps
     assert s["price_gaps"] == 0
@@ -69,14 +73,14 @@ def test_price_valued_carry_beats_flat_and_counts_gaps():
 def test_round_trip_fee_math_and_promotion_bracket():
     s = summarize(carry_windows(ROWS), rows=ROWS)
     ha = s["hold_all"]
-    # carry 200 + 31.5 = 231.5; one round trip: maker 4bps, taker 8bps of N
+    # carry 200 + 31.5 = 231.5; one round trip: maker 10bps, taker 24bps of N
     assert abs(ha["carry_usd"] - 231.5) < 1e-9
-    assert abs(ha["net_taker_usd"] - (231.5 - 2 * 4 / 10000.0 * N)) < 1e-9
-    assert abs(ha["net_maker_usd"] - (231.5 - 2 * 2 / 10000.0 * N)) < 1e-9
+    assert abs(ha["net_taker_usd"] - (231.5 - 2 * 12 / 10000.0 * N)) < 1e-9
+    assert abs(ha["net_maker_usd"] - (231.5 - 2 * 5 / 10000.0 * N)) < 1e-9
     # counts: window 1 (carry 200) clears both round trips; window 2 (carry
-    # 31.5) clears the maker round trip ($26.25) but not the taker's ($52.50)
+    # 31.5) clears neither (maker round trip is now $65.63 at tier 0)
     assert s["net_pos_taker"] == 1
-    assert s["net_pos_maker"] == 2
+    assert s["net_pos_maker"] == 1
     # promotion line 5% is far away on this tiny fixture, BOTH bases
     assert s["clears_promotion_taker"] is False
     assert s["clears_promotion_flat_taker"] is False
