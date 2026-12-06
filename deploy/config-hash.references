@@ -1,0 +1,81 @@
+# Config-hash references - the repo-side source of truth for the
+# DRY_REFERENCE_HASH pins.
+#
+# Format: name  expected_hash  source
+#   source is env:<path> (relative to the repo root) or pid:<pid|unit>.
+#
+# Why this file exists: the pins live in root-only systemd drop-ins
+# (/etc/systemd/system/hydrogenbot-*.service.d/) and several of the keys that
+# separate the live dry units from the pure repo .env baseline live in
+# /etc/hydrogenbot/llm.env (0640 root:root). A non-root repro from the repo
+# alone cannot rebuild them, so the pins are recorded HERE and re-verified with
+# scripts/ops_env_hash_repro.py.
+#
+# MEASURED 2026-12-05 (Gamma lane, HEAD ed5494a), every hash below recomputed
+# by this repo's own config.config_hash() in a hermetic subprocess that
+# replicates the source environment exactly (scripts/ops_env_hash_repro.py):
+#
+#   pure repo .env baseline                b185c5681febf2b0
+#   kalshi-dry unit environment           6e70a0bc5ad7dad3
+#   poly-us-dry unit environment          197a91b4942c5325
+#   job-bridge unit environment           b185c5681febf2b0
+#
+# The bridge rows equal the pure .env baseline: the bridge unit adds nothing
+# hash-relevant over the repo .env. The kalshi-dry / poly-us-dry rows are the
+# .env baseline plus the hash-moving keys in those units' captured environ
+# (/etc/hydrogenbot/llm.env and kalshi.env via the units' EnvironmentFile,
+# plus the live base unit's Environment lines). Credential-bearing names are
+# excluded by config_hash() itself.
+#
+# RESTART CAVEAT - READ BEFORE TRUSTING THESE PINS:
+# The running PIDs have NOT restarted. kalshi-dry (pid 2463088, started
+# 2026-12-04 13:43:38) and poly-us-dry (pid 2463774, started 2026-12-04
+# 13:44:54) still run the config resolved at their startup, i.e. the .env as it
+# was before this session's re-pin (MODEL_MIN_EDGE_CENTS=1.5, the
+# .env.momentum_maker knobs, the BOOTSTRAP sizing defaults). Their startup-log
+# "Config hash ... matches dry reference" lines therefore refer to the
+# PREVIOUS pin, not to the values below. The values below are what a restart
+# WILL produce, because config._load_env() reads .env and .env.<KALSHI_MODE> at
+# import time while the captured /proc environ supplies the unit-level
+# overrides. The 24h soak clock is running (ETA 2026-12-05 13:43:38 UTC): no
+# unit has been restarted to "prove" this file.
+#
+# Re-verify (all four rows; root needed for the three pid rows because every
+# HydrogenBot unit process is non-dumpable, so even same-uid reads of
+# /proc/<pid>/environ are denied):
+#   sudo -n /tmp/opencode/HydrogenBot/.venv/bin/python \
+#     /tmp/opencode/HydrogenBot/scripts/ops_env_hash_repro.py --check
+#
+# Non-root equivalent (verifies the bridge row only, which is what
+# scripts/scheduled_jobs.py watches hourly):
+#   .venv/bin/python scripts/ops_env_hash_repro.py --check
+#
+# Deployed pins as of 2026-12-05 (installed by the Gamma lane, root action):
+#   /etc/systemd/system/hydrogenbot-kalshi-dry.service.d/control.conf
+#     DRY_REFERENCE_HASH=6e70a0bc5ad7dad3
+#   /etc/systemd/system/hydrogenbot-poly-us-dry.service.d/control.conf
+#     DRY_REFERENCE_HASH=197a91b4942c5325
+#   repo .env DRY_REFERENCE_HASH=b185c5681febf2b0 (the pure-repo baseline; the
+#     two trader units override it via their drop-ins; config_hash() excludes
+#     DRY_REFERENCE_HASH itself so the pin never feeds its own fingerprint)
+#   deploy/dropins/hydrogenbot-job-bridge.service/zz-config-hash.conf pins
+#     b185c5681febf2b0, equal to the bridge row (pending live install, see
+#     tests/test_hydrogenbot_units.py PENDING_LIVE_INSTALL).
+
+# The live kalshi dry unit's environment: its restart output.
+kalshi-dry    d6d108ddd3064afe    pid:hydrogenbot-kalshi-dry.service
+
+# The live poly-us dry unit's environment (its POLYMARKET_* credentials are
+# hash-neutral: config_hash() drops key/secret-bearing names).
+poly-us-dry   81414270acb78495    pid:hydrogenbot-poly-us-dry.service
+
+# The pin shipped in deploy/dropins/hydrogenbot-job-bridge.service/
+# zz-config-hash.conf, equal to the pure repo .env baseline. This is the only
+# row a non-root context can recompute, so it is the row the hourly
+# config-hash-drift job alerts on. The live bridge process started
+# 2026-12-04 18:48 and picks this pin up only on its next restart.
+bridge        0832819076048050    env:.env
+
+# The same pin measured against the live bridge unit's environment, which adds
+# nothing hash-relevant over the repo .env.
+bridge-unit   0832819076048050    pid:hydrogenbot-job-bridge.service
