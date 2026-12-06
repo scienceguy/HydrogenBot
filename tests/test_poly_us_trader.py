@@ -61,6 +61,24 @@ def _no_only_off(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _machinery_per_trade_cap(monkeypatch):
+    """These tests exercise the execute_paper_trade MACHINERY (bankroll, fill
+    model, exposure, window budget, live reconcile), not the drawdown bound.
+
+    config.PER_TRADE_PCT is a MEASURED portfolio-drawdown bound (0.18% by
+    default, 2026-12-05) whose own contract is asserted in
+    tests/test_bootstrap_sizing.py and tests/test_parity_sizing.py. At that
+    bound a $35 synthetic bankroll caps to $0.06, under one contract, so
+    every machinery entry floors to zero and these tests cannot observe the
+    behaviour they assert. Pin the historical 5% magnitude (the value under
+    which they were validated) so a contract is expressible; the drawdown bound
+    itself is NOT what any test here checks, so this decouples without weakening
+    any assertion.
+    """
+    monkeypatch.setattr(config, "PER_TRADE_PCT", 0.05)
+
+
+@pytest.fixture(autouse=True)
 def _shared_exposure_ok(monkeypatch):
     import poly_us_trader as put
 
@@ -74,6 +92,10 @@ def _shared_exposure_ok(monkeypatch):
     monkeypatch.setattr(
         put.polymarket_us_client, "find_fill_by_client_order_id",
         lambda client_id, slug: None)
+    # conftest's outbound-socket guard makes the real gateway unreachable;
+    # PolyUSPaperTrader.__init__ calls health_check() at startup, so stub it
+    # once here instead of repeating it in every test body.
+    monkeypatch.setattr(put.polymarket_us_client, "health_check", lambda: True)
     return db
 
 
@@ -292,11 +314,17 @@ def test_aggressive_fill_changes_actual_sizing_ev_outcome(monkeypatch):
     maker = calculate(False)
     taker = calculate(True)
 
-    # The maker path sizes the full $5.00 per-trade cap as 0.01 lots (5.26 lots
-    # at 95c = $5.00, the venue's fractional-lot rule). The old whole-contract
-    # truncation left $0.25 of the cap unused ($4.75). Polymarket placement
-    # still truncates to whole contracts downstream (int(max_dollars/price)),
-    # so this only changes the intermediate cap, never a poly order size.
+    # The maker path sizes the full per-trade cap as 0.01 lots (5.26 lots at 95c =
+    # $5.00 under the _machinery_per_trade_cap fixture's pinned 5% magnitude, the
+    # venue's fractional-lot rule). The PRODUCTION cap is the measured 0.18%
+    # drawdown bound (config.PER_TRADE_PCT default, asserted in
+    # tests/test_bootstrap_sizing.py); this file's fixture deliberately pins the
+    # historical 5% so a $35 synthetic bankroll can express a contract at all,
+    # so 5.26 is the fixture-relative expectation, not the production one.
+    # The old whole-contract truncation left $0.25 of the cap unused ($4.75).
+    # Polymarket placement still truncates to whole contracts downstream
+    # (int(max_dollars/price)), so this only changes the intermediate cap,
+    # never a poly order size.
     assert maker.size_contracts == 5.26
     assert maker.size_dollars == pytest.approx(5.00)
     # The taker path is still rejected on the EV gate - aggressive_fill is what
@@ -3236,8 +3264,23 @@ def test_probe_size_fraction_places_one_contract_instead_of_deadlocking(
     The trade was silently dropped, so no probe outcome could ever settle the
     halt and the bot stayed at probe size forever with zero trades. The EV gate
     is zeroed here so this test isolates the probe-size branch.
+
+    FIXTURE NOTE (2026-12-06, Beta): PER_TRADE_PCT is a MEASURED portfolio
+    drawdown bound (0.18% by default since 2026-12-05), and on a $35 synthetic
+    bankroll that bound caps a 95c entry to $0.063 - zero contracts - INSIDE
+    sizing.calculate_sizing, after the probe floor has already done its job. At
+    the production default the probe branch is starved downstream, so this test
+    pins the 5% magnitude it was validated under; the production-bound
+    consequence is asserted separately in
+    test_probe_floor_is_starved_downstream_at_the_production_bound below.
     """
     monkeypatch.setattr(config, "MIN_EV_EDGE_PCT", 0.0)
+    # the ROI floor too: a 95c entry at ref_prob 0.98 is a 1.04% ROI against
+    # MIN_ROI_PCT's 5% floor, so the ROI gate rejects this candidate before
+    # sizing runs (measured on the merged tree). This test is about the probe
+    # floor, so zero the ROI floor exactly as the EV edge is zeroed.
+    monkeypatch.setattr(config, "MIN_ROI_PCT", 0.0)
+    monkeypatch.setattr(config, "PER_TRADE_PCT", 0.05)
     temp_trader.preview_order = MagicMock(return_value=True)
     opp = {"slug": "probe-deadlock", "question": "Q", "side": "no", "price": 0.95,
            "ref_prob": 0.98, "depth_at_price": 1000.0, "symbol": "BTC"}
@@ -3248,8 +3291,61 @@ def test_probe_size_fraction_places_one_contract_instead_of_deadlocking(
     assert len(temp_trader.state["positions"]) == 1
 
 
-def test_probe_refuses_when_one_contract_exceeds_window_budget(temp_trader):
+def test_probe_floor_is_starved_downstream_at_the_production_bound(
+        temp_trader, monkeypatch):
+    """The probe floor's own contract, and where the production bound blocks it.
+
+    poly_us_trader.py's probe floor (771947c) IS present at HEAD: it raises a
+    halved size to exactly one contract when the un-probed size was affordable.
+    What then removes it is the sizing module's per-trade cap: at the measured
+    PER_TRADE_PCT default a $35 bankroll caps to $0.063, so the floor never
+    reaches the venue. This pins that split so a future edit cannot quietly
+    "fix" the red probe test by deleting the floor.
+    """
+    import poly_us_trader as put
+
+    monkeypatch.setattr(config, "MIN_EV_EDGE_PCT", 0.0)
+    # SAME CLASS, A DIFFERENT BOUND (2026-12-06, Orchestrator, found by the
+    # merged-tree run): the binding constraint here was not per_trade_pct but
+    # the ROI floor - sizing.py:416 reports constraints_binding == ["min_roi"]
+    # with "ROI $0.0104 < min_roi $0.0500" for a 95c entry at ref_prob 0.98
+    # (1.04% ROI against the 5% floor, config.py:893). That is the ROI gate
+    # rejecting the candidate BEFORE sizing runs, which is a different branch
+    # from the probe floor this test exists to pin. Zero the ROI floor too so
+    # the probe branch is reachable, exactly as MIN_EV_EDGE_PCT is zeroed; the
+    # ROI floor's own contract is asserted in its own tests.
+    monkeypatch.setattr(config, "MIN_ROI_PCT", 0.0)
+    # the measured production bound itself (config.py:805), pinned so this test
+    # does not depend on the ambient .env
+    monkeypatch.setattr(config, "PER_TRADE_PCT", 0.0018)
+    temp_trader.preview_order = MagicMock(return_value=True)
+    opp = {"slug": "probe-starvation", "question": "Q", "side": "no", "price": 0.95,
+           "ref_prob": 0.98, "depth_at_price": 1000.0, "symbol": "BTC"}
+    book = {"bbo": {"yes_bid": "0.05", "yes_ask": "0.07"}}
+    sized = {}
+    real_sizing = put.sizing.calculate_sizing
+
+    def _spy(inputs):
+        result = real_sizing(inputs)
+        sized["result"] = result
+        return result
+
+    monkeypatch.setattr(put.sizing, "calculate_sizing", _spy)
+    with patch("poly_us_trader.polymarket_us_client.get_market_book",
+               return_value=book):
+        assert temp_trader.execute_paper_trade(opp, probe_size_fraction=0.5) is False
+    assert temp_trader.state["positions"] == []
+    # the sizing cap is what starved it: the per-trade bound cannot buy one
+    # 95c contract, so the floor the probe set never reaches the venue
+    assert "result" in sized
+    assert "per_trade_pct" in sized["result"].constraints_binding
+    assert sized["result"].size_contracts < 1.0
+
+
+def test_probe_refuses_when_one_contract_exceeds_window_budget(
+        temp_trader, monkeypatch):
     """The probe fallback must not buy a contract the window budget cannot cover."""
+    monkeypatch.setattr(config, "PER_TRADE_PCT", 0.05)
     temp_trader.preview_order = MagicMock(return_value=True)
     temp_trader.state["window_budget"] = 0.90
     temp_trader.state["window_spent"] = 0.0

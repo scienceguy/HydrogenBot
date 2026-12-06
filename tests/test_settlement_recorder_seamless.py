@@ -238,7 +238,17 @@ def test_one_cfb_average_row_per_distinct_window(tmp_path, monkeypatch):
     assert MOD.sample_cfb_averages(ws, seen) == 0     # same window: no duplicate
     ws.win = 2000
     assert MOD.sample_cfb_averages(ws, seen) == 1     # advanced window
-    rows = [json.loads(l) for l in (tmp_path / "2026-12-05.jsonl").read_text().splitlines()
-            if l.strip()] if (tmp_path / "2026-12-05.jsonl").exists() else []
+
+    # FIXTURE NOTE (2026-12-06, Beta): the tape path used to be the literal
+    # "2026-12-05.jsonl" - the day the test was written. The recorder names the
+    # file from ITS OWN clock (_output_path -> the UTC day), so the day after
+    # this was authored the rows went to a different file and the read returned
+    # [] behind an .exists() guard, failing a passing recorder. The S-10
+    # time-bomb class: derive the expected path, never hardcode a date. The
+    # isolated OUT_DIR holds exactly one day's tape, and globbing it also keeps
+    # this honest if a sampling call straddles the UTC midnight roll.
+    tapes = sorted(tmp_path.glob("*.jsonl"))
+    assert len(tapes) == 1, tapes
+    rows = [json.loads(l) for l in tapes[0].read_text().splitlines() if l.strip()]
     cfb = [r for r in rows if r.get("record_type") == "cfb_average"]
     assert len(cfb) == 2 and all(r["index_id"] == "BRTI" for r in cfb)

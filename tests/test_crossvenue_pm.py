@@ -565,11 +565,21 @@ def test_utc_to_naive_et_round_trips_both_dst_halves():
 
 
 def test_ladder_fetch_budget_stops_blocking(monkeypatch):
-    """Past the per-window budget, reuse the cache instead of calling REST."""
+    """Past the per-window budget, reuse the cache instead of calling REST.
+
+    FIXTURE NOTE (2026-12-06, Beta): the budget is per TTL WINDOW, and
+    fetch_kalshi_ladder resets _ladder_fetch_spent when the window rolls
+    (crossvenue.py). Setting only the counter left the window stale, so the
+    reset fired, the fetch path ran and returned None for the unparseable
+    ticker - the test measured its own leftover state, not the budget. Pin the
+    window to the one the call will see.
+    """
     import crossvenue
     from datetime import timedelta
     ladder = crossvenue.Ladder("kalshi", "BTC", datetime.now(timezone.utc) + timedelta(hours=1))
     crossvenue._LADDER_CACHE["EV"] = (0.0, ladder)  # stale but present
+    monkeypatch.setattr(crossvenue, "_ladder_window_start",
+                        int(time.time() // crossvenue._LADDER_CACHE_TTL))
     crossvenue._ladder_fetch_spent = crossvenue._LADDER_FETCH_BUDGET
     called = []
     monkeypatch.setattr(crossvenue, "requests",
