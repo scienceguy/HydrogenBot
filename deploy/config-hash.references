@@ -74,8 +74,8 @@ poly-us-dry   81414270acb78495    pid:hydrogenbot-poly-us-dry.service
 # row a non-root context can recompute, so it is the row the hourly
 # config-hash-drift job alerts on. The live bridge process started
 # 2026-12-04 18:48 and picks this pin up only on its next restart.
-bridge        0832819076048050    env:.env
+bridge        afe3150c706df75e    env:.env
 
 # The same pin measured against the live bridge unit's environment, which adds
 # nothing hash-relevant over the repo .env.
-bridge-unit   0832819076048050    pid:hydrogenbot-job-bridge.service
+bridge-unit   afe3150c706df75e    pid:hydrogenbot-job-bridge.service
