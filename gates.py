@@ -572,7 +572,8 @@ def _write_log(rec: dict) -> None:
 def evaluate_entry(market, spot_state=None, orderbook=None, *,
                    side: str | None = None,
                    entry_price_cents: float | None = None,
-                   aggressive_fill: bool | None = None) -> GateResult:
+                   aggressive_fill: bool | None = None,
+                   bankroll_dollars: float | None = None) -> GateResult:
     """Score one candidate against all enabled gates.
 
     ``spot_state`` may carry already-fetched ``spot`` / ``atr_1m`` /
@@ -609,6 +610,10 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
         "high_gamma_zone": False,
         "pin_risk_denied": False,
         "shadow_mode": bool(config.GATES_SHADOW_MODE),
+        # S-MF1: the row says WHY it is not a trade. False on every row so the
+        # tape has one schema; set True (with the details beside it) only when
+        # the candidate is admissible and the bankroll cannot buy one contract.
+        "blocked_by_contract_granularity": False,
     }
     block_reasons: list[str] = []
 
@@ -956,6 +961,24 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
     elif config.GATES_BRTI_ENABLED and not BRTI_TRACKER_AVAILABLE:
         metrics["brti_available"] = False
         block_reasons.append("gate6: brti_tracker module unavailable (fail closed)")
+
+    # -- S-MF1: contract granularity (an admissible candidate this bankroll
+    # cannot express) -----------------------------------------------------
+    # Only on an otherwise-admissible row. A candidate the gates already denied
+    # is "no admissible candidate", which block_reasons already names; this is
+    # the other case - the strategy passed and the bankroll cannot buy one
+    # contract at this entry price - which used to surface as an unexplained
+    # qty=0 and read as "the strategy never fires".
+    if not block_reasons and entry_price_cents and bankroll_dollars:
+        import sizing  # lazy: signals imports gates, so this must not be top level
+        granularity = sizing.contract_granularity_block(
+            bankroll_dollars, entry_price_cents,
+            series=(fees.series_from_ticker(metrics["ticker"])
+                    if metrics["ticker"] else None),
+            aggressive_fill=aggressive_fill)
+        if granularity is not None:
+            metrics["blocked_by_contract_granularity"] = True
+            metrics["contract_granularity"] = granularity
 
     # ── decision (shadow only logs) ─────────────────────────────────────
     would_block = bool(block_reasons)

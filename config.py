@@ -1453,6 +1453,21 @@ def validate_bands():
         errors.append(
             f"BOOTSTRAP_MAX_FRACTION ({BOOTSTRAP_MAX_FRACTION}) must be in (0, 1]."
         )
+    # The independent reviewer's MUST-CHANGE (verdict "APPROVE conditional" on the
+    # bootstrap sizing-bound diff, 2026-12-06): without this cross-guard an env
+    # override such as the old BOOTSTRAP_MAX_FRACTION=0.50 silently re-breaks the
+    # 4% drawdown bound - bootstrap mode's cap would be 27x the per-trade cap and
+    # the smaller-balance path would size LARGER than the normal one, which is
+    # the opposite of what a bootstrap mode is for. Measured at defaults: the
+    # fraction is 0.0018 == PER_TRADE_PCT, so the guard holds by construction and
+    # fires only on a deliberate override.
+    if BOOTSTRAP_MAX_FRACTION > PER_TRADE_PCT + 1e-12:
+        errors.append(
+            f"BOOTSTRAP_MAX_FRACTION ({BOOTSTRAP_MAX_FRACTION}) must be <= "
+            f"PER_TRADE_PCT ({PER_TRADE_PCT}): bootstrap mode is a SMALL-balance "
+            f"path and its cap may not exceed the normal per-trade cap, or an env "
+            f"override silently re-breaks the drawdown bound."
+        )
     if MIN_DEPTH_CONTRACTS < 0:
         errors.append(
             f"MIN_DEPTH_CONTRACTS ({MIN_DEPTH_CONTRACTS}) must be >= 0."

@@ -171,9 +171,10 @@ class SizingConstraints:
     # Correlated exposure: max fraction of total portfolio per underlying
     correlated_exposure_pct: float = 0.20  # 20% max per underlying across venues
     
-    # Microstructure bootstrap (balances < $10)
-    micro_balance_threshold: float = 10.0
-    micro_max_fraction: float = 0.50  # 50% of cash on micro balances
+    # Microstructure bootstrap (balances below the threshold)
+    micro_balance_threshold: float = config.BOOTSTRAP_BALANCE_THRESHOLD
+    micro_max_fraction: float = config.BOOTSTRAP_MAX_FRACTION  # of available cash
+    micro_enabled: bool = config.BOOTSTRAP_ENABLED
 
 
 @dataclass
@@ -221,7 +222,14 @@ class SizingResult:
     edge_cents: float               # Edge in cents (model - price - fee)
     constraints_binding: List[str]  # Which constraints bound the size
     venue_balances_used: Dict[str, float]  # Balance used per venue
+    bootstrap_active: bool = False   # True when the small-balance mode sized it
+    bootstrap_cap_dollars: float = 0.0  # The cap bootstrap mode applied
     warnings: List[str] = field(default_factory=list)
+    # S-MF1: True when the binding cap cannot buy ONE contract at this entry
+    # price, i.e. the candidate was admissible but this bankroll cannot express
+    # a position at this price. Named so it never again reads as a silent
+    # qty=0 ("no trades, reason unknown").
+    blocked_by_contract_granularity: bool = False
 
 
 def _live_constraints() -> SizingConstraints:
@@ -241,8 +249,9 @@ def _live_constraints() -> SizingConstraints:
         impact_coefficient=0.001,
         max_trade_dollars=config.MAX_TRADE_DOLLARS,
         correlated_exposure_pct=0.20,
-        micro_balance_threshold=10.0,
-        micro_max_fraction=0.50,
+        micro_balance_threshold=config.BOOTSTRAP_BALANCE_THRESHOLD,
+        micro_max_fraction=config.BOOTSTRAP_MAX_FRACTION,
+        micro_enabled=config.BOOTSTRAP_ENABLED,
     )
 
 
@@ -338,6 +347,77 @@ def calculate_market_impact(size_dollars: float, depth_at_price: float,
     return impact
 
 
+def drawdown_safe_cap_dollars(bankroll_dollars: float) -> float:
+    """The per-trade budget at this bankroll: BOOTSTRAP_MAX_FRACTION below the
+    bootstrap threshold, PER_TRADE_PCT above it.
+
+    calculate_sizing has those two branches inline (bootstrap vs normal); this
+    is the same pair for callers that do not hold the final binding cap - the
+    gate row and the binder distribution - so the loud S-MF1 check cannot drift
+    from the cap that actually sized the trade.
+    """
+    if not bankroll_dollars or bankroll_dollars <= 0:
+        return 0.0
+    if (config.BOOTSTRAP_ENABLED
+            and bankroll_dollars < config.BOOTSTRAP_BALANCE_THRESHOLD):
+        available = bankroll_dollars
+        return max(0.0, round(available * config.BOOTSTRAP_MAX_FRACTION, 4)
+                   if available >= 0.02 else available)
+    return bankroll_dollars * config.PER_TRADE_PCT
+
+
+def contract_granularity_block(bankroll_dollars: float, entry_price_cents: float,
+                               *, cap_dollars: Optional[float] = None,
+                               series: Optional[str] = None,
+                               aggressive_fill: Optional[bool] = None) -> Optional[dict]:
+    """S-MF1's NAMED CHECK: can this bankroll express ONE contract at this price?
+
+    Returns None when either one contract fits inside the drawdown-safe budget
+    (the position is expressible here) or the inputs are unusable. Otherwise the
+    dict that makes the floor loud - reason plus the numbers that produced it -
+    because the alternative is a row that reads "zero trades" with no reason.
+
+    ``cap_dollars`` is the binding cap the caller already computed (the final
+    min() inside calculate_sizing); omit it and this derives the cap from the
+    bankroll with drawdown_safe_cap_dollars().
+    """
+    if not bankroll_dollars or bankroll_dollars <= 0:
+        return None
+    if not entry_price_cents or entry_price_cents <= 0:
+        return None
+    price = entry_price_cents / 100.0
+    if not 0.0 < price < 1.0:
+        return None
+    cap = drawdown_safe_cap_dollars(bankroll_dollars) if cap_dollars is None else cap_dollars
+    one_contract = fees.buy_cash_out(
+        1.0, price, taker=bool(aggressive_fill), series=series)
+    if cap >= one_contract - 1e-9:
+        return None
+    multiples = (one_contract / cap) if cap > 0 else None
+    log.warning(
+        "CONTRACT GRANULARITY - bankroll $%.2f, drawdown-safe cap $%.4f, "
+        "one contract at %dc costs $%.4f (%.1f%% of bankroll, %sx the cap)",
+        bankroll_dollars, cap, entry_price_cents,
+        one_contract, 100.0 * one_contract / bankroll_dollars,
+        ("%.1f" % multiples) if multiples else "inf")
+    return {
+        "reason": (
+            "contract granularity: bankroll $%.2f drawdown-safe cap $%.4f "
+            "cannot buy one contract at %dc ($%.4f incl fee) - %s"
+            % (bankroll_dollars, cap, entry_price_cents, one_contract,
+               ("%.1fx short" % multiples) if multiples else "cap is zero")),
+        "bankroll_dollars": round(bankroll_dollars, 4),
+        "per_trade_cap_dollars": round(cap, 6),
+        "entry_price_cents": int(entry_price_cents),
+        "one_contract_cost_dollars": round(one_contract, 6),
+        "cap_shortfall_dollars": round(one_contract - cap, 6),
+        "multiples_of_cap": round(multiples, 2) if multiples else None,
+        "one_contract_pct_of_bankroll": round(
+            100.0 * one_contract / bankroll_dollars, 4),
+        "cheapest_one_contract_cents": int(cap * 100.0),
+    }
+
+
 def calculate_sizing(inputs: SizingInputs) -> SizingResult:
     """
     Main sizing function implementing T15-40 policy.
@@ -399,11 +479,23 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
     entry_price_dollars = inputs.entry_price_cents / 100.0
     edge_cents = net_ev * 100.0
     
-    if net_ev < config.MIN_EV_EDGE_PCT - 1e-10 or inputs.depth_at_price <= 0:
+    # Compute ROI for binding check; guard against price=0
+    roi = (net_ev / entry_price_dollars) if entry_price_dollars > 0 else -float('inf')
+    
+    if net_ev < config.MIN_EV_EDGE_PCT - 1e-10 or inputs.depth_at_price <= 0 or roi < config.MIN_ROI_PCT - 1e-12:
         if net_ev < config.MIN_EV_EDGE_PCT - 1e-10:
             warnings.append(f"Net EV ${net_ev:.4f} < min edge ${config.MIN_EV_EDGE_PCT:.4f}")
         if inputs.depth_at_price <= 0:
             warnings.append("No executable depth at entry price")
+        if roi < config.MIN_ROI_PCT - 1e-12:
+            # A ratio, not money: printing it with a $ makes a dimensionless
+            # number read as dollars. Measured 2026-12-06 and DORMANT at
+            # defaults (MIN_ROI_PCT == MIN_EV_EDGE_PCT == 0.05, and
+            # roi = net_ev / price > net_ev for price < 1), so this branch
+            # fires only on an override that sets MIN_ROI_PCT above the EV
+            # edge - recorded so the dead branch is known to be deliberate.
+            warnings.append(f"ROI {roi:.4f} < min_roi {config.MIN_ROI_PCT:.4f}")
+        binding = "depth" if inputs.depth_at_price <= 0 else ("min_ev_edge" if net_ev < config.MIN_EV_EDGE_PCT - 1e-10 else "min_roi")
         return SizingResult(
             size_dollars=0.0, size_contracts=0, kelly_dollars=0.0,
             depth_cap_dollars=0.0, impact_adjusted_dollars=0.0,
@@ -411,7 +503,7 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
             exposure_room_dollars=0.0, per_trade_cap_dollars=0.0,
             min_ev_edge_cents=constraints.min_ev_edge_cents,
             win_prob_used=inputs.win_prob, edge_cents=edge_cents,
-            constraints_binding=["depth" if inputs.depth_at_price <= 0 else "min_ev_edge"],
+            constraints_binding=[binding],
             venue_balances_used=venue_balances_used,
             warnings=warnings
         )
@@ -462,13 +554,26 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
     ceiling_pct = constraints.exposure_ceiling_pct
     per_trade_pct = constraints.per_trade_pct
     
-    # Microstructure bootstrap for small balances
-    if portfolio < constraints.micro_balance_threshold:
+    # Microstructure bootstrap for small balances: below the threshold the normal
+    # percentage-of-portfolio caps starve the account (a 5% per-trade cap on a
+    # $12 bankroll is $0.60, which floors to ZERO contracts), so the caps are
+    # replaced by a single fraction of available cash and the result SAYS so.
+    bootstrap_active = False
+    bootstrap_cap_dollars = 0.0
+    if (constraints.micro_enabled
+            and portfolio < constraints.micro_balance_threshold):
         available_cash = max(0.0, total_cash)
         cap = max(0.0, round(available_cash * constraints.micro_max_fraction, 4) if available_cash >= 0.02 else available_cash)
         cash_room = cap
         exposure_room = cap
         per_trade_cap = cap
+        bootstrap_active = True
+        bootstrap_cap_dollars = cap
+        warnings.append(
+            "Bootstrap sizing: portfolio $%.2f < threshold $%.2f; caps replaced "
+            "by %.4f%% of available cash ($%.4f)"
+            % (portfolio, constraints.micro_balance_threshold,
+               constraints.micro_max_fraction * 100, cap))
     else:
         # Exposure room (using mark-to-market)
         mtm_exposure = total_exposure
@@ -506,6 +611,12 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
     for name, cap in caps.items():
         if size_dollars <= cap + 1e-10:  # Allow tiny FP differences
             binding.append(name)
+
+    if bootstrap_active:
+        # Bootstrap mode replaces the percentage caps, so it must be named as a
+        # binding constraint: otherwise the log shows only "cash_floor" and the
+        # small-balance mode that actually sized the trade is invisible.
+        binding.insert(0, "bootstrap")
     
     # Convert with fee-inclusive cash, then undo any cent-rounding overflow.
     # Same executed cent-grid divisor as the net-EV gate above (risk.py shape):
@@ -539,6 +650,18 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
             "SIZE FLOOR %s - cap $%.4f buys %.2f lot(s) at %dc (cash $%.4f)",
             inputs.ticker or "?", size_dollars, size_contracts,
             inputs.entry_price_cents, actual_size_dollars)
+
+    # S-MF1: separate "no admissible candidate" from "admissible candidate that
+    # this bankroll cannot express at this entry price". The cap that floored is
+    # size_dollars (the min() above), so the check uses the same number the
+    # trade was sized against, and the result carries the label so the binder
+    # distribution and the gate row both see it instead of an unexplained zero.
+    granularity = contract_granularity_block(
+        portfolio, inputs.entry_price_cents, cap_dollars=size_dollars,
+        series=inputs.series, aggressive_fill=taker)
+    if granularity is not None:
+        binding.append("contract_granularity")
+        warnings.append(granularity["reason"])
     
     return SizingResult(
         size_dollars=actual_size_dollars,
@@ -555,6 +678,12 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
         edge_cents=edge_cents,
         constraints_binding=binding,
         venue_balances_used=venue_balances_used,
+        bootstrap_active=bootstrap_active,
+        bootstrap_cap_dollars=bootstrap_cap_dollars,
+        # S-MF1 (Gamma, consolidated 2026-12-06): the contract-granularity
+        # label. Additive to the bootstrap fields above - the merge conflict
+        # was exactly these two adjacent constructor kwargs, and both stay.
+        blocked_by_contract_granularity=granularity is not None,
         warnings=warnings
     )
 
