@@ -32,6 +32,11 @@ MOUNT = "/mnt/terabox"
 LOCAL_ROOT = "/tmp/opencode/collected"
 STAGE_ROOT = os.path.join(LOCAL_ROOT, "terabox_stage")
 MANIFEST = os.path.join(STAGE_ROOT, "manifest.jsonl")
+# The mutating objects the last discover() refused to archive (S-8, 2026-12-06).
+# main() reads it so a tree whose ONLY .zst objects are mutating is reported as
+# "nothing immutable to archive" rather than the NO_SEGMENTS_MATCHED wiring
+# defect, which would cry wiring where the truth is a non-immutable source.
+LAST_MUTATING: list = []
 RCLONE_REMOTE = "terabox"
 REMOTE_ROOT = "l2_data"
 ZSTD = "zstd"
@@ -527,18 +532,65 @@ def discover(root=None):
     perps/forward/), and the stage dir is skipped. Matches the recorders'
     actual names (book_/trade_/tape_/l2_, SEGMENT_PREFIXES) plus the perps
     shapes (PERPS_PREFIX / PERPS_JSON_MARKERS).
+
+    MEASURED 2026-12-06, the S-8 defect this guard closes: a *.zst whose SIZE
+    CHANGES between runs is not a roll generation - a roll generation is
+    written once at roll time and never touched again. The recorder
+    re-generates l2_kxbtc15m.jsonl.1.zst every cycle (its mtime moves with the
+    tape and its size moved through 3.51-3.94 MB across ~50 consecutive runs),
+    so the (local, snap_bytes) idempotence key was re-shipping ~3.8 MB every
+    5 minutes and the manifest accumulated ~50 'uploading' rows for ONE path
+    in 6.5 hours - and the drive could hold bytes no verified row certifies.
+    Rather than pick a name for a mutating object, the export now REFUSES to
+    treat it as an archive object: a path whose verified row carries a
+    DIFFERENT snap_bytes is skipped and counted, loudly. That is the same
+    fail-loud shape as NO_SEGMENTS_MATCHED - a silent re-ship is the defect,
+    not the skip.
     """
     root = LOCAL_ROOT if root is None else root
     live_opt_in = bool(os.environ.get(SHIP_LIVE_SNAPSHOTS_ENV))
-    found = []
+    verified_sizes = {}
+    if os.path.exists(MANIFEST):
+        with open(MANIFEST) as f:
+            for line in f:
+                try:
+                    row = json.loads(line)
+                except Exception:
+                    continue
+                if row.get("status") != "verified":
+                    continue          # only a VERIFIED row proves a past ship
+                verified_sizes.setdefault(row["local"], set()).add(
+                    row.get("snap_bytes"))
+    found, mutating = [], []
     for dirpath, _dirs, files in os.walk(root):
         if dirpath.startswith(STAGE_ROOT):
             continue
         for fn in files:
             if segment_series(fn) is None:
                 continue
-            if fn.endswith(ZST_SUFFIX) or live_opt_in:
-                found.append(os.path.join(dirpath, fn))
+            if not (fn.endswith(ZST_SUFFIX) or live_opt_in):
+                continue
+            path = os.path.join(dirpath, fn)
+            if fn.endswith(ZST_SUFFIX):
+                # a roll generation is immutable: if this path has EVER been
+                # verified at a different size, the local object is mutating
+                # and must not be archived under a stable name.
+                try:
+                    size = os.path.getsize(path)
+                except OSError:
+                    continue
+                past = verified_sizes.get(path)
+                if past and size not in past:
+                    mutating.append(path)
+                    continue
+            found.append(path)
+    if mutating:
+        # loud, counted, and non-fatal: one run reports every mutating object
+        sys.stderr.write("MUTATING_OBJECT %d .zst path(s) changed size since "
+                         "their last verified ship - not an immutable roll "
+                         "generation, skipped: %s\n"
+                         % (len(mutating), ", ".join(sorted(mutating))))
+    LAST_MUTATING[:] = sorted(mutating)
     return sorted(found, key=lambda p: (os.path.getmtime(p), p))
 
 
@@ -581,11 +633,16 @@ def main(argv=None):
         #       still appending to live segments, so there is no archive
         #       object to ship; that is the normal state, not a defect, and
         #       the run reports ok (no alert, nothing claimed).
+        #   (c) EVERY .zst under the tree is a MUTATING object (S-8) - the
+        #       archive has nothing immutable to take, which is also not a
+        #       wiring defect. Reported with its count, never as NO_SEGMENTS_
+        #       MATCHED, which would cry wiring where the truth is a source
+        #       whose .zst is regenerated every cycle.
         #   (b) .zst files ARE on the tree but none matches a recorder
         #       segment - the wiring defect class that made every scheduled
         #       run archive nothing while exiting 0. That stays LOUD (exit 3)
         #       so the alert path fires instead of a silent success.
-        if any_zst_under_tree(LOCAL_ROOT):
+        if any_zst_under_tree(LOCAL_ROOT) and not LAST_MUTATING:
             print(json.dumps({"alert": True, "job": "l2-terabox-export",
                               "error": "NO_SEGMENTS_MATCHED .zst present "
                               "under %s but none matches a recorder segment"
@@ -595,7 +652,9 @@ def main(argv=None):
                           "pending": 0, "shipped": 0, "families": families,
                           "shipped_families": {},
                           "dry": bool(args.dry_run),
-                          "note": "NO_SEGMENTS nothing rolled yet"}))
+                          "note": "NO_SEGMENTS nothing rolled yet"
+                                   + ("; %d MUTATING .zst skipped (S-8)"
+                                      % len(LAST_MUTATING) if LAST_MUTATING else "")}))
         return 0
     # (path, size) is the idempotence key: a recorder rolls a segment at
     # ROLL_BYTES and reopens the same path, so path alone would skip every
