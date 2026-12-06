@@ -38,9 +38,26 @@ Forward-only discipline: a bucket's capture start is the earliest LIVE row
 the dry unit wrote for it (first signal ts, else first fill ts). A fill whose
 ts precedes its bucket's capture start is NOT forward-captured (replayed or
 backfilled); it is counted under non_forward and cannot meet the floor.
+
+The venue-side join (the floor's only non-DB source): the settlement recorder
+(scripts/settlement_recorder.py) writes one settlement row per resolved
+market to /tmp/opencode/collected/settlement/YYYY-MM-DD.jsonl[.N][.zst]
+(DEFAULT_TAPE_GLOB). Those rows are the venue's own resolutions for the same
+series/buckets, and they prove what a hold-to-expiry position WOULD settle
+against - so the floor can now answer "how many markets in this bucket even
+resolved in the captured window" (TAPE_MKT) with per-file provenance. It is
+NOT a settled position and never counts toward the >=100 RESOLVED floor: the
+floor's resolved count is still a LIVE settled orders row. Before this join
+the tape was simply never opened, so a bucket with venue resolutions still
+reported RESOLVED 0 for two unrelated reasons and the zero looked like one
+number. Pass --tape [GLOB] to read it (default off: reading the tape costs a
+full decompress pass, ~23s for the current 9.3M lines).
 """
+import glob
+import json
 import re
 import sqlite3
+import subprocess
 import sys
 from collections import defaultdict
 
@@ -69,6 +86,13 @@ DEFAULT_KALSHI_DB = "/var/lib/hydrogenbot/kalshi_local_dry.db"
 DEFAULT_POLY_DB = "/var/lib/hydrogenbot/poly_us_local_dry.db"
 
 _POLY_SLUG_RE = re.compile(r"cpc-(\w+)-updown-(\d+)m")
+DEFAULT_TAPE_GLOB = "/tmp/opencode/collected/settlement/*.jsonl*"
+# The series the settlement recorder captures (settlement_recorder.SERIES_COINS):
+# a bucket outside this list has no venue-resolution evidence to join, so its
+# TAPE_MKT is 0 by the recorder's scope, not by a broken join.
+TAPE_SERIES = ("KXBTC15M", "KXETH15M")
+# Tape file name: UTC day, recorder roll suffix, optional .zst.
+_TAPE_NAME_RE = re.compile(r"(\d{4}-\d{2}-\d{2})\.jsonl(\.\d+)?(\.zst)?$")
 
 
 def bucket_kalshi(ticker: str) -> str:
@@ -113,11 +137,109 @@ def _has_table(conn: sqlite3.Connection, name: str) -> bool:
     ).fetchone() is not None
 
 
+def _tape_files(pattern):
+    """The settlement tape's day segments matching `pattern`, sorted.
+
+    Only the recorder's own file names match: the settlement directory also
+    holds non-tape logs (alpha2-*.log, recorder*.log), which must never be
+    counted as evidence.
+    """
+    out = []
+    for path in sorted(glob.glob(pattern)):
+        if _TAPE_NAME_RE.search(path.rsplit("/", 1)[-1]):
+            out.append(path)
+    return out
+
+
+def _tape_date(path):
+    """The UTC day a tape segment holds, from its file name ('' if unknown)."""
+    m = re.search(r"(\d{4}-\d{2}-\d{2})\.jsonl", path.rsplit("/", 1)[-1])
+    return m.group(1) if m else ""
+
+
+def _iter_tape_lines(path):
+    """Yield a tape segment's lines; .zst streams through the zstd CLI.
+
+    The active day file is appended to while the floor reads it, so a torn
+    last line is expected and reported as unparsed, never fatal.
+    """
+    if path.endswith(".zst"):
+        z = subprocess.Popen(["zstd", "-dc", path], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL)
+        try:
+            for line in z.stdout:
+                yield line
+        finally:
+            z.stdout.close()
+            z.wait()
+    else:
+        with open(path, "rb") as f:
+            for line in f:
+                yield line
+
+
+def read_settlement_tape(pattern=DEFAULT_TAPE_GLOB):
+    """(markets, provenance) from the settlement recorder's tape.
+
+    markets: {bucket: {"markets": n, "yes": n, "no": n}} - one count per
+    DISTINCT resolved ticker, joined to its bucket by bucket_kalshi(ticker),
+    i.e. the same series key the unit-DB side uses. A ticker counts once even
+    when the recorder appends its settlement row again after a restart (235
+    rows held 222 tickers on 2026-12-05): a market resolves once.
+    Only record_type == "settlement" rows with result in ('yes','no') count -
+    a quote or trade row is not a resolution.
+    provenance: [{"path","date","rows","distinct","unparsed","duplicate"}] per
+    file, so every row the floor counts is traceable to its file and UTC day.
+    """
+    patterns = [pattern] if isinstance(pattern, str) else list(pattern)
+    markets = {}
+    provenance = []
+    counted = set()
+    for path in [p for pat in patterns for p in _tape_files(pat)]:
+        stats = {"path": path, "date": _tape_date(path), "rows": 0,
+                 "distinct": 0, "unparsed": 0, "duplicate": 0}
+        seen = set()
+        for line in _iter_tape_lines(path):
+            # cheap prefilter: settlement rows are ~235 of 9.3M tape lines
+            if b"settlement" not in line:
+                continue
+            try:
+                row = json.loads(line)
+            except Exception:
+                stats["unparsed"] += 1
+                continue
+            if not isinstance(row, dict):
+                continue
+            if row.get("record_type") != "settlement":
+                continue
+            ticker = row.get("ticker")
+            result = row.get("result")
+            if not ticker or result not in ("yes", "no"):
+                continue
+            stats["rows"] += 1
+            seen.add(ticker)
+            if ticker in counted:
+                stats["duplicate"] += 1
+                continue
+            counted.add(ticker)
+            bucket = markets.setdefault(
+                bucket_kalshi(ticker), {"markets": 0, "yes": 0, "no": 0})
+            bucket["markets"] += 1
+            bucket[result] += 1
+        stats["distinct"] = len(seen)
+        if stats["rows"]:
+            provenance.append(stats)
+    return markets, provenance
+
+
 def _new_bucket() -> dict:
     return {"fills": 0, "resolved": 0, "contracts": 0.0,
             "resolved_contracts": 0.0, "resolved_net": 0.0,
             "recomputed_net": 0.0, "recomputed_n": 0,
-            "capture_start": None, "non_forward": 0, "unanchored": False}
+            "capture_start": None, "non_forward": 0, "unanchored": False,
+            # venue-side resolutions from the settlement recorder's tape
+            # (read_settlement_tape), joined by series: NOT settled positions
+            "tape_markets": 0, "tape_yes": 0, "tape_no": 0}
 
 
 def _stamp_fill(b: dict, ts: str) -> None:
@@ -209,8 +331,17 @@ def _read_poly(path: str, buckets: dict, conn=None) -> None:
         conn.close()
 
 
-def read_buckets(kalshi_db: str, poly_db: str) -> dict:
-    """Bucket key -> counters from the two LIVE unit DBs (read-only)."""
+def read_buckets(kalshi_db: str, poly_db: str, tape_markets=None) -> dict:
+    """Bucket key -> counters from the two LIVE unit DBs (read-only).
+
+    tape_markets: the {bucket: {"markets","yes","no"}} mapping from
+    read_settlement_tape, or None (the default) for the DB-only report. The
+    mapping is passed in rather than read here so a caller controls the cost
+    of reading the tape and a test can join it without the recorder's files.
+    A bucket that exists only in the tape is still reported: the point of the
+    join is that a bucket's venue-resolution evidence is visible even before
+    the LIVE trader writes a single order row.
+    """
     buckets = defaultdict(_new_bucket)
     if kalshi_db:
         conn, err = _open_ro(kalshi_db)
@@ -224,6 +355,11 @@ def read_buckets(kalshi_db: str, poly_db: str) -> dict:
             print("poly db unreadable (skipped): %s" % err)
         else:
             _read_poly(poly_db, buckets, conn)
+    for key, m in (tape_markets or {}).items():
+        b = buckets[key]
+        b["tape_markets"] += m.get("markets", 0)
+        b["tape_yes"] += m.get("yes", 0)
+        b["tape_no"] += m.get("no", 0)
     return dict(buckets)
 
 
@@ -241,16 +377,41 @@ def recomputed_per_contract_cents(b: dict) -> float:
     return 100.0 * b["recomputed_net"] / b["recomputed_n"]
 
 
-def format_report(buckets: dict, kalshi_db: str, poly_db: str) -> str:
+def _tape_gap_note(buckets: dict) -> str:
+    """Why a bucket shows 0 TAPE_MKT: no captured segment at all, or none that
+    resolved in the window. Both are answers, neither is a silent zero."""
+    missing = [k for k in sorted(buckets) if not buckets[k]["tape_markets"]]
+    if not missing:
+        return ""
+    out_of_scope = [k for k in missing if k not in TAPE_SERIES]
+    in_scope = [k for k in missing if k in TAPE_SERIES]
+    parts = []
+    if out_of_scope:
+        parts.append("no recorder segment exists for %s (the settlement "
+                     "recorder captures %s only)"
+                     % (", ".join(out_of_scope), ", ".join(TAPE_SERIES)))
+    if in_scope:
+        parts.append("captured, but no market resolved in the window: %s"
+                     % ", ".join(in_scope))
+    return "tape gap: " + "; ".join(parts)
+
+
+def format_report(buckets: dict, kalshi_db: str, poly_db: str,
+                  provenance=None, tape_patterns=None) -> str:
     lines = ["Phase-2 honest-fill floor (forward capture only)",
              "floor: >=%d fills AND >=%d resolved expiries per bucket"
              % (FILL_FLOOR, RESOLVED_FLOOR),
              "kalshi db: %s | poly db: %s" % (kalshi_db, poly_db)]
+    if tape_patterns:
+        lines.append("tape: %s" % ", ".join(tape_patterns))
+    else:
+        lines.append("tape: not read (pass --tape [GLOB] to join the "
+                     "settlement recorder's venue resolutions)")
     if not buckets:
         lines.append("no buckets observed: no signals in either unit db")
         return "\n".join(lines)
-    lines.append("%-14s %9s %9s %9s %9s %10s %s" % (
-        "BUCKET", "FILLS", "RESOLVED", "NET_c/ct", "REPLAY?",
+    lines.append("%-14s %9s %9s %9s %9s %9s %10s %s" % (
+        "BUCKET", "FILLS", "RESOLVED", "TAPE_MKT", "NET_c/ct", "REPLAY?",
         "MDE_pp", "CAPTURE_START"))
     for key in sorted(buckets):
         b = buckets[key]
@@ -261,9 +422,9 @@ def format_report(buckets: dict, kalshi_db: str, poly_db: str) -> str:
         else:
             replay = "clean"
 
-        lines.append("%-14s %4d/%-4d %4d/%-4d %9.4f %9s %10s %s" % (
+        lines.append("%-14s %4d/%-4d %4d/%-4d %9d %9.4f %9s %10s %s" % (
             key, b["fills"], FILL_FLOOR, b["resolved"], RESOLVED_FLOOR,
-            net_per_contract_cents(b), replay,
+            b["tape_markets"], net_per_contract_cents(b), replay,
             "%.1f" % wilson_halfwidth_pp(b["resolved"]),
             b["capture_start"] or "-"))
     if not any(k.startswith("POLYUS") for k in buckets):
@@ -273,14 +434,47 @@ def format_report(buckets: dict, kalshi_db: str, poly_db: str) -> str:
                  "each bucket's resolved count can resolve; at the %d-resolved floor it is "
                  "+/-%.1fpp - a smaller edge is untested by this floor, not refuted"
                  % (RESOLVED_FLOOR, wilson_halfwidth_pp(RESOLVED_FLOOR)))
+    gap = _tape_gap_note(buckets)
+    if gap:
+        lines.append(gap)
+    if provenance:
+        total_rows = sum(p["rows"] for p in provenance)
+        total_distinct = sum(b["tape_markets"] for b in buckets.values())
+        dates = sorted({p["date"] for p in provenance if p["date"]})
+        lines.append("tape evidence: %d segment(s) %s, %d settlement rows, %d "
+                     "distinct tickers (per segment: date rows distinct)"
+                     % (len(provenance), "/".join(dates) or "no date",
+                        total_rows, total_distinct))
+        for p in provenance:
+            lines.append("  %s date=%s rows=%d distinct=%d duplicate=%d "
+                         "unparsed=%d" % (p["path"], p["date"], p["rows"],
+                                          p["distinct"], p["duplicate"],
+                                          p["unparsed"]))
+        lines.append("tape_mkt: distinct venue-resolved markets joined by "
+                     "series (TAPE_SERIES = the recorder's captured series); "
+                     "it is NOT a settled position and never counts toward the "
+                     ">=100 RESOLVED floor, which needs settled orders rows")
     return "\n".join(lines)
 
 
 def main(argv) -> int:
-    args = [a for a in argv[1:] if not a.startswith("-")]
+    rest = list(argv[1:])
+    patterns = []
+    while "--tape" in rest:
+        i = rest.index("--tape")
+        rest.pop(i)
+        if i < len(rest) and not rest[i].startswith("-"):
+            patterns.append(rest.pop(i))
+        else:
+            patterns.append(DEFAULT_TAPE_GLOB)
+    args = [a for a in rest if not a.startswith("-")]
     kalshi_db = args[0] if len(args) > 0 else DEFAULT_KALSHI_DB
     poly_db = args[1] if len(args) > 1 else DEFAULT_POLY_DB
-    print(format_report(read_buckets(kalshi_db, poly_db), kalshi_db, poly_db))
+    markets, provenance = {}, []
+    if patterns:
+        markets, provenance = read_settlement_tape(patterns)
+    print(format_report(read_buckets(kalshi_db, poly_db, markets),
+                        kalshi_db, poly_db, provenance, patterns))
     return 0
 
 
