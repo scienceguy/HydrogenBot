@@ -8,9 +8,24 @@ individual strikes across venues — we interpolate each ladder into a CDF and
 compare the distributions at any strike we like. Off-by-one strikes, different
 strike spacing and different tick sizes stop being a problem.
 
-Settlement sources differ (Kalshi: CF Benchmarks BRTI 60s average; Polymarket:
-Binance 1m candle), so this is a *statistical* anchor, not a riskless arb. Call
-it a deviation study, not an arbitrage detector.
+Settlement sources: CORRECTED 2026-12-06 against the venues' own published
+documents (research round 43). Kalshi's BTC contract terms settle on "a simple
+average of the CF Bitcoin Real-Time Index (BRTI) over the 60 seconds before the
+stated time", and Polymarket US's CPCBTC product certification names the SAME
+primary source - "CF Benchmarks Ltd., through its Bitcoin Real Time Index (BRTI)
+feed", with "for a stated date and time, the value is the simple average of the
+feed over the 60 seconds before it". So the two venues THIS REPO TRADES (Kalshi
+and Polymarket US, the CFTC-regulated exchange, not the international
+Polymarket.com) settle on the SAME index over the SAME window, and the
+resolution risk that a cross-venue pair is not hedged does NOT apply between
+them. It DOES apply to Polymarket-international pairs, whose price-level markets
+resolve on a Binance BTC/USDT 1-minute candle and whose Up/Down markets use a
+Chainlink TWAP - which is what this docstring used to say, and why it was wrong
+here. What remains between Kalshi and Polymarket US is BASIS risk from different
+REFERENCE TIMES (a single settlement at window_end on one, a 60-second average
+before a stated time on the other), which is what the code below already
+estimates. So: a statistical anchor for basis, not a riskless arb - and no
+resolution-source risk on the pairs we actually trade.
 
 Read-only. No orders are placed anywhere.
 """
