@@ -247,6 +247,61 @@ def remote_path_for(local_path):
     return "%s/%s/%s/%s/%s.zst" % (REMOTE_ROOT, venue, series, date, stem)
 
 
+def is_mutating(local_path, size=None, manifest=None):
+    """True when a VERIFIED row exists for this path at a DIFFERENT size.
+
+    A roll generation is immutable, so this is the signature of an object the
+    recorder REGENERATES in place (measured 2026-12-06: l2_kxbtc15m.jsonl.1.zst
+    changed size across ~50 consecutive scheduled runs in 6.5 hours, and
+    book_deltas.jsonl.1.zst the same). Only a VERIFIED row counts as history:
+    an 'uploading' lock never proves a past ship.
+
+    `manifest` is resolved at CALL time, not as a default argument: a default
+    binds the import-time global, so every test that monkeypatches MANIFEST
+    would silently query the live archive's manifest instead.
+    """
+    manifest = MANIFEST if manifest is None else manifest
+    try:
+        size = os.path.getsize(local_path) if size is None else size
+    except OSError:
+        return False
+    if not os.path.exists(manifest):
+        return False
+    with open(manifest) as f:
+        for line in f:
+            try:
+                row = json.loads(line)
+            except Exception:
+                continue
+            if row.get("status") != "verified":
+                continue
+            if row.get("local") == local_path and row.get("snap_bytes") != size:
+                return True
+    return False
+
+
+def content_addressed_path(local_path, rel, zst_sha):
+    """S-8's fix: a MUTATING object ships under a content-addressed name, so
+    each distinct snapshot is its own immutable object and a verified row can
+    never certify bytes that are no longer there.
+
+    The design is the accepted one (restic's blobs: "a number of data bytes
+    with identifying information like the SHA-256 hash of the data and its
+    length"; Cloudstic: content-addressable bodies plus a mutable index/latest
+    pointer): the manifest here IS the index, so the body names carry the
+    content and the manifest names the pointer. Before this, a mutating object
+    re-shipped to the same remote name every cycle - the (local, snap_bytes)
+    idempotence key could never be satisfied and the drive could hold bytes no
+    verified row certified (measured: the object under 2026-12-06 is
+    3,821,947 bytes / 231,468 lines while its certified row says 3,694,046 /
+    229,941).
+    """
+    if not is_mutating(local_path):
+        return rel
+    base, ext = os.path.splitext(rel)
+    return "%s.%s%s" % (base, zst_sha[:16], ext)
+
+
 def archived_names(manifest=MANIFEST):
     """(local, snap_bytes) pairs already archived. The local manifest is the
     idempotence source of truth (it works with the mount down). The size is
@@ -466,7 +521,13 @@ def ship(local_path, dry=False, runner=_run, mount=MOUNT, stage=STAGE_ROOT,
     if dry:
         # Report only: the dry runner writes no .zst, so compressing would
         # leave the verify steps hashing a missing file. main() prints the
-        # per-file DRY_SHIP line, so ship() stays silent here.
+        # per-file DRY_SHIP line, so ship() stays silent here. The object's
+        # hash is still computed so the line names the object that WOULD ship
+        # - a content-addressed name for a mutating object (S-8) is not the
+        # plain name, and a pre-flight that reports the wrong one is a lie.
+        if name.endswith(ZST_SUFFIX):
+            rel = content_addressed_path(local_path, rel,
+                                         sha256_file(local_path))
         return rel
     os.makedirs(stage, exist_ok=True)
 
@@ -515,6 +576,11 @@ def ship(local_path, dry=False, runner=_run, mount=MOUNT, stage=STAGE_ROOT,
     # FULL 128-char JsToken from www.terabox.com/main and uploads via
     # locateupload -> precreate -> superfile2 -> create, returning the MD5.
     zst_sha = sha256_file(zst)
+    # S-8: a MUTATING object ships under a content-addressed name, so each
+    # distinct snapshot is its own immutable object and a verified row can
+    # never certify bytes that are no longer there. The manifest stays the
+    # index/pointer. An immutable roll generation keeps its own name.
+    rel = content_addressed_path(local_path, rel, zst_sha)
     # The sidecar is a staging artifact (never written beside the source in
     # the live tree): a .sha256 next to a roll generation would be one more
     # name for retention to reason about, and the manifest's local key is the
@@ -658,7 +724,7 @@ def discover(root=None):
             if fn.endswith(ZST_SUFFIX):
                 # a roll generation is immutable: if this path has EVER been
                 # verified at a different size, the local object is mutating
-                # and must not be archived under a stable name.
+                # and is shipped under a CONTENT-ADDRESSED name instead (S-8).
                 try:
                     size = os.path.getsize(path)
                 except OSError:
@@ -666,14 +732,22 @@ def discover(root=None):
                 past = verified_sizes.get(path)
                 if past and size not in past:
                     mutating.append(path)
-                    continue
             found.append(path)
     if mutating:
-        # loud, counted, and non-fatal: one run reports every mutating object
-        sys.stderr.write("MUTATING_OBJECT %d .zst path(s) changed size since "
-                         "their last verified ship - not an immutable roll "
-                         "generation, skipped: %s\n"
-                         % (len(mutating), ", ".join(sorted(mutating))))
+        # loud, counted, and non-fatal: one run reports every mutating object,
+        # with the growth census the archive policy needs (each one becomes a
+        # NEW object per distinct content, so the bytes/day is the policy input,
+        # not an assumption).
+        total = 0
+        for p in mutating:
+            try:
+                total += os.path.getsize(p)
+            except OSError:
+                pass
+        sys.stderr.write("MUTATING_OBJECT %d .zst path(s) regenerated since "
+                         "their last verified ship - shipped content-addressed "
+                         "(S-8), %d bytes of distinct content this run: %s\n"
+                         % (len(mutating), total, ", ".join(sorted(mutating))))
     LAST_MUTATING[:] = sorted(mutating)
     return sorted(found, key=lambda p: (os.path.getmtime(p), p))
 
@@ -726,7 +800,7 @@ def main(argv=None):
         #       segment - the wiring defect class that made every scheduled
         #       run archive nothing while exiting 0. That stays LOUD (exit 3)
         #       so the alert path fires instead of a silent success.
-        if any_zst_under_tree(LOCAL_ROOT) and not LAST_MUTATING:
+        if any_zst_under_tree(LOCAL_ROOT):
             print(json.dumps({"alert": True, "job": "l2-terabox-export",
                               "error": "NO_SEGMENTS_MATCHED .zst present "
                               "under %s but none matches a recorder segment"

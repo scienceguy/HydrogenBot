@@ -75,9 +75,20 @@ def _verified_row(local, size):
                        "sha256": "0" * 64, "zst_sha256": "0" * 64, "ts": FIXED_TS})
 
 
-def test_a_zst_whose_size_changed_is_skipped_and_counted(wired, capsys):
+def _out(capsys):
+    return [json.loads(l) for l in capsys.readouterr().out.splitlines()
+            if l.startswith("{")]
+
+
+def test_a_zst_whose_size_changed_is_classified_and_counted(wired, capsys):
     """The defect's exact shape: a path verified at one size that now has a
-    different size is not an immutable roll generation."""
+    different size is NOT an immutable roll generation.
+
+    SUPERSEDED 2026-12-06 by the S-8 fix: it used to be SKIPPED; it now ships
+    under a CONTENT-ADDRESSED name (tests/test_l2_export_content_addressed.py),
+    so this test pins the classification and the census, and that a run still
+    reports ok.
+    """
     seg = make_roll(wired.root / "kalshi_depth" / "l2_kxbtc15m.jsonl.1.zst")
     size_now = seg.stat().st_size
     # the manifest says this path was previously verified at a DIFFERENT size
@@ -85,11 +96,13 @@ def test_a_zst_whose_size_changed_is_skipped_and_counted(wired, capsys):
     with open(wired.manifest, "w") as f:
         f.write(_verified_row(str(seg), size_now + 12345) + "\n")
     found = l2.discover()
-    assert str(seg) not in found, "a mutating object was still discovered"
+    assert str(seg) in found, "a mutating object is skipped instead of shipped"
     err = capsys.readouterr().err
-    assert "MUTATING_OBJECT" in err and str(seg) in err, err
-    # and a run reports ok (the skip is loud, not fatal)
+    assert "MUTATING_OBJECT" in err and "content-addressed" in err, err
+    # and a run reports ok (the classification is loud, not fatal)
     assert l2.main(["--dry-run"]) == 0
+    objs = _out(capsys)
+    assert objs and objs[-1]["ok"] is True, objs
 
 
 def test_an_unchanged_roll_generation_still_ships(wired, capsys):
