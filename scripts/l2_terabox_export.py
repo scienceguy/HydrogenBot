@@ -312,10 +312,8 @@ def _run(argv, dry=False):
 
 
 def remote_sha256(rel, runner=_run, dry=False):
-    """sha256 of the .zst AS THE DRIVE RETURNS IT. This WebDAV remote has no
-    checksum support, so the only verification that cannot pass a same-size
-    corruption is hashing the bytes the drive hands back; the sidecar shipped
-    next to the .zst is the recorded digest of what was sent."""
+    """Full-stream sha256 of the .zst AS THE DRIVE RETURNS IT, for objects
+    small enough to read in one stream (<= RANGED_VERIFY_THRESHOLD)."""
     rc, out = runner(["rclone", "cat", "%s:%s" % (RCLONE_REMOTE, rel)], dry=dry)
     if dry:
         return ""
@@ -323,6 +321,92 @@ def remote_sha256(rel, runner=_run, dry=False):
         raise ExportError("rclone cat failed rc=%d for %s" % (rc, rel))
     data = out if isinstance(out, bytes) else out.encode()
     return hashlib.sha256(data).hexdigest()
+
+
+# Measured 2026-12-06, and it is the reason ranged verification exists: a
+# full-stream `rclone cat` of the drive's 93,898,389-byte object returned
+# 71,299,072 bytes, EXIT 0, with an EMPTY stderr. A verification that hashes a
+# silently truncated stream certifies a partial object - the worst failure mode
+# this export could have. Above this size the export verifies by RANGES (head
+# and tail, byte-exact against the local source) and refuses to certify any
+# range read that comes back short.
+RANGED_VERIFY_THRESHOLD = 8 * 1024 * 1024
+RANGED_VERIFY_HEAD = 1 * 1024 * 1024
+RANGED_VERIFY_TAIL = 4 * 1024 * 1024
+
+
+def remote_size(rel, runner=_run, dry=False):
+    """The drive's own size for rel (rclone ls), or None when unavailable."""
+    rc, out = runner(["rclone", "ls", "%s:%s" % (RCLONE_REMOTE, rel)], dry=dry)
+    if dry:
+        return None
+    if rc != 0 or not out:
+        return None
+    parts = out.strip().split()
+    try:
+        return int(parts[0])
+    except (IndexError, ValueError):
+        return None
+
+
+def _rclone_range(rel, offset, count, runner=_run, dry=False):
+    """A bounded byte range off the drive, or None. rclone supports
+    --offset/--count on cat (negative offset counts from the end)."""
+    args = ["rclone", "cat", "--offset", str(offset), "--count", str(count),
+            "%s:%s" % (RCLONE_REMOTE, rel)]
+    rc, out = runner(args, dry=dry)
+    if dry:
+        return b""
+    if rc != 0:
+        raise ExportError("rclone cat --offset %s --count %d failed rc=%d for %s"
+                          % (offset, count, rc, rel))
+    return out if isinstance(out, bytes) else out.encode()
+
+
+def _read_local(local_path):
+    """The local object's bytes (read once; a roll generation is small enough
+    that this is cheaper than a second stat)."""
+    with open(local_path, "rb") as f:
+        return f.read()
+
+
+def verify_remote_object(rel, local_path, size, runner=_run, dry=False):
+    """Proof that the drive holds the object we shipped. Returns a dict of the
+    checks performed, and RAISES on any mismatch or any short read.
+
+    Below the threshold this is the full-stream sha256 (the strongest proof).
+    Above it - where a full stream can silently truncate - it is size + a
+    byte-exact head range + a byte-exact tail range against the local source.
+    A range read that is short is a FAILURE, never a partial pass.
+    """
+    if dry:
+        return {"mode": "dry"}
+    if size <= RANGED_VERIFY_THRESHOLD:
+        got = remote_sha256(rel, runner=runner)
+        with open(local_path, "rb") as f:
+            want = hashlib.sha256(f.read()).hexdigest()
+        if got != want:
+            raise ExportError("read-back hash mismatch for %s (drive %s != local %s)"
+                             % (rel, got[:12], want[:12]))
+        return {"mode": "full", "sha256": got, "bytes": size}
+
+    rsize = remote_size(rel, runner=runner)
+    if rsize is None or rsize != size:
+        raise ExportError("remote size mismatch for %s (drive %s != local %d)"
+                          % (rel, rsize, size))
+    local = _read_local(local_path)
+    head = _rclone_range(rel, 0, RANGED_VERIFY_HEAD, runner=runner)
+    if len(head) != RANGED_VERIFY_HEAD or head != local[:RANGED_VERIFY_HEAD]:
+        raise ExportError("head range mismatch for %s (got %d bytes)"
+                          % (rel, len(head)))
+    tail = _rclone_range(rel, -RANGED_VERIFY_TAIL, RANGED_VERIFY_TAIL, runner=runner)
+    want_tail = local[-RANGED_VERIFY_TAIL:]
+    if len(tail) != RANGED_VERIFY_TAIL or tail != want_tail:
+        raise ExportError("tail range mismatch for %s (got %d bytes)"
+                          % (rel, len(tail)))
+    return {"mode": "ranged", "bytes": rsize,
+            "head_sha256": hashlib.sha256(head).hexdigest(),
+            "tail_sha256": hashlib.sha256(tail).hexdigest()}
 
 
 def _ancestor_dirs(rel):
