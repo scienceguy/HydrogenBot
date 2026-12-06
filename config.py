@@ -201,6 +201,26 @@ PM_PAPER_FILL_MODEL = _env_str("PM_PAPER_FILL_MODEL", "maker")
 # itself (B7 will wire real rate limiting). 0 disables the warning.
 PM_REQUEST_BUDGET_PER_CYCLE = _env_int("PM_REQUEST_BUDGET_PER_CYCLE", 40)
 
+# S-5 (Alpha, 2026-12-06): the entry-cushion window that prunes the Polymarket
+# US ladder BEFORE any /bbo is polled. A discovered row is dropped from
+# evaluation when its own strike (assetPriceTerms) sits further than this many
+# per-window sigmas from the cached spot, so no BBO is ever requested for a
+# market that cannot carry an in-band quote under the repo's own model.
+# MEASURED: the live poly unit's 3h journal (2026-12-06, 4,287 HTTP 200 against
+# 2,002 HTTP 429 = 31.8% of get_market_book) polled a ladder of far-tail daily
+# strikes (cpc-btc-above-day-2026-12-06-30500 and below, spot ~43.8k) that
+# produced 116,568 unreadable books and 0 fills in 3,010 cycles. No existing
+# gate bounds the FAR side of the ladder: _passes_entry_gates enforces a 2%
+# MINIMUM distance plus a z floor, so a strike 30% away passes every gate.
+# 3.0 sits outside the 92-99c band the strategy trades (Phi^-1(0.99) = 2.33
+# sigma), so a row the model could still price in-band is never pruned. Rows
+# with no numeric strike, no cached spot or no end date pass through unchanged
+# (they are unmodelled, exactly as the entry gates treat them).
+# This is a strategy narrowing: it can only remove candidates, never add one.
+# Raise it to widen the funnel; lowering it below 2.33 starts dropping
+# model-consistent in-band rows.
+POLY_MAX_STRIKE_CUSHION_SIGMA = _env_float("POLY_MAX_STRIKE_CUSHION_SIGMA", 3.0)
+
 # Calibration circuit breaker (A1): halt new entries when rolling calibration
 # degrades, but only with enough samples, and only time-bounded so a single bad
 # streak cannot permanently stall the engine.

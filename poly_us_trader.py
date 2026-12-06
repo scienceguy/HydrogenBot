@@ -439,6 +439,32 @@ def _shared_exposure_db():
     return get_shared_exposure_db()
 
 
+def _snapshot_publish_interval() -> float:
+    """Heartbeat cadence for this venue's exposure snapshot (seconds)."""
+    return float(getattr(config, "PM_SNAPSHOT_PUBLISH_INTERVAL_S", 2.0))
+
+
+def _snapshot_publish_loop(trader, stop_event, interval: float) -> None:
+    """Publish this venue's exposure snapshot every `interval` seconds.
+
+    The cross-venue interlock fails closed unless EVERY shared venue has a row
+    <5.0s fresh in the ONE shared DB (local_db._fresh_snapshots), and the peer
+    reserves against THIS row. The trading cycle is 15s nominal but 429 backoff
+    stretched it to ~13 minutes in production, so a cycle-end publish left the
+    peer blind ~99% of the time and every reservation was rejected. The
+    snapshot is state-derived (no REST call), so the heartbeat cannot be
+    starved by the API budget it does not touch.
+    """
+    while not stop_event.wait(interval):
+        try:
+            db = _shared_exposure_db()
+            if _correlated_db(db):
+                trader._publish_exposure_snapshot(db, "")
+        except Exception as e:
+            # A failed tick is the next tick's problem: never kill the loop.
+            log.debug("Snapshot heartbeat publish failed: %s", type(e).__name__)
+
+
 def exposure_by_asset(state: dict) -> dict:
     """A5: total equity (cost) currently exposed per asset symbol.
 
@@ -1225,7 +1251,9 @@ class PolyUSPaperTrader:
             return False
         try:
             exposures = {}
-            for position in self.state.get("positions") or []:
+            # list() copies: the heartbeat thread publishes from state while
+            # cycle() may replace/mutate it - iteration over a live list raises.
+            for position in list(self.state.get("positions") or []):
                 key = position.get("symbol") or _poly_asset(position.get("slug", ""))
                 if key:
                     exposures[key] = exposures.get(key, 0.0) + float(
@@ -1240,7 +1268,7 @@ class PolyUSPaperTrader:
                     if p.get("venue") == "polymarket_us"
                     and p.get("mode") == mode
                 }
-                for order in self.state.get("resting_orders") or []:
+                for order in list(self.state.get("resting_orders") or []):
                     if (order.get("state") != "resting"
                             or order.get("client_order_id") in pending_ids):
                         continue
@@ -1256,14 +1284,14 @@ class PolyUSPaperTrader:
                     exposures.setdefault(configured, 0.0)
             if asset:
                 exposures.setdefault(asset, 0.0)
-            return bool(db.upsert_venue_snapshot(
+            return db.upsert_venue_snapshot(
                 venue="polymarket_us",
                 mode="live" if self.live_mode else "dry",
                 cash=float(self.state.get("cash", 0.0) or 0.0),
                 exposure=sum(exposures.values()),
                 exposures=exposures,
                 source_ts=time.time(),
-            ))
+            ) != "failed"
         except Exception as e:
             log.warning("Poly exposure snapshot failed: %s", type(e).__name__)
             return False
@@ -2055,6 +2083,89 @@ class PolyUSPaperTrader:
             self._static_cache.pop(next(iter(self._static_cache)))
         self._static_cache[slug] = ent
         return ent
+
+    def _prune_ladder_outside_cushion(self, markets: list) -> tuple:
+        """S-5: keep only the rows whose strike is inside the entry-cushion window.
+
+        The whole point is that this costs ZERO venue requests: the strike comes
+        from the row's own terms (via the L6 _slug_static memo), spot from
+        crossvenue_edge's cache, and the window's clock from the row's own end
+        time. Nothing here fetches, so a pruned slug can never reach
+        _bbo_for_slug / polymarket_us_client.get_market_book this cycle.
+
+        Rule (config.POLY_MAX_STRIKE_CUSHION_SIGMA): drop the row when the
+        strike is more than that many per-window sigmas from the cached spot,
+        i.e. |ln(spot/strike)| > cushion * sigma_t where
+        sigma_t = adjusted_sigma * sqrt(minutes_left / 525600) - the same
+        annualized vol and the same time scaling _passes_entry_gates uses for
+        its z-gate. A row is KEPT (never pruned) whenever the model cannot
+        score it: no numeric strike, no cached spot for its asset, no end
+        date, already expired, or no usable sigma. Unmodelled rows therefore
+        keep exactly their current admission.
+
+        Returns (kept_rows, funnel) where funnel carries the named counts the
+        S-5 accountability check reads: rows_in from /v1/markets, rows with a
+        usable strike, rows with strike + spot + end, rows inside the cushion,
+        and rows pruned.
+        """
+        sigma = float(getattr(self, "adjusted_sigma", 0.0) or 0.0)
+        cushion = float(getattr(config, "POLY_MAX_STRIKE_CUSHION_SIGMA", 3.0))
+        funnel = {"rows_in": len(markets), "with_strike": 0, "modelable": 0,
+                  "inside_cushion": 0, "pruned": 0,
+                  "cushion_sigma": cushion, "sigma": sigma}
+        if not (sigma > 0.0 and cushion > 0.0):
+            funnel["inside_cushion"] = len(markets)
+            return list(markets), funnel
+        now = datetime.now(timezone.utc)
+        kept: list = []
+        for m in markets:
+            if not isinstance(m, dict):
+                continue
+            slug = m.get("slug")
+            if not slug:
+                continue
+            static = self._slug_static(slug, m)
+            strike_val = static.get("strike_val")
+            if not (strike_val and strike_val > 0.0):
+                # Unmodelled: the entry gates pass these through by design.
+                kept.append(m)
+                continue
+            funnel["with_strike"] += 1
+            spot = None
+            if static.get("symbol"):
+                try:
+                    spot = crossvenue_edge.get_cached_spot(static["symbol"])
+                except Exception:
+                    spot = None
+            end_dt = static.get("end_dt")
+            if not (spot and spot > 0.0) or end_dt is None:
+                kept.append(m)
+                continue
+            funnel["modelable"] += 1
+            minutes_left = (end_dt - now).total_seconds() / 60.0
+            if minutes_left <= 0.0:
+                kept.append(m)
+                continue
+            sigma_t = sigma * math.sqrt(minutes_left / 525600.0)
+            if sigma_t <= 0.0:
+                kept.append(m)
+                continue
+            if abs(math.log(spot / strike_val)) <= cushion * sigma_t:
+                funnel["inside_cushion"] += 1
+                kept.append(m)
+            else:
+                funnel["pruned"] += 1
+                log.debug("S-5 prune %s: strike %.4f is %.2f sigma from spot "
+                          "%.4f (limit %.2f)", slug, strike_val,
+                          abs(math.log(spot / strike_val)) / sigma_t, spot, cushion)
+        if funnel["pruned"]:
+            log.info("S-5 ladder prune: %d of %d rows outside the %.2f-sigma "
+                     "entry cushion (rows_in=%d with_strike=%d modelable=%d "
+                     "kept=%d) - their BBO is not polled",
+                     funnel["pruned"], funnel["modelable"], cushion,
+                     funnel["rows_in"], funnel["with_strike"],
+                     funnel["modelable"], len(kept))
+        return kept, funnel
 
     def evaluate_opportunity(self, market: dict) -> dict | None:
         """Find high-probability favourite opportunities (92c-99c) directly from market data."""
@@ -3378,8 +3489,15 @@ class PolyUSPaperTrader:
             snap.get("trailing_10_win_rate"), band_gap,
             scale, self.adjusted_sigma, self.adjusted_min_z, drift, reason)
 
+        # S-5: prune the ladder to the entry-cushion window before ANY BBO is
+        # polled. market_map is untouched, so mark-to-market, settlements and
+        # resting-order fills still see every discovered market; only the entry
+        # funnel narrows.
+        ladder, funnel = self._prune_ladder_outside_cushion(markets)
+        self.state["ladder_funnel"] = funnel
+
         opportunities = []
-        for m in markets:
+        for m in ladder:
             opp = self.evaluate_opportunity(m)
             if opp:
                 opportunities.append(opp)
@@ -3441,8 +3559,16 @@ class PolyUSPaperTrader:
                     trades_placed += 1
 
         # A8: per-cycle request accounting — DEBUG always, WARNING over budget.
+        # INFO once, with a stable prefix, so the S-6 per-IP budget probe
+        # (tools/pmus_ip_budget_probe.py) can read this process's OWN count off
+        # the journal instead of inferring it from httpx lines: the venue
+        # publishes a 20 req/s PER-IP public ceiling shared by every process on
+        # this host, and a locally-compliant 5 req/s pacer was measured getting
+        # 429'd 31.8% of the time over 3h - so the share each process takes has
+        # to be measurable, not assumed.
         requests = int(getattr(self, "_cycle_requests", 0))
         log.debug("cycle request count: %d", requests)
+        log.info("PMUS_CYCLE_REQUESTS %d", requests)
         budget = getattr(config, "PM_REQUEST_BUDGET_PER_CYCLE", 40)
         if budget and requests > budget:
             log.warning("cycle request budget exceeded: %d > %d (PM_REQUEST_BUDGET_PER_CYCLE)",
@@ -4074,6 +4200,8 @@ def main():
         log.warning("QueueHandler setup failed (%s) - logging stays inline", type(e).__name__)
     guard_stop = threading.Event()
     guard_thread = None
+    snapshot_stop = threading.Event()
+    snapshot_thread = None
     try:
         if args.live:
             log.info("Starting Polymarket US live trader")
@@ -4096,6 +4224,20 @@ def main():
             guard_thread = threading.Thread(target=_guard_loop, name="resting-guard", daemon=True)
             guard_thread.start()
             log.info("Resting-order guard fast loop started (interval %.1fs)", guard_interval)
+
+        # Shared-exposure snapshot heartbeat: keep this venue's row inside the
+        # interlock's 5.0s freshness window so the peer's reservations stop
+        # failing closed on a ~13-minute publish cadence.
+        def _snapshot_loop():
+            _snapshot_publish_loop(trader, snapshot_stop,
+                                   _snapshot_publish_interval())
+
+        snapshot_thread = threading.Thread(target=_snapshot_loop,
+                                           name="exposure-snapshot",
+                                           daemon=True)
+        snapshot_thread.start()
+        log.info("Shared-exposure snapshot heartbeat started (interval %.2fs)",
+                 _snapshot_publish_interval())
 
         # J5: Start cached control state refresher thread (250ms interval)
         # Keeps pause_entries in memory so guard tick doesn't hit the database.
@@ -4161,6 +4303,10 @@ def main():
         guard_stop.set()
         if guard_thread is not None:
             guard_thread.join(timeout=2.0)
+        # Stop the exposure heartbeat with the guard: no dangling publisher.
+        if snapshot_thread is not None:
+            snapshot_stop.set()
+            snapshot_thread.join(timeout=2.0)
         # J5: stop the pause cache refresher
         if hasattr(trader, "_pause_cache_stop"):
             trader._pause_cache_stop.set()
