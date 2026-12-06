@@ -25,6 +25,9 @@ def _reservation_db(monkeypatch, tmp_path):
                                  exposure=0.0, exposures={"BTC": 0.0},
                                  source_ts=now, written_at=now)
     monkeypatch.setattr(trader, "get_local_db", lambda: db)
+    # B22 routing fix: the interlock (snapshots/intents/reservations) reads the
+    # one shared exposure DB, not the trader-state DB.
+    monkeypatch.setattr(trader, "get_shared_exposure_db", lambda: db)
     monkeypatch.setattr(control.STATE, "pause_entries", False)
     return db
 
@@ -91,7 +94,7 @@ def _cycle_harness(monkeypatch, market, sig):
     monkeypatch.setattr(trader, "find_active_markets",
                         lambda client, target_series=None: [market])
     monkeypatch.setattr(trader.se, "evaluate",
-                        lambda m, cash=None, max_trade_override=None: [sig])
+                        lambda m, cash=None, max_trade_override=None, ws=None: [sig])
     monkeypatch.setattr(trader, "_ml_model", None)
 
     state = trader.BotState()
@@ -380,9 +383,10 @@ def test_snapshot_includes_positions_and_working_order_exposure(monkeypatch):
     state.position_risk = {ticker: 1.0}
     state.resting_value = {"working-1": {"ticker": ticker, "dollars": 0.75}}
     db = MagicMock()
-    db.upsert_venue_snapshot.return_value = True
+    db.upsert_venue_snapshot.return_value = "written"
     monkeypatch.setattr(trader, "state", state)
     monkeypatch.setattr(trader, "get_local_db", lambda: db)
+    monkeypatch.setattr(trader, "get_shared_exposure_db", lambda: db)
     assert trader._publish_kalshi_snapshot(100.0, 1.0, ticker) is True
     exposures = db.upsert_venue_snapshot.call_args.kwargs["exposures"]
     # Real exposure is preserved; other configured assets are zero-filled so an
@@ -396,6 +400,7 @@ def test_startup_retains_unresolved_reservations_without_cancelling(monkeypatch)
     db = MagicMock()
     db.reconcile_correlated_reservations.return_value = [{"order_id": "pending-1"}]
     monkeypatch.setattr(trader, "get_local_db", lambda: db)
+    monkeypatch.setattr(trader, "get_shared_exposure_db", lambda: db)
     assert trader._retain_startup_reservations() is True
     db.reconcile_correlated_reservations.assert_called_once()
     db.cancel_order_intent.assert_not_called()
@@ -408,8 +413,9 @@ def test_snapshot_publish_failure_blocks_sizing(monkeypatch):
     state = trader.BotState()
     state.window["budget"] = 100.0
     db = MagicMock()
-    db.upsert_venue_snapshot.return_value = False
+    db.upsert_venue_snapshot.return_value = "failed"
     monkeypatch.setattr(trader, "get_local_db", lambda: db)
+    monkeypatch.setattr(trader, "get_shared_exposure_db", lambda: db)
     allowed = state._pre_trade_check(sig, market, 100.0, 0.0, 100.0, MagicMock())
     assert allowed is False
     db.upsert_venue_snapshot.assert_called_once()
@@ -422,6 +428,7 @@ def test_atomic_reservation_failure_blocks_order(monkeypatch):
     db = MagicMock()
     db.record_order_intent.return_value = False
     monkeypatch.setattr(trader, "get_local_db", lambda: db)
+    monkeypatch.setattr(trader, "get_shared_exposure_db", lambda: db)
     trader.cycle(client)
     client.place_order.assert_not_called()
 
@@ -431,6 +438,7 @@ def test_unknown_asset_fails_closed_before_atomic_reservation(monkeypatch):
     sig = _signal(market)
     db = MagicMock()
     monkeypatch.setattr(trader, "get_local_db", lambda: db)
+    monkeypatch.setattr(trader, "get_shared_exposure_db", lambda: db)
     assert trader._record_entry_intent("coid-unknown", sig) is False
     db.record_order_intent.assert_not_called()
 
@@ -439,6 +447,7 @@ def test_explicit_rejection_releases_but_ambiguous_failure_stays_pending(monkeyp
     state = trader.BotState()
     db = MagicMock()
     monkeypatch.setattr(trader, "get_local_db", lambda: db)
+    monkeypatch.setattr(trader, "get_shared_exposure_db", lambda: db)
     client = MagicMock()
     client.place_order.return_value = None
     assert state._place_order(client, _signal(_market()), "coid-reject") is None
@@ -606,6 +615,7 @@ def test_dry_day0_uses_paper_state_without_balance_calls_or_exports(monkeypatch,
     monkeypatch.setattr(config, "DRY_RUN", True)
     monkeypatch.setattr(trader.paper_mode, "start_balance", lambda: float(canary))
     monkeypatch.setattr(trader, "get_local_db", lambda: db)
+    monkeypatch.setattr(trader, "get_shared_exposure_db", lambda: db)
     monkeypatch.setattr(trader.mempalace_bridge, "get_default_bridge", lambda *a: bridge)
     with caplog.at_level("INFO", logger="trader"):
         trader._record_day0_balance(client)
@@ -712,6 +722,7 @@ def test_sync_status_is_local_outbox_alias(monkeypatch, capsys):
     monkeypatch.setattr(n8n_client, "outbox_metrics", lambda: {"depth": 0})
     db = MagicMock()
     monkeypatch.setattr(trader, "get_local_db", lambda: db)
+    monkeypatch.setattr(trader, "get_shared_exposure_db", lambda: db)
     trader.main()
     assert capsys.readouterr().out.strip() == '{\n  "depth": 0\n}'
     db.get_sync_lag_stats.assert_not_called()

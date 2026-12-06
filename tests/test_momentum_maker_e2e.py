@@ -1,5 +1,6 @@
 """End-to-end tests for the momentum-maker hold-to-expiry strategy."""
 
+import contextlib
 import os
 import sys
 import tempfile
@@ -17,11 +18,31 @@ _TMP_DIR = tempfile.mkdtemp(prefix="superbot_e2e_")
 os.environ.setdefault("SUPERBOT_DATA_DIR", _TMP_DIR)
 
 import config
+import binance_feed
 import fees
 import gates
 import signals
 import trader
 from market_finder import MarketInfo
+
+
+
+@contextlib.contextmanager
+def _agreeing_feeds(spot):
+    """Both venue WS feeds tick the same price, so the divergence guard passes.
+
+    The entry path runs the Coinbase anti-spoof guard (Beta audit item 3,
+    2026-12-05): a test that patches gates.spot_for must also hand the guard a
+    reference, or every evaluation PASSes with "reference_missing" instead of
+    reaching the gate under test. Two agreeing venues are the no-spoof case.
+    """
+    binance_feed._ws_prices.clear()
+    binance_feed._ws_set("BTC", spot, venue="binance")
+    binance_feed._ws_set("BTC", spot, venue="coinbase")
+    try:
+        yield
+    finally:
+        binance_feed._ws_prices.clear()
 
 
 def _make_market(
@@ -125,7 +146,7 @@ class TestMomentumMakerE2E(unittest.TestCase):
         # Seed adverse momentum (-2.0 c/min) -> must PASS
         se.bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 96), (now - 1.0, 94)]
         se.bid_hist._bid_hist_loaded_at = now
-        with patch.object(gates, "spot_for", return_value=90400.0):
+        with patch.object(gates, "spot_for", return_value=90400.0), _agreeing_feeds(90400.0):
             res_bad = se.evaluate(mkt, cash=100.0)
         self.assertEqual(len(res_bad), 1)
         self.assertFalse(res_bad[0].is_trade)
@@ -136,7 +157,7 @@ class TestMomentumMakerE2E(unittest.TestCase):
         # Also seed module-level _default_bid_hist because _compute_momentum reads it
         signals._default_bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 92), (now - 1.0, 94)]
         se.bid_hist._bid_hist_loaded_at = now
-        with patch.object(gates, "spot_for", return_value=90400.0):
+        with patch.object(gates, "spot_for", return_value=90400.0), _agreeing_feeds(90400.0):
             res_good = se.evaluate(mkt, cash=100.0)
         self.assertEqual(len(res_good), 1)
         self.assertTrue(res_good[0].is_trade, f"Expected trade, got PASS: {res_good[0].reason}")
@@ -160,7 +181,7 @@ class TestMomentumMakerE2E(unittest.TestCase):
         se.bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 6), (now - 1.0, 4)]
         signals._default_bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 6), (now - 1.0, 4)]
         se.bid_hist._bid_hist_loaded_at = now
-        with patch.object(gates, "spot_for", return_value=90600.0):
+        with patch.object(gates, "spot_for", return_value=90600.0), _agreeing_feeds(90600.0):
             res = se.evaluate(mkt, cash=100.0)
         self.assertEqual(len(res), 1)
         self.assertTrue(res[0].is_trade, f"Expected NO trade, got PASS: {res[0].reason}")
@@ -285,7 +306,7 @@ class TestMomentumMakerE2E(unittest.TestCase):
         se.bid_hist._bid_hist_loaded_at = time.time()
 
         # No prior BidHistory points -> cold-start spot fallback (+0.44% -> +4.4c/min) allows aligned YES maker
-        with patch.object(gates, "spot_for", return_value=90400.0):
+        with patch.object(gates, "spot_for", return_value=90400.0), _agreeing_feeds(90400.0):
             res_cold = se.evaluate(mkt, cash=100.0)
         self.assertTrue(res_cold[0].is_trade, f"Expected cold-start trade, got PASS: {res_cold[0].reason}")
 
@@ -394,7 +415,7 @@ class TestMomentumMakerE2E(unittest.TestCase):
 
             scale = rm.compounding_scale_factor(balance)
             max_trade = min(balance * 0.08, balance * 0.30) * scale
-            with patch.object(gates, "spot_for", return_value=90450.0):
+            with patch.object(gates, "spot_for", return_value=90450.0), _agreeing_feeds(90450.0):
                 sigs = se.evaluate(mkt, cash=balance, max_trade_override=max_trade)
             sig = sigs[0]
             if not sig.is_trade:
@@ -433,7 +454,7 @@ class TestMomentumMakerE2E(unittest.TestCase):
         se.bid_hist._bid_hist_loaded_at = now
         se.bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 91), (now - 1.0, 94)]
         # Spot only 5 bps above strike (< 12 bps min) -> must PASS
-        with patch.object(gates, "spot_for", return_value=90045.0):
+        with patch.object(gates, "spot_for", return_value=90045.0), _agreeing_feeds(90045.0):
             res = se.evaluate(mkt, cash=100.0)
         self.assertFalse(res[0].is_trade)
         self.assertIn("cushion", res[0].reason.lower())
@@ -445,7 +466,7 @@ class TestMomentumMakerE2E(unittest.TestCase):
         now = time.time()
         se.bid_hist._bid_hist_loaded_at = now
         se.bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 91), (now - 1.0, 94)]
-        with patch.object(gates, "spot_for", return_value=90500.0):
+        with patch.object(gates, "spot_for", return_value=90500.0), _agreeing_feeds(90500.0):
             res = se.evaluate(mkt, cash=100.0)
         self.assertTrue(res[0].is_trade, f"Expected hybrid taker fallback, got PASS: {res[0].reason}")
         self.assertTrue(res[0].force_taker)

@@ -4,6 +4,7 @@ import time
 
 import pytest
 
+import binance_feed
 import config
 import gates
 import risk
@@ -70,9 +71,23 @@ def test_aggressive_price_also_rejects_missing_quote(monkeypatch):
     assert signals._maker_price(market, True) is None
 
 
+def _seed_agreeing_feeds(spot):
+    """Both venue WS feeds tick the same price, so the divergence guard passes.
+
+    The entry path runs the Coinbase anti-spoof guard (Beta audit item 3,
+    2026-12-05): a test that patches gates.spot_for must also hand the guard a
+    reference, or every evaluation PASSes with "reference_missing" instead of
+    reaching the gate under test.
+    """
+    agreed = spot if spot is not None else 90000.0
+    binance_feed._ws_set("BTC", agreed, venue="binance")
+    binance_feed._ws_set("BTC", agreed, venue="coinbase")
+
+
 def _evaluate(monkeypatch, market, spot):
     _maker_mode(monkeypatch)
     monkeypatch.setattr(gates, "spot_for", lambda asset: spot)
+    _seed_agreeing_feeds(spot)
     return signals._evaluate_taker_favourite(
         market, 10.0, 10, bid_hist=signals.BidHistory())
 
@@ -101,6 +116,7 @@ def test_disabled_momentum_still_enforces_model_probability(monkeypatch):
     monkeypatch.setattr(config, "MAKER_MIN_SPOT_CUSHION_PCT", 0.0)
     monkeypatch.setattr(config, "MODEL_PROB_MIN", 0.99)
     monkeypatch.setattr(gates, "spot_for", lambda asset: 90000.0)
+    _seed_agreeing_feeds(90000.0)
     result = signals._evaluate_taker_favourite(
         market, 10.0, 10, bid_hist=signals.BidHistory())[0]
     assert not result.is_trade
@@ -113,6 +129,7 @@ def test_taker_signal_requires_spot_and_strike(monkeypatch):
     monkeypatch.setattr(config, "AGGRESSIVE_ENTRY_BUFFER_CENTS", 0)
     monkeypatch.setattr(config, "MODEL_MIN_EDGE_CENTS", -100.0)
     monkeypatch.setattr(gates, "spot_for", lambda asset: None)
+    _seed_agreeing_feeds(None)
     result = signals._evaluate_taker_favourite(
         _book(yes_bid=98, yes_ask=99), 10.0, 10,
         bid_hist=signals.BidHistory())[0]
