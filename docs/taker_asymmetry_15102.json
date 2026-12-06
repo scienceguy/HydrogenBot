@@ -1,0 +1,128 @@
+{
+  "source": {
+    "parquet": "/tmp/opencode/external/degenhedge/windows.parquet",
+    "sha256": "570e0537a0bc5b683eeeba74021594f35a5e715a6e0ebb819cb151e2754dd02d",
+    "sha256_matches_published_checksum": true,
+    "side": "taker",
+    "note": "bot tape has zero executed maker fills; maker asymmetry unmeasured"
+  },
+  "asymmetry": {
+    "funnel": {
+      "rows_in": 25370,
+      "resolvable": 15102,
+      "in_split": 15102
+    },
+    "buckets": [
+      {
+        "label": "0-9",
+        "n": 128,
+        "wins": 5,
+        "losses": 123,
+        "win_pct": 3.91,
+        "avg_ask": 5.390625,
+        "ev_cents": -1.841,
+        "verdict": "significant",
+        "too_few": false
+      },
+      {
+        "label": "10-19",
+        "n": 260,
+        "wins": 30,
+        "losses": 230,
+        "win_pct": 11.54,
+        "avg_ask": 14.78076923076923,
+        "ev_cents": -4.124,
+        "verdict": "significant",
+        "too_few": false
+      },
+      {
+        "label": "20-29",
+        "n": 331,
+        "wins": 82,
+        "losses": 249,
+        "win_pct": 24.77,
+        "avg_ask": 24.88821752265861,
+        "ev_cents": -1.423,
+        "verdict": "significant",
+        "too_few": false
+      },
+      {
+        "label": "30-39",
+        "n": 417,
+        "wins": 138,
+        "losses": 279,
+        "win_pct": 33.09,
+        "avg_ask": 34.56115107913669,
+        "ev_cents": -3.051,
+        "verdict": "significant",
+        "too_few": false
+      },
+      {
+        "label": "40-49",
+        "n": 540,
+        "wins": 230,
+        "losses": 310,
+        "win_pct": 42.59,
+        "avg_ask": 44.69259259259259,
+        "ev_cents": -3.83,
+        "verdict": "significant",
+        "too_few": false
+      },
+      {
+        "label": "50-59",
+        "n": 645,
+        "wins": 346,
+        "losses": 299,
+        "win_pct": 53.64,
+        "avg_ask": 54.7953488372093,
+        "ev_cents": -2.886,
+        "verdict": "significant",
+        "too_few": false
+      },
+      {
+        "label": "60-69",
+        "n": 826,
+        "wins": 507,
+        "losses": 319,
+        "win_pct": 61.38,
+        "avg_ask": 64.77966101694915,
+        "ev_cents": -4.997,
+        "verdict": "significant",
+        "too_few": false
+      },
+      {
+        "label": "70-79",
+        "n": 1136,
+        "wins": 831,
+        "losses": 305,
+        "win_pct": 73.15,
+        "avg_ask": 74.85123239436619,
+        "ev_cents": -3.018,
+        "verdict": "significant",
+        "too_few": false
+      },
+      {
+        "label": "80-89",
+        "n": 1825,
+        "wins": 1541,
+        "losses": 284,
+        "win_pct": 84.44,
+        "avg_ask": 84.86465753424658,
+        "ev_cents": -1.325,
+        "verdict": "significant",
+        "too_few": false
+      },
+      {
+        "label": "90-99",
+        "n": 8994,
+        "wins": 8658,
+        "losses": 336,
+        "win_pct": 96.26,
+        "avg_ask": 96.48120969535246,
+        "ev_cents": -0.455,
+        "verdict": "significant",
+        "too_few": false
+      }
+    ]
+  }
+}
