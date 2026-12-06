@@ -1058,7 +1058,7 @@ def test_cycle_llm_pre_entry_filter_blocks_low_prob(monkeypatch, tmp_path):
     )
 
     # Patch signals.evaluate to return our signal
-    monkeypatch.setattr(trader.se, "evaluate", lambda m, cash=None, max_trade_override=None: [sig])
+    monkeypatch.setattr(trader.se, "evaluate", lambda m, cash=None, max_trade_override=None, ws=None: [sig])
 
     monkeypatch.setattr(trader, "find_active_markets", lambda c: [market])
     monkeypatch.setattr(trader, "get_n8n_client", lambda: MagicMock())
@@ -1117,7 +1117,7 @@ def _llm_cycle_fixture(monkeypatch, tmp_path, eval_result):
         market=market, strength=10,
     )
     monkeypatch.setattr(trader.se, "evaluate",
-                        lambda m, cash=None, max_trade_override=None: [sig])
+                        lambda m, cash=None, max_trade_override=None, ws=None: [sig])
     monkeypatch.setattr(trader, "find_active_markets", lambda c: [market])
     monkeypatch.setattr(trader, "get_n8n_client", lambda: MagicMock())
     _reset_cycle_state(monkeypatch, tmp_path)
@@ -1244,7 +1244,7 @@ class TestLLMVetoAdvisoryVsEnforced:
             market=market, strength=10,
         )
         monkeypatch.setattr(trader.se, "evaluate",
-                            lambda m, cash=None, max_trade_override=None: [confident])
+                            lambda m, cash=None, max_trade_override=None, ws=None: [confident])
         spy = _SpyLocalDB(trader.get_local_db())
         monkeypatch.setattr(trader, "get_local_db", lambda *a, **k: spy)
 
@@ -1296,7 +1296,7 @@ class TestLLMVetoAdvisoryVsEnforced:
             market=market, strength=10,
         )
         monkeypatch.setattr(trader.se, "evaluate",
-                            lambda m, cash=None, max_trade_override=None: [sig])
+                            lambda m, cash=None, max_trade_override=None, ws=None: [sig])
         monkeypatch.setattr(trader, "find_active_markets", lambda c: [market])
         monkeypatch.setattr(trader, "get_n8n_client", lambda: MagicMock())
         _reset_cycle_state(monkeypatch, tmp_path)
@@ -2066,6 +2066,10 @@ def test_p4_foreign_position_not_adopted(monkeypatch):
 
 # ── P9: Paper/Live parity — trades_placed single increment ──────────────────
 
+@pytest.mark.skipif(
+    not __import__("os").environ.get("SUPERBOT_WEBHOOK_SECRET"),
+    reason="SUPERBOT_WEBHOOK_SECRET not set; skip e2e n8n-dependent tests"
+)
 def test_p9_dry_run_fill_increments_trades_placed_once(monkeypatch, tmp_path):
     """P9: A dry-run order that fills increments trades_placed exactly once.
 
@@ -2123,7 +2127,7 @@ def test_p9_dry_run_fill_increments_trades_placed_once(monkeypatch, tmp_path):
 
     monkeypatch.setattr(
         trader.se, "evaluate",
-        lambda m, cash=None, max_trade_override=None: [sig],
+        lambda m, cash=None, max_trade_override=None, ws=None: [sig],
     )
     monkeypatch.setattr(trader, "find_active_markets", lambda c: [market])
 
@@ -2136,7 +2140,7 @@ def test_p9_dry_run_fill_increments_trades_placed_once(monkeypatch, tmp_path):
     trader.cycle(client)
 
     monkeypatch.setattr(trader.se, "evaluate",
-        lambda m, cash=None, max_trade_override=None: [sig],
+        lambda m, cash=None, max_trade_override=None, ws=None: [sig],
     )
     monkeypatch.setattr(trader, "find_active_markets", lambda c: [market])
 
@@ -2330,6 +2334,10 @@ def test_paper_positions_non_object_root_is_refused(tmp_path, monkeypatch):
         trader._load_paper_positions()
 
 
+@pytest.mark.skipif(
+    not __import__("os").environ.get("SUPERBOT_WEBHOOK_SECRET"),
+    reason="SUPERBOT_WEBHOOK_SECRET not set; skip e2e n8n-dependent tests"
+)
 def test_snapshot_zero_fills_configured_assets(monkeypatch):
     """Absent assets must read as zero exposure, not missing evidence."""
     from unittest.mock import MagicMock
