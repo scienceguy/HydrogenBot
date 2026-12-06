@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 from datetime import datetime, timezone, timedelta
 
+import contextlib
 import json
 import logging
 import os
@@ -438,9 +439,29 @@ def test_check_settlements_no_win(temp_trader):
     assert temp_trader.state["realized_pnl"] == round(10.00 - 9.80, 4)  # +$0.20
 
 
-def test_settlement_auto_close_credits_payout_once(temp_trader):
-    """Settled market credits payout exactly once; re-run is idempotent."""
-    temp_trader.state["positions"] = [{
+def _settle_once_scenario(tmp_path, monkeypatch):
+    """Settle-once scenario against a PRIVATE tmp_path pnl_ledger.
+
+    Site-1 isolation fix (2026-12-06): the pnl_ledger row count is CUMULATIVE
+    in the shared on-disk DB, so any earlier test in the session that wrote a
+    matching poly_settle:<slug>:% row flipped the exactly-one-row assertion
+    (measured: one preceding decoy write made it read 2). Both get_local_db
+    handles - this module's and poly_us_trader's - are pointed at a tmp_path DB.
+    WHAT is asserted is unchanged: still exactly one row for this settlement.
+    """
+    import local_db
+    import poly_us_trader as put
+
+    db = local_db.LocalDB(db_path=str(tmp_path / "pnl_ledger.db"), auto_sync=False)
+    monkeypatch.setattr(local_db, "get_local_db", lambda path=None: db)
+    monkeypatch.setattr(put, "get_local_db", lambda path=None: db)
+
+    state_file = tmp_path / "state.json"
+    ledger_file = tmp_path / "ledger.jsonl"
+    with patch("poly_us_trader.STATE_FILE", state_file), \
+            patch("poly_us_trader.LEDGER_FILE", ledger_file):
+        trader = put.PolyUSPaperTrader(initial_cash=35.0, reset=True, live_mode=False)
+    trader.state["positions"] = [{
         "slug": "settle-once-slug",
         "side": "yes",
         "price": 0.95,
@@ -448,27 +469,33 @@ def test_settlement_auto_close_credits_payout_once(temp_trader):
         "cost": 4.75,
         "unrealized_pnl": 0.25,
     }]
-    temp_trader.state["cash"] = 95.25
-    temp_trader.state["realized_pnl"] = 0.0
-    temp_trader.state["unrealized_pnl"] = 0.25
-    temp_trader.state["total_pnl"] = 0.25
+    trader.state["cash"] = 95.25
+    trader.state["realized_pnl"] = 0.0
+    trader.state["unrealized_pnl"] = 0.25
+    trader.state["total_pnl"] = 0.25
 
     with patch("poly_us_trader.polymarket_us_client.get_market_settlement",
                return_value={"slug": "settle-once-slug", "settlement": 1.0}):
-        temp_trader.check_settlements({"settle-once-slug": {"closed": True}})
-        cash_after_first = temp_trader.state["cash"]
-        # Idempotency: position already removed — a second pass must not credit again.
-        temp_trader.check_settlements({"settle-once-slug": {"closed": True}})
+        trader.check_settlements({"settle-once-slug": {"closed": True}})
+        cash_after_first = trader.state["cash"]
+        # Idempotency: position already removed - a second pass must not credit again.
+        trader.check_settlements({"settle-once-slug": {"closed": True}})
+    return trader, cash_after_first, db
 
-    assert len(temp_trader.state["positions"]) == 0
+
+def test_settlement_auto_close_credits_payout_once(tmp_path, monkeypatch):
+    """Settled market credits payout exactly once; re-run is idempotent."""
+    trader, cash_after_first, db = _settle_once_scenario(tmp_path, monkeypatch)
+
+    assert len(trader.state["positions"]) == 0
     assert cash_after_first == 100.25          # 95.25 + 5 x $1.00
-    assert temp_trader.state["cash"] == 100.25  # no double credit
-    assert temp_trader.state["realized_pnl"] == round(5.00 - 4.75, 4)
-    assert temp_trader.state["total_pnl"] == round(5.00 - 4.75, 4)
+    assert trader.state["cash"] == 100.25      # no double credit
+    assert trader.state["realized_pnl"] == round(5.00 - 4.75, 4)
+    assert trader.state["total_pnl"] == round(5.00 - 4.75, 4)
 
     # D1: settlement ledger now lives in SQLite pnl_ledger (idempotent by key).
     # Exactly one ledger row, correct P&L, venue/mode recorded.
-    conn = get_local_db()._get_conn()  # noqa: SLF001 - test reaches the same handle
+    conn = db._get_conn()  # noqa: SLF001 - test reaches the same handle
     rows = conn.execute(
         "SELECT COUNT(*) FROM pnl_ledger WHERE idempotency_key LIKE ?",
         ("poly_settle:settle-once-slug:%",),
@@ -483,6 +510,37 @@ def test_settlement_auto_close_credits_payout_once(temp_trader):
     assert row["realized_pnl_dollars"] == round(5.00 - 4.75, 4)
     assert row["venue"] == "polymarket_us"
     assert row["mode"] == "dry"
+
+
+def test_settlement_ledger_count_ignores_prior_shared_db_rows(tmp_path, monkeypatch):
+    """GUARD for the site-1 isolation fix.
+
+    A prior matching row in the shared on-disk pnl_ledger must not flip the
+    exactly-one-row count. Writes such a decoy into the real shared DB, then
+    re-runs the scenario and asserts exactly one row. Before the fix this
+    failed with "expected exactly 1 settlement ledger row, got 2"; it fails
+    again if the fix is reverted, because the shared decoy then lands in the
+    same DB the count reads. No assertion of the guarded test is weakened.
+    """
+    import local_db
+
+    shared = local_db.get_local_db()
+    shared.apply_poly_settlement(
+        "poly_settle:settle-once-slug:guard-decoy:1", "settle-once-slug",
+        1.25, {"cash": 1.0}, venue="polymarket_us", mode="dry")
+    decoy_rows = shared._get_conn().execute(  # noqa: SLF001
+        "SELECT COUNT(*) FROM pnl_ledger WHERE idempotency_key LIKE ?",
+        ("poly_settle:settle-once-slug:%",),
+    ).fetchone()[0]
+    assert decoy_rows >= 1, "guard setup: decoy row must be present in the shared DB"
+
+    trader, cash_after_first, db = _settle_once_scenario(tmp_path, monkeypatch)
+    conn = db._get_conn()  # noqa: SLF001
+    rows = conn.execute(
+        "SELECT COUNT(*) FROM pnl_ledger WHERE idempotency_key LIKE ?",
+        ("poly_settle:settle-once-slug:%",),
+    ).fetchone()
+    assert rows[0] == 1, f"expected exactly 1 settlement ledger row, got {rows[0]}"
 
 
 def test_polymarket_us_client_module_attributes():
@@ -3210,12 +3268,57 @@ class TestDepthAtPrice:
         assert put._depth_at_price("s", "yes", 0.5) == 0.0
 
 
+@contextlib.contextmanager
+def _reloaded_config():
+    """Yield the reloaded config module, then restore every pre-reload attribute.
+
+    Site-2 isolation fix (2026-12-06): importlib.reload() re-executes the
+    module and REPLACES every module-level object. Measured on this tree, a
+    reload changed 15 non-uppercase attributes by identity (config_hash,
+    validate_all, _load_env, ...) and left them replaced. conftest.py's
+    _isolate_config only restores UPPERCASE attributes, so those replacements
+    survive into every later test in the session. The caller asserts on the
+    REAL reloaded module inside the block; the restore runs after, so no
+    assertion is weakened and no later test can observe the reload.
+    """
+    import config
+    import importlib
+
+    snapshot = {n: v for n, v in vars(config).items() if not n.startswith("__")}
+    module = importlib.reload(config)
+    try:
+        yield module
+    finally:
+        for n, v in snapshot.items():
+            setattr(module, n, v)
+
+
 def test_production_default_fill_model_is_maker(monkeypatch):
     """Beta gap: the taker-pinned suite must still cover the real default."""
-    import importlib
     monkeypatch.delenv("PM_PAPER_FILL_MODEL", raising=False)
-    reloaded = importlib.reload(config)
-    assert reloaded.PM_PAPER_FILL_MODEL == "maker"
+    with _reloaded_config() as reloaded:
+        assert reloaded.PM_PAPER_FILL_MODEL == "maker"
+
+
+def test_config_reload_leaks_no_module_state(monkeypatch):
+    """GUARD for the site-2 isolation fix.
+
+    No later test may observe a config module attribute replaced by
+    importlib.reload. Exercises the same reload helper the guarded test uses
+    and asserts every pre-reload attribute is the SAME OBJECT afterwards.
+    Before the fix this failed listing the 15 replaced function objects; it
+    fails again if the fix is reverted. The guarded test's own assertion
+    (reloaded.PM_PAPER_FILL_MODEL == "maker") is re-checked here unchanged.
+    """
+    import config
+
+    before = {n: v for n, v in vars(config).items() if not n.startswith("__")}
+    monkeypatch.delenv("PM_PAPER_FILL_MODEL", raising=False)
+    with _reloaded_config() as reloaded:
+        assert reloaded.PM_PAPER_FILL_MODEL == "maker"
+    leaked = sorted(n for n, v in before.items()
+                    if getattr(config, n, None) is not v)
+    assert leaked == [], f"config reload leaked module state into later tests: {leaked}"
 
 
 def test_invalid_fill_model_falls_back_to_maker_not_taker(monkeypatch):
