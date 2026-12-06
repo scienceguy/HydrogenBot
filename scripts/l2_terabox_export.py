@@ -649,11 +649,17 @@ def main(argv=None):
             print(json.dumps({"alert": True, "job": "l2-terabox-export",
                               "error": "EXPORT_FAIL %s" % e}))
             return 1
-    if pending and not shipped:
+    if pending and not shipped and not args.dry_run:
         # roll generations exist, were pending, and nothing shipped: the loop
         # cannot reach here on a success path, so it is a defect, not a quiet
         # no-op (a second run with everything already archived reaches it with
         # pending == [] and ships nothing BY DESIGN).
+        # MEASURED 2026-12-06: without the dry-run guard, EVERY dry run with
+        # pending segments emitted this alert and exited 3, because dry runs
+        # count shipped as 0 BY DESIGN ("shipped += 0 if args.dry_run else 1").
+        # A dry run reporting what it WOULD ship is not a failure - it is the
+        # documented pre-flight, and a false ZERO_SHIP teaches the operator to
+        # ignore the alert that matters.
         print(json.dumps({"alert": True, "job": "l2-terabox-export",
                           "error": "ZERO_SHIP %d roll generations pending, "
                           "none shipped" % len(pending)}))
