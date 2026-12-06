@@ -192,17 +192,227 @@ After each edit: the relevant ASCII check and focused tests. Before each commit:
 4. **Lanes never stage.** A lane that runs `git add` mid-commit can sweep
    another lane's lines into an unrelated commit (it happened). The
    Orchestrator stages at review time and runs the operators gate.
+4a. **THE ORCHESTRATOR MAY SWEEP A LANE'S FILES INTO A COMMIT, AFTER REVIEW
+   (operator directive 2026-12-05, superseding the implicit ban above).** The
+   main tree carried 137 modified and 83 untracked files - tested, working code
+   that had never been published - and the rule above made every one of them
+   unlandable, which is a worse outcome than a swept commit. The Orchestrator may
+   therefore include another lane's uncommitted files in a commit, under all of
+   these conditions, which are not optional:
+   (a) EXACT-DIFF REVIEW of everything being swept, not a summary: the full
+       `git diff --cached` is read and its sha256 recorded.
+   (b) EXPLICIT ORCHESTRATOR APPROVAL binding that sha256, the base HEAD, the
+       test evidence, and an expiry - the same approval the money-path clause
+       requires, because a swept file may be one.
+   (c) THE SWEPT SET IS ENUMERATED IN THE COMMIT MESSAGE AND THE LEDER, by path,
+       so it is always reconstructible which lane's work landed in which commit.
+   (d) MONEY-PATH FILES AMONG THE SWEPT FILES still need their independent review
+       by a different identity plus the Orchestrator approval; the sweep does not
+       waive that, it only removes the "you may not touch this file" barrier.
+   (e) A LANE THAT IS STILL RUNNING is not swept without its reply on the
+       correlation id: coordination is a rule, not a courtesy.
+   (f) NEVER force-push, never rewrite published history, never `reset --hard`,
+       never `checkout -- <path>`, never `clean`; the sweep only ever ADDS a
+       commit on top.
+4b. **THE MECHANISM IS tools/stage_for_review.py.** It stages exactly the named
+   paths with path-scoped `git add --`, refuses to proceed when the index already
+   holds unrequested paths, prints the staged diff and its sha256, runs the four
+   source gates against the STAGED diff specifically (verify_operators reads
+   `git diff --cached`, so running it before staging tests nothing), and records
+   the swept set. `--allow-other-lanes` is the explicit opt-in for (a)-(f) above;
+   without it the tool refuses a mixed set by default, because refusing is the
+   safe default and sweeping must be a decision.
+4c. **CONSOLIDATION: THE ORCHESTRATOR COMMITS A LANE'S DELIVERED FILES AS
+   PER-LANE LOGICAL COMMITS (operator directive 2026-12-06, extending 4a/4b).**
+   The repo carried 144 modified and 80+ untracked files of tested, working
+   lane work that had never been published; the Orchestrator consolidates it.
+   (a) WHEN: a lane's round is COMPLETE and its report is integrated into
+       TASK_LEDGER.MD (its findings, sha256s and verdicts recorded) - a lane
+       still running is not swept without its reply on the correlation id.
+   (b) ONE LOGICAL CHANGE PER COMMIT, grouped by the lane's own scope: a lane's
+       files may span several commits (e.g. a money-path change + its evidence
+       tool + its tests), and never one giant mixed commit that could not be
+       reviewed or reverted as a unit.
+   (c) PER COMMIT: the full `git diff --cached` is READ LINE BY LINE (recorded
+       in the ledger as what changed and why), the staged diff sha256, the base
+       HEAD, the focused test evidence (exact command and counts), and an
+       approval record - `scripts/money_approval.py --kind money-path` for any
+       money-path file, and independent review by a DIFFERENT identity for any
+       risk-cap, sizing-bound or LLM-consensus change, still mandatory under
+       5a(e).
+   (d) THE SWEPT SET IS ENUMERATED BY PATH in the commit message AND in
+       TASK_LEDGER.MD, so it is always reconstructible which lane's work landed
+       in which commit.
+   (e) NEVER force-push, never rewrite published history, never `reset --hard`,
+       `checkout -- <path>` or `clean`; consolidation only ever ADDS a commit on
+       top. Before pushing: fresh remote read, strict fast-forward only, and
+       remote/local equality verified after publication.
+   (f) THE LANE'S OWN CONSTRAINTS SURVIVE ITS COMMIT: no live orders, no
+       position-size changes, no risk-cap relaxation, no secrets, ASCII only -
+       consolidating a lane's file does not widen what the lane was allowed to
+       do, it only publishes what it already delivered.
 5. Every money-path diff: independent review by a different identity plus
    explicit Orchestrator approval, bound to the diff hash and base HEAD.
+5-alt. **SELF-REVIEW IS THE OPERATOR-GRANTED ALTERNATE PATH, AND IT NOW COVERS
+   PUBLICATION AS WELL AS EDITING (operator directive 2026-12-06, amending 5a).**
+   5a's bar (a)-(f) is unchanged; what is added is that the Orchestrator may
+   COMMIT AND PUSH a money-path change on that same self-reviewed record, so the
+   two things that most block the conditions no longer serialise behind a free
+   reviewer slot. The publication gate is 5b and it is NOT waived by self-review.
+5a. **THE ORCHESTRATOR MAY EDIT MONEY-PATH FILES DIRECTLY AND COMMIT AFTER A
+   COMPREHENSIVE SELF-REVIEW (operator directive 2026-12-05, amending rule 5;**
+   EXTENDED TO COMMIT AND PUSH by the operator directive 2026-12-06).
+   Rule 5's independent-review-by-a-DIFFERENT-identity requirement made every
+   money-path fix depend on a reviewer slot, and with the rolling count at three
+   that serialized the two things that most block the conditions. The Orchestrator
+   may therefore edit and commit a money-path file after its own review, provided
+   ALL of the following hold - they are the bar a different-identity review used
+   to supply, now supplied explicitly rather than waived:
+   (a) THE FULL DIFF IS READ LINE BY LINE, not summarised, and the reading is
+       recorded: what changed, why, and what could break. tools/stage_for_review.py
+       prints the staged diff and its sha256 - the reading happens against that.
+   (b) APPROVAL RECORD BINDS the diff sha256, the base HEAD, the test evidence
+       (exact command and counts), and an expiry, filed via
+       scripts/money_approval.py --kind money-path. A stale or mismatched
+       approval is invalid.
+   (c) THE FOUR SOURCE GATES are clean on the staged diff, and the relevant
+       focused tests are run and their tails pasted.
+   (d) A DIFFERENT-IDENTITY REVIEW IS STILL SOUGHT when a slot is free and the
+       change is large, and its verdict is recorded when it arrives. Self-review
+       is the floor, not a substitute when a reviewer is available.
+   (e) AN INDEPENDENT REVIEWER IS STILL MANDATORY, NOT OPTIONAL, for a change
+       that relaxes a risk cap, moves a sizing bound, or alters the LLM consensus
+       gating - self-review never covers those.
+   (f) NEVER a live order, a larger position size, or a relaxed risk cap as a
+       side effect; a money-path edit that needs any of those keeps its own
+       explicit approval gate.
+5b. **THE PUBLICATION GATE, WHICH SELF-REVIEW DOES NOT WAIVE.** A money-path
+   change is pushed only when ALL of these hold, each recorded in the approval
+   record and the ledger: (i) a FRESH remote read immediately before the push
+   (`git ls-remote origin main`), integrated as a strict fast-forward only;
+   (ii) the local main and the base the approval binds are the same commit;
+   (iii) remote/local equality VERIFIED after publication (both rev-parse
+   outputs quoted); (iv) NEVER a force-push, a rewritten published commit, or a
+   push that a gate finding would have blocked; (v) the whole-tree gate findings
+   that belong to OTHER files are enumerated in the commit message and the
+   ledger (they block the TREE, not this commit) - a commit may not be published
+   while a finding inside its own swept set is open.
+5c. **THE APPROVAL TOOL'S SELF-REVIEW PATH (operator directive 2026-12-06).**
+   scripts/money_approval.py refused an approval whose author equals its
+   reviewer ("refusing to record an approval by the author"), which is the
+   right default and STAYS the default for every lane: no subagent may approve
+   its own work, ever. For the ORCHESTRATOR identity only, and only with an
+   explicit --self-review flag carrying the operator directive reference, the
+   tool records the approval with the reviewer stamped
+   "<Orchestrator> (self-review per AGENTS.md 5a/5-alt, operator directive
+   2026-12-06)" so the record shows WHO granted it and on what authority. The
+   refusal, the flag, and the directive reference are all auditable.
 6. Never run destructive git on the shared tree: no `reset --hard`,
    `checkout -- <path>`, `clean`, published-history rebase or force-push.
    Probe experiments in a throwaway clone. `git reset --soft` on an
    UNPUBLISHED commit to split a logical change is allowed.
 7. Before pushing: fresh remote read, integrate, push only a strict
    fast-forward, verify remote/local equality.
-8. Worktree cleanup only for confirmed stale, CLEAN worktrees.
+8. **Worktree creation and tidy-up, with evidence (amended 2026-12-05).**
+   (a) CREATE worktrees DETACHED at the published head, never on a local
+       branch: `git worktree add --detach <path> origin/main`. A local branch
+       can sit arbitrarily far behind the published head - MEASURED: this
+       repo's local `main` reached 101 commits behind `origin/main` while two
+       worktrees (one of them a live lane's) were checked out on it, so every
+       file those lanes read was 101 commits obsolete and their conclusions
+       were void. `git worktree add <path> main` is forbidden.
+   (b) MEASURE before tidy-up, never guess: run
+       `.venv/bin/python tools/worktree_tidy_report.py`. It reports, per
+       worktree: clean/dirty and how many modified and untracked files, the
+       newest file mtime under it (so a lane writing a log or a .pyc is still
+       detected), days since the HEAD commit, whether the HEAD is reachable
+       from origin/main, and **how many commits it is BEHIND origin/main**.
+   (c) Only the `STALE_CLEAN` class is a removal candidate: clean, nothing
+       written inside the active window, HEAD AT origin/main's head and older
+       than the stale threshold. Removal is then an explicit Orchestrator
+       decision, recorded in TASK_LEDGER.MD with the report output.
+   (d) NEVER remove: `ACTIVE` (files written recently), `DIRTY` (uncommitted
+       work - an untracked file may be another lane's only copy),
+       `UNPUBLISHED` (HEAD not reachable from origin/main; the work may never
+       have landed), and `STALE_BRANCH` (behind origin/main - work there is
+       based on obsolete code, so the fix is to move it FORWARD, not to delete
+       it). A worktree matching none of these is `UNKNOWN` and is left alone
+       and reported.
+   (e) `git worktree prune` is the only cleanup that touches a MISSING path.
+       The tool reports those paths; nothing else is touched.
+   (f) Never force-update a local branch while a worktree holds it - git
+       refuses, correctly. Once the worktrees move off a branch, the
+       Orchestrator fast-forwards it to origin/main so the next worktree
+       created from a branch name is not obsolete.
 
-## 10. Scheduled work
+## 10. Workflow management: n8n is the action layer
+
+**MemPalace is memory; n8n is action.** Every recurring, scheduled, or
+multi-step piece of work on this host is an n8n WORKFLOW, not a shell loop, not
+a cron line in a screen session, and not a manual sequence the Orchestrator
+re-types each turn. A workflow that exists only in a terminal history is a
+workflow that stops the moment the session ends (operator directive 2026-12-05).
+
+### 10.1 What belongs in n8n
+(a) The poll/monitor jobs: recorder liveness, disk headroom, outbox depth, unit
+    health, the research-archive reclaimer, the Terabox ship cadence.
+(b) The fan-out jobs: anything that must run the same prompt across the six
+    lanes, or that must aggregate lane replies before the Orchestrator sees them.
+(c) The research cadence: the hourly research-and-state monitor is an n8n
+    workflow that calls the OpenCode session, not an OpenCode-side automation
+    alone - the automation opens the turn, n8n does the scheduled legwork.
+(d) The digest/rollup jobs: the daily summary, the ledger digest, the MemPalace
+    consolidation sweep.
+
+### 10.2 Governance (non-negotiable, in order)
+1. **Look before you touch.** Health check, then read the workflow in BOTH
+   `structure` and `active` modes - the active body and the draft diverge.
+2. **Validate before deploy.** No activation with open `errors[]`.
+3. **Snapshot before destructive edits.** Record the versionId so a rollback is
+   one call.
+4. **Native nodes and expressions before Code.** A Code node needs a "Why Code:"
+   note naming the reason (loop/recursion, cross-run state, parsing nothing else
+   handles, or replacing four or more glue nodes).
+5. **No hardcoded credentials or tokens** - by reference only, never printed.
+6. **Never approve an approval on the operator's behalf.**
+7. **Every workflow edit is paired with a palace entry in the SAME turn** per
+   section 8: a memory of a workflow that no longer exists is worse than no
+   memory. Record the workflow id, the change, and the versionId.
+
+### 10.3 Where n8n stands today
+The instance is live on http://127.0.0.1:5678 (healthz 200). Recorded defects,
+all open: D1 two active legacy workflows POSTing to a dead port (18711); D2 nine
+repo workflows targeting 404 routes; D3 stale repo active flags; and Gamma's G2
+found two more (superbot-backtest, superbot-data-collect) as stale in-memory
+registrations needing an n8n.service restart. Those are the first n8n work
+items, not a reason to avoid the tool.
+
+### 10.4 An MCP namespace that vanished: reconnect, do not raise a timeout
+MEASURED, and the obvious fix is the wrong one (research round 21). A stdio MCP
+server that answers correctly when driven by hand can still be absent from the
+client catalog, because a LAZY RECONNECT keeps the old tool list: "the session
+keeps the tool list it had before the drop... never sends tools/list, and it does
+not react to notifications/tools/list_changed" (claude-code#108287). A slow start
+is a DIFFERENT failure, and our own client is named in that one too:
+"when an MCP server exceeds startup_timeout_sec (default 10s), OpenCode marks it
+as FAILED" (opencode#13672).
+THE RULE, so a future turn does not spend itself on the wrong cause:
+  1. PROVE the server first: `.venv/bin/python tools/mcp_catalog_probe.py
+     --server NAME`. Four distinguishable states - config_disabled,
+     spawn_or_handshake, handshake_ok_no_tools, tools_listed(N). Its VERDICT is
+     trustworthy; its TIMING is not (three timing defects were found and fixed),
+     so never quote a duration from it.
+  2. tools_listed + the namespace is gone from the catalog = a REGISTRATION
+     failure on the client side. The remedy is an explicit reconnect / MCP
+     reload. Raising a timeout is a change made for a cause this measurement
+     rules out.
+  3. spawn_or_handshake is a REAL server failure - diagnose that one.
+     config_disabled is a config answer (firecrawl is exactly that today).
+  4. Measured cold start on this host, spawn to tools/list complete, three runs
+     each: n8n wrapper 5.01/5.83/6.23s, mempalace-mcp 0.88/0.76/1.13s, against a
+     published norm of ~5-8s. Neither start is slow enough to be the cause.
+
+## 11. Scheduled work
 
 - `hydrogenbot-jobs.timer` runs the repo's `scripts/scheduled_jobs.py` once a
   minute (digest, heartbeats, position-watchdog, db-prune, and the bounded

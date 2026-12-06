@@ -1,17 +1,37 @@
 #!/usr/bin/env python3
-"""Fail closed unless a money-path commit carries an independent review verdict
-and an explicit Orchestrator approval bound to that exact diff.
+"""Fail closed unless a money-path commit carries a review verdict and an
+explicit approval bound to that exact diff.
 
     python scripts/money_approval.py issue --commit <sha> --author <id> \
         --reviewer <id> --verdict APPROVE --tests "<command + result>" --hours 24
     python scripts/money_approval.py check --commit <sha>
 
 `check` exits 0 only when, for that commit: the diff hash still matches, the
-recorded base is the commit's parent, the reviewer is a different identity from
-the author, the verdict is APPROVE, test evidence is recorded, and the approval
-has not expired. Any mismatch is a hard failure: a stale or edited approval is
-worthless by construction. Records live in .opencode/approvals/ (gitignored), so
-nothing here is committed and no secret can be.
+recorded base is the commit's parent, the verdict is APPROVE, test evidence is
+recorded, and the approval has not expired. Any mismatch is a hard failure: a
+stale or edited approval is worthless by construction. Records live in
+.opencode/approvals/ (gitignored), so nothing here is committed and no secret
+can be.
+
+REVIEWER IDENTITY (the 2026-12-06 amendment): the default rule is unchanged and
+is a hard one - the reviewer must be a DIFFERENT identity from the author, so no
+subagent may ever approve its own work. The ORCHESTRATOR may additionally issue
+a SELF-REVIEW approval, an operator directive (2026-12-06) that exists because a
+money-path fix otherwise serialises behind a free reviewer slot while the three
+rolling lanes are busy on disjoint scopes. That path is narrow and auditable:
+
+  * it requires an explicit --self-review flag AND --directive "<the operator
+    directive and its date>", so a self-review can never be recorded by accident
+    or by omission;
+  * it is allowed ONLY for the ORCHESTRATOR identity (MONEY_APPROVAL_ORCHESTRATOR,
+    default kalshi_deebbot) - every other identity still gets the refusal;
+  * the record stamps the reviewer as "<id> (self-review per AGENTS.md 5a/5-alt,
+    operator directive <directive>)" so the audit trail names who granted it and
+    on what authority, and `check` re-verifies that stamp;
+  * a change that relaxes a risk cap, moves a sizing bound, or alters the LLM
+    consensus gating STILL needs a different-identity review (AGENTS.md 5a(e)) -
+    this tool cannot tell those apart, so the discipline is the human one and the
+    record is what makes an abuse of it visible.
 """
 import argparse
 import hashlib
@@ -26,6 +46,8 @@ from typing import Optional
 
 ROOT = Path(os.environ.get("MONEY_APPROVAL_ROOT") or Path(__file__).resolve().parents[1])
 STORE = ROOT / ".opencode" / "approvals"
+ORCHESTRATOR = os.environ.get("MONEY_APPROVAL_ORCHESTRATOR") or "kalshi_deebbot"
+SELF_REVIEW_STAMP = "self-review per AGENTS.md 5a/5-alt, operator directive"
 
 
 def git(*args):
@@ -66,9 +88,17 @@ def tree_hash():
 KINDS = ("money-path", "strategy-gate", "git-auth")
 
 
-def issue(commit, author, reviewer, verdict, tests, hours, kind="money-path", tree=False):
-    if reviewer.strip().lower() == author.strip().lower():
-        return "refusing to record an approval by the author (%s)" % author
+def _same(a, b):
+    return str(a or "").strip().lower() == str(b or "").strip().lower()
+
+
+def _reviewer_stamp(author, directive):
+    return "%s (%s %s)" % (author, SELF_REVIEW_STAMP, directive.strip())
+
+
+def issue(commit, author, reviewer, verdict, tests, hours, kind="money-path",
+          tree=False, self_review=False, directive=None):
+    """Record one approval. Returns an error string, or None on success."""
     if kind not in KINDS:
         return "unknown kind %r (expected one of %s)" % (kind, ", ".join(KINDS))
     if tree and kind != "strategy-gate":
@@ -77,6 +107,24 @@ def issue(commit, author, reviewer, verdict, tests, hours, kind="money-path", tr
         return "git-auth binds to a specific commit"
     if not tree and not commit:
         return "refusing to record an approval with no commit"
+
+    if _same(reviewer, author):
+        # The hard rule, kept for every identity except the explicitly
+        # operator-authorised Orchestrator self-review path.
+        if not self_review:
+            return ("refusing to record an approval by the author (%s): the reviewer must be a "
+                    "different identity unless the Orchestrator passes --self-review with "
+                    "--directive (operator directive 2026-12-06)" % author)
+        if not (directive and directive.strip()):
+            return ("self-review requires --directive '<the operator directive and its date>' - "
+                    "the record must name what authorised it")
+        if not _same(author, ORCHESTRATOR):
+            return ("self-review is only for the Orchestrator identity (%s), not %s"
+                    % (ORCHESTRATOR, author))
+        reviewer = _reviewer_stamp(author, directive)
+    elif self_review:
+        return "--self-review is only valid when author and reviewer are the same identity"
+
     if tree:
         base = None
     else:
@@ -93,6 +141,8 @@ def issue(commit, author, reviewer, verdict, tests, hours, kind="money-path", tr
         "diff_sha256": None if tree else diff_hash(commit),
         "author": author,
         "reviewer": reviewer,
+        "self_review": bool(self_review),
+        "directive": (directive.strip() if directive else None),
         "verdict": verdict,
         "tests": tests,
         "issued_at": datetime.now(timezone.utc).isoformat(),
@@ -117,8 +167,20 @@ def check(commit, kind="money-path", tree=False):
     reasons = []
     if rec.get("verdict") != "APPROVE":
         reasons.append("verdict is %r, not APPROVE" % rec.get("verdict"))
-    if str(rec.get("reviewer", "")).strip().lower() == str(rec.get("author", "")).strip().lower():
-        reasons.append("reviewer and author are the same identity (%s)" % rec.get("reviewer"))
+    author = rec.get("author")
+    reviewer = str(rec.get("reviewer", ""))
+    if rec.get("self_review"):
+        # a self-review record is valid only if it carries the stamp it must
+        # carry and the directive that authorised it - otherwise someone
+        # edited the record after the fact.
+        if not rec.get("directive"):
+            reasons.append("self-review record carries no directive reference")
+        if not reviewer.startswith("%s (%s" % (author, SELF_REVIEW_STAMP)):
+            reasons.append("self-review reviewer stamp is malformed: %r" % reviewer)
+        if not _same(author, ORCHESTRATOR):
+            reasons.append("self-review recorded for a non-Orchestrator identity (%s)" % author)
+    elif _same(reviewer, author):
+        reasons.append("reviewer and author are the same identity (%s)" % reviewer)
     if not str(rec.get("tests", "")).strip():
         reasons.append("no test evidence recorded")
     if tree:
@@ -142,7 +204,7 @@ def check(commit, kind="money-path", tree=False):
     return reasons
 
 
-# ── Strategy-gate evaluation (pure functions, no I/O) ───────────────────
+# --- Strategy-gate evaluation (pure functions, no I/O) -------------------
 # Enforces the operator directive (2026-12-03): favorite-maker 70-85c band on
 # YES and NO, late-window cutoff, spread/velocity guards, WS health circuit
 # breakers, cross-venue arb net-edge gate, and Kalshi perps margin/funding
@@ -267,6 +329,11 @@ def main(argv=None):
                    help="money-path commit, or strategy-gate change")
     p.add_argument("--tree", action="store_true",
                    help="approve the uncommitted working-tree diff (strategy-gate only)")
+    p.add_argument("--self-review", action="store_true",
+                   help="Orchestrator self-review (operator directive 2026-12-06): requires "
+                        "--directive and the Orchestrator identity; every other identity is refused")
+    p.add_argument("--directive", default="",
+                   help="the operator directive that authorised a self-review, quoted verbatim")
 
     c = sub.add_parser("check", help="verify the approval for one commit or the working tree")
     c.add_argument("--commit", default="")
@@ -276,7 +343,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.cmd == "issue":
         err = issue(args.commit, args.author, args.reviewer, args.verdict, args.tests,
-                    args.hours, kind=args.kind, tree=args.tree)
+                    args.hours, kind=args.kind, tree=args.tree,
+                    self_review=args.self_review, directive=args.directive)
         if err:
             print("error: %s" % err, file=sys.stderr)
             return 1
