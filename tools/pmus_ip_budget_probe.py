@@ -145,8 +145,16 @@ def sample(window_s: float) -> dict:
 def venue_requests_from_log(path: str) -> dict:
     """Outbound requests to the venue's gateway per second, from a local log.
 
-    The funnel: lines in -> lines matching the gateway -> requests/s over the
-    log's own time span. A missing/unreadable log is a DISTINGUISHABLE
+    Two sources, both funnelled:
+      * an application's OWN certified count - the PMUS_CYCLE_REQUESTS lines
+        poly_us_trader emits once per cycle (the count it already keeps for
+        its per-cycle budget), which is the only per-PROCESS attribution that
+        exists on a host whose /proc/<pid>/net/dev counters are namespace-wide;
+      * the httpx lines naming gateway.polymarket.us, which count every
+        process's calls (a host-wide figure).
+
+    The funnel: lines in -> gateway (or own-count) matches -> requests/s over
+    the log's own span. A missing/unreadable log is a DISTINGUISHABLE
     'unavailable', never a silent zero.
     """
     p = Path(path)
@@ -157,6 +165,9 @@ def venue_requests_from_log(path: str) -> dict:
     except OSError as exc:
         return {"available": False, "why": str(exc)[:100]}
     hits = [l for l in lines if "gateway.polymarket.us" in l]
+    own = [int(l.split()[-1]) for l in lines
+           if l.startswith("PMUS_CYCLE_REQUESTS ") or " PMUS_CYCLE_REQUESTS " in l]
+    own_total = sum(own) if own else None
     stamps = []
     import datetime as _dt
     for l in lines:
@@ -179,10 +190,16 @@ def venue_requests_from_log(path: str) -> dict:
         if ts is not None:
             stamps.append(ts)
     span = (max(stamps) - min(stamps)) if len(stamps) > 1 else 0.0
+    # the application's own certified count is preferred: it is this PROCESS's
+    # figure, where the gateway-line count is every process's.
+    count, basis = (own_total, "app_own_counter") if own_total else (len(hits), "gateway_lines")
     return {"available": True, "lines_in": len(lines),
             "gateway_requests": len(hits),
+            "own_cycle_requests": own_total,
+            "own_cycles": len(own),
+            "basis": basis,
             "log_span_s": round(span, 1),
-            "req_per_s": (round(len(hits) / span, 3) if span > 0 else None)}
+            "req_per_s": (round(count / span, 3) if span > 0 else None)}
 
 
 def main(argv=None) -> int:
