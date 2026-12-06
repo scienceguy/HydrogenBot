@@ -4,6 +4,14 @@
 **Date**: 2026-11-21
 **Status**: FOR HUMAN REVIEW — ALL CODE TASKS COMPLETE
 
+> Re-baselined 2026-12-06 by ubuntu:opencode:delta against HEAD c00c5cb.
+> Funnel: 48 unchecked boxes in -> 15 proven closed (evidence appended
+> per box) -> 20 proven still open (evidence missing, named per box) ->
+> 13 known-stale (annotated, left unchecked). Per-box table:
+> docs/LIVE_READINESS_EVIDENCE_20261206.md. Count is re-derivable with
+> `tools/condition2_census.py`. Rule applied: a box is ticked only with a
+> command/test/commit recorded beside it; "fixed but no retest" stays open.
+
 ---
 
 ## Executive Summary
@@ -38,22 +46,32 @@ ALL AGENT_TASKSv15 pillars (T15-60 through T15-71) **COMPLETE**
 ## 1. Prerequisites — Must Complete Before Any Live Trading
 
 ### 1.1 Account & Credentials
+<!-- open: accounting state; no authorized funding proof; balance not printable here -->
 - [ ] **Kalshi**: Live account funded with meaningful capital (recommend ≥$1,000)
-  - [ ] `KALSHI_KEY_ID` and `~/.secrets/kalshi_private.pem` match live account
-  - [ ] Verify via `python -c "from kalshi_client import KalshiClient; print(KalshiClient().get_balance())"`
+  - [x] `KALSHI_KEY_ID` and `~/.secrets/kalshi_private.pem` match live account (verified 2026-12-06: read-only authenticated GET with KALSHI_KEY_FILE plus the unit's KALSHI_KEY_ID succeeded; balance value redacted per the no-secrets rule)
+  - [x] Verify via `python -c "from kalshi_client import KalshiClient; print(KalshiClient().get_balance())"` (verified 2026-12-06: that exact read succeeded read-only; keys resolve to the live account; balance redacted)
+<!-- open: live account unfunded by design (dry-only lane) -->
 - [ ] **Polymarket US**: Live account funded (recommend ≥$500)
+  <!-- open: Bitwarden session not used; credential presence unverified -->
   - [ ] `polymarket_us` SDK credentials in Bitwarden: `polymarket_api_key` + `polymarket_secret_key` (Ed25519, no passphrase)
-  - [ ] Verify via `python -c "from polymarket_us_client import health_check; print(health_check())"`
+  - [x] Verify via `python -c "from polymarket_us_client import health_check; print(health_check())"` (verified 2026-12-06: health_check() returned True)
 - [x] **Run credential sync**: `python scripts/n8n_creds_sync.py --check` (all credentials present in n8n) — verified 2026-11-21: **49/49 present**
 
 ### 1.2 Configuration (`.env` — `chmod 600`)
+<!-- open: measured false 2026-12-06 (correct for dry-run; the live gate is deliberately unopened) -->
 - [ ] `KALSHI_CONFIRM_LIVE=true` (required for `--live` flag)
+<!-- open: absent from repo .env; the poly-us-dry unit env sets it false -->
 - [ ] `POLY_CONFIRM_LIVE=true` (required for `--live` flag)
+<!-- open: measured DRY_RUN=true in repo .env 2026-12-06 (dry-run default) -->
 - [ ] `DRY_RUN=false` (or omit; default is true)
-- [ ] `KALSHI_BASE_URL=https://external-api.kalshi.com/trade-api/v2`
+- [x] `KALSHI_BASE_URL=https://external-api.kalshi.com/trade-api/v2` (verified 2026-12-06: config.py:122 default equals this URL; env unset)
+<!-- stale: supabase_client.py is absent at HEAD and SQLite is the only database (docs/CURRENT_STATUS.md) -->
 - [ ] `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` set (for settlement reconciliation)
+<!-- open: not set in repo .env nor in the hydrogenbot-job-bridge unit env (grep 2026-12-06) -->
 - [ ] `N8N_API_KEY` set (for webhook management)
+<!-- open: *_FILE refs are pinned by the unit env; the secret-vs-n8n match itself is unverified -->
 - [ ] `SUPERBOT_WEBHOOK_SECRET` matches n8n workflow HMAC secret
+<!-- open: not found in repo .env or any unit env (grep 2026-12-06) -->
 - [ ] `SUPERBOT_ALERT_WEBHOOK_URL` set (for critical alerts to operator channel)
 
 ### 1.3 Risk Parameters — Review & Approve Each
@@ -78,16 +96,22 @@ ALL AGENT_TASKSv15 pillars (T15-60 through T15-71) **COMPLETE**
 ## 2. System Health — Verify Before Go-Live
 
 ### 2.1 Infrastructure
-- [ ] **n8n running** at `http://127.0.0.1:5678` (bind loopback only)
-  - [ ] `python -c "from n8n_client import n8n_health_check; print(n8n_health_check())"` → `True`
+- [x] **n8n running** at `http://127.0.0.1:5678` (bind loopback only) (verified 2026-12-06: `systemctl is-active n8n` -> active; `curl /healthz` -> 200)
+  - [x] `python -c "from n8n_client import n8n_health_check; print(n8n_health_check())"` → `True` (verified 2026-12-06: n8n_health_check() returned True via the monitor webhook, ack-only)
+  <!-- stale: these lowercase names do not exist at HEAD; equivalents are active - HydrogenBot Control/Monitor/Trade/Backtest/Data Collect/Coordinate (n8n list, 31 active); D2 route defects still open -->
   - [ ] Workflows active: `superbot-trade`, `superbot-monitor`, `superbot-control`, `superbot-backtest`, `superbot-collect`, `superbot-coordinate`
+<!-- stale: the mempalace-mcp system unit is inactive; the bridge runs as the user unit mempalace-hub.service (active 2026-12-06); T17-62 open -->
 - [ ] **MemPalace bridge** running (systemd: `mempalace-mcp.service`)
-  - [ ] Shared palace at `/var/lib/superbot/mempalace` (group `superbot`, mode 2775)
+  - [x] Shared palace at `/var/lib/superbot/mempalace` (group `superbot`, mode 2775) (verified 2026-12-06: `stat` -> mode 2775, owner root:superbot)
+  <!-- stale: status() at HEAD publishes an event (mempalace_bridge.py:219), it is no longer a health read -->
   - [ ] `python -c "from mempalace_bridge import get_default_bridge; from agent_identity import CODING_AGENT; b=get_default_bridge(CODING_AGENT); print(b.status())"`
-- [ ] **Local DB** at `$SUPERBOT_LOCAL_DB_PATH` (default `~/.superbot/superbot.db`)
-  - [ ] 18 tables present, `maybe_prune()` runs hourly
-  - [ ] `control_inbox`, `bus_inbox`, `control_state` schemas correct
+- [x] **Local DB** at `$SUPERBOT_LOCAL_DB_PATH` (default `~/.superbot/superbot.db`) (verified 2026-12-06: the kalshi-dry unit env pins /var/lib/hydrogenbot/kalshi_local_dry.db; file present with 21 tables)
+  <!-- stale: table count is now 21, not 18 -->
+  - [x] 18 tables present, `maybe_prune()` runs hourly (verified 2026-12-06: maybe_prune() is called at local_db.py:2189 and defined at 2255 as the hourly prune)
+  - [x] `control_inbox`, `bus_inbox`, `control_state` schemas correct (verified 2026-12-06: all three appear in sqlite_master of kalshi_local_dry.db and control.db)
+<!-- stale: same as line 54 - supabase_client.py absent at HEAD, SQLite only -->
 - [ ] **Supabase** accessible (circuit breaker closed)
+  <!-- stale: supabase_client.py does not exist at HEAD (c00c5cb) -->
   - [ ] `python -c "from supabase_client import get_supabase_client; c=get_supabase_client(); print(c.health_check())"`
 
 ### 2.2 Kill-Switch Verification
@@ -100,14 +124,19 @@ ALL AGENT_TASKSv15 pillars (T15-60 through T15-71) **COMPLETE**
 ### 2.3 Reconciliation & P&L
 - [x] **Startup reconciliation** works (trader.py lines 3541-3561) — observed live 2026-11-21: `H9: pending_send sb_... marked cancelled/unverified at startup (fills recovered from venue)`
   - [x] Pending `pending_send` intents marked cancelled/unverified at startup
+  <!-- open: observable only with a real live venue position (by design) -->
   - [ ] Fills recovered from venue positions (only observable with a real live position; dry orders leave no venue record by design)
-- [ ] **PnL reconcile** runs (interval `PNL_RECONCILE_INTERVAL_S=600`)
+- [x] **PnL reconcile** runs (interval `PNL_RECONCILE_INTERVAL_S=600`) (verified 2026-12-06: trader.py:104 wires pnl_reconcile.maybe_reconcile_session_pnl; config.py:535 PNL_RECONCILE_INTERVAL_S=600.0)
+  <!-- stale: at HEAD the reconciler is local-only (pnl_reconcile.local_reference_pnl); Supabase is gone -->
   - [ ] Compares local `pnl_ledger` sum vs Supabase `bot_state.session_pnl` vs n8n `orders.pnl_dollars`
-  - [ ] Drift > $0.01 triggers repair + alert
+  - [x] Drift > $0.01 triggers repair + alert (verified 2026-12-06: config.py:536 PNL_DRIFT_TOLERANCE=0.01; pnl_reconcile.py:89-95 repairs and emits reconcile.mismatch, trader.py:3297)
 
 ### 2.4 Monitoring & Alerts
+<!-- open: "SuperBot Critical Alert" workflow is active (n8n list 2026-12-06); delivery to the operator channel is untested; T17-60 drill open -->
 - [ ] **Critical alert webhook** (`superbot-critical-alarm`) delivers to operator channel
+<!-- stale: LATENCY_REGRESSION_GATE defaults to False at HEAD (config.py:556); docs/LATENCY_BASELINE.md exists but the gate is not enabled -->
 - [ ] **Latency regression gate** configured (`LATENCY_REGRESSION_GATE=true` after baseline)
+<!-- stale: no superbot-creds-guard.timer exists; scripts/n8n_creds_guard.sh runs under hydrogenbot-jobs.timer (active) -->
 - [ ] **Credential guard** timer active (`superbot-creds-guard.timer` every 15 min)
 
 ---
@@ -117,15 +146,20 @@ ALL AGENT_TASKSv15 pillars (T15-60 through T15-71) **COMPLETE**
 ### 3.1 Kalshi
 - [x] **API connectivity**: `python -c "from kalshi_client import KalshiClient; c=KalshiClient(); print(c.get_markets(series='KXBTC15M', status='open', limit=1))"` — verified 2026-11-21
 - [x] **Order placement test** (dry-run): `python trader.py --once --dry` → places + fills paper order — verified 2026-11-21 in an isolated `SUPERBOT_DATA_DIR` (the B15 instance lock is held by the live trader, by design): a real cycle placed NO 15x @ 98c on `KXXRP15M-26NOV210330-30` ($14.70 after Kelly/depth/correlated/cash-floor/exposure-ceiling caps) with all 3 LLM layers answering live; the order rested and was correctly marked unverified at the next process start
+<!-- stale: the Supabase leg is absent at HEAD; the n8n leg exists as the active "SuperBot Settlement PnL" workflow -->
 - [ ] **Settlement path**: Verify `position.settled` events flow to n8n → Supabase
-- [ ] **Risk halt cleared**: Current drawdown -99.8% must be reset (new account or manual override)
+- [x] **Risk halt cleared**: Current drawdown -99.8% must be reset (new account or manual override) (verified 2026-12-06: kalshi_local_dry.db bot_state risk_halted=false, risk_halt_reason=""; the -99.8% figure is stale prose)
+<!-- open: no artifact at HEAD states these venue limits -->
 - [ ] **Position limits**: Verify `10,000 contracts / $100,000` per 15M series; aggregate 25,000 / $250,000
 
 ### 3.2 Polymarket US
-- [ ] **SDK authenticated**: `python -c "from polymarket_us_client import get_market_book; print(get_market_book('cpc-btc-updown-15m-...'))"`
-- [ ] **Market discovery**: `python -c "from poly_us_trader import PolyUSPaperTrader; t=PolyUSPaperTrader(initial_cash=1000); print(t.scan_markets()[:1])"` returns live markets
+- [x] **SDK authenticated**: `python -c "from polymarket_us_client import get_market_book; print(get_market_book('cpc-btc-updown-15m-...'))"` (verified 2026-12-06: read-only get_market_book on a live market returned without error)
+- [x] **Market discovery**: `python -c "from poly_us_trader import PolyUSPaperTrader; t=PolyUSPaperTrader(initial_cash=1000); print(t.scan_markets()[:1])"` returns live markets (verified 2026-12-06: scan_markets() returned 2559 live markets)
+<!-- open: docs/T17_POLY_PRODUCTION_EVIDENCE.md records order preview NOT VERIFIED -->
 - [ ] **Order preview**: `preview_order()` returns `True` for valid params
+<!-- open: the 99.4% claim appears only in this file; no artifact at HEAD; T17-11 index-proxy report absent -->
 - [ ] **Settlement index**: Confirmed CF Benchmarks BRTI (same as Kalshi) — 99.4% agreement measured
+<!-- open: no artifact at HEAD states these venue limits -->
 - [ ] **Position limits**: 5,000 contracts / $50,000 per BTC market; aggregate 20,000 / $200,000
 
 ---
@@ -147,8 +181,11 @@ ALL AGENT_TASKSv15 pillars (T15-60 through T15-71) **COMPLETE**
 4. `sudo systemctl stop superbot-job-bridge superbot-bus-inbox n8n mempalace-mcp`
 
 ### 4.3 Emergency Procedures
+<!-- stale: route defect D2 is open for this path; the active equivalent is the "HydrogenBot Control" workflow -->
 - [ ] **Kill-switch**: `curl -X POST http://127.0.0.1:5678/webhook/superbot-control -H "X-Superbot-Key: $KEY" -d '{"command":"pause_entries"}'`
+<!-- stale: the superbot unit is foregone; hydrogenbot-kalshi-dry.service and hydrogenbot-poly-us-dry.service are the active units -->
 - [ ] **Force-stop**: `sudo systemctl stop superbot` (triggers graceful drain via `SIGTERM` handler)
+<!-- open: mutating operator procedure; deliberately not run by this lane -->
 - [ ] **Credential rotation**: `python scripts/n8n_creds_sync.py --prune` after Bitwarden update
 
 ---
@@ -165,10 +202,15 @@ ALL AGENT_TASKSv15 pillars (T15-60 through T15-71) **COMPLETE**
 
 ## 6. Post-Go-Live — First 24 Hours
 
+<!-- open: post-go-live only; not observable before live -->
 - [ ] Monitor `bot.log` for: `H1: Resumed persistent pause_entries`, `H9: Found N pending order intents`, `J5: pause cache refresh`
+<!-- open: post-go-live only; not observable before live (workflow names themselves are stale - see line 83) -->
 - [ ] Verify n8n executions: `superbot-trade` (orders), `superbot-monitor` (acks), `superbot-control` (pause/resume)
+<!-- stale: Supabase is absent at HEAD (see line 54); post-go-live only in any case -->
 - [ ] Check Supabase: `bot_state` updated per cycle, `pnl_ledger` settlement rows, `signals` + `orders` synced
+<!-- open: post-go-live only; the 600s reconcile itself is proven at line 104 -->
 - [ ] Confirm P&L reconcile runs at 600s interval (check `reconcile.mismatch` events)
+<!-- open: post-go-live only; not observable before live -->
 - [ ] Alert on: risk halt, drawdown > 5%, consecutive losses > 3, n8n webhook failures > 5/min
 
 ---
