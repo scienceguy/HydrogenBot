@@ -2594,6 +2594,10 @@ def test_scan_markets_paginates_until_short_page(temp_trader, monkeypatch):
     pages_crypto = [[{"slug": f"cm{i}"} for i in range(100)],
                     [{"slug": f"cm{i}"} for i in range(100, 200)],
                     [{"slug": f"cm{i}"} for i in range(200, 230)]]
+    import poly_us_trader
+    # Reset the module-global discovery tree: scan_markets() reuses it within
+    # the TTL, so a prior test's tree would decide this count (order-dependence).
+    poly_us_trader._discovery_lists_cache.clear()
     monkeypatch.setattr(temp_trader, "client", _FakeScanClient(pages_crypto, [[]]))
     monkeypatch.setattr("polymarket_us_client.search_events", lambda q: [])
     markets = temp_trader.scan_markets()
@@ -2604,6 +2608,8 @@ def test_scan_markets_warns_when_pagination_capped(temp_trader, monkeypatch, cap
     """A8: hitting the page cap with full pages warns about truncation."""
     import poly_us_trader
     monkeypatch.setattr(poly_us_trader, "_SCAN_MAX_PAGES", 2)
+    # Same order-dependence reset as test_scan_markets_paginates_until_short_page.
+    poly_us_trader._discovery_lists_cache.clear()
     full = [[{"slug": f"p{p}-{i}"} for i in range(100)] for p in range(5)]
     monkeypatch.setattr(temp_trader, "client", _FakeScanClient(full, [[]]))
     monkeypatch.setattr("polymarket_us_client.search_events", lambda q: [])
@@ -2611,6 +2617,27 @@ def test_scan_markets_warns_when_pagination_capped(temp_trader, monkeypatch, cap
         markets = temp_trader.scan_markets()
     assert len(markets) == 200
     assert "truncat" in caplog.text.lower()
+
+
+def test_scan_markets_isolated_from_prior_discovery_cache(temp_trader, monkeypatch, caplog):
+    """Guard: the pagination-capped scan must not depend on a prior test's tree.
+
+    test_scan_markets_warns_when_pagination_capped failed with "assert 230 == 200"
+    only when another test had already populated poly_us_trader's module-global
+    _discovery_lists_cache (the 250s TTL never expires inside a test run). Run the
+    suspect test's own body with the cache already warm and assert it still passes.
+    """
+    import poly_us_trader
+
+    # A prior "test": a full paginated scan that leaves 230 markets in the cache.
+    warm = [[{"slug": f"warm{i}"} for i in range(100)] for _ in range(3)]
+    monkeypatch.setattr(temp_trader, "client", _FakeScanClient(warm, [[]]))
+    monkeypatch.setattr("polymarket_us_client.search_events", lambda q: [])
+    temp_trader.scan_markets()
+    assert poly_us_trader._discovery_lists_cache, "warm-up scan should populate the cache"
+
+    # Now the suspect test, verbatim, with caplog captured at WARNING.
+    test_scan_markets_warns_when_pagination_capped(temp_trader, monkeypatch, caplog)
 
 
 def test_cycle_missing_market_uses_position_event_slug(temp_trader):
