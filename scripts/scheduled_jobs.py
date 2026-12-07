@@ -189,6 +189,37 @@ def due(now_s: float, every_s: int, offset_s: int) -> bool:
     return (int(now_s) - offset_s) % every_s < 60
 
 
+def job_outcome(name: str, result: dict) -> dict:
+    """The one row the journal needs per job: its outcome, not just its name.
+
+    S-44: run_due returned the NAMES that were started, so a job that shipped 1
+    segment, a dry run that would ship 1, and a job whose upload leg raised all
+    printed the identical {"ran": [...]} line. This row is deliberately small
+    and bounded - a job's own dict may carry 800-char stderr blobs - and it
+    carries the counts the export contract already defines. Counts a job does
+    not report are 0, never invented: "shipped" is only ever a number the job
+    itself printed.
+
+    ``failed`` is the job's own count when it reports one (rsi_loop's failed
+    tests), else 1 when the row carries an error (exception, timeout, non-JSON
+    stdout, a nonzero exit, the exporter's EXPORT_FAIL) and 0 otherwise.
+    """
+    result = result if isinstance(result, dict) else {}
+    err = result.get("error")
+    row = {
+        "name": name,
+        "ok": bool(result.get("ok", not result.get("alert"))),
+        "alert": bool(result.get("alert")),
+        "shipped": int(result.get("shipped") or 0),
+        "pending": int(result.get("pending") or 0),
+        "failed": int(result.get("failed") or (1 if err else 0)),
+        "dry": bool(result.get("dry")),
+    }
+    if err:
+        row["error"] = str(err)[:200]
+    return row
+
+
 def run_job(argv: list, timeout: float) -> dict:
     """Run one job and parse its JSON stdout. Never raises."""
     try:
@@ -254,8 +285,13 @@ def _alert_type_from_job(name: str, result: dict) -> str:
     return "unknown"
 
 
-def run_due(now_s: float = 0.0, runner=run_job) -> list:
-    """Run every due job, emit alerts via durable outbox. Returns the job names run."""
+def run_due(now_s: float = 0.0, runner=run_job, outcomes=None) -> list:
+    """Run every due job, emit alerts via durable outbox. Returns the job names run.
+
+    ``outcomes`` is an optional list the caller passes to receive one
+    job_outcome() row per job run (S-44); the return value stays the job NAMES
+    so every existing caller keeps working.
+    """
     import config
     from local_db import get_local_db
     from emit import emit_event
@@ -278,7 +314,12 @@ def run_due(now_s: float = 0.0, runner=run_job) -> list:
 
         ran.append(name)
         timeout = timeout_s if timeout_s is not None else GLOBAL_TIMEOUT_SECONDS
-        result = runner(argv, timeout=timeout)
+        try:
+            result = runner(argv, timeout=timeout)
+        except Exception as e:  # a raising job must not kill the whole tick
+            result = {"alert": True, "error": f"{argv[0]} raised: {e!r}"[:200]}
+        if outcomes is not None:
+            outcomes.append(job_outcome(name, result))
 
         if not result.get("alert"):
             continue
@@ -372,9 +413,15 @@ def _alert_summary(name: str, result: dict, alert_type: str) -> dict:
     return summary
 
 
-def main(argv=None) -> int:
-    ran = run_due()
-    print(json.dumps({"ran": ran}))
+def main(argv=None, runner=run_job) -> int:
+    # runner is the test seam run_due already has; the unit calls main() with no
+    # arguments, so the real run_job is the default and nothing else changes.
+    outcomes = []
+    ran = run_due(outcomes=outcomes, runner=runner)
+    # S-44: the line the journal stamps each minute must say what HAPPENED, not
+    # only what started - a shipped=1 run, a dry run and a job whose upload leg
+    # raised all used to print the same {"ran": [...]}.
+    print(json.dumps({"ran": ran, "outcomes": outcomes}))
     return 0
 
 
