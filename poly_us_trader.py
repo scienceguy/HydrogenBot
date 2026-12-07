@@ -242,6 +242,22 @@ def _sleep_with_watchdog(seconds: float, chunk: float = 30.0) -> None:
 
 
 
+def _daily_crypto_slug_excluded(slug) -> bool:
+    """S-32: the daily above/below crypto slugs are dead weight in the scan.
+
+    MEASURED, not assumed: they are 87.4-90.1% of the unit's /v1/markets/<slug>/bbo
+    attempts (Lane AA's 40m01s live window: 1,035 of 1,184; Lane AC's independent
+    68-minute re-measure: 1,866 of 2,071) and 51.6% of all venue GETs, their books are
+    unreadable or 429'd, and they produced zero candidates - so they consume the shared
+    20 req/s per-IP budget for nothing. The match is narrow on the measured grammar so
+    the 15m and hourly updown markets cannot match; tests/test_poly_daily_slug_filter.py
+    pins the keep/drop sets against real slugs.
+    """
+    if not slug:
+        return False
+    return "-above-day-" in slug or "-below-day-" in slug
+
+
 def market_end_dt(market: dict):
     """Single source of truth for a market's end time (R5).
 
@@ -2344,6 +2360,16 @@ class PolyUSPaperTrader:
 
         # Filter out 5-minute micro-noise contracts (focus on 15m, hourly, and daily markets with strike cushion)
         if "updown-5m" in slug or "-5m-" in slug:
+            return None
+
+        # S-32: drop the daily above/below crypto slugs. MEASURED (Lane AA, 40m01s live
+        # journal; Lane AC's independent 68-minute re-measure: 1,866 of 2,071 bbo
+        # attempts): this class is 87.4-90.1% of the unit's book attempts and 51.6% of
+        # all venue GETs, its books come back unreadable or 429'd, and it produced zero
+        # candidates. The predicate is deliberately narrow on the measured grammar
+        # ("-above-day-"/"-below-day-") so the 15m and hourly updown markets the
+        # strategy trades cannot match; tests/test_poly_daily_slug_filter.py pins it.
+        if _daily_crypto_slug_excluded(slug):
             return None
 
         # Strike/spot resolution shared by BOTH entry paths (R6): the gates must
