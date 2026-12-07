@@ -9,6 +9,8 @@ value that is not measured from a file this run wrote.
 import json
 import os
 import subprocess
+
+import pytest
 import sys
 from pathlib import Path
 
@@ -23,16 +25,16 @@ def test_script_is_ascii_only():
     assert not [b for b in raw if b > 127], "non-ASCII byte in continuity_monitor.py"
 
 
-def _run(tmp_path, queue_text, ledger_text, extra=()):
+def _run(tmp_path, queue_text, ledger_text, extra=(), snapshot=None):
     q = tmp_path / "queue.md"
     q.write_text(queue_text, encoding="utf-8")
     l = tmp_path / "ledger.md"
     l.write_text(ledger_text, encoding="utf-8")
-    p = subprocess.run(
-        [sys.executable, str(SCRIPT), "--queue", str(q), "--ledger", str(l),
-         "--repo", str(REPO)] + list(extra),
-        capture_output=True, text=True, timeout=120,
-    )
+    argv = [sys.executable, str(SCRIPT), "--queue", str(q), "--ledger", str(l),
+            "--repo", str(REPO)] + list(extra)
+    if snapshot is not None:
+        argv += ["--snapshot", str(snapshot)]
+    p = subprocess.run(argv, capture_output=True, text=True, timeout=120)
     return p, q, l
 
 
@@ -82,9 +84,13 @@ def test_clean_sources_exit_zero_and_empty_drift_list(tmp_path):
     # MEASURED 2026-12-07: the ledger comparison is against a SNAPSHOT the tool owns
     # (advanced with --advance), not the live ledger, because live lanes append
     # continuously and a live comparison alarms every five minutes on an expected
-    # condition. So "clean" means: the header agrees with the ADVANCED snapshot.
-    p, _, _ = _run(tmp_path, q, LEDGER, ("--advance",))
-    p, _, _ = _run(tmp_path, q, LEDGER)
+    # condition. So "clean" means: the header agrees with the ADVANCED snapshot. The
+    # snapshot is written directly here rather than via --advance, because --advance
+    # now REFUSES a non-canonical ledger (the fixture-corruption guard) - and a test
+    # that advanced against a fixture would be exercising the very bug the guard closed.
+    snap = tmp_path / "snapshot.txt"
+    snap.write_text("%d\n" % LEDGER_TAIL_LINE, encoding="utf-8")
+    p, _, _ = _run(tmp_path, q, LEDGER, snapshot=snap)
     assert p.returncode == 0, p.stderr
     line = p.stdout.strip()
     assert "\n" not in line, "more than one line of output"
@@ -205,3 +211,25 @@ def test_head_mismatch_is_never_suppressed(tmp_path, monkeypatch):
     assert ok is False
     assert any("deadbee" in d["actual"] for d in drift), drift
     assert any("head" in d["path"] for d in drift), drift
+
+# --- the snapshot is shared, so --advance must refuse a fixture ledger ----------
+# MEASURED 2026-12-07: the snapshot file was corrupted to "5" three times. Neither
+# canonical ledger has a heading at line 5 (the external is 10,738 lines with its
+# heading at 10710; the in-repo copy is 226 with its heading at 204), so "5" could
+# only have come from a FIXTURE - somebody ran --advance against a scratch file and
+# silently moved the live monitor baseline. A baseline written from the wrong ledger
+# is worse than a stale one: it is a lie the detector then trusts.
+
+def test_advance_refuses_a_fixture_ledger(tmp_path):
+    fixture = tmp_path / "scratch_ledger.md"
+    fixture.write_text("### FIXTURE ONLY\nsome text\n", encoding="utf-8")
+    before = tmp_path / "before.txt"
+    before.write_text("9999\n", encoding="utf-8")
+    p = subprocess.run(
+        [sys.executable, str(SCRIPT), "--advance", "--ledger", str(fixture),
+         "--repo", str(REPO)],
+        capture_output=True, text=True, timeout=120,
+    )
+    assert p.returncode == 1, p.stdout
+    assert "not a canonical ledger" in p.stderr
+    assert "fixture run would move the live baseline" in p.stderr

@@ -35,6 +35,8 @@ from pathlib import Path
 
 MAIN_TREE = Path("/tmp/opencode/HydrogenBot")
 DEFAULT_LEDGER = Path("/tmp/opencode/HydrogenBot-task-reports/TASK_LEDGER.MD")
+# The in-repo copy of the ledger, which some lanes read instead of the external one.
+REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_QUEUE = MAIN_TREE / "task-reports" / "NEXT_SIGNALS.md"
 DEFAULT_OBJECTIVE = MAIN_TREE / ".opencode" / "goal_objective.txt"
 DEFAULT_REPO = Path(__file__).resolve().parent.parent
@@ -350,6 +352,10 @@ def model_summary(key, drift, head):
 
 # -- main -------------------------------------------------------------------
 def main(argv=None):
+    # The snapshot path resolves from --snapshot, not the module constant, so a test
+    # or an experiment can point it elsewhere rather than moving the live baseline -
+    # which is the root of the corruption this whole mechanism exists to survive.
+    global SNAPSHOT
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", default=str(DEFAULT_REPO),
                     help="git repo whose HEAD is checked")
@@ -362,11 +368,19 @@ def main(argv=None):
                     help="model id for --model-summary (default: the catalog's Ultra entry)")
     ap.add_argument("--advance", action="store_true",
                     help="advance the ledger-tail snapshot to the live tail, then exit")
+    ap.add_argument("--snapshot", default=str(SNAPSHOT),
+                    help="path of the ledger-tail snapshot (default: the shared one). "
+                         "A test or an experiment points it elsewhere rather than "
+                         "moving the live baseline.")
     ap.add_argument("--write-and-advance", action="store_true",
                     help="one command for the two: rewrite the queue header AND "
                          "advance the snapshot, so a lane append costs one call "
                          "instead of re-firing the automation twice")
     a = ap.parse_args(argv)
+
+    # The flag wins over the module constant, so a test or an experiment can point
+    # the snapshot elsewhere rather than moving the live baseline.
+    SNAPSHOT = Path(a.snapshot)
 
     repo, queue = Path(a.repo), Path(a.queue)
     ledger, objective = Path(a.ledger), Path(a.objective)
@@ -374,7 +388,23 @@ def main(argv=None):
     lines = read_lines(ledger) or []
     sig, lineno = last_heading(lines)
 
+    # MEASURED 2026-12-07 (the third corruption of the snapshot file): SNAPSHOT is a
+    # single absolute path shared by every worktree and every experiment, while
+    # --advance accepts ANY --ledger. Neither canonical ledger has a heading at line
+    # 5, so the value "5" could only have come from a FIXTURE - somebody ran --advance
+    # against a scratch file and silently moved the live monitor baseline. Two canonical
+    # ledgers exist and both are named below; anything else is refused, because a
+    # baseline written from the wrong ledger is worse than a stale one: it is a lie the
+    # detector then trusts.
+    canonical = {str(DEFAULT_LEDGER.resolve()),
+                 str((REPO_ROOT / "task-reports" / "TASK_LEDGER.md").resolve())}
     if a.advance or a.write_and_advance:
+        if str(Path(a.ledger).resolve()) not in canonical:
+            print("refusing to advance: --ledger %s is not a canonical ledger "
+                  "(expected one of %s). The snapshot is shared by every worktree, "
+                  "so a fixture run would move the live baseline." % (a.ledger, sorted(canonical)),
+                  file=sys.stderr)
+            return 1
         if not lineno:
             print("refusing to advance: no heading found in the ledger", file=sys.stderr)
             return 1
