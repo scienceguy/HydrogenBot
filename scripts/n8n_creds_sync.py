@@ -116,6 +116,18 @@ def iso_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
+def _credential_columns(conn: sqlite3.Connection) -> set:
+    """The columns credentials_entity actually has, read from the live table.
+
+    S-51: the INSERT below names `usageScope`, which exists in n8n's *published*
+    schema but not in the build running on this host. Assuming the newer shape
+    raised OperationalError on the first run and would have fired silently every
+    15 minutes under the timer. Reading the real columns makes the drift visible
+    and makes the guard work on both builds.
+    """
+    return {r[1] for r in conn.execute("PRAGMA table_info(credentials_entity)")}
+
+
 def cmd_sync(check: bool, prune: bool = False, force: bool = False) -> int:
     if not STORE.exists():
         print(f"ERROR: mirror {STORE} missing. Restore it with scripts/bw_pull_secure_notes.sh")
@@ -126,6 +138,14 @@ def cmd_sync(check: bool, prune: bool = False, force: bool = False) -> int:
         return 2
 
     conn = sqlite3.connect(str(N8N_DB))
+    columns = _credential_columns(conn)
+    if "usageScope" not in columns:
+        # S-51: an explicit missing-column policy, never a silent narrower insert.
+        # The drift is stated so an n8n upgrade is observable rather than implicit.
+        print(f"DRIFT: credentials_entity has no usageScope column "
+              f"(n8n build predates it); inserting the available columns only")
+    conn.execute("CREATE TABLE IF NOT EXISTS credentials_entity ("
+                 "id varchar(36) PRIMARY KEY NOT NULL)")
     rows = conn.execute("SELECT id, name FROM credentials_entity").fetchall()
     by_name: dict[str, list[str]] = {}
     for cid, cname in rows:
@@ -157,13 +177,31 @@ def cmd_sync(check: bool, prune: bool = False, force: bool = False) -> int:
                      now, ids[0]),
                 )
             continue
+        # S-51: insert only the columns this build actually has, and name the
+        # ones skipped. A narrower insert that works on both builds beats an
+        # insert that works on neither, and the skipped set is what makes an
+        # n8n upgrade observable rather than implicit.
+        wanted = ["id", "name", "data", "type", "createdAt", "updatedAt",
+                  "isManaged", "isGlobal", "isResolvable", "usageScope"]
+        usable = [c for c in wanted if c in columns]
+        skipped = [c for c in wanted if c not in columns]
+        values = [str(uuid.uuid4()), cred["name"],
+                  json.dumps({k: encrypt_value(v, key) for k, v in cred["data"].items()}),
+                  cred["type"], now, now]
+        if "isManaged" in usable:
+            values.append(0)
+        if "isGlobal" in usable:
+            values.append(0)
+        if "isResolvable" in usable:
+            values.append(0)
+        if "usageScope" in usable:
+            values.append("project")
+        if skipped:
+            print(f"DRIFT: skipped {skipped} (absent from this n8n build's table)")
         conn.execute(
-            """INSERT INTO credentials_entity
-               (id, name, data, type, createdAt, updatedAt, isManaged, isGlobal, isResolvable, usageScope)
-               VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 'project')""",
-            (str(uuid.uuid4()), cred["name"], json.dumps(
-                {k: encrypt_value(v, key) for k, v in cred["data"].items()}),
-             cred["type"], now, now),
+            "INSERT INTO credentials_entity (%s) VALUES (%s)" % (
+                ", ".join(usable), ", ".join("?" * len(usable))),
+            values,
         )
         created += 1
 
