@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+"""Continuity monitor: four sources, one json line, drift as a LIST of mismatches.
+
+The four sources and what each one is:
+  (a) git HEAD of the monitored repo (default: the repo this script lives in),
+  (b) the tail of TASK_LEDGER.MD (default: the main tree's task-reports ledger),
+  (c) the tracked queue's regenerated continuity header, verified with
+      tools/refresh_continuity_header.py --check (the documented staleness
+      contract, run unchanged - this script never rewrites the header),
+  (d) the tail of .opencode/goal_objective.txt.
+
+DRIFT IS A LIST of {path, expected, actual} dicts - never a boolean - so a
+consumer can act on the concrete mismatch without re-deriving it. Exit 0 when
+the list is empty, 1 when it is not.
+
+WHAT THIS SCRIPT NEVER DOES: it never edits any file, never stages or commits,
+never prints or logs a secret value, never touches money-path code, gates,
+caps, sizing bounds, admission rules, staleness contracts or the LLM consensus
+gating. The optional --model-summary path is advisory text only and can never
+change the exit code.
+
+REPO PATH DEFAULTS, and why they are the MAIN tree: the continuity target is
+the live tree at /tmp/opencode/HydrogenBot, whose ledger, queue header and
+goal objective are the working ones (.opencode/ and task-reports/ are not
+tracked by git, so a detached worktree never carries them). Every path is
+overridable, so the same script can monitor a worktree if that is ever wanted.
+"""
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+MAIN_TREE = Path("/tmp/opencode/HydrogenBot")
+DEFAULT_LEDGER = Path("/tmp/opencode/HydrogenBot-task-reports/TASK_LEDGER.MD")
+DEFAULT_QUEUE = MAIN_TREE / "task-reports" / "NEXT_SIGNALS.md"
+DEFAULT_OBJECTIVE = MAIN_TREE / ".opencode" / "goal_objective.txt"
+DEFAULT_REPO = Path(__file__).resolve().parent.parent
+
+# The NVIDIA layer shape, reused from llm_eval.py:342-346 (nvidia_bolt).
+MODEL_LAYER = {
+    "name": "nvidia_ultra",
+    "env_key": "NVIDIA_API_KEY",
+    "base_url": "https://integrate.api.nvidia.com/v1",
+    # MEASURED 2026-12-07: the requested id "nvidia/nemotron-3.5-ultra"
+    # returns HTTP 404 from integrate.api.nvidia.com/v1/chat/completions
+    # (GET /v1/models, 32 entries, carries no such id). The catalog's Ultra
+    # entry is this one, so that is what is used; --model overrides it.
+    "model": "nvidia/nemotron-3-ultra-550b-a55b",
+    "chat_path": "/chat/completions",
+    "auth_header": "Authorization",
+    "auth_prefix": "Bearer ",
+}
+MODEL_MAX_TOKENS = 512
+MODEL_TIMEOUT_SECONDS = 30
+
+
+# -- source readers ---------------------------------------------------------
+def git_head(repo):
+    out = subprocess.run(
+        ["git", "rev-parse", "--short=7", "HEAD"], cwd=str(repo),
+        capture_output=True, text=True, timeout=20,
+    )
+    if out.returncode != 0:
+        return None
+    return out.stdout.strip() or None
+
+
+def read_lines(path):
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+
+
+def tail_line(lines):
+    for line in reversed(lines):
+        if line.strip():
+            return line.rstrip()
+    return None
+
+
+def last_heading(lines):
+    """(signal, line_number) of the ledger's last '### ' heading."""
+    sig, lineno = None, None
+    for i, line in enumerate(lines, 1):
+        if line.startswith("### "):
+            m = re.search(r"\b(S-\d+|S-MF\d+)\b", line)
+            sig = m.group(1) if m else None
+            lineno = i
+    return sig, lineno
+
+
+def parse_header(text):
+    """key=value pairs from the CONTINUITY-HEADER block, same shape as the
+    generator's own parser, so the monitor reads what the file claims."""
+    m = re.search(
+        r"<!-- CONTINUITY-HEADER:START.*?<!-- CONTINUITY-HEADER:END -->",
+        text, re.DOTALL,
+    )
+    if not m:
+        return {}
+    out = {}
+    for line in m.group(0).splitlines():
+        kv = re.match(r"^([a-z_]+)=(.*)$", line.strip())
+        if kv:
+            out[kv.group(1)] = kv.group(2).strip()
+    return out
+
+
+def signal_open_in_queue(queue_lines, signal):
+    """False when the queue's heading for SIGNAL is annotated CLOSED. None when
+    the signal has no '## ' heading (the S-5 defect class: header names a signal
+    the queue presents as closed)."""
+    if not signal:
+        return None
+    tok = re.search(r"\b(S-\d+|S-MF\d+)\b", signal)
+    if not tok:
+        return None
+    tok = tok.group(1)
+    for line in queue_lines:
+        if re.match(r"^##\s+" + re.escape(tok) + r"\b", line):
+            return "CLOSED" not in line.upper()
+    return None
+
+
+# -- header check (the tool's own staleness contract, run unchanged) ---------
+def run_header_check(repo, queue, ledger):
+    cmd = [
+        sys.executable, "tools/refresh_continuity_header.py",
+        "--check", "--queue", str(queue), "--ledger", str(ledger),
+        "--census", "continuity-monitor", "--last-event", "continuity-monitor",
+        "--top-signal", "continuity-monitor", "--top-status", "continuity-monitor",
+    ]
+    try:
+        out = subprocess.run(cmd, cwd=str(repo), capture_output=True,
+                             text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, ["checker did not run: %s: %s" % (type(e).__name__, e)]
+    if out.returncode == 0:
+        return True, []
+    return False, [ln for ln in (out.stderr.strip() + "\n" + out.stdout.strip()).splitlines() if ln.strip()]
+
+
+# -- drift ------------------------------------------------------------------
+def collect_drift(repo, queue, ledger, objective):
+    drift = []
+
+    head = git_head(repo)
+    if not head:
+        drift.append({"path": str(repo), "expected": "a git HEAD",
+                      "actual": "git rev-parse HEAD failed"})
+
+    queue_lines = read_lines(queue)
+    if queue_lines is None:
+        drift.append({"path": str(queue), "expected": "queue file present",
+                      "actual": "unreadable"})
+        queue_lines = []
+    header = parse_header("\n".join(queue_lines))
+    if not header:
+        drift.append({"path": str(queue),
+                      "expected": "a CONTINUITY-HEADER block",
+                      "actual": "MISSING"})
+
+    ledger_lines = read_lines(ledger)
+    if ledger_lines is None:
+        drift.append({"path": str(ledger), "expected": "ledger file present",
+                      "actual": "unreadable"})
+        ledger_lines = []
+    ledger_sig, ledger_lineno = last_heading(ledger_lines)
+    ledger_tail = tail_line(ledger_lines)
+
+    def hv(key):
+        """A header value as a string, so no drift entry can carry None."""
+        v = header.get(key)
+        return v if v else "(absent)"
+
+    if head and header:
+        if header.get("head") != head:
+            drift.append({"path": str(queue) + " header head=",
+                          "expected": head, "actual": hv("head")})
+        if ledger_lineno and header.get("ledger_tail_line") != str(ledger_lineno):
+            drift.append({"path": str(queue) + " header ledger_tail_line=",
+                          "expected": str(ledger_lineno),
+                          "actual": hv("ledger_tail_line")})
+        if ledger_sig and header.get("ledger_tail_sig") != ledger_sig:
+            drift.append({"path": str(queue) + " header ledger_tail_sig=",
+                          "expected": ledger_sig,
+                          "actual": hv("ledger_tail_sig")})
+        open_ok = signal_open_in_queue(queue_lines, header.get("top_open_signal", ""))
+        if open_ok is False:
+            drift.append({"path": str(queue) + " header top_open_signal=",
+                          "expected": "a signal the queue presents OPEN",
+                          "actual": hv("top_open_signal") + " is CLOSED in the queue"})
+
+    ok, notes = run_header_check(repo, queue, ledger)
+    if not ok:
+        for note in notes:
+            drift.append({"path": "tools/refresh_continuity_header.py --check",
+                          "expected": "header fresh", "actual": note})
+
+    obj_lines = read_lines(objective)
+    if obj_lines is None:
+        drift.append({"path": str(objective), "expected": "objective file present",
+                      "actual": "unreadable"})
+        obj_tail = None
+    else:
+        obj_tail = tail_line(obj_lines)
+        if not obj_tail:
+            drift.append({"path": str(objective), "expected": "a tail line",
+                          "actual": "file is empty"})
+
+    return head, ledger_tail, header, ok, obj_tail, drift
+
+
+# -- optional model summary (advisory; never changes the exit code) ----------
+def resolve_key():
+    """Env first, then ~/.secrets/bw, resolved BY REFERENCE through the repo's
+    own resolver (config._resolve_secret_key) - never a second copy of that
+    logic. The value is returned to the caller and to nothing else: never
+    printed, never logged, never stored, never in an error message."""
+    root = str(DEFAULT_REPO)
+    sys.path.insert(0, root)
+    try:
+        import config
+    except Exception:
+        return ""
+    finally:
+        try:
+            sys.path.remove(root)
+        except ValueError:
+            pass
+    try:
+        return (config._resolve_secret_key(MODEL_LAYER["env_key"]) or "").strip()
+    except Exception:
+        return ""
+
+
+def model_summary(key, drift, head):
+    """One paragraph of plain text about the drift, or a fail-soft string.
+    Only the HTTP status and exception type can ever reach the output; the key
+    and the response body never do."""
+    import urllib.error
+    import urllib.request
+
+    drift_text = "; ".join(
+        "%s expected=%r actual=%r" % (d.get("path"), d.get("expected"), d.get("actual"))
+        for d in drift
+    ) or "no drift"
+    body = json.dumps({
+        "model": MODEL_LAYER["model"],
+        "messages": [
+            {"role": "system", "content":
+             "You are a terse operations assistant. Reply with ONE plain-text "
+             "paragraph, no markdown, no JSON, no bullets."},
+            {"role": "user", "content":
+             "State in one plain-text paragraph what these continuity "
+             "mismatches mean for the next agent that reads this repo. "
+             "HEAD=%s. DRIFT=%s" % (head, drift_text)},
+        ],
+        "temperature": 0.1,
+        "max_tokens": MODEL_MAX_TOKENS,
+    }).encode("utf-8")
+    url = MODEL_LAYER["base_url"].rstrip("/") + MODEL_LAYER["chat_path"]
+    req = urllib.request.Request(url, data=body, method="POST", headers={
+        "Content-Type": "application/json",
+        MODEL_LAYER["auth_header"]: MODEL_LAYER["auth_prefix"] + key,
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=MODEL_TIMEOUT_SECONDS) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        return "unavailable (model call failed: HTTP %s)" % e.code
+    except Exception as e:
+        return "unavailable (model call failed: %s)" % type(e).__name__
+    choices = data.get("choices") or []
+    if not choices:
+        return "unavailable (model call failed: no choices)"
+    text = (choices[0].get("message", {}).get("content") or "").strip()
+    if not text:
+        return "unavailable (model call failed: empty content)"
+    return " ".join(text.split())
+
+
+# -- main -------------------------------------------------------------------
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--repo", default=str(DEFAULT_REPO),
+                    help="git repo whose HEAD is checked")
+    ap.add_argument("--queue", default=str(DEFAULT_QUEUE))
+    ap.add_argument("--ledger", default=str(DEFAULT_LEDGER))
+    ap.add_argument("--objective", default=str(DEFAULT_OBJECTIVE))
+    ap.add_argument("--model-summary", action="store_true",
+                    help="advisory one-paragraph drift statement from the NVIDIA layer")
+    ap.add_argument("--model", default=MODEL_LAYER["model"],
+                    help="model id for --model-summary (default: the catalog's Ultra entry)")
+    a = ap.parse_args(argv)
+
+    repo, queue = Path(a.repo), Path(a.queue)
+    ledger, objective = Path(a.ledger), Path(a.objective)
+
+    head, ledger_tail, header, ok, obj_tail, drift = collect_drift(
+        repo, queue, ledger, objective)
+
+    summary = "not requested"
+    if a.model_summary:
+        MODEL_LAYER["model"] = a.model
+        key = resolve_key()
+        if key:
+            summary = model_summary(key, drift, head)
+        else:
+            summary = "unavailable (key unresolved)"
+
+    # ASCII-only guard: the json line must never carry a stray byte that would
+    # break a consumer's parser. Any non-ASCII found anywhere above is reported
+    # as drift rather than silently stripped.
+    blob = json.dumps([head, ledger_tail, header, obj_tail, drift, summary])
+    try:
+        blob.encode("ascii")
+    except UnicodeEncodeError as e:
+        drift.append({"path": "output", "expected": "ASCII only",
+                      "actual": "non-ASCII byte in a field"})
+
+    print(json.dumps({
+        "head": head,
+        "ledger_tail_line": ledger_tail,
+        "top_open_signal": header.get("top_open_signal"),
+        "header_check_ok": ok,
+        "objective_tail_sig": obj_tail,
+        "drift": drift,
+        "model_summary": summary,
+    }))
+    return 1 if drift else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
