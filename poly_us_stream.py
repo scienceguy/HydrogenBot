@@ -40,6 +40,20 @@ WS_RECONNECT_BASE = 1.0
 WS_RECONNECT_MAX = 30.0
 WS_SUBSCRIBE_BATCH = 50
 WS_IDLE_POLL_SECONDS = 0.5
+# S-34: the venue allows a hard cap of 10 subscription REQUESTS per connection
+# (per connection, not per symbol and not a rate limit). A per-slug subscribe
+# spends 5 requests (lite, full, trades, orders, positions), so the house
+# track() pattern burned the whole budget on about 2 symbols. Subscriptions are
+# therefore spent in 50-symbol batches per channel, and the tracked set is
+# rebuilt on a scheduled reconnect (churn) instead of per-slug untrack.
+WS_SUBS_PER_CONNECTION = int(os.environ.get("POLY_STREAM_MAX_SUBS_PER_CONNECTION", "10") or 10)
+# Scheduled churn: after this many seconds on one connection the stream closes
+# and reconnects, which re-spends the (reset) per-connection subscription
+# budget on the CURRENT tracked set. 0 disables rotation.
+WS_STREAM_ROTATE_SECONDS = float(os.environ.get("POLY_STREAM_ROTATE_SECONDS", "300") or 0)
+# Upper bound on the tracked set, so weekly churn cannot grow it without end.
+# Eviction is oldest-first and never evicts a slug the caller is tracking now.
+WS_MAX_TRACKED = int(os.environ.get("POLY_STREAM_MAX_TRACKED", "400") or 400)
 
 # WS request ids must be unique per connection: the venue answers a duplicate
 # with WebSocketError('request id already exists') and that subscription is
@@ -107,10 +121,14 @@ class PolyStream:
         secret_key: str = "",
         auto_start: bool = False,
         trade_log: str = "",
+        subscribe_trades: bool = True,
     ):
         self.key_id = key_id
         self.secret_key = secret_key
         self._has_creds = bool(key_id and secret_key)
+        # The trade tape belongs to the recorder; the trader reserves its
+        # per-connection subscription budget for lite+full (the book path).
+        self._want_trades = bool(subscribe_trades)
 
         # Optional public trade tape sink. Polymarket US has no historical
         # trade REST endpoint, so the only way to obtain a tape for fill
@@ -145,6 +163,16 @@ class PolyStream:
         self._connected = threading.Event()
         self._tracked_slugs: set[str] = set()
         self._tracked_slugs_lock = threading.RLock()
+        # Insertion order = subscription priority when the per-connection
+        # budget forces a subset (own slugs first, then the pruned ladder).
+        self._tracked_order: list[str] = []
+        # S-34: per-connection subscription budget accounting. Reset on every
+        # connect; never decreases, because the venue's cap counts requests,
+        # not live subscriptions.
+        self._subs_spent: dict[str, int] = {"markets": 0, "private": 0}
+        self._market_subbed: set[str] = set()
+        self._private_subbed: set[str] = set()
+        self._connected_since: float = 0.0
         # L5: last time any market/private message arrived. Dead-man's
         # switch: None (stream never expected) vs a stale timestamp.
         self.last_message_at: float = time.time()
@@ -225,6 +253,11 @@ class PolyStream:
         self._markets_ws = markets_ws
         self._private_ws = private_ws
         self._connected.set()
+        # Fresh connection = a fresh per-connection subscription budget.
+        self._subs_spent = {"markets": 0, "private": 0}
+        self._market_subbed = set()
+        self._private_subbed = set()
+        self._connected_since = time.time()
 
         # Message handlers
         markets_ws.on("market_data_lite", self._on_market_data_lite)
@@ -240,38 +273,177 @@ class PolyStream:
 
         await self._resubscribe(markets_ws, private_ws)
 
-        # Idle until connection drops or we're stopped
+        # Idle until connection drops, we're stopped, or the scheduled churn
+        # fires (S-34: a new connection is the only way to re-spend the
+        # per-connection subscription budget on the current tracked set).
         while self._running and not self._stop.is_set():
             await asyncio.sleep(WS_IDLE_POLL_SECONDS)
             if not markets_ws.is_connected or not private_ws.is_connected:
                 break
+            if (WS_STREAM_ROTATE_SECONDS > 0
+                    and time.time() - self._connected_since >= WS_STREAM_ROTATE_SECONDS):
+                log.info("PolyStream: scheduled churn reconnect after %.0fs "
+                         "(subscription budget is per connection; a fresh "
+                         "connection re-subscribes %d tracked slugs)",
+                         WS_STREAM_ROTATE_SECONDS, len(self._tracked_slugs))
+                break
 
     async def _resubscribe(self, markets_ws, private_ws) -> None:
-        """Subscribe to all tracked slugs (after connect/reconnect)."""
-        with self._tracked_slugs_lock:
-            slugs = list(self._tracked_slugs)
+        """Subscribe to all tracked slugs (after connect/reconnect).
+
+        S-34: channels are spent in priority order (lite, full, trades, then
+        private) in 50-symbol batches, and each connection stops at
+        WS_SUBS_PER_CONNECTION requests. Tracks the caller's priority via
+        _ordered_slugs(), so a budget-forced subset is the caller's own order.
+        """
+        slugs = self._ordered_slugs()
         if not slugs:
+            await self._subscribe_balance(private_ws)
+            return
+        market_kinds = ("lite", "full") + (("trades",) if self._want_trades else ())
+        private_kinds = ("orders", "positions")
+        # Channels are INTERLEAVED per 50-symbol chunk (lite then full), so a
+        # budget-forced subset still carries BOTH channels for the priority
+        # symbols instead of starring full depth behind lite.
+        await self._send_group(markets_ws, "markets", market_kinds, slugs)
+        await self._send_group(private_ws, "private", private_kinds, slugs)
+        await self._subscribe_balance(private_ws)
+
+    def _ordered_slugs(self) -> list[str]:
+        """Tracked slugs in priority order (insertion order; then any strays)."""
+        with self._tracked_slugs_lock:
+            seen = set()
+            out: list[str] = []
+            for s in self._tracked_order:
+                if s in self._tracked_slugs and s not in seen:
+                    seen.add(s)
+                    out.append(s)
+            for s in sorted(self._tracked_slugs):
+                if s not in seen:
+                    seen.add(s)
+                    out.append(s)
+            return out
+
+    async def _send_group(self, ws, conn: str, kinds: tuple, slugs: list[str]) -> None:
+        """Send channels in 50-slug chunks, budget-capped per connection.
+
+        Stops before spending a request the connection does not have left; the
+        remainder is picked up by the next scheduled churn reconnect. Channels
+        are interleaved per chunk so a budget-forced subset keeps both lite and
+        full for its highest-priority symbols.
+        """
+        if ws is None:
             return
         for i in range(0, len(slugs), WS_SUBSCRIBE_BATCH):
             batch = slugs[i : i + WS_SUBSCRIBE_BATCH]
-            req_id = _stream_request_id("stream", str(i))
-            # Subscribe to both lite (BBO) and full orderbook
-            await markets_ws.subscribe_market_data_lite(req_id, batch)
-            await markets_ws.subscribe_market_data(f"{req_id}-full", batch)
-            await markets_ws.subscribe_trades(f"{req_id}-trd", batch)
-            await private_ws.subscribe_orders(req_id, batch)
-            await private_ws.subscribe_positions(req_id, batch)
-        await private_ws.subscribe_account_balance(_stream_request_id("stream-balance"))
+            for kind in kinds:
+                if self._subs_spent[conn] >= WS_SUBS_PER_CONNECTION:
+                    log.info("PolyStream: %s subscription budget spent (%d/%d) - "
+                             "%d of %d slugs deferred to the next churn reconnect",
+                             conn, self._subs_spent[conn], WS_SUBS_PER_CONNECTION,
+                             len(slugs) - i, len(slugs))
+                    return
+                req_id = _stream_request_id("stream", "%s-%d" % (kind, i))
+                try:
+                    if kind == "lite":
+                        await ws.subscribe_market_data_lite(req_id, batch)
+                    elif kind == "full":
+                        await ws.subscribe_market_data(f"{req_id}-full", batch)
+                    elif kind == "trades":
+                        await ws.subscribe_trades(f"{req_id}-trd", batch)
+                    elif kind == "orders":
+                        await ws.subscribe_orders(req_id, batch)
+                    elif kind == "positions":
+                        await ws.subscribe_positions(req_id, batch)
+                    else:
+                        continue
+                except Exception as e:
+                    log.warning("PolyStream subscribe %s failed: %s (deferred)", kind, e)
+                    return
+                self._subs_spent[conn] += 1
+                if conn == "markets":
+                    self._market_subbed.update(batch)
+                else:
+                    self._private_subbed.update(batch)
+
+    async def _subscribe_balance(self, private_ws) -> None:
+        """Account-balance subscription: one private-connection request."""
+        if private_ws is None:
+            return
+        if self._subs_spent["private"] >= WS_SUBS_PER_CONNECTION:
+            return
+        try:
+            await private_ws.subscribe_account_balance(
+                _stream_request_id("stream-balance"))
+            self._subs_spent["private"] += 1
+        except Exception as e:
+            log.debug("PolyStream balance subscribe failed: %s", e)
 
     def track(self, slug: str) -> None:
         """Add a slug to the streaming subscription set."""
         with self._tracked_slugs_lock:
-            self._tracked_slugs.add(slug)
+            if slug not in self._tracked_slugs:
+                self._tracked_slugs.add(slug)
+                self._tracked_order.append(slug)
         if self._connected.is_set() and self._loop is not None:
             try:
                 asyncio.run_coroutine_threadsafe(self._subscribe_slug(slug), self._loop)
             except Exception as e:
                 log.debug("PolyStream track %s subscribe deferred: %s", slug, e)
+
+    def track_batch(self, slugs, private: bool = False) -> int:
+        """Track many slugs at once WITHOUT spending a request per slug.
+
+        S-34: the venue caps subscription REQUESTS per connection at
+        WS_SUBS_PER_CONNECTION, so one request per slug burns the budget on
+        ~2 symbols. This adds the slugs to the tracked set, then subscribes
+        lite+full in WS_SUBSCRIBE_BATCH chunks (2 requests per chunk) while
+        the connection still has budget. Whatever does not fit is picked up by
+        the next scheduled churn reconnect, and _bbo_for_slug's REST fallback
+        covers any slug in the meantime. Returns the number of new slugs.
+        """
+        keep: set[str] = set()
+        new: list[str] = []
+        with self._tracked_slugs_lock:
+            for s in slugs or ():
+                if not s or s in keep:
+                    continue
+                keep.add(s)
+                if s not in self._tracked_slugs:
+                    self._tracked_slugs.add(s)
+                    self._tracked_order.append(s)
+                    new.append(s)
+            # Bound the tracked set: the thin-out is oldest-first and never
+            # evicts a slug the caller is tracking right now.
+            while len(self._tracked_slugs) > WS_MAX_TRACKED:
+                evicted = False
+                for idx, old in enumerate(self._tracked_order):
+                    if old in keep:
+                        continue
+                    self._tracked_order.pop(idx)
+                    self._tracked_slugs.discard(old)
+                    evicted = True
+                    break
+                if not evicted:
+                    break
+        if new and self._connected.is_set() and self._loop is not None:
+            try:
+                asyncio.run_coroutine_threadsafe(
+                    self._subscribe_new(new, private), self._loop)
+            except Exception as e:
+                log.debug("PolyStream track_batch subscribe deferred: %s", e)
+        return len(new)
+
+    async def _subscribe_new(self, slugs: list[str], private: bool) -> None:
+        """Subscribe newly tracked slugs in budget-capped batches."""
+        if not self._markets_ws:
+            return
+        missing_market = [s for s in slugs if s not in self._market_subbed]
+        await self._send_group(self._markets_ws, "markets", ("lite", "full"), missing_market)
+        if private and self._private_ws:
+            missing_private = [s for s in slugs if s not in self._private_subbed]
+            await self._send_group(self._private_ws, "private",
+                                   ("orders", "positions"), missing_private)
 
     async def _subscribe_slug(self, slug: str) -> None:
         if not self._markets_ws or not self._private_ws:
@@ -585,6 +757,22 @@ class PolyStream:
     def is_connected(self) -> bool:
         return self._connected.is_set()
 
+    def subscription_stats(self) -> dict:
+        """S-34 measurement surface: requests spent and symbols covered.
+
+        Read from any thread without touching the websockets; the driver and
+        the operator use it to see the per-connection budget in use.
+        """
+        return {
+            "markets_requests": self._subs_spent["markets"],
+            "private_requests": self._subs_spent["private"],
+            "budget_per_connection": WS_SUBS_PER_CONNECTION,
+            "market_subbed": len(self._market_subbed),
+            "private_subbed": len(self._private_subbed),
+            "tracked": len(self._tracked_slugs),
+            "connected": self._connected.is_set(),
+        }
+
     def has_credentials(self) -> bool:
         return self._has_creds
 
@@ -631,6 +819,11 @@ def get_poly_stream() -> Optional[PolyStream]:
 
     Credentials are read from polymarket_us_client (config → env → BW mirror).
     Returns None when no credentials are configured — callers fall back to REST.
+
+    S-34: this instance belongs to the TRADER, so it does not spend a
+    subscription request on the trade channel - the tape is the recorder's
+    (scripts/poly_us_recorder.py) and the trader reserves its 10 per-connection
+    requests for lite+full, which is what the BBO/depth path reads.
     """
     global _poly_stream
     if _poly_stream is None:
@@ -640,5 +833,6 @@ def get_poly_stream() -> Optional[PolyStream]:
             key_id=key_id,
             secret_key=secret_key,
             trade_log=os.environ.get("POLY_US_TRADE_LOG", ""),
+            subscribe_trades=False,
         )
     return _poly_stream

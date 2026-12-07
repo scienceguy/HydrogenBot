@@ -70,6 +70,12 @@ DATA_DIR = config.SUPERBOT_DATA_DIR / "poly_us"
 STATE_FILE = DATA_DIR / "poly_us_state.json"
 LEDGER_FILE = DATA_DIR / "poly_us_paper_ledger.jsonl"
 POLY_US_LOG_FILE = DATA_DIR / "poly_us_dry.log"
+# S-34: how many pruned-ladder slugs per cycle are pushed to the stream in
+# priority (soonest-expiry) order. The venue allows 10 subscription requests
+# per connection and each request carries ~50 symbols per channel, so the
+# practical ladder ceiling per connection is ~200-250 symbols; anything above
+# it waits for the scheduled churn reconnect and uses the REST fallback.
+POLY_LADDER_TRACK_CAP = int(os.environ.get("POLY_LADDER_TRACK_CAP", "200") or 200)
 LOCK_FILE = config.SUPERBOT_DATA_DIR / ".lock_poly"
 CALIBRATION_FILE = DATA_DIR / "bs_calibration_ledger.jsonl"  # D2 legacy importer
 
@@ -3417,16 +3423,19 @@ class PolyUSPaperTrader:
         markets = self.scan_markets()
         market_map = {m["slug"]: m for m in markets if "slug" in m}
 
-        # L4: track all position and resting-order slugs with the WebSocket
+        # L4/S-34: track all position and resting-order slugs with the WebSocket
         # stream so price updates are pushed instead of polled. Missing
         # credentials or a disconnected stream degrades to REST fallback.
+        # S-34: ONE batched call instead of one track() per slug - the venue
+        # allows 10 subscription requests per connection and a per-slug track
+        # spends 5, so the old loop burned the budget on ~2 symbols and the
+        # ladder's BBO kept falling back to REST.
+        own_slugs = [p["slug"] for p in self.state.get("positions", [])]
+        own_slugs += [o.get("slug", "") for o in self.state.get("resting_orders") or []
+                      if o.get("state") == "resting" and o.get("slug")]
         stream = poly_us_stream.get_poly_stream()
         if stream is not None and stream.has_credentials():
-            for pos in self.state.get("positions", []):
-                stream.track(pos["slug"])
-            for o in self.state.get("resting_orders") or []:
-                if o.get("state") == "resting":
-                    stream.track(o.get("slug", ""))
+            stream.track_batch(own_slugs, private=True)
 
         # Ensure market data is available for all open positions. A8: the
         # parent event slug comes from the market payload field stored on the
@@ -3705,6 +3714,29 @@ class PolyUSPaperTrader:
         # funnel narrows.
         ladder, funnel = self._prune_ladder_outside_cushion(markets)
         self.state["ladder_funnel"] = funnel
+
+        # S-34: subscribe the PRUNED ladder on the market-data stream in
+        # batches so the BBO/depth path is served by the stream instead of
+        # REST (the residual REST calls were the hourly/15-minute rows the
+        # guards poll). Priority is soonest-expiry first - the tradable
+        # classes - capped at the ladder cap, because the venue's 10
+        # per-connection subscription requests cover WS_MAX_TRACKED symbols.
+        # Anything above the cap is deferred to the scheduled churn reconnect
+        # and served by _bbo_for_slug's REST fallback meanwhile. No gate,
+        # cap, sizing bound or admission rule is touched: this only decides
+        # WHERE the book comes from.
+        if stream is not None and stream.has_credentials():
+            def _ladder_end_key(m):
+                ed = m.get("end_date") or ""
+                try:
+                    return datetime.fromisoformat(str(ed).replace("Z", "+00:00")).timestamp()
+                except Exception:
+                    return float("inf")
+            ordered = sorted(ladder, key=_ladder_end_key)
+            priority = list(own_slugs) + [m["slug"] for m in ordered
+                                          if m.get("slug")][:POLY_LADDER_TRACK_CAP]
+            added = stream.track_batch(priority)
+            funnel["stream_tracked_new"] = added
 
         opportunities = []
         for m in ladder:
