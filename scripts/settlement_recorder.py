@@ -6,11 +6,12 @@ import fcntl
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import time
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -324,6 +325,21 @@ def _on_trade(msg):
 ROLL_BYTES = int(os.environ.get("SETTLEMENT_ROLL_MB", "200")) * 1024 * 1024
 ROLL_CHECK_S = 5.0
 _last_roll_check = 0.0
+# CLOSED-DAY RETIREMENT (Delta, 2026-12-05). OUT_DIR names the ACTIVE file by UTC
+# date (_output_path), so every closed day is the active file of a
+# never-again-rotated family: family_segments() is prefix-scoped and retain()
+# never touches the active file, i.e. one raw day-file per day, forever
+# (2026-12-02 is 1.07 GiB raw in one day, written before the roll hook landed).
+# The retirement below reaches that hole with recorder_retention's own
+# mechanisms only; set SETTLEMENT_KEEP_DAYS=0 to disable the day-level prune.
+SETTLEMENT_KEEP_DAYS = int(os.environ.get("SETTLEMENT_KEEP_DAYS", "14"))
+DAY_RETIRE_MTIME_S = 60.0
+DAY_NAME_RE = re.compile(r"\d{4}-\d{2}-\d{2}\.jsonl")
+DAY_SEGMENT_RE = re.compile(r"(\d{4}-\d{2}-\d{2})\.jsonl\.(\d+)(\.zst)?")
+_retire_guard = threading.Lock()
+_retire_running = False
+
+
 def _roll_and_retain(path):
     """Rotate at the cap and hand the cold segment to retention - the depth
     recorder's proven pattern (485f464): a full disk must never kill the
@@ -394,7 +410,119 @@ def append_row(path, row):
     if now - _last_roll_check >= ROLL_CHECK_S:
         _last_roll_check = now
         _roll_and_retain(path)
+        _retire_closed_days_async(now)
     return True
+
+
+def _retire_closed_days_async(now):
+    """Retire closed UTC days on ONE background thread: the 1 Hz capture loop
+    must never wait on a whole-day compression. The one-pass guard mirrors
+    recorder_retention.py's _RETAIN_RUNNING, so overlapping calls collapse; a
+    skipped call is not a loss because every later pass lists the directory
+    again. Loud, never fatal."""
+    global _retire_running
+    with _retire_guard:
+        if _retire_running:
+            return
+        _retire_running = True
+
+    def _work():
+        global _retire_running
+        try:
+            _retire_closed_days(now)
+        except Exception as exc:  # a dying thread must never fail silently
+            log.warning("SETTLEMENT_DAY_RETIRE_FAIL err=%r", exc)
+        finally:
+            _retire_running = False
+
+    try:
+        threading.Thread(target=_work, name="settlement-day-retire",
+                         daemon=True).start()
+    except Exception as exc:
+        _retire_running = False
+        log.warning("SETTLEMENT_DAY_RETIRE_SPAWN_FAIL err=%r", exc)
+
+
+def _retire_closed_days(now):
+    """Compress, adopt and keep-bound every CLOSED UTC day, then prune days
+    beyond SETTLEMENT_KEEP_DAYS. Today's file is the active one and is never
+    retired here; intra-day rolling stays with _roll_and_retain."""
+    import recorder_retention
+
+    today = datetime.fromtimestamp(now, tz=timezone.utc).date().isoformat()
+    try:
+        names = os.listdir(OUT_DIR)
+    except OSError as exc:
+        log.warning("SETTLEMENT_DAY_LIST_FAIL dir=%s err=%r", OUT_DIR, exc)
+        return
+    pinned = recorder_retention.read_locks()
+    for name in sorted(names):
+        if not DAY_NAME_RE.fullmatch(name) or name == today + ".jsonl":
+            continue
+        raw = os.path.join(OUT_DIR, name)
+        try:
+            mtime = os.path.getmtime(raw)
+        except OSError:
+            continue
+        # 60s guard: a UTC-midnight boundary row may still open yesterday's
+        # path, and compressing would delete an inode that still has a writer.
+        if now - mtime < DAY_RETIRE_MTIME_S:
+            continue
+        if os.path.abspath(raw) in pinned:
+            log.warning("SETTLEMENT_DAY_PINNED path=%s", raw)
+            continue
+        try:
+            if not recorder_retention.compress_segment(
+                    raw, log=lambda m: log.warning(m)):
+                continue  # verify failed: the raw day file is the honest record
+            recorder_retention.adopt_orphan_zst(raw)
+            recorder_retention.retain_async(raw, log=lambda m: log.warning(m))
+        except Exception as exc:  # one hostile day never aborts the pass
+            log.warning("SETTLEMENT_DAY_RETIRE_FAIL path=%s err=%r", raw, exc)
+            continue
+        log.info("SETTLEMENT_DAY_RETIRED path=%s", raw)
+    _prune_closed_days(today, pinned)
+
+
+def _prune_closed_days(today, pinned):
+    """Day-level keep: delete a closed day's COMPRESSED segments once the day is
+    older than SETTLEMENT_KEEP_DAYS. One level up from family_segments() is
+    unavoidable - that helper is prefix-scoped and cannot count across date
+    families. keep<=0 disables pruning (recorder_retention.py's own keep<=0
+    early return), so KEEP_DAYS=0 keeps every closed day compressed forever.
+    Only .zst archives are deleted; a raw day file is never pruned, so an
+    unverified or unpinned day always survives this pass."""
+    keep = SETTLEMENT_KEEP_DAYS
+    if keep <= 0:
+        return
+    try:
+        cutoff = date.fromisoformat(today) - timedelta(days=keep)
+    except ValueError:
+        return
+    try:
+        names = os.listdir(OUT_DIR)
+    except OSError:
+        return
+    for name in names:
+        match = DAY_SEGMENT_RE.fullmatch(name)
+        if not match or not match.group(3):
+            continue
+        try:
+            day = date.fromisoformat(match.group(1))
+        except ValueError:
+            continue
+        if day >= cutoff:
+            continue
+        path = os.path.join(OUT_DIR, name)
+        if os.path.abspath(path) in pinned:
+            log.warning("SETTLEMENT_DAY_PRUNE_PINNED path=%s", path)
+            continue
+        try:
+            os.unlink(path)
+        except OSError as exc:
+            log.warning("SETTLEMENT_DAY_PRUNE_FAIL path=%s err=%r", path, exc)
+            continue
+        log.info("SETTLEMENT_DAY_PRUNED path=%s", path)
 
 
 def _output_path(now):
