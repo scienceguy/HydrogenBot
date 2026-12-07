@@ -10,10 +10,10 @@
 
 | Step | Command | Expected Output | Pass Criteria | Rollback |
 |------|---------|-----------------|---------------|----------|
-| 1.1 | `cat /opt/superbot-releases/current/.env \| grep -E "^(KALSHI_KEY_ID|KALSHI_KEY_FILE|SUPABASE_URL|N8N_API_KEY)="` | All 4 vars set, non-empty | All present | Fix .env |
+| 1.1 | `grep -E "^(KALSHI_KEY_ID|KALSHI_KEY_FILE|N8N_API_KEY_FILE)=" /tmp/opencode/HydrogenBot/.env` | 3 vars set, non-empty (verified 2026-12-07: all three present in the repo .env; `SUPABASE_URL` was DROPPED - SQLite is the only database, so there is no URL to set) | All present | Fix .env |
 | 1.2 | `ls -la /home/ubuntu/.secrets/kalshi_private.pem` | `-rw------- 1 ubuntu ubuntu ...` | 0600 perms | `chmod 600` |
 | 1.3 | `ls -la /home/ubuntu/.secrets/n8n_api_key` | `-rw-------` | 0600 perms | `chmod 600` |
-| 1.4 | `ls -la /home/ubuntu/.secrets/supabase_service_key` | `-rw-------` | 0600 perms | `chmod 600` |
+| 1.4 | REPLACED (2026-12-07): the Supabase service key is no longer required - SQLite is the only database. The equivalent local check is the local DB file and its directory: `ls -la /var/lib/hydrogenbot/kalshi_local_dry.db` (verified 2026-12-07: present, 21 tables, 77 pnl_ledger rows) and `ls -ld /var/lib/hydrogenbot` (`drwxrwx--- root superbot` = 0770, measured 2026-12-07) | DB file exists, perms 0640 | File present | Fix perms |
 | 1.5 | `ls -la /home/ubuntu/.secrets/bw/` | Directory with `index.json` + JSON files | Exists, 0700 | Recreate from BW |
 | 1.6 | `grep -r "SUPERBOT_WEBHOOK_SECRET" /opt/superbot-releases/current/.env` | Set (or per-identity vars) | Not empty | Set in .env |
 | 1.7 | `grep "SUPERBOT_GATE_KEY" /opt/superbot-releases/current/.env` | Set | Not empty | Set in .env |
@@ -39,7 +39,7 @@
 
 | Step | Command | Expected Output | Pass Criteria | Rollback |
 |------|---------|-----------------|---------------|----------|
-| 3.1 | `python3 -c "from supabase_client import validate_at_startup; validate_at_startup(); print('OK')"` | `OK` | No exception | Check creds |
+| 3.1 | REPLACED (2026-12-07): `python3 -c "from local_db import get_local_db; print(get_local_db().get_total_realized_pnl())"` | `realized_pnl = 0.0` (verified 2026-12-07 from the repo root) | No exception; a number, not a crash | Check `SUPERBOT_LOCAL_DB_PATH` |
 | 3.2 | `sqlite3 /opt/superbot-releases/current/local_data/state.db ".tables"` | Tables listed | No error | Check perms |
 | 3.3 | `sqlite3 /opt/superbot-releases/current/local_data/state.db "PRAGMA journal_mode"` | `wal` | WAL mode | N/A |
 
@@ -50,7 +50,7 @@
 | Step | Command | Expected Output | Pass Criteria | Rollback |
 |------|---------|-----------------|---------------|----------|
 | 4.1 | `cd /opt/superbot-releases/current && python3 scripts/n8n_creds_sync.py --check` | `All credentials present` | Exit 0, no missing | Run sync |
-| 4.2 | `cd /opt/superbot-releases/current && python3 scripts/n8n_creds_sync.py --list` | Lists Kalshi, Polymarket, Supabase, etc. | All expected creds shown | N/A |
+| 4.2 | REPLACED (2026-12-07): `cd /tmp/opencode/HydrogenBot && python3 scripts/n8n_creds_sync.py --list` | Lists the BW mirror items; verified 2026-12-07 the list includes "n8n API Key" (line 37), "Kalshi RSA Key" (32), "Polymarket API Key" (45) AND still three LEGACY Supabase items (49 "Supabase Credentials", 50 "SupaBase Database Password", 52 "Supabase API Key") that no workflow uses | The n8n/Kalshi/Polymarket items are present | N/A |
 
 ---
 

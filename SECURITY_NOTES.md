@@ -1,7 +1,7 @@
 # Security Notes — Kalshi SuperBot
 
 ## 1. Secret Exposure & Key Rotation Audit
-- **Supabase Service Key**: Historical commit logs referenced a Supabase service key. Confirm that the current production database uses a rotated secret key and that `SUPABASE_SERVICE_KEY` is loaded exclusively from `~/.secrets/supabase_service_key` (`chmod 600`) or environment variables, outside git tracking.
+- **Local database (the only database)**: There is no Supabase at HEAD (operator directive 2026-12-07), so the old instruction to load `SUPABASE_SERVICE_KEY` from `~/.secrets/supabase_service_key` is VOID and must not be followed. Nothing in the live path reads a remote-DB key. The local SQLite DB lives outside the repo at `$SUPERBOT_LOCAL_DB_PATH` (`/var/lib/hydrogenbot/kalshi_local_dry.db` on the dry unit, perms 0640, group `superbot`), and its directory is `drwxrwx---` - measured 2026-12-07.
 - **Kalshi API Key & RSA Private Key**: The production Kalshi RSA key lives at `~/.secrets/kalshi_private.pem` (`chmod 600`) outside the repo. Pre-commit hooks (`scripts/install-pre-commit.sh`) block `.env`, `*.pem`, and staged key patterns.
 
 ## 2. Sensitive Committed Files Review

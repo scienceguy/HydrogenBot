@@ -65,8 +65,11 @@ ALL AGENT_TASKSv15 pillars (T15-60 through T15-71) **COMPLETE**
 <!-- open: measured DRY_RUN=true in repo .env 2026-12-06 (dry-run default) -->
 - [ ] `DRY_RUN=false` (or omit; default is true)
 - [x] `KALSHI_BASE_URL=https://external-api.kalshi.com/trade-api/v2` (verified 2026-12-06: config.py:122 default equals this URL; env unset)
-<!-- stale: supabase_client.py is absent at HEAD and SQLite is the only database (docs/CURRENT_STATUS.md) -->
-- [ ] `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` set (for settlement reconciliation)
+<!-- removed 2026-12-07 (operator directive: no Supabase). Settlement
+     reconciliation is LOCAL-ONLY at HEAD: pnl_reconcile.local_reference_pnl
+     reads the realized PnL from the local SQLite DB (paper_mode.pnl() in
+     dry-run). There is no SUPABASE_URL / SUPABASE_SERVICE_KEY to set. -->
+- [x] `SUPERBOT_LOCAL_DB_PATH` set, and that DB is the reconciliation reference (verified 2026-12-07: unit env pins /var/lib/hydrogenbot/kalshi_local_dry.db, sqlite_master reports 21 tables, pnl_ledger holds 77 rows)
 <!-- open: not set in repo .env nor in the hydrogenbot-job-bridge unit env (grep 2026-12-06) -->
 - [ ] `N8N_API_KEY` set (for webhook management)
 <!-- open: *_FILE refs are pinned by the unit env; the secret-vs-n8n match itself is unverified -->
@@ -109,10 +112,12 @@ ALL AGENT_TASKSv15 pillars (T15-60 through T15-71) **COMPLETE**
   <!-- stale: table count is now 21, not 18 -->
   - [x] 18 tables present, `maybe_prune()` runs hourly (verified 2026-12-06: maybe_prune() is called at local_db.py:2189 and defined at 2255 as the hourly prune)
   - [x] `control_inbox`, `bus_inbox`, `control_state` schemas correct (verified 2026-12-06: all three appear in sqlite_master of kalshi_local_dry.db and control.db)
-<!-- stale: same as line 54 - supabase_client.py absent at HEAD, SQLite only -->
-- [ ] **Supabase** accessible (circuit breaker closed)
-  <!-- stale: supabase_client.py does not exist at HEAD (c00c5cb) -->
-  - [ ] `python -c "from supabase_client import get_supabase_client; c=get_supabase_client(); print(c.health_check())"`
+<!-- removed 2026-12-07 (operator directive: no Supabase). There is no remote
+     database leg at HEAD: the local SQLite DB is the only database, and it is
+     verified by the "Local DB" box above (21 tables read from the unit DB
+     2026-12-07). A health_check box for a client that does not exist would
+     be a check nobody can run, so it is removed rather than ticked. -->
+- [x] **Local SQLite DB** is the only database (verified 2026-12-07: `python -c "import sqlite3; ..."` read 21 tables and 77 pnl_ledger rows from /var/lib/hydrogenbot/kalshi_local_dry.db; `ls supabase_client.py` -> No such file or directory)
 
 ### 2.2 Kill-Switch Verification
 - [x] **n8n kill-switch webhook** (`superbot-control`) responds 200 to signed `pause_entries`
@@ -127,8 +132,10 @@ ALL AGENT_TASKSv15 pillars (T15-60 through T15-71) **COMPLETE**
   <!-- open: observable only with a real live venue position (by design) -->
   - [ ] Fills recovered from venue positions (only observable with a real live position; dry orders leave no venue record by design)
 - [x] **PnL reconcile** runs (interval `PNL_RECONCILE_INTERVAL_S=600`) (verified 2026-12-06: trader.py:104 wires pnl_reconcile.maybe_reconcile_session_pnl; config.py:535 PNL_RECONCILE_INTERVAL_S=600.0)
-  <!-- stale: at HEAD the reconciler is local-only (pnl_reconcile.local_reference_pnl); Supabase is gone -->
-  - [ ] Compares local `pnl_ledger` sum vs Supabase `bot_state.session_pnl` vs n8n `orders.pnl_dollars`
+  <!-- verified 2026-12-07: the reconciler is LOCAL-ONLY at HEAD
+       (pnl_reconcile.local_reference_pnl); there is no remote leg to compare
+       against, so the comparison is local ledger vs in-memory session PnL -->
+  - [x] Compares the local `pnl_ledger` realized sum against the in-memory session PnL via `pnl_reconcile.local_reference_pnl` (verified 2026-12-07: `python -c "from pnl_reconcile import local_reference_pnl; print(local_reference_pnl())"` -> `0.0` in dry-run)
   - [x] Drift > $0.01 triggers repair + alert (verified 2026-12-06: config.py:536 PNL_DRIFT_TOLERANCE=0.01; pnl_reconcile.py:89-95 repairs and emits reconcile.mismatch, trader.py:3297)
 
 ### 2.4 Monitoring & Alerts
@@ -146,8 +153,9 @@ ALL AGENT_TASKSv15 pillars (T15-60 through T15-71) **COMPLETE**
 ### 3.1 Kalshi
 - [x] **API connectivity**: `python -c "from kalshi_client import KalshiClient; c=KalshiClient(); print(c.get_markets(series='KXBTC15M', status='open', limit=1))"` — verified 2026-11-21
 - [x] **Order placement test** (dry-run): `python trader.py --once --dry` → places + fills paper order — verified 2026-11-21 in an isolated `SUPERBOT_DATA_DIR` (the B15 instance lock is held by the live trader, by design): a real cycle placed NO 15x @ 98c on `KXXRP15M-26NOV210330-30` ($14.70 after Kelly/depth/correlated/cash-floor/exposure-ceiling caps) with all 3 LLM layers answering live; the order rested and was correctly marked unverified at the next process start
-<!-- stale: the Supabase leg is absent at HEAD; the n8n leg exists as the active "SuperBot Settlement PnL" workflow -->
-- [ ] **Settlement path**: Verify `position.settled` events flow to n8n → Supabase
+<!-- n8n is the only remote sink at HEAD: the Supabase leg was removed
+     2026-12-07 (operator directive) -->
+- [ ] **Settlement path**: Verify `position.settled` events flow to the n8n outbox (`event_outbox`) and are acked by the active `superbot-trade` workflow
 - [x] **Risk halt cleared**: Current drawdown -99.8% must be reset (new account or manual override) (verified 2026-12-06: kalshi_local_dry.db bot_state risk_halted=false, risk_halt_reason=""; the -99.8% figure is stale prose)
 <!-- open: no artifact at HEAD states these venue limits -->
 - [ ] **Position limits**: Verify `10,000 contracts / $100,000` per 15M series; aggregate 25,000 / $250,000
@@ -206,8 +214,8 @@ ALL AGENT_TASKSv15 pillars (T15-60 through T15-71) **COMPLETE**
 - [ ] Monitor `bot.log` for: `H1: Resumed persistent pause_entries`, `H9: Found N pending order intents`, `J5: pause cache refresh`
 <!-- open: post-go-live only; not observable before live (workflow names themselves are stale - see line 83) -->
 - [ ] Verify n8n executions: `superbot-trade` (orders), `superbot-monitor` (acks), `superbot-control` (pause/resume)
-<!-- stale: Supabase is absent at HEAD (see line 54); post-go-live only in any case -->
-- [ ] Check Supabase: `bot_state` updated per cycle, `pnl_ledger` settlement rows, `signals` + `orders` synced
+<!-- the local DB is the only store at HEAD (SQLite-only, 2026-12-07) -->
+- [ ] Check the LOCAL DB: `bot_state` updated per cycle and `pnl_ledger` settlement rows present (`sqlite3 /var/lib/hydrogenbot/kalshi_local_dry.db "select count(*) from pnl_ledger"`)
 <!-- open: post-go-live only; the 600s reconcile itself is proven at line 104 -->
 - [ ] Confirm P&L reconcile runs at 600s interval (check `reconcile.mismatch` events)
 <!-- open: post-go-live only; not observable before live -->

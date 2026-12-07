@@ -16,7 +16,9 @@ Reverify each item on the integration HEAD before acting or reporting it done.
   prices, probabilities, balances, fees, queue position, slippage, or fills.
 - Dry and live must share strategy, gates, sizing, caps, fees, and feeds. Only
   adapters, keys, state namespaces, and log paths may differ.
-- SQLite is the only database. Keep the n8n outbox separate from Supabase.
+- SQLite is the only database (no Supabase since the operator directive of
+  2026-12-07). The n8n outbox is the only remote sink: its rows stay local
+  until they are acked, and it never carries database authority.
   n8n, MemPalace, REST, DB, and LLM work stay off the tick-to-order path.
 - Use exactly one MemPalace and independent review for money-path changes.
 - Cross-venue pairs are basis deviation, not arbitrage.
@@ -64,7 +66,7 @@ lower bound. Do not widen bands or relax thresholds to create edge.
 | T17-08 | OPEN | Run the pre-registered NO-only calibrated-gate study and record its conclusion. |
 | T17-50 | PARTIAL | Protocol exists; complete NO-only/risk/stop-rule alignment and dataset manifest. |
 | T17-51..53 | OPEN | Build honest real-log forecasts, independent model families, calibration and coverage tracking. |
-| T17-61 | PARTIAL | Resolve JSON/DB dual authority, migration/fail-open paths, Supabase purge, backup and network-down drills. |
+| T17-61 | PARTIAL | Resolve JSON/DB dual authority, migration/fail-open paths, and backup/network-down drills. (The Supabase purge is DONE: the DB is local SQLite only and the docs no longer name Supabase; the remaining work is the drills.) |
 | T17-62 | PARTIAL | Finish managed mempalace-mcp service, direct-open retirement, restart and recovery evidence. |
 | T17-63 | OPEN | Complete task leases and enforced different-agent review. |
 | T17-10 | PARTIAL | Native feed path remains opt-in; Cryptofeed production smoke failed and is not evidence. |

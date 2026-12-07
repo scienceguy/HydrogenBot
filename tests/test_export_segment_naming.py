@@ -72,7 +72,6 @@ def test_zero_segments_is_loud_exit_3(tmp_path, monkeypatch, capsys):
     # fixture note), so replace the function itself for this branch: the test
     # targets the NO_SEGMENTS guard, not the walk.
     monkeypatch.setattr(l2, "discover", lambda root=None: [])
-    monkeypatch.setattr(l2, "mount_ok", lambda: True)
     rc = l2.main([])
     out = capsys.readouterr().out
     assert rc == 3

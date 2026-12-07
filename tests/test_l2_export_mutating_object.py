@@ -49,11 +49,8 @@ def wired(tmp_path, monkeypatch):
     root = tmp_path / "collected"
     (root / "kalshi_depth").mkdir(parents=True)
     monkeypatch.setattr(l2, "LOCAL_ROOT", str(root))
-    monkeypatch.setattr(l2, "MOUNT", str(tmp_path / "mnt"))
     monkeypatch.setattr(l2, "STAGE_ROOT", str(root / "terabox_stage"))
     monkeypatch.setattr(l2, "MANIFEST", str(root / "terabox_stage" / "manifest.jsonl"))
-    monkeypatch.setattr(l2, "RCLONE_REMOTE", "fakeremote")
-    (tmp_path / "mnt").mkdir()
 
     calls = []
 
@@ -62,8 +59,7 @@ def wired(tmp_path, monkeypatch):
         return 0, ""
 
     monkeypatch.setattr(l2, "_run", fake_run)
-    monkeypatch.setattr(l2, "remote_sha256", lambda *a, **k: (0, "0" * 64))
-    return type("W", (), {"root": root, "mount": tmp_path / "mnt",
+    return type("W", (), {"root": root,
                           "stage": root / "terabox_stage",
                           "manifest": root / "terabox_stage" / "manifest.jsonl",
                           "calls": calls})()

@@ -43,11 +43,8 @@ def tree(tmp_path):
     (root / "kalshi_depth").mkdir(parents=True)
     monkey = pytest.MonkeyPatch()
     monkey.setattr(l2, "LOCAL_ROOT", str(root))
-    monkey.setattr(l2, "MOUNT", str(tmp_path / "mnt"))
     monkey.setattr(l2, "STAGE_ROOT", str(root / "terabox_stage"))
     monkey.setattr(l2, "MANIFEST", str(root / "terabox_stage" / "manifest.jsonl"))
-    monkey.setattr(l2, "RCLONE_REMOTE", "fakeremote")
-    (tmp_path / "mnt").mkdir()
     yield root
     monkey.undo()
 

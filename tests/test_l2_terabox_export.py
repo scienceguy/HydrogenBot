@@ -1,18 +1,20 @@
 """Tests for scripts/l2_terabox_export.py -- the Terabox L2 archive ship.
 
-Everything here is offline: the module is loaded by path, MOUNT/LOCAL_ROOT/
-STAGE/MANIFEST are pointed at tmp dirs, zstd is the real local binary, and the
-rclone calls go through a recording fake runner (never a network remote). The
-local raw is never removed by the export, so the fixtures double as the
-"raw survives" evidence.
+Everything here is offline: the module is loaded by path, LOCAL_ROOT/STAGE/
+MANIFEST are pointed at tmp dirs, zstd is the real local binary, and the only
+external command (zstd) goes through a recording fake runner. The upload and
+the read-back are stubbed through sys.modules["terabox_pcs_upload"], never a
+network remote. The local raw is never removed by the export, so the fixtures
+double as the "raw survives" evidence.
 
 Pinned here:
-  a) mount_ok() is False for an absent or unwritable mount and main() exits 2
-     loudly, shipping nothing.
+  a) NO code path reaches rclone, /mnt/terabox or Alist WebDAV (the operator
+     directive that removed that path): the module has no rclone invocation,
+     no mount probe, no mkdir leg and no mount-down exit.
   b) verify rejects a truncated/corrupt .zst (sha/lines mismatch -> ExportError,
      nothing marked archived).
   c) idempotence: a manifest row makes the second run skip the file.
-  d) a failed rclone copy (nonzero rc) leaves the file UNMARKED and raises.
+  d) a failed PCS upload or a corrupted read-back leaves the file UNMARKED.
   e) the remote layout is l2_data/<venue>/<series>/<date>/<name>.zst.
   f) the local raw is never deleted.
 """
@@ -65,21 +67,14 @@ def make_roll(path, rows=25):
 
 
 class FakeRunner:
-    """Records argv and stands in for zstd/rclone. The zstd branch really
-    compresses (the verify step must see a genuine .zst); the rclone branches
-    return configured outcomes. dry=True mimics _run's dry short-circuit."""
+    """Records argv and stands in for zstd (the only external command the
+    export still runs). The zstd branch really compresses, because the verify
+    step must see a genuine .zst. dry=True mimics _run's dry short-circuit."""
 
-    def __init__(self, copy_rc=0, ls_rc=0, ls_out=None, zstd_rc=0, corrupt=False,
-                 cat_rc=0, cat_bytes=None):
-        self.copy_rc = copy_rc
-        self.ls_rc = ls_rc
-        self.ls_out = ls_out
+    def __init__(self, zstd_rc=0, corrupt=False):
         self.zstd_rc = zstd_rc
         self.corrupt = corrupt
-        self.cat_rc = cat_rc
-        self.cat_bytes = cat_bytes   # same-size corruption of the streamed copy
         self.calls = []
-        self.last_src = None
 
     def __call__(self, argv, dry=False):
         self.calls.append(list(argv))
@@ -93,36 +88,12 @@ class FakeRunner:
             else:
                 subprocess.run(["zstd", "-q", "-f", "-o", out, argv[-1]], check=True)
             return self.zstd_rc, ""
-        if argv[0] == "rclone":
-            if argv[1] == "copy":
-                # remember the PAYLOAD (the local .zst), not the sidecar and
-                # not the remote destination. The argv position moves when
-                # flags are added (2026-12-05: --transfers 1), so scan.
-                for a in argv[2:]:
-                    if a.endswith(".zst") and not a.startswith("terabox:"):
-                        self.last_src = a
-                return self.copy_rc, ("copied" if self.copy_rc == 0 else "boom")
-            if argv[1] == "cat":
-                if self.cat_rc:
-                    return self.cat_rc, b""
-                if self.cat_bytes is not None:
-                    return 0, self.cat_bytes
-                if self.last_src and os.path.exists(self.last_src):
-                    return 0, open(self.last_src, "rb").read()
-                return 0, b""
-            if argv[1] == "ls":
-                if self.ls_out is not None:
-                    return self.ls_rc, self.ls_out
-                if self.last_src and os.path.exists(self.last_src):
-                    size = os.path.getsize(self.last_src)
-                    return self.ls_rc, "  %d %s\n" % (size, argv[2])
-                return self.ls_rc, ""
         return 0, ""
 
 
 class FakePCS:
     """Stands in for scripts/terabox_pcs_upload.py - the direct PCS path that
-    replaced rclone copy/cat in ship() (2026-12-05). It records every upload,
+    the direct PCS path in ship() (2026-12-05). It records every upload,
     keeps the bytes that "landed", and serves them back to verify_remote, so a
     same-size corruption and a failed upload are both reproducible offline."""
 
@@ -165,29 +136,25 @@ class FakePCS:
 def wired(monkeypatch, tmp_path):
     """The module with every path knob redirected under tmp_path. The module
     binds defaults at def time, so each entry point is re-bound explicitly."""
-    mount = tmp_path / "mount"
     root = tmp_path / "collected"
     stage = root / "terabox_stage"
     manifest = stage / "manifest.jsonl"
     root.mkdir(parents=True)
 
     # capture the real entry points before any patching
-    orig_mount_ok = l2.mount_ok
     orig_archived = l2.archived_names
     orig_discover = l2.discover
     orig_ship = l2.ship
 
-    monkeypatch.setattr(l2, "MOUNT", str(mount))
     monkeypatch.setattr(l2, "LOCAL_ROOT", str(root))
     monkeypatch.setattr(l2, "STAGE_ROOT", str(stage))
     monkeypatch.setattr(l2, "MANIFEST", str(manifest))
-    monkeypatch.setattr(l2, "mount_ok", lambda mount=str(mount): orig_mount_ok(mount))
     monkeypatch.setattr(l2, "archived_names",
                         lambda manifest=str(manifest): orig_archived(manifest))
     monkeypatch.setattr(l2, "discover", lambda root=str(root): orig_discover(root))
     monkeypatch.setattr(l2, "ship",
                         lambda path, *a, **k: orig_ship(
-                            path, *a, mount=str(mount), stage=str(stage),
+                            path, *a, stage=str(stage),
                             manifest=str(manifest),
                             **dict({"runner": FakeRunner()}, **k)))
 
@@ -200,7 +167,9 @@ def wired(monkeypatch, tmp_path):
         pass
 
     ns = NS()
-    ns.mount, ns.root, ns.stage, ns.manifest = mount, root, stage, manifest
+    ns.root = root
+    ns.stage = stage
+    ns.manifest = manifest
     ns.pcs = pcs
     ns.bind_pcs = lambda obj, monkeypatch: monkeypatch.setitem(
         sys.modules, "terabox_pcs_upload", obj)
@@ -208,7 +177,7 @@ def wired(monkeypatch, tmp_path):
     ns.bind_ship = lambda runner, monkeypatch: monkeypatch.setattr(
         l2, "ship",
         lambda path, *a, **k: orig_ship(path, *a,
-                                        mount=str(mount), stage=str(stage),
+                                        stage=str(stage),
                                         manifest=str(manifest),
                                         **dict({"runner": runner}, **k)))
     return ns
@@ -225,29 +194,26 @@ def verified_rows(manifest_path):
     return [r for r in rows_of(manifest_path) if r.get("status") == "verified"]
 
 
-# ------------------------------------------------- (a) mount down ----------
-def test_mount_absent_is_not_ok_and_main_exits_2(wired):
-    assert l2.mount_ok(mount=str(wired.mount)) is False
-    pending = make_roll(wired.root / "kalshi_depth" / "l2_kxbtc15m.jsonl.1.zst")
-    rc = l2.main([])
-    assert rc == 2
-    assert not wired.manifest.exists()
-    assert not list(wired.stage.glob("*.zst"))
-    assert pending.exists()
-
-
-def test_mount_unwritable_is_not_ok(wired):
-    wired.mount.mkdir()
-    os.chmod(wired.mount, 0o500)  # read-only: present but not writable
-    try:
-        assert l2.mount_ok(mount=str(wired.mount)) is False
-    finally:
-        os.chmod(wired.mount, 0o700)
-
-
-def test_mount_ok_accepts_a_writable_dir(wired):
-    wired.mount.mkdir()
-    assert l2.mount_ok(mount=str(wired.mount)) is True
+# ------- (a) the removed Alist WebDAV/rclone path is really gone, so no code
+# path can reach rclone, Alist WebDAV or a mount at all (operator directive
+# 2026-12-07: the direct PCS API is the only working path).
+def test_no_code_path_can_reach_rclone_or_the_mount(wired):
+    src = Path(SCRIPT).read_text()
+    # the argv literal is the thing an invocation is built from: no argv this
+    # module can build may name rclone, and no path may name the mount.
+    assert '"rclone"' not in src, "no argv this module can build names rclone"
+    assert "/mnt/terabox" not in src, "the mount point is gone"
+    assert "TERABOX_MOUNT_DOWN" not in src, "the mount-down exit is gone"
+    for gone in ("mount_ok", "ensure_remote_dirs", "remote_sha256", "remote_size",
+                 "_rclone_range", "verify_remote_object", "MOUNT",
+                 "RCLONE_REMOTE"):
+        assert not hasattr(l2, gone), "%s must not exist any more" % gone
+    # ...and the argv that actually RUNS carries only zstd.
+    runner = FakeRunner()
+    seg = make_roll(wired.root / "kalshi_depth" / "l2_kxbtc15m.jsonl.1.zst")
+    l2.ship(str(seg), runner=runner)
+    assert [c[0] for c in runner.calls if c[0] != "zstd"] == [], \
+        "zstd is the only external command the export may run"
 
 
 # ------------------------------------------------- (b) corrupt verify ------
@@ -273,14 +239,12 @@ def test_ship_rejects_a_corrupt_frame_and_marks_nothing(wired, monkeypatch):
         l2.ship(str(seg))
     assert rows_of(wired.manifest) == []       # nothing marked archived
     assert seg.exists()                        # raw untouched
-    wired.mount.mkdir()
     rc = l2.main([])                           # main is loud, not silent
     assert rc == 1
 
 
 # ------------------------------------------------- (c) idempotence --------
 def test_manifest_row_makes_the_second_run_skip(wired):
-    wired.mount.mkdir()
     seg = make_roll(wired.root / "kalshi_depth" / "l2_kxbtc15m.jsonl.1.zst")
     runner = FakeRunner()
     l2.ship(str(seg), runner=runner)
@@ -300,9 +264,8 @@ def test_manifest_row_makes_the_second_run_skip(wired):
     assert len(verified_rows(wired.manifest)) == 1
 
 
-# ------------------------------------------------- (d) failed rclone -------
+# --------------------------------- (d) failed PCS upload/verify ---------
 def test_a_failed_pcs_upload_leaves_file_unmarked_and_raises(wired, monkeypatch):
-    wired.mount.mkdir()
     seg = make_segment(wired.root / "kalshi_depth" / "l2_kxbtc15m.jsonl")
     wired.bind_pcs(FakePCS(fail_upload=True), monkeypatch)
     with pytest.raises(l2.ExportError):
@@ -314,7 +277,6 @@ def test_a_failed_pcs_upload_leaves_file_unmarked_and_raises(wired, monkeypatch)
 def test_failed_sidecar_upload_leaves_file_unmarked(wired, monkeypatch):
     """The sidecar is the recorded digest; an upload that fails on it must not
     leave the .zst marked archived."""
-    wired.mount.mkdir()
     seg = make_segment(wired.root / "kalshi_depth" / "l2_kxbtc15m.jsonl")
     wired.bind_pcs(FakePCS(fail_sidecar=True), monkeypatch)
     with pytest.raises(l2.ExportError):
@@ -338,7 +300,6 @@ def test_remote_path_layout(tmp_path):
 
 # ------------------------------------------------- (f) raw survives -------
 def test_local_raw_is_never_deleted(wired):
-    wired.mount.mkdir()
     seg = make_segment(wired.root / "kalshi_depth" / "l2_kxbtc15m.jsonl")
     before = seg.read_bytes()
     l2.ship(str(seg), runner=FakeRunner())
@@ -356,7 +317,6 @@ def test_discover_skips_the_stage_dir(wired):
 
 # ------------------------------------------------- main()'s stdout contract
 def test_main_success_stdout_is_one_json_object(wired, capsys):
-    wired.mount.mkdir()
     make_roll(wired.root / "kalshi_depth" / "l2_kxbtc15m.jsonl.1.zst")
     rc = l2.main([])
     assert rc == 0
@@ -366,15 +326,18 @@ def test_main_success_stdout_is_one_json_object(wired, capsys):
     assert "SHIPPED" in cap.err
 
 
-def test_main_mount_down_is_loud(wired, capsys):
+def test_main_exits_0_without_consulting_any_mount(wired, capsys):
+    """Replacement for the removed mount-down test: with no /mnt/terabox
+    consulted at all, a tree that has nothing rolled reports ok and a tree
+    with a pending roll still ships through the PCS path."""
     make_roll(wired.root / "kalshi_depth" / "l2_kxbtc15m.jsonl.1.zst")
-    rc = l2.main([])
-    assert rc == 2
-    assert "TERABOX_MOUNT_DOWN" in capsys.readouterr().out
+    assert l2.main([]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["ok"] is True and doc["shipped"] == 1
+    assert len(verified_rows(wired.manifest)) == 1
 
 
 def test_dry_run_reports_without_touching_the_remote(wired, monkeypatch, capsys):
-    wired.mount.mkdir()
     seg = make_segment(wired.root / "kalshi_depth" / "l2_kxbtc15m.jsonl")
     rc = l2.main(["--dry-run"])
     assert rc == 0
@@ -385,7 +348,6 @@ def test_dry_run_reports_without_touching_the_remote(wired, monkeypatch, capsys)
 
 # ------------- (g) sidecar sha + hash-the-stream remote verify -------------
 def test_ship_ships_a_sidecar_and_verifies_the_remote_bytes(wired):
-    wired.mount.mkdir()
     seg = make_roll(wired.root / "kalshi_depth" / "l2_kxbtc15m.jsonl.1.zst")
     runner = FakeRunner()
     l2.ship(str(seg), runner=runner)
@@ -406,7 +368,6 @@ def test_ship_ships_a_sidecar_and_verifies_the_remote_bytes(wired):
 
 
 def test_same_size_remote_corruption_is_rejected(wired, monkeypatch):
-    wired.mount.mkdir()
     seg = make_segment(wired.root / "kalshi_depth" / "l2_kxbtc15m.jsonl")
     l2.ship(str(seg), runner=FakeRunner())         # the clean run is recorded
     before = verified_rows(wired.manifest)
@@ -422,7 +383,6 @@ def test_same_size_remote_corruption_is_rejected(wired, monkeypatch):
 def test_remote_verify_failure_is_loud(wired, monkeypatch):
     """A verify that cannot confirm the bytes is a loud failure, never a
     silent 'archived' row."""
-    wired.mount.mkdir()
     seg = make_segment(wired.root / "kalshi_depth" / "l2_kxbtc15m.jsonl")
     wired.bind_pcs(FakePCS(fail_verify=True), monkeypatch)
     with pytest.raises(l2.ExportError):
@@ -430,30 +390,13 @@ def test_remote_verify_failure_is_loud(wired, monkeypatch):
     assert verified_rows(wired.manifest) == []
 
 
-# --------- (h) 2026-12-05 fixes: ancestors, post-roll generations ----------
-def test_ensure_remote_dirs_creates_every_ancestor():
-    """One MKCOL of the leaf left l2_data/ and l2_data/kalshi/ uncreated, so
-    the first copy 404'd. The MKCOLs must go shallowest-first and cover every
-    parent, not only the deepest one."""
-    runner = FakeRunner()
-    l2.ensure_remote_dirs(
-        ["l2_data/kalshi/KXBTC15M/2026-12-04/book_kxbtc15m.jsonl.zst"], runner=runner)
-    mkdirs = [c[2] for c in runner.calls if c[:2] == ["rclone", "mkdir"]]
-    assert mkdirs == [
-        "terabox:l2_data",
-        "terabox:l2_data/kalshi",
-        "terabox:l2_data/kalshi/KXBTC15M",
-        "terabox:l2_data/kalshi/KXBTC15M/2026-12-04",
-    ], mkdirs
-
-
+# --------- (h) post-roll generations: each generation is its own object -----
 def test_a_new_roll_generation_of_the_same_path_ships_again(wired, monkeypatch):
     """The manifest key is (path, size), and retention writes a NEW generation
     per roll: generation .2 of the same path has its own bytes and its own
     size, so it must ship instead of being skipped by a path-only key. The
     snapshot proof is gone by design now (a rolled .zst is immutable), but the
     size must still be the object's own byte count."""
-    wired.mount.mkdir()
     gen1 = make_roll(wired.root / "kalshi_depth" / "trade_kxbtc15m.jsonl.1.zst")
     runner1 = FakeRunner()
     l2.ship(str(gen1), runner=runner1)
@@ -480,7 +423,6 @@ def test_a_roll_generation_is_never_recompressed(wired):
     verified, so the runner (where every zstd call goes) is asserted
     untouched. The proofs stay the decompressed-stream sha/lines and the
     byte-exact read-back, and the local generation is not touched."""
-    wired.mount.mkdir()
     seg = make_roll(wired.root / "poly_us" / "book_continuous.jsonl.1.zst")
     before = seg.read_bytes()
     runner = FakeRunner()
@@ -599,7 +541,6 @@ def test_the_perps_family_is_discovered_and_shipped(wired):
     or venue dir. Its ROLL GENERATIONS now ship: the carry tape lives at
     perps/forward/perps_forward_<date>.jsonl.<gen>.zst, and a live provenance
     .json is NOT shipped (a partial segment is never an archive object)."""
-    wired.mount.mkdir()
     tape = make_roll(wired.root / "perps" / "forward" /
                      "perps_forward_20261203.jsonl.1.zst", rows=4)
     make_perps_json(
@@ -631,7 +572,6 @@ def test_a_present_family_with_only_live_segments_is_not_a_defect(wired, capsys)
     """A venue directory with LIVE segments but nothing rolled yet is the
     normal young-tree state: it must NOT alert (nothing has rolled there), and
     the other families still ship."""
-    wired.mount.mkdir()
     (wired.root / "perps" / "forward").mkdir(parents=True)
     make_segment(wired.root / "perps" / "forward" /
                  "perps_forward_20261203.jsonl")
@@ -651,7 +591,6 @@ def test_unmatched_zst_under_a_venue_dir_is_a_wiring_defect(wired, capsys):
     (wired.root / "perps" / "forward").mkdir(parents=True)
     (wired.root / "perps" / "forward" /
      "perps_forward_20261203.jsonl.1.pre_intfix.zst").write_bytes(b"junk")
-    wired.mount.mkdir()
     rc = l2.main([])
     assert rc == 3
     doc = json.loads(capsys.readouterr().out)
@@ -664,7 +603,6 @@ def test_a_young_tree_with_nothing_rolled_is_not_a_defect(wired, capsys):
     """Nothing has rolled yet: the recorders are still appending to live
     segments. That is the normal steady state, so the run reports ok and skips
     nothing silently (the NO_SEGMENTS alert must NOT fire here)."""
-    wired.mount.mkdir()
     make_segment(wired.root / "kalshi_depth" / "book_kxbtc15m.jsonl")
     make_segment(wired.root / "perps" / "forward" /
                  "perps_forward_20261203.jsonl")
@@ -678,7 +616,6 @@ def test_a_young_tree_with_nothing_rolled_is_not_a_defect(wired, capsys):
 def test_no_family_guard_when_no_venue_dir_is_present(wired):
     """The guard is about a PRESENT directory with no segment. A tree with one
     venue dir and no perps tree is a legitimate run, not a wiring defect."""
-    wired.mount.mkdir()
     make_roll(wired.root / "kalshi_depth" / "book_kxbtc15m.jsonl.1.zst")
     assert l2.main([]) == 0
     assert len(verified_rows(wired.manifest)) == 1
@@ -730,7 +667,6 @@ def test_legacy_row_without_status_still_counts(wired):
 def test_main_reships_when_only_an_uploading_row_exists(wired, capsys):
     # the crash-window risk: the object landed but the completion row was lost,
     # so only the lock exists - the generation must re-ship, not be skipped.
-    wired.mount.mkdir()
     seg = make_roll(wired.root / "kalshi_depth" / "l2_kxbtc15m.jsonl.1.zst")
     _row_for(wired, seg, "uploading")
     assert l2.main([]) == 0
@@ -741,7 +677,6 @@ def test_main_reships_when_only_an_uploading_row_exists(wired, capsys):
 def test_sidecar_records_the_final_remote_basename(wired, monkeypatch):
     # the drift is only on the live-snapshot branch (staged "<name>.jsonl.zst"
     # vs remote "<name>.zst"), so it is exercised with the opt-in on
-    wired.mount.mkdir()
     monkeypatch.setenv(l2.SHIP_LIVE_SNAPSHOTS_ENV, "1")
     seg = make_segment(wired.root / "kalshi_depth" / "book_kxbtc15m.jsonl")
     l2.ship(str(seg), runner=FakeRunner())
@@ -764,7 +699,6 @@ def test_live_snapshot_is_not_discovered_by_default(wired, monkeypatch):
 
 def test_live_snapshot_is_not_shipped_by_default(wired, monkeypatch, capsys):
     monkeypatch.delenv(l2.SHIP_LIVE_SNAPSHOTS_ENV, raising=False)
-    wired.mount.mkdir()
     make_segment(wired.root / "kalshi_depth" / "book_kxbtc15m.jsonl")
     assert l2.main([]) == 0
     doc = json.loads(capsys.readouterr().out)
@@ -774,7 +708,6 @@ def test_live_snapshot_is_not_shipped_by_default(wired, monkeypatch, capsys):
 
 
 def test_live_snapshot_is_shipped_with_the_opt_in(wired, monkeypatch, capsys):
-    wired.mount.mkdir()
     monkeypatch.setenv(l2.SHIP_LIVE_SNAPSHOTS_ENV, "1")
     make_segment(wired.root / "kalshi_depth" / "book_kxbtc15m.jsonl")
     assert l2.main([]) == 0
@@ -787,7 +720,6 @@ def test_live_snapshot_is_shipped_with_the_opt_in(wired, monkeypatch, capsys):
 
 def test_a_roll_generation_is_always_shipped_by_default(wired, monkeypatch):
     monkeypatch.delenv(l2.SHIP_LIVE_SNAPSHOTS_ENV, raising=False)
-    wired.mount.mkdir()
     make_roll(wired.root / "kalshi_depth" / "book_kxbtc15m.jsonl.1.zst")
     assert l2.main([]) == 0
     assert len(verified_rows(wired.manifest)) == 1

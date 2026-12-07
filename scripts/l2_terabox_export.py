@@ -1,19 +1,23 @@
-"""Ship verified, compressed L2 segments to the Terabox network drive.
+"""Ship verified, compressed L2 segments to Terabox.
 
 Design fixed by the operator (2026-12-04): the LOCAL recorder stays the write
 path (fast, journaled, loud-failure-accounted) and THIS script is the export -
-it never writes to the mount on the recorder's behalf and never deletes a
+it never writes to the recorder's segments on its behalf and never deletes a
 local raw.
 
 Per file: compress with zstd into a local staging dir, verify the .zst restores
-byte-exact (streaming sha256 AND line count vs the raw), copy the .zst plus a
-<name>.zst.sha256 sidecar to l2_data/<venue>/<series>/<date>/ with rclone, and
-verify by hashing the bytes the drive hands back (the WebDAV remote has no
-checksum support, so a size-only check cannot catch a same-size corruption).
-Only then record the file in the local manifest as archived. The periodic
-bit-rot detector is rclone check --one-way --combined (see NEXT_SIGNALS.md). Every
-failure is loud (nonzero exit, an explicit message) and skips nothing
-silently: the scheduled job's alert path turns a failure into an alert.
+byte-exact (streaming sha256 AND line count vs the raw), upload the .zst plus
+a <name>.zst.sha256 sidecar to l2_data/<venue>/<series>/<date>/ through the
+DIRECT Terabox PCS API, and verify by downloading the bytes back and hashing
+them locally (a stored-hash answer cannot pass that check). Only then record
+the file in the local manifest as archived. Every failure is loud (nonzero
+exit, an explicit message) and skips nothing silently: the scheduled job's
+alert path turns a failure into an alert.
+
+The only upload/read path is terabox_pcs_upload (locateupload -> precreate ->
+superfile2 -> create, with the FULL 128-char JsToken). The Alist WebDAV/rclone
+path was removed 2026-12-07 because it is broken (JsToken never set by Init,
+errno -7 not auto-refreshed, rclone returns 404/405).
 
 Usage:
     python3 scripts/l2_terabox_export.py            # ship everything new
@@ -28,7 +32,6 @@ import subprocess
 import sys
 import time
 
-MOUNT = "/mnt/terabox"
 LOCAL_ROOT = "/tmp/opencode/collected"
 STAGE_ROOT = os.path.join(LOCAL_ROOT, "terabox_stage")
 MANIFEST = os.path.join(STAGE_ROOT, "manifest.jsonl")
@@ -37,7 +40,6 @@ MANIFEST = os.path.join(STAGE_ROOT, "manifest.jsonl")
 # "nothing immutable to archive" rather than the NO_SEGMENTS_MATCHED wiring
 # defect, which would cry wiring where the truth is a non-immutable source.
 LAST_MUTATING: list = []
-RCLONE_REMOTE = "terabox"
 REMOTE_ROOT = "l2_data"
 ZSTD = "zstd"
 
@@ -124,30 +126,8 @@ def segment_series(name):
 
 
 class ExportError(RuntimeError):
-    """Any condition that must be loud: a mount that is down, an unverified
-    compressed copy, a failed or unconfirmed remote copy."""
-
-
-def mount_ok(mount=MOUNT):
-    """True when the mount is present AND writable. A read-only or missing
-    mount is a loud failure, never a silent skip."""
-    if not os.path.isdir(mount):
-        return False
-    probe = os.path.join(mount, ".terabox_write_probe")
-    try:
-        with open(probe, "w") as f:
-            f.write("probe\n")
-        with open(probe) as f:
-            if f.read() != "probe\n":
-                return False
-        os.unlink(probe)
-        return True
-    except OSError:
-        try:
-            os.unlink(probe)
-        except OSError:
-            pass
-        return False
+    """Any condition that must be loud: an unverified compressed copy, a
+    failed or unconfirmed remote copy."""
 
 
 def sha256_and_lines(path, chunk=1 << 20):
@@ -354,143 +334,14 @@ def _append_row(manifest, row):
 
 
 def _run(argv, dry=False):
-    """Every external command goes through here so tests can stub it."""
+    """Every external command goes through here so tests can stub it. The
+    only external command left is zstd: the upload and the read-back are
+    direct PCS API calls (terabox_pcs_upload), never a network mount."""
     if dry:
         print("DRY " + " ".join(argv))
         return 0, ""
-    if argv[:2] == ["rclone", "cat"]:
-        # binary-safe: the remote verify hashes the streamed .zst bytes
-        proc = subprocess.run(argv, capture_output=True, timeout=1800)
-        return proc.returncode, proc.stdout or b""
     proc = subprocess.run(argv, capture_output=True, text=True, timeout=1800)
     return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
-
-
-def remote_sha256(rel, runner=_run, dry=False):
-    """Full-stream sha256 of the .zst AS THE DRIVE RETURNS IT, for objects
-    small enough to read in one stream (<= RANGED_VERIFY_THRESHOLD)."""
-    rc, out = runner(["rclone", "cat", "%s:%s" % (RCLONE_REMOTE, rel)], dry=dry)
-    if dry:
-        return ""
-    if rc != 0:
-        raise ExportError("rclone cat failed rc=%d for %s" % (rc, rel))
-    data = out if isinstance(out, bytes) else out.encode()
-    return hashlib.sha256(data).hexdigest()
-
-
-# Measured 2026-12-06, and it is the reason ranged verification exists: a
-# full-stream `rclone cat` of the drive's 93,898,389-byte object returned
-# 71,299,072 bytes, EXIT 0, with an EMPTY stderr. A verification that hashes a
-# silently truncated stream certifies a partial object - the worst failure mode
-# this export could have. Above this size the export verifies by RANGES (head
-# and tail, byte-exact against the local source) and refuses to certify any
-# range read that comes back short.
-RANGED_VERIFY_THRESHOLD = 8 * 1024 * 1024
-RANGED_VERIFY_HEAD = 1 * 1024 * 1024
-RANGED_VERIFY_TAIL = 4 * 1024 * 1024
-
-
-def remote_size(rel, runner=_run, dry=False):
-    """The drive's own size for rel (rclone ls), or None when unavailable."""
-    rc, out = runner(["rclone", "ls", "%s:%s" % (RCLONE_REMOTE, rel)], dry=dry)
-    if dry:
-        return None
-    if rc != 0 or not out:
-        return None
-    parts = out.strip().split()
-    try:
-        return int(parts[0])
-    except (IndexError, ValueError):
-        return None
-
-
-def _rclone_range(rel, offset, count, runner=_run, dry=False):
-    """A bounded byte range off the drive, or None. rclone supports
-    --offset/--count on cat (negative offset counts from the end)."""
-    args = ["rclone", "cat", "--offset", str(offset), "--count", str(count),
-            "%s:%s" % (RCLONE_REMOTE, rel)]
-    rc, out = runner(args, dry=dry)
-    if dry:
-        return b""
-    if rc != 0:
-        raise ExportError("rclone cat --offset %s --count %d failed rc=%d for %s"
-                          % (offset, count, rc, rel))
-    return out if isinstance(out, bytes) else out.encode()
-
-
-def _read_local(local_path):
-    """The local object's bytes (read once; a roll generation is small enough
-    that this is cheaper than a second stat)."""
-    with open(local_path, "rb") as f:
-        return f.read()
-
-
-def verify_remote_object(rel, local_path, size, runner=_run, dry=False):
-    """Proof that the drive holds the object we shipped. Returns a dict of the
-    checks performed, and RAISES on any mismatch or any short read.
-
-    Below the threshold this is the full-stream sha256 (the strongest proof).
-    Above it - where a full stream can silently truncate - it is size + a
-    byte-exact head range + a byte-exact tail range against the local source.
-    A range read that is short is a FAILURE, never a partial pass.
-    """
-    if dry:
-        return {"mode": "dry"}
-    if size <= RANGED_VERIFY_THRESHOLD:
-        got = remote_sha256(rel, runner=runner)
-        with open(local_path, "rb") as f:
-            want = hashlib.sha256(f.read()).hexdigest()
-        if got != want:
-            raise ExportError("read-back hash mismatch for %s (drive %s != local %s)"
-                             % (rel, got[:12], want[:12]))
-        return {"mode": "full", "sha256": got, "bytes": size}
-
-    rsize = remote_size(rel, runner=runner)
-    if rsize is None or rsize != size:
-        raise ExportError("remote size mismatch for %s (drive %s != local %d)"
-                          % (rel, rsize, size))
-    local = _read_local(local_path)
-    head = _rclone_range(rel, 0, RANGED_VERIFY_HEAD, runner=runner)
-    if len(head) != RANGED_VERIFY_HEAD or head != local[:RANGED_VERIFY_HEAD]:
-        raise ExportError("head range mismatch for %s (got %d bytes)"
-                          % (rel, len(head)))
-    tail = _rclone_range(rel, -RANGED_VERIFY_TAIL, RANGED_VERIFY_TAIL, runner=runner)
-    want_tail = local[-RANGED_VERIFY_TAIL:]
-    if len(tail) != RANGED_VERIFY_TAIL or tail != want_tail:
-        raise ExportError("tail range mismatch for %s (got %d bytes)"
-                          % (rel, len(tail)))
-    return {"mode": "ranged", "bytes": rsize,
-            "head_sha256": hashlib.sha256(head).hexdigest(),
-            "tail_sha256": hashlib.sha256(tail).hexdigest()}
-
-
-def _ancestor_dirs(rel):
-    """Every ancestor directory of a remote path, shallowest first."""
-    parts = rel.split("/")[:-1]
-    return ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
-
-
-def ensure_remote_dirs(rel_paths, runner=_run):
-    """Create EVERY parent directory of every path, shallowest first. A single
-    MKCOL of the deepest dir is not enough: Alist's WebDAV (via rclone
-    mkParentDir) returns 404/409 on a missing or already-present ancestor, and
-    only creating the leaf left l2_data/ and l2_data/kalshi/ uncreated.
-
-    409 Conflict means "directory already exists" (Alist does not treat MKCOL
-    on an existing dir as idempotent) and is treated as success. A 404 is NOT
-    existence: it is the expired-session/JsToken signature that blocks the
-    write path, and guessing it away would turn a blocked ship into a silent
-    success. Every other mkdir failure is a loud WARNING, and the per-file
-    remote sha verification is what actually fails a bad ship (rule: a
-    recorded archive that did not land is a false claim about the future).
-    """
-    dirs = set()
-    for rel in rel_paths:
-        dirs.update(_ancestor_dirs(rel))
-    for rel_dir in sorted(dirs):
-        rc, out = runner(["rclone", "mkdir", "%s:%s" % (RCLONE_REMOTE, rel_dir)], dry=False)
-        if rc != 0 and "409 Conflict" not in out:
-            print("WARNING: mkdir failed rc=%d %s: %s" % (rc, rel_dir, out.strip()[:200]))
 
 
 def _snapshot_copy(src, dst, size, chunk=1 << 20):
@@ -509,7 +360,7 @@ def _snapshot_copy(src, dst, size, chunk=1 << 20):
             left -= len(b)
 
 
-def ship(local_path, dry=False, runner=_run, mount=MOUNT, stage=STAGE_ROOT,
+def ship(local_path, dry=False, runner=_run, stage=STAGE_ROOT,
          manifest=MANIFEST):
     """Compress, verify, copy, verify remotely, record. Returns the remote
     path, or raises ExportError (loud) on any failure. The local raw is NEVER
@@ -564,17 +415,13 @@ def ship(local_path, dry=False, runner=_run, mount=MOUNT, stage=STAGE_ROOT,
                 % (name, zst_sha[:12], zst_lines, raw_sha[:12], raw_lines))
         os.unlink(snap)  # the staged snapshot is a duplicate, not evidence
 
-    # Pre-create the remote directory (and every ancestor) to avoid 409/404
-    # from mkParentDir when Alist's WebDAV rejects MKCOL on an existing or
-    # missing directory. --transfers 1 serialises the upload: the WebDAV
-    # backend's concurrent mkdir is what produced the 409 storms.
-    ensure_remote_dirs([rel], runner=runner)
-
-    # PRIMARY UPLOAD PATH: direct Terabox PCS API. The Alist WebDAV/rclone
-    # path is broken (JsToken never set by Init, errno -7 not auto-refreshed,
-    # rclone returns 404/405). scripts/terabox_pcs_upload.py extracts the
-    # FULL 128-char JsToken from www.terabox.com/main and uploads via
-    # locateupload -> precreate -> superfile2 -> create, returning the MD5.
+    # THE ONLY UPLOAD PATH: the direct Terabox PCS API. The removed Alist
+    # WebDAV/rclone path was broken (JsToken never set by Init, errno -7 not
+    # auto-refreshed, rclone returns 404/405), and the PCS API's precreate
+    # creates the parent directory itself, so there is no mkdir leg.
+    # scripts/terabox_pcs_upload.py extracts the FULL 128-char JsToken from
+    # www.terabox.com/main and uploads via locateupload -> precreate ->
+    # superfile2 -> create, returning the MD5.
     zst_sha = sha256_file(zst)
     # S-8: a MUTATING object ships under a content-addressed name, so each
     # distinct snapshot is its own immutable object and a verified row can
@@ -774,9 +621,9 @@ def main(argv=None):
                     help="one pass (the default; the scheduled job's shape)")
     args = ap.parse_args(argv)
 
-    if not args.dry_run and not mount_ok():
-        print("TERABOX_MOUNT_DOWN %s is not mounted or not writable" % MOUNT)
-        return 2
+    # No mount is consulted: the direct PCS API is the only path, and a PCS
+    # failure fails per-file inside ship() (loud, exit 1) rather than being
+    # pre-guessed here.
 
     done = archived_names()
     all_segments = discover()
