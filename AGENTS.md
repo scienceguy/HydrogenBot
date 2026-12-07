@@ -121,6 +121,21 @@ After each edit: the relevant ASCII check and focused tests. Before each commit:
 .venv/bin/python scripts/verify_operators.py     # NO --all; reads the STAGED diff
 ```
 
+**PRE-FLIGHT BEFORE COMMITTING (the Orchestrator's rectify-first path).** Stage the candidate, then
+run `python3 tools/preflight_commit.py`. It runs every check the `.githooks/pre-commit` hook runs
+- the author spelling guard, the secret-filename block, the content scan, gitleaks, the four
+source gates, `verify_review_marked` (the NH3 markers AND the money-path test requirement),
+`check_tmp_writes` and the oversized-file guard - against the same STAGED diff in the same order,
+and prints each failure with its remedy. A clean run means the hook should pass. It delegates to
+the hook's own scripts rather than reimplementing them, so it can never become a second opinion.
+Rectify the CODE, never the gate: `--no-verify` is not a path this repo has.
+The two rules that cost the most cycles to learn, written down here so they are discoverable:
+  * NH3's `# reviewed: <why>` marker goes ON THE NEW `if` LINE. A marker on the following `return`
+    line is invisible to the gate (measured: three rejections on one commit before the placement
+    was right).
+  * verify_review_marked ALSO requires that a money-path diff carry a test that references the
+    changed function, so add or update the test BEFORE staging, not after the rejection.
+
 - `verify_operators.py` reads `git diff --cached`; the Orchestrator stages the
   candidate, then runs it. Lanes never stage.
 - Use a focused suite while iterating; do not claim full readiness without a
