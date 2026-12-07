@@ -63,11 +63,30 @@
 #     tests/test_hydrogenbot_units.py PENDING_LIVE_INSTALL).
 
 # The live kalshi dry unit's environment: its restart output.
-kalshi-dry    d6d108ddd3064afe    pid:hydrogenbot-kalshi-dry.service
+# RE-PIN 2026-12-07 (see TASK note below): d6d108ddd3064afe was the value
+# installed into /etc/.../kalshi-dry.service.d/control.conf at 2026-12-05
+# 02:30:54, i.e. against the pre-restart config. INFERENCE, from two facts:
+# (1) that same value appears in the references row added at d24c832
+# (2026-12-06 13:01), and (2) a047a7a landed 2026-12-06 10:53, before d24c832,
+# so a recompute AT d24c832 would already have produced 0126957d08a132ec -
+# hence the row carries the older /etc value rather than a fresh recompute.
+# Attributed mover: a047a7a (2026-12-06
+# 10:53:56, "S-7: the WS market-data stream starts in dry AND live"), the last
+# of THREE config-changing commits since that pin (801d716 2026-12-05 22:42,
+# 963462f 2026-12-06 06:55, a047a7a); every tree a047a7a..c546ead hashes to
+# 0126957d08a132ec from the live pid. Measured chain (live pid 4068056):
+# cafd73b 01a762145471eb32 -> 801d716 1713b46d65e3401c -> 963462f
+# 73aede28e2e354b6 -> a047a7a..c546ead 0126957d08a132ec.
+kalshi-dry   0126957d08a132ec    pid:hydrogenbot-kalshi-dry.service
 
 # The live poly-us dry unit's environment (its POLYMARKET_* credentials are
 # hash-neutral: config_hash() drops key/secret-bearing names).
-poly-us-dry   81414270acb78495    pid:hydrogenbot-poly-us-dry.service
+# Same attribution for the poly-us dry unit (live pid 1277600): chain
+# cafd73b 88f6c6a66a3c2ac2 -> 801d716 b079c6e9d1e9e22b -> 963462f
+# c61df7bccade233a -> a047a7a..c546ead 5d0a1fa795160086, so the attributed
+# commit is again a047a7a (2026-12-06 10:53:56). The old pin 81414270acb78495
+# was the /etc control.conf value installed 2026-12-05 02:30:54.
+poly-us-dry   5d0a1fa795160086    pid:hydrogenbot-poly-us-dry.service
 
 # The pin shipped in deploy/dropins/hydrogenbot-job-bridge.service/
 # zz-config-hash.conf, equal to the pure repo .env baseline. This is the only
