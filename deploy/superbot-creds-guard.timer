@@ -1,0 +1,16 @@
+[Unit]
+Description=Run the HydrogenBot n8n credential guard every 15 minutes
+
+[Timer]
+# OnCalendar, not OnUnitActiveSec: the monotonic form was measured arming its
+# next elapse ~2 weeks out (systemctl show -> next_elapse=2w1d2h35m) while
+# firing only every ~5 min (see deploy/hydrogenbot-jobs.timer for that
+# measurement). Wall-clock 15-minute ticks are the whole schedule.
+# 00/15 in the minute field means minute 0, 15, 30 and 45 of every hour.
+OnCalendar=*-*-* *:00/15:00
+Unit=superbot-creds-guard.service
+Persistent=true
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

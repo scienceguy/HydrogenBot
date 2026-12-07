@@ -1,0 +1,26 @@
+[Unit]
+Description=HydrogenBot n8n credential guard (recreate deleted n8n credentials)
+Documentation=file:/tmp/opencode/HydrogenBot/scripts/n8n_creds_guard.sh
+After=network-online.target
+# The guard writes only to the local n8n credential store (~/.n8n/database.sqlite)
+# from the ~/.secrets/bw mirror. It is not on any trading path and it places no
+# venue order, so it carries no live-order gate. It is documented idempotent:
+# repeated runs create no duplicates and never change an existing credential id.
+# Start limiting is disabled for the same reason as hydrogenbot-jobs.service: a
+# oneshot that is hit repeatedly must not crash-loop into a permanently dead unit
+# (measured 2026-12-05, 'start-limit-hit' on the jobs plane).
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+WorkingDirectory=/tmp/opencode/HydrogenBot
+Environment=PYTHONPATH=/tmp/opencode/HydrogenBot
+ExecStart=/tmp/opencode/HydrogenBot/scripts/n8n_creds_guard.sh
+TimeoutStartSec=300
+Nice=10
+IOSchedulingClass=best-effort
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
