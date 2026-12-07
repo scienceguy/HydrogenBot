@@ -2627,6 +2627,27 @@ class PolyUSPaperTrader:
                 except Exception as e:
                     log.debug("ML gate skipped for %s: %s", slug, type(e).__name__)
 
+        # The fallback branch has no model of its own (R6): its price is the
+        # venue's DISPLAYED quote, a level no BBO backs. A probability is
+        # therefore either the model's own number or nothing at all - never a
+        # substitute. Two consequences, both measured on the live unit:
+        #   * cv_edge is None (no strike/spot/vol => the market cannot be
+        #     scored): the candidate is REFUSED here rather than emitted, because
+        #     the A2 re-check reads a missing ref_prob as 0.0 and would refuse
+        #     it by construction (net_edge = (0 - fill_price) * 100 = -9x
+        #     cents). Refusing is the honest form of that same outcome.
+        #   * cv_edge is present: ref_prob is the model's own probability of the
+        #     chosen side, via _own_side_prob, exactly as the BBO-backed branch
+        #     computes it, so A2 judges the displayed quote against a real
+        #     number instead of against zero.
+        if cv_edge is None:
+            log.info(
+                "Fallback refusal %s: no model probability (cv_edge absent) - "
+                "only the displayed quote is available and no BBO backs it",
+                slug,
+            )
+            return None
+
         return {
             "slug": slug,
             "question": market.get("question", slug),
@@ -2639,6 +2660,10 @@ class PolyUSPaperTrader:
             "end_date": end_date,
             "hours_left": hours_left,
             "event_slug": event_slug,
+            # The model's Up/long probability, mapped onto our side; see
+            # _own_side_prob. Missing before, so every fallback candidate died
+            # in the A2 re-check with side_prob=0.0000.
+            "ref_prob": _own_side_prob(cv_edge["ref_prob"], side),
             "source": "fallback",
         }
 
