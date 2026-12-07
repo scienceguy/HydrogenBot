@@ -28,6 +28,17 @@ cat > "$HOOK_FILE" << 'HOOK_EOF'
 
 STAGED=$(git diff --cached --name-only)
 
+# --- 0. Author spelling guard (S-23) ------------------------------------------
+# The whole commit path verified diff sha256, gates, base HEAD, remote read,
+# fast-forward and post-push equality, and never read user.name; 22 typo
+# authors got through anyway (measured: git log --format='%an' b27fed4..HEAD).
+# This is a spelling check on the next commit's AUTHOR, before it exists.
+if ! python3 "$(git rev-parse --show-toplevel)/scripts/verify_author.py"; then
+    echo "ERROR: commit author is not the Orchestrator identity (spelling guard)"
+    echo "       Fix it: git config user.name kalshi_deebbot"
+    exit 1
+fi
+
 # --- 1. Filename block -------------------------------------------------------
 for f in $STAGED; do
     case "$f" in
