@@ -303,6 +303,35 @@ class TestTickBusFreshnessAndHealth:
         assert bus.get_atr("BTC") is None
         assert bus.get_sigma("BTC") is None
 
+    def test_public_get_atr_and_get_sigma_accessors_delegate(self):
+        # D-A fix: gates.py calls tick_bus.get_atr/get_sigma at MODULE level.
+        # Before the shims those names did not exist, so the bus path silently
+        # fell through to the legacy feed - a degradation that looks like success.
+        bus = TickBus(symbols=["BTC"])
+        bus._snapshots["BTC"] = Snapshot(
+            symbol="BTC", price=50000.0, atr=10.0, sigma_per_min=0.01,
+            staleness_flag=False,
+        )
+        with patch("tick_bus.get_tick_bus", return_value=bus):
+            assert tick_bus.get_atr("BTC") == 10.0
+            assert tick_bus.get_sigma("BTC") == 0.01
+            # Lower-case is the method's own normalisation, not the shim's.
+            assert tick_bus.get_atr("btc") == 10.0
+        # A stale snapshot yields None under the method's own contract.
+        bus._snapshots["BTC"] = Snapshot(
+            symbol="BTC", price=50000.0, atr=10.0, sigma_per_min=0.01,
+            staleness_flag=True,
+        )
+        with patch("tick_bus.get_tick_bus", return_value=bus):
+            assert tick_bus.get_atr("BTC") is None
+            assert tick_bus.get_sigma("BTC") is None
+        # No snapshot at all (warm-up / bus not started) is None too, which is
+        # gates.py's documented legacy-fallback path, not an error.
+        bus._snapshots.clear()
+        with patch("tick_bus.get_tick_bus", return_value=bus):
+            assert tick_bus.get_atr("BTC") is None
+            assert tick_bus.get_sigma("BTC") is None
+
     def test_stale_venues_are_excluded_from_median(self):
         bus = TickBus(symbols=["BTC"])
         now = time.monotonic()

@@ -874,3 +874,24 @@ def spot_with_age(symbol: str) -> tuple[Optional[float], Optional[float]]:
     """Compatibility: H6 interface - latest WS tick and its age."""
     bus = get_tick_bus()
     return bus.get_snapshot_with_age(symbol.upper())
+
+
+def get_atr(symbol: str) -> Optional[float]:
+    """Compatibility: ATR from a FRESH tick bus snapshot, or None.
+
+    D-A: gates.py:221/258 call these at MODULE level, and before these shims
+    existed the name was absent - so the bus path silently fell through to the
+    legacy klines feed, a degradation that looks like success. The staleness
+    contract is the method's own: a stale snapshot returns None.
+    """
+    bus = get_tick_bus()
+    return bus.get_atr(symbol.upper())
+
+
+def get_sigma(symbol: str) -> Optional[float]:
+    """Compatibility: per-minute sigma from a FRESH snapshot, or None.
+
+    Same call-shape fix and the same staleness contract as get_atr above.
+    """
+    bus = get_tick_bus()
+    return bus.get_sigma(symbol.upper())
