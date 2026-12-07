@@ -753,8 +753,12 @@ def check_pillar_7_poly_e2e(db) -> tuple:
             "outcomePrices": ["0.05", "0.95"],
             "assetPriceTerms": {
                 "asset": {"symbol": "BTC"},
-                # NO_ONLY: strike far above spot so the model favours Down.
-                "strike": {"value": 200000},
+                # NO_ONLY: strike above spot so the model favours Down, but
+                # INSIDE the S-5 3.00-sigma entry cushion - 200000 was 66.21
+                # sigma, so the ladder prune dropped the only row before sizing
+                # and the pillar could never book (measured 2026-12-07). 102500
+                # is 2.36 sigma: inside the cushion and above the 1.80 z-gate.
+                "strike": {"value": 102500},
                 "windowEnd": window_iso,
                 "marketType": "ASSET_PRICE_MARKET_TYPE_ABOVE_BELOW",
             },
