@@ -88,10 +88,28 @@ _ws_lock = threading.Lock()
 _ws_started = False
 
 
-def _ws_price(symbol: str) -> Optional[float]:
-    """Return the freshest WS price for `symbol`, or None if stale/absent."""
+def _ws_key(venue: str, symbol: str) -> str:
+    """Cache key carrying the venue: one key per (venue, symbol).
+
+    A single symbol key shared by the Binance, Coinbase and RedStone loops is
+    last-writer-wins, so a Coinbase print could overwrite the Binance fast
+    price and the Coinbase reference (coinbase_reference.read_pair) would then
+    compare a venue against itself: a spoofed fast feed reads as zero
+    divergence. shortcut: only the three venues this file streams are keyed;
+    a fourth feed must pass its own venue name or it lands on "binance".
+    """
+    return f"{venue.upper()}:{symbol.upper()}"
+
+
+def _ws_entry(venue: str, symbol: str):
+    """(price, monotonic_ts) for one venue+symbol, or None. Caller holds no lock."""
     with _ws_lock:
-        entry = _ws_prices.get(symbol.upper())
+        return _ws_prices.get(_ws_key(venue, symbol))
+
+
+def _ws_price(symbol: str, venue: str = "binance") -> Optional[float]:
+    """Return the freshest WS price for `symbol`, or None if stale/absent."""
+    entry = _ws_entry(venue, symbol)
     if not entry:
         return None
     price, ts = entry
@@ -100,28 +118,30 @@ def _ws_price(symbol: str) -> Optional[float]:
     return price
 
 
-def spot_with_age(symbol: str) -> tuple[Optional[float], Optional[float]]:
+def spot_with_age(symbol: str, venue: str = "binance") -> tuple[Optional[float], Optional[float]]:
     """H6: latest WS tick and its age in seconds, regardless of staleness.
 
     Returns (price, age) from the live stream, or (None, None) if the symbol
     has never ticked. Callers choose their own maximum age — the guard needs
-    sub-second freshness, the slow loop tolerates more.
+    sub-second freshness, the slow loop tolerates more. `venue` selects the
+    feed (default "binance" = the fast price the entry path trades on).
     """
-    with _ws_lock:
-        entry = _ws_prices.get(symbol.upper())
+    entry = _ws_entry(venue, symbol)
     if not entry:
         return None, None
     price, ts = entry
     return price, max(0.0, time.monotonic() - ts)
 
 
-def _ws_set(symbol: str, price: float) -> None:
+def _ws_set(symbol: str, price: float, venue: str = "binance") -> None:
     now = time.monotonic()
     with _ws_lock:
-        _ws_prices[symbol.upper()] = (price, now)
         base = _base_asset(symbol)
+        keys = {symbol.upper()}
         if base and base != symbol.upper():
-            _ws_prices[base] = (price, now)
+            keys.add(base)
+        for key_symbol in keys:
+            _ws_prices[_ws_key(venue, key_symbol)] = (price, now)
         # Periodic cleanup: evict entries stale > 2x threshold to prevent unbounded growth
         stale_cutoff = now - _WS_STALE_SECONDS * 2
         # Build filtered dict first, then swap
@@ -248,7 +268,7 @@ async def _coinbase_ws_async(url: str, subscribe: dict) -> None:
                             sym = t.get("product_id", "").replace("-USD", "")
                             px = t.get("price")
                             if sym and px is not None:
-                                _ws_set(sym, float(px))
+                                _ws_set(sym, float(px), venue="coinbase")
             except Exception:
                 continue
 
@@ -313,7 +333,7 @@ async def _redstone_ws_async(url: str, headers: dict, subscribe: dict) -> None:
                 sym = msg.get("dataPackageId")
                 px = msg.get("value")
                 if sym and px is not None:
-                    _ws_set(sym, float(px))
+                    _ws_set(sym, float(px), venue="redstone")
             except Exception:
                 continue
 
