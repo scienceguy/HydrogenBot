@@ -58,7 +58,10 @@ def test_operator_checklist_uses_the_same_port():
 # operator checklist is pinned to 18712 by test_operator_checklist_uses_the_
 # same_port above).
 ACTIVE_GLOBS = ("*.py", "*.json")
-GUARD_FILES = {"tests/test_job_bridge_port.py", "tests/test_hydrogenbot_units.py"}
+# Eta 2026-12-05: test_n8n_workflow_parity.py is also a guard - it asserts the
+# repo's n8n workflow JSONs contain no reference to the dead port.
+GUARD_FILES = {"tests/test_job_bridge_port.py", "tests/test_hydrogenbot_units.py",
+               "tests/test_n8n_workflow_parity.py"}
 
 
 def test_deprecated_port_not_an_active_config_or_workflow_target():
