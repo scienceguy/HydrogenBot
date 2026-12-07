@@ -250,7 +250,7 @@ class TestTickBusBinanceSubscription:
             asyncio.run(bus._binance_feed_task())
 
         assert attempted == [
-            "wss://data-stream.binance.vision/ws?streams="
+            "wss://data-stream.binance.vision/stream?streams="
             "btcusdt@bookTicker/btcusdt@aggTrade/"
             "ethusdt@bookTicker/ethusdt@aggTrade/"
             "solusd@bookTicker/solusd@aggTrade"

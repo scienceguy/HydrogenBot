@@ -259,7 +259,12 @@ class TickBus:
             for s in self.symbols
         ]
         streams = "/".join(f"{s}@bookTicker/{s}@aggTrade" for s in sym_streams)
-        url = f"{BINANCE_WS_URL}?streams={streams}"
+        # Combined streams live at /stream?streams=... (Binance docs: "Raw streams
+        # are accessed at /ws/<streamName>; Combined streams are accessed at
+        # /stream?streams=<streamName1>/<streamName2>/..."). Normalizing the same
+        # way binance_feed.py does keeps a /ws (or /stream) env override working.
+        ws_base = BINANCE_WS_URL.rstrip("/").removesuffix("/ws").removesuffix("/stream")
+        url = f"{ws_base}/stream?streams={streams}"
 
         venue_state = self._venue_states["binance"]
         backoff = 2.0
