@@ -51,16 +51,61 @@ def published_files() -> list:
     return [l for l in out.splitlines() if l.strip()]
 
 
+def _code_strings(py_text: str) -> list:
+    """Every string literal in a .py file EXCEPT docstrings.
+
+    MEASURED 2026-12-07, and it is a false positive my own first version produced:
+    scripts/job_bridge.py's docstring documents a route as
+    "scripts/n8n_coordination.py" while the module it imports is at the repo ROOT
+    (job_bridge.py:51 `import n8n_coordination`, and n8n_coordination.py exists at
+    the root in both trees). Reading the raw file made the documented path look
+    like an executable dependency and the tool reported a gap that does not exist.
+    A gate that invents a defect is worse than one that misses one, so the scan
+    reads CODE (string constants that are not docstrings) and never prose.
+    """
+    import ast
+    out = []
+    try:
+        tree = ast.parse(py_text)
+    except SyntaxError:
+        return out
+    skip = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef,
+                             ast.ClassDef)):
+            body = getattr(node, "body", [])
+            if body and isinstance(body[0], ast.Expr) and \
+                    isinstance(body[0].value, ast.Constant) and \
+                    isinstance(body[0].value.value, str):
+                skip.add(id(body[0].value))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) \
+                and id(node) not in skip:
+            out.append(node.value)
+    return out
+
+
 def referenced_paths(published: list) -> dict:
-    """path -> the published files that mention it (only .py callers: a path named
-    in prose is a documentation claim, not an executable dependency)."""
+    """path -> the published files that reference it in CODE (only .py callers:
+    a path named in prose is a documentation claim, not an executable
+    dependency - and a documented path that does not exist is a doc bug, not a
+    missing module)."""
     refs = {}
+    # SELF-EXEMPTION, documented rather than hidden: this gate's own test file
+    # builds synthetic trees (tools/a.py, scripts/helper.py) to test the gate's
+    # LOGIC, and those fixture strings are "code references to paths that do not
+    # exist" - so scanning the test would make the gate fail on its own fixtures.
+    # A gate that fails on its own tests is a broken gate; the exemption is the
+    # minimum that keeps the gate honest about the REPO rather than about itself.
+    exempt = {str(Path(__file__).relative_to(REPO)),
+              "tests/test_published_import_check.py"}
     for p in published:
-        if not p.endswith(".py"):
+        if not p.endswith(".py") or p in exempt:
             continue
         text = _git("show", "HEAD:%s" % p)
-        for m in PATH_RE.finditer(text):
-            refs.setdefault(m.group(1), set()).add(p)
+        for s in _code_strings(text):
+            for m in PATH_RE.finditer(s):
+                refs.setdefault(m.group(1), set()).add(p)
     return refs
 
 

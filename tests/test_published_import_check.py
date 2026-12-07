@@ -24,11 +24,10 @@ def _pub(files, bodies):
 def test_a_published_py_referencing_an_untracked_path_is_a_gap():
     """The whole defect class in one assertion: the path is in the working tree
     (os.path.exists) but NOT in the published tree (ls-tree)."""
-    pub = _pub(["tools/a.py"], {"show HEAD:tools/a.py": "run scripts/helper.py"})
-    with patch.object(pic, "_git", side_effect=lambda *a: pub.get(" ".join(a), "")), \
-         patch.object(pic.Path if False else pic, "REPO", Path("/tmp")), \
-         patch("os.path.exists", return_value=True):
-        # PATH_RE matches scripts/helper.py from the body above
+    pub = _pub(["tools/a.py"], {"show HEAD:tools/a.py": "CMD = 'run scripts/helper.py'"})
+    with patch.object(pic, "_git", side_effect=lambda *a: pub.get(" ".join(a), "")):
+        # Only CODE strings are scanned (docstrings are skipped), so the
+        # referenced path lives in an assignment rather than in prose.
         refs = pic.referenced_paths(["tools/a.py"])
     assert "scripts/helper.py" in refs, refs
 
