@@ -15,6 +15,9 @@ ALLOWED_BASENAMES = {
     "AGENTS.md",
     "check_tmp_writes.py",
     "test_tmp_constraint.py",
+    # The guard's own test must quote the strings the guard blocks, so it is
+    # exempt by basename - mirroring the module's own set.
+    "test_check_tmp_writes.py",
 }
 
 # Patterns indicating a WRITE path targeting /tmp (not just a mention).
@@ -149,3 +152,32 @@ def test_non_tmp_reference_ok():
         # The WRITE_PATTERNS all look for open(/tmp, Path(/tmp, etc. or shell redirects.
         # A plain comment "# /tmp" should not trigger any pattern.
         assert len(violations) == 0, f"Expected 0 violations for clean comment, got {violations}"
+
+def test_the_approved_scratch_prefix_is_not_flagged():
+    """The docstring says temp files go to $TMPDIR or to /tmp/opencode, never
+    bare /tmp - so a literal /tmp/opencode path is APPROVED and must not be
+    flagged. Measured 2026-12-07: the original patterns rejected it, which
+    rejected the first draft of a preservation tool and would have rejected any
+    future edit to the eight tracked files carrying that literal. A gate that
+    rejects what its own docstring approves teaches the reader to work around
+    it, so this test pins the policy the docstring states."""
+    approved = [
+        'Path("/tmp/opencode/collected/x")',
+        'open("/tmp/opencode/x.jsonl")',
+        'x = Path("/tmp/opencode/a/b")',
+        "open('/tmp/opencode/collected/t.jsonl')",
+        'os.path.join("/tmp/opencode", "a")',
+        'tempfile.NamedTemporaryFile(dir="/tmp/opencode")',
+    ]
+    for line in approved:
+        assert not check_file("f.py", [line]), line
+
+
+def test_a_bare_tmp_path_is_still_flagged():
+    """The other half of the policy: a literal bare /tmp path remains blocked."""
+    blocked = [
+        'Path("/tmp/other/x")',
+        'open("/tmp/x")',
+    ]
+    for line in blocked:
+        assert check_file("f.py", [line]), line
