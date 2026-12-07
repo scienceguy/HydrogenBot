@@ -5,8 +5,8 @@ absent from origin/main and the two audit reports exist nowhere, so the 89-item
 upper bound was a hand-derived QUOTE from three partly-overlapping documents.
 These tests pin the property that makes it a count instead: every input carries
 the derivation that re-produces it, a missing input is DISTINGUISHABLE, and the
-counts reproduce the census that motivated the tool (48 checklist boxes, 27
-register rows).
+counts reproduce the census that motivated the tool (33 checklist boxes, 27
+register rows at HEAD c31dcc8; 48 before e7b3041 re-baselined the checklist).
 """
 
 import json
@@ -43,14 +43,19 @@ def test_the_count_carries_its_derivations():
 
 def test_the_counts_reproduce_the_census_that_motivated_the_tool():
     """Gamma measured 34 unchecked boxes under the audited headings and 27
-    register rows; the derivation gives 48 and 27. The 14 difference is itself
-    recorded: the file holds 48 '- [ ]' boxes in total, so Gamma's 34 was the
-    audited subset. The derivation is the honest one - it counts what the file
-    contains - and the gap is a re-baseline task, not a pattern to tune until
-    the numbers agree."""
+    register rows; the derivation then gave 48 and 27. MEASURED RE-BASELINE:
+    e7b3041 ("condition 2: re-baseline the readiness checklist against
+    measured state", Delta's round) checked 15 boxes off, so the tree now
+    holds 33 '- [ ]' boxes (re-derived 2026-12-07 with
+    `grep -c '\\[ \\]' docs/LIVE_READINESS_CHECKLIST.md` at c31dcc8 = 33;
+    at the test's birth commit c00c5cb the same command gave 48). The
+    derivation is the honest one - it counts what the file contains - so the
+    expected number tracks the file, and a moved count must be re-measured
+    here, never tuned until the numbers agree. CURRENT_STATUS.md still
+    reproduces 27 register rows exactly."""
     obj = json.loads(run().stdout)
     got = {i["input"]: i.get("open") for i in obj["inputs"]}
-    assert got["docs/LIVE_READINESS_CHECKLIST.md"] == 48, got
+    assert got["docs/LIVE_READINESS_CHECKLIST.md"] == 33, got
     assert got["docs/CURRENT_STATUS.md"] == 27, got
     assert got["docs/CURRENT_STATUS.md"] == 27  # the register reproduces exactly
 
