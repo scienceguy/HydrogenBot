@@ -149,6 +149,17 @@ def run_header_check(repo, queue, ledger):
 
 
 # -- drift ------------------------------------------------------------------
+def _is_expected_note(note, snap_line, header):
+    """True when a checker note is the expected live-ledger condition rather
+    than a finding: the STALE ledger_tail_line line, and the remedy hint that
+    is only ever printed alongside it. Anything else (a head mismatch, a
+    missing header) is a real finding and is never suppressed."""
+    if not (snap_line and header.get("ledger_tail_line") == snap_line):
+        return False
+    return (note.startswith("STALE HEADER: ledger_tail_line")
+            or note.startswith("remedy:"))
+
+
 def collect_drift(repo, queue, ledger, objective):
     drift = []
 
@@ -181,6 +192,14 @@ def collect_drift(repo, queue, ledger, objective):
         v = header.get(key)
         return v if v else "(absent)"
 
+    # Read the snapshot ONCE, outside the header block, because the exit-code
+    # half of the rule below needs it on every path - including the path where
+    # the header is missing (a NameError there crashed the script, MEASURED
+    # 2026-12-07 by tests/test_continuity_monitor.py::test_missing_header).
+    snap_path = Path(SNAPSHOT)
+    snap_line = snap_path.read_text(encoding="utf-8", errors="replace").strip() \
+        if snap_path.exists() else ""
+
     if head and header:
         if header.get("head") != head:
             drift.append({"path": str(queue) + " header head=",
@@ -193,9 +212,6 @@ def collect_drift(repo, queue, ledger, objective):
         # tool owns (advance it explicitly with --advance), and only the snapshot
         # comparison is drift. The live comparison is reported as `expected` context,
         # never as an alarm.
-        snap_path = Path(SNAPSHOT)
-        snap_line = snap_path.read_text(encoding="utf-8", errors="replace").strip() \
-            if snap_path.exists() else ""
         if snap_line and header.get("ledger_tail_line") != snap_line:
             drift.append({"path": str(queue) + " header ledger_tail_line=",
                           "expected": snap_line + " (snapshot)",
@@ -215,18 +231,20 @@ def collect_drift(repo, queue, ledger, objective):
                           "expected": "a signal the queue presents OPEN",
                           "actual": hv("top_open_signal") + " is CLOSED in the queue"})
 
-    ok, notes = run_header_check(repo, queue, ledger)
-    if not ok:
-        for note in notes:
-            # The checker compares against the LIVE ledger, so a ledger-tail note
-            # fires on every lane append. When the snapshot agrees with the header,
-            # that mismatch is the expected condition and is reported as `expected`
-            # context rather than as drift.
-            if note.startswith("STALE HEADER: ledger_tail_line") and snap_line \
-                    and header.get("ledger_tail_line") == snap_line:
-                continue
-            drift.append({"path": "tools/refresh_continuity_header.py --check",
-                          "expected": "header fresh", "actual": note})
+    raw_ok, notes = run_header_check(repo, queue, ledger)
+    # The snapshot rule, applied to the EXIT CODE and not only to the report.
+    # MEASURED 2026-12-07 (the first live firing of the v3 automation): the
+    # suppression hid the ledger-tail mismatch from the drift list but left
+    # header_check_ok False, so a run whose drift list held nothing but the
+    # checker's own remedy text still exited 1 - a detector that alarms on the
+    # expected while naming no mismatch. Both the STALE line and its remedy hint
+    # are the expected condition when the snapshot agrees with the header; a
+    # head mismatch or a missing header is never suppressed.
+    kept = [n for n in notes if not _is_expected_note(n, snap_line, header)]
+    ok = raw_ok or not kept
+    for note in kept:
+        drift.append({"path": "tools/refresh_continuity_header.py --check",
+                      "expected": "header fresh", "actual": note})
 
     obj_lines = read_lines(objective)
     if obj_lines is None:
