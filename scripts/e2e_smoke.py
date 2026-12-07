@@ -711,6 +711,7 @@ def check_pillar_7_poly_e2e(db) -> tuple:
                       (pm, "get_market_settlement"),
                       (pm, "get_market_book"),
                       (config, "ML_MODEL_PATH"),
+                      (config, "PER_TRADE_PCT"),
                       (control.STATE, "pause_entries")):
         patched.append((mod, attr, getattr(mod, attr)))
 
@@ -738,6 +739,13 @@ def check_pillar_7_poly_e2e(db) -> tuple:
         poly_us_trader._mp_bridge = lambda: None
         poly_us_trader._bbo_for_slug = lambda slug: (0.94, 0.96)
         config.ML_MODEL_PATH = ""
+        # The $35 synthetic bankroll's per_trade_pct cap is $0.0630 at the
+        # default 0.0018 (0.18% drawdown bound) - 0.78 lots at the 7c book
+        # ask, so qty<1 and no order books. Pin the historical 5% so the
+        # order->fill->settle machinery runs; the patched-list above restores
+        # it. The drawdown bound is tested by test_bootstrap_sizing/
+        # test_parity_sizing, not by this machinery E2E.
+        config.PER_TRADE_PCT = 0.05
 
         poly_us_trader.DATA_DIR = poly_us_trader.Path(data_dir)
         poly_us_trader.STATE_FILE = poly_us_trader.Path(data_dir) / "poly_us_state.json"
