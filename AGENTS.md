@@ -385,6 +385,16 @@ The two rules that cost the most cycles to learn, written down here so they are 
    UNPUBLISHED commit to split a logical change is allowed.
 7. Before pushing: fresh remote read, integrate, push only a strict
    fast-forward, verify remote/local equality.
+7. **DURABILITY: preserve work that exists nowhere else (Lane AQ's audit, 2026-12-07).**
+   Across 69 at-risk dirty worktrees, 298 files exist nowhere else, and their only other
+   copies live in the object DB until the next `git gc --prune`. `python3
+   tools/preserve_worktree_work.py` copies each dirty worktree's tracked diff and every
+   untracked file into the evidence archive with SHA256SUMS and a manifest - read-only on
+   every worktree, no stash/reset/checkout/clean/gc/prune, and it deletes nothing. Run it
+   before ANY operation that could clear a path, and whenever a lane's round ends.
+   Preservation is NOT a consolidation decision: the bytes are safe, and whether the work is
+   wanted is still 4c.
+
 8. **Worktree creation and tidy-up, with evidence (amended 2026-12-05).**
    (a) CREATE worktrees DETACHED at the published head, never on a local
        branch: `git worktree add --detach <path> origin/main`. A local branch
