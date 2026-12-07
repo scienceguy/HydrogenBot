@@ -70,12 +70,10 @@ ALL AGENT_TASKSv15 pillars (T15-60 through T15-71) **COMPLETE**
      reads the realized PnL from the local SQLite DB (paper_mode.pnl() in
      dry-run). There is no SUPABASE_URL / SUPABASE_SERVICE_KEY to set. -->
 - [x] `SUPERBOT_LOCAL_DB_PATH` set, and that DB is the reconciliation reference (verified 2026-12-07: unit env pins /var/lib/hydrogenbot/kalshi_local_dry.db, sqlite_master reports 21 tables, pnl_ledger holds 77 rows)
-<!-- open: not set in repo .env nor in the hydrogenbot-job-bridge unit env (grep 2026-12-06) -->
-- [ ] `N8N_API_KEY` set (for webhook management)
-<!-- open: *_FILE refs are pinned by the unit env; the secret-vs-n8n match itself is unverified -->
-- [ ] `SUPERBOT_WEBHOOK_SECRET` matches n8n workflow HMAC secret
-<!-- open: not found in repo .env or any unit env (grep 2026-12-06) -->
-- [ ] `SUPERBOT_ALERT_WEBHOOK_URL` set (for critical alerts to operator channel)
+<!-- reworded 2026-12-07T20:52Z: the direct names below never existed at HEAD; the reference form is what is set. Reference presence measured by grep, no values read: .env:16 N8N_API_KEY_FILE=${HOME}/.secrets/n8n_api_key, and both dry-unit dropins (control.conf:8-11) pin SUPERBOT_WEBHOOK_SECRET_FILE, _N8N_FILE, _OPERATOR_FILE, _CODING_AGENT_FILE. All five resolve to present, non-empty targets. The boxes stay UNTICKED because presence is not function: a tick still needs the resolution command AND the n8n-side match recorded beside it, and SUPERBOT_ALERT_WEBHOOK_URL is set nowhere at all, so its deliverability leg is unwired (T17-60 drill open). -->
+- [ ] `N8N_API_KEY_FILE` resolves (repo `.env:16` -> `~/.secrets/n8n_api_key`; target present, non-empty 2026-12-07T20:52Z) and the key it resolves to matches n8n's API key (match UNVERIFIED)
+- [ ] `SUPERBOT_WEBHOOK_SECRET_{,N8N,OPERATOR,CODING_AGENT}_FILE` resolve in both dry-unit drop-ins to present, non-empty targets, and each secret matches the workflow it signs (match UNVERIFIED)
+- [ ] `SUPERBOT_ALERT_WEBHOOK_URL` set, OR its removal recorded once a replacement operator-channel destination exists: absent from .env and every unit env (grep 2026-12-07T20:52Z), so this deliverability leg has no destination and cannot be ticked from a grep
 
 ### 1.3 Risk Parameters — Review & Approve Each
 | Parameter | Current Value | Recommendation | Operator Approval |

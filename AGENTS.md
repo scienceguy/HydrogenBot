@@ -665,6 +665,44 @@ Orchestrator and all three lanes:
    approval plus all gates, recorded per push as a
    `scripts/money_approval.py --kind git-auth` record.
 
+8. **Autonomous blocker override, install decisions and money-path
+   self-review (operator 2026-12-07T20:35Z and T20:45Z, in perpetuity).** The
+   Orchestrator may override any remaining blocker that inhibits fully
+   autonomous further progress. The two things the blanket permission names
+   together are both now covered: conducting INSTALL DECISIONS on this host
+   (unit installs, enable/start, daemon-reload, drop-in placement, with the
+   command and its output recorded beside the claim), and conducting
+   MONEY-PATH EDITS AFTER SELF-REVIEW under 5-alt's full bar (the diff read
+   line by line, the approval record binding diff sha256 + base HEAD + test
+   evidence + expiry, the four source gates clean on the staged diff, and a
+   different-identity review still sought when a slot is free and the change
+   is large).
+   WHAT "ANY REMAINING BLOCKER" MEANS, so the grant is usable rather than
+   decorative: the process and access blockers this session actually hit - a
+   file a lane cannot write because another owns the path (the orphan clause's
+   three gates still apply, because they protect WORK, not access); a unit that
+   will not arm because its job is broken (fix the job, then arm it); a queue
+   head that names a closed signal (the ledger wins); a checklist box whose
+   box is written against a pattern the repo no longer uses (reword the box); a
+   measurement that needs a window nobody will schedule (run it); and a blocker
+   whose only remaining step is a decision (make it, and record it).
+   THE ONE BOUNDARY, which is the operator's own standing rule rather than a
+   limit on the grant: autonomy does NOT widen into LIVE. No live order, no
+   larger position size, no relaxed risk cap, no DRY_RUN=false, no
+   CONFIRM_LIVE, no funding of a live account, and no ticking of a live-only
+   readiness box - each of those keeps its own explicit approval gate (the
+   2026-12-01 standing authorization and clause 1 both say so, and S-41's
+   partition exists because of it). An install decision on THIS host's DRY
+   units, recorders and timers is inside autonomy; a go-live is not. Neither
+   does the grant waive the different-identity review that 5a(e) requires for a
+   change that relaxes a risk cap, moves a sizing bound or alters the LLM
+   consensus gating: those are not blockers to progress, they are the controls
+   that make progress measurable, and a blanket permission that dissolved them
+   would make every number this repo publishes unfalsifiable.
+   SO THE HONEST SUMMARY: everything that stops the WORK may be overridden by
+   the Orchestrator with the choice recorded the same turn; nothing that stops
+   the MONEY may be.
+
 ## 14. Measured constraints (real data)
 
 - Taker at ask on 15,102 real KXBTC15M windows: **-2.024c/contract** on the
