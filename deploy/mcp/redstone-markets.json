@@ -1,0 +1,10 @@
+{
+  "_comment": "Hosted, keyless, read-only Streamable-HTTP MCP server: Redstone Markets (com.redstonemarkets/redstone v1.2.0). US stocks/ETFs/closed-end funds EOD analytics ONLY. NOT the RedStone price oracle and NOT a crypto price source. Research tool only; never wire into the trader process. Mirrors the redstone-markets entry in ~/.config/opencode/opencode.json.",
+  "mcpServers": {
+    "redstone-markets": {
+      "type": "remote",
+      "url": "https://redstonemarkets.com/api/mcp",
+      "enabled": true
+    }
+  }
+}

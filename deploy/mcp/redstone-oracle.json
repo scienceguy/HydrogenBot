@@ -1,0 +1,13 @@
+{
+  "_comment": "DISABLED. Third-party (Smithery/run.tools Cloudflare) wrapper in front of RedStone oracle price data: real-time + historical crypto prices, 1,300+ assets, 110+ chains, gold/metals included per the listing. Measured 2026-12-05 from us-phoenix-1: the endpoint REQUIRES a bearer token (see docs/vps-runbook.md 'RedStone Oracle MCP'), so the listing's 'NO API KEY REQUIRED' claim is false. FALLBACK anchor only, never the primary, never wired into the trader process. Mirrors the redstone-oracle entry in ~/.config/opencode/opencode.json, which is disabled until a token is provisioned.",
+  "mcpServers": {
+    "redstone-oracle": {
+      "type": "remote",
+      "url": "https://redstone-finance.run.tools/",
+      "enabled": false,
+      "headers": {
+        "Authorization": "Bearer {env:REDSTONE_ORACLE_MCP_BEARER_TOKEN_FILE}"
+      }
+    }
+  }
+}
