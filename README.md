@@ -127,8 +127,20 @@ User-unit drop-ins (recorders run as `--user` units; install with no `sudo`):
 # (hydrogenbot-*) ones ship in the repo.
 install -d -m 0755 ~/.config/systemd/user/hydrogenbot-recorder-kalshi-depth.service.d
 install -m 0644 deploy/dropins-user/hydrogenbot-recorder-kalshi-depth.service/retention.conf ~/.config/systemd/user/hydrogenbot-recorder-kalshi-depth.service.d/
+install -m 0644 deploy/dropins-user/hydrogenbot-recorder-kalshi-depth.service/zz-l2-record.conf ~/.config/systemd/user/hydrogenbot-recorder-kalshi-depth.service.d/zz-l2-record.conf
 systemctl --user daemon-reload
 systemctl --user restart hydrogenbot-recorder-kalshi-depth.service
+# Poly-US recorder user drop-in:
+install -d -m 0755 ~/.config/systemd/user/hydrogenbot-recorder-poly-us.service.d
+install -m 0644 deploy/dropins-user/hydrogenbot-recorder-poly-us.service/roll300.conf ~/.config/systemd/user/hydrogenbot-recorder-poly-us.service.d/roll300.conf
+# Settlement recorder user drop-in:
+install -d -m 0755 ~/.config/systemd/user/hydrogenbot-recorder-settlement.service.d
+install -m 0644 deploy/dropins-user/hydrogenbot-recorder-settlement.service/roll300.conf ~/.config/systemd/user/hydrogenbot-recorder-settlement.service.d/roll300.conf
+# Standby variant (no-op marker, same directory):
+install -d -m 0755 ~/.config/systemd/user/hydrogenbot-recorder-kalshi-depth-standby.service.d
+install -m 0644 deploy/dropins-user/hydrogenbot-recorder-kalshi-depth-standby.service/l2.conf ~/.config/systemd/user/hydrogenbot-recorder-kalshi-depth-standby.service.d/l2.conf
+install -m 0644 deploy/dropins-user/hydrogenbot-recorder-kalshi-depth-standby.service/retention.conf ~/.config/systemd/user/hydrogenbot-recorder-kalshi-depth-standby.service.d/
+systemctl --user daemon-reload
 ```
 
 **Rollback**: restore the previous standalone service files.

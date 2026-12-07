@@ -360,3 +360,110 @@ trading. Read-only check of what survived a restart:
 
 Paper by default. Live requires **both** `POLY_CONFIRM_LIVE=true` in `.env` and
 `--live` on the command line; without the env var the engine exits 2.
+
+## Redstone Markets MCP (research tool, NOT the oracle)
+
+`redstone-markets` is a hosted, keyless, read-only Streamable-HTTP MCP server
+(https://redstonemarkets.com/api/mcp; repo github.com/mihaitv/redstone-mcp is
+docs/connection-config only, nothing to install). Wired into
+`~/.config/opencode/opencode.json` under `mcp.servers` and mirrored at
+`deploy/mcp/redstone-markets.json`.
+
+It exposes EXACTLY 6 tools, all US stock/ETF/closed-end-fund end-of-day
+analytics (verified 2026-12-05 by a real initialize + tools/list handshake):
+get_security_metrics, compare_securities, backtest_portfolio,
+screen_securities, search_portfolios, get_portfolio.
+
+It is NOT our oracle anchor: no crypto, no real-time price, no oracle tool of
+any kind. The RedStone Live / pull-model gateway blocker (CloudFront
+DNS-blocked, gateway TLS killed, no API key) is NOT solved by this repo. The
+real RedStone client is the Epsilon lane's work.
+
+Re-verify its tool list after any change (ASCII output, no credentials sent):
+
+```bash
+curl -sS -X POST https://redstonemarkets.com/api/mcp \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0"}}}' | head -5
+curl -sS -X POST https://redstonemarkets.com/api/mcp \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' | grep -o '"name":"[a-z_]*"'
+```
+
+The 6 names above are the acceptance evidence. Never wire this server into the
+trader process or any money path: a third-party MCP server is an untrusted
+input surface. It is read-only and keyless per its docs, sends no credentials,
+and needs none -- do not add auth headers to it.
+
+Possible non-trading use: an asset-vol/risk prior for equities research only
+(get_security_metrics returns 1Y volatility and max drawdown, end-of-day).
+No trading use is claimed or wired.
+
+## RedStone Oracle MCP (third-party cache; tokened; DISABLED)
+
+`redstone-oracle` (RNWY listing daniel-szerszen/redstone-finance) is a hosted
+wrapper in front of RedStone oracle price data: real-time + historical crypto,
+1,300+ assets, 110+ chains, metals/gold claimed. Wired DISABLED into
+`~/.config/opencode/opencode.json` under `mcp.servers` and mirrored at
+`deploy/mcp/redstone-oracle.json`.
+
+The real endpoint is NOT rnwy.com. The listing's own URL field resolves to
+`https://redstone-finance.run.tools/` (Cloudflare). The RNWY page is only a
+directory. All other advertised paths are 404/405/308: `/mcp` 405, `/mcp/` 308,
+`/sse`, `/mcp/sse`, `/health` 404, no server-card, no SSE. Transport is
+Streamable HTTP at the host ROOT; the alias
+`https://server.smithery.ai/daniel-szerszen/redstone-finance/mcp` answers the
+same way.
+
+A bearer token is REQUIRED (2026-12-05, us-phoenix-1):
+
+- no header: `401 {"error":"invalid_token","error_description":"Missing Authorization header"}`
+- `Authorization: Bearer test`: `401 {"error_description":"Invalid token"}`
+- the 200 body at `/.well-known/oauth-protected-resource` names the issuer:
+  `authorization_servers: ["https://auth.smithery.ai/daniel-szerszen/redstone-finance"]`
+- smithery.ai itself now redirects to arcade.dev; its directory was retired, so
+  the mirror publishes no working token. No `/.well-known/oauth-authorization-server`
+  and no server-card exist on the MCP host.
+
+So the listing's "NO API KEY REQUIRED" is FALSE, and this is a THIRD unblock
+condition alongside (a) RedStone's own gateway API key and (b) a gateway whose
+DNS/TLS this network allows. No token is stored in this repo. When one is
+provisioned it must arrive by reference per AGENTS.md rule 8: the variable name
+is `REDSTONE_ORACLE_MCP_BEARER_TOKEN_FILE`, and the entry stays disabled until
+the loader resolves that file into the bearer value. Do not brute-force, guess
+or register a token; no token value goes in the repo, MemPalace or a message.
+
+Role: it is a THIRD-PARTY CACHE in front of RedStone (like tapehouse) - it can
+only ever be the FALLBACK anchor for the anti-spoof divergence guard, never the
+primary. The listing's 265 ms average response is RNWY's directory figure from
+their own checkers, not ours; the listing itself states "RNWY has not read this
+server's tools from the server itself", so its 6-tool list (get_price, get_prices,
+get_detailed_price, get_price_change, list_supported_tokens, +1) is publisher
+metadata, not verified. Our own measurement, the 401 floor from this host, is
+p50 143 ms (n=10, 113-173 ms) - and that excludes the tool-call work. Against
+Kalshi REST p50 ~5.9 ms this is a material lag for a sub-second arb on either
+leg, crypto or metals.
+
+Re-verify after a token is provisioned (substitute the token by reference, never
+inline it; handshake first, then tools/list):
+
+```bash
+MCP=https://redstone-finance.run.tools
+curl -sS -i "$MCP/" -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"hb","version":"1.0"}}}'
+curl -sS -w '\nttfb=%{time_starttransfer}s\n' -X POST "$MCP/" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H "Authorization: Bearer $(cat "$REDSTONE_ORACLE_MCP_BEARER_TOKEN_FILE")" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
+```
+
+Then call the price tool for BTC and for XAU (gold) to prove it serves the
+underlyings for both the crypto and the metals legs, recording per-call latency
+in ms from this host. Accept: a real tools/list identical to the 6 names above
+and a price for BTC and XAU; anything else is a blocker, not a pass.
+
+Never wire this server into the trader process or any money path: a third-party
+MCP server is an untrusted input surface, and it caches oracle data, so its
+price is not the oracle's word.

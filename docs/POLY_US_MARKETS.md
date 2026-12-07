@@ -135,3 +135,39 @@ Consequences recorded here (T15-01, T15-31 inputs):
 - Maker rebate, tier 1 (<$10M trailing 30d volume): none.
 - The Liquidity Incentive Program (LIP) pays for resting orders independent
   of fills; scoring model in `poly_us_incentives.py`.
+
+## THETA CONFORMANCE SWEEP 2026-12-05 - venue's own fee/rebate text, verified verbatim
+
+Source: docs.polymarket.us/fees (JS-rendered; fetched via Playwright 2026-12-05;
+polymarket.us/fees itself is a referral wall) and docs.polymarket.us/incentives/overview.
+All rows below are CONFIRMED against the venue text; the repo's live model already matches.
+
+- API taker: flat theta = 0.0695, any volume, no minimum. 70% rebate on API taker fees
+  (venue text: "straight and combos") from 12:01 AM ET 2026-11-21 through Dec 31 2026;
+  "We intend to extend the program based on how it performs." Repo
+  expiry_core.py:30-49 reverts at 2026-12-30 (one day conservative - kept).
+- App/web taker ladder (trailing 30d taker volume, ET days, set daily 12:00 AM ET):
+  0.11 below $10k / 0.10 $10k-$50k / 0.09 $50k-$250k / 0.0695 $250k+. This 0.11-led
+  ladder is the CURRENT schedule (effective 2026-11-25); the 0.095/0.085/0.075/0.0695
+  ladder is the superseded 2026-11-14 schedule. Our access is API-only, so the live
+  coefficient is 0.0695 flat - the stale ladder appears only in comments
+  (config.py:155-167) and the un-imported reference file original_poly_us_trader.py.
+- Maker rebate tiers (qualifying MAKER volume, credited at fill, straights only):
+  none below $10M; -0.0035 ($10M-$50M), -0.0070 ($50M-$200M), -0.0104 ($200M+) -
+  "about 5%, 10% and 15% of the standard taker fee". Combo fills earn no maker rebate.
+- Taker rebate tiers (qualifying taker volume, paid daily, combined with the 70% API
+  rebate): none below $250k; 3% $250k-$1M; 5% $1M-$10M; 10% $10M-$25M; 15% $25M-$50M;
+  30% $50M+.
+- Rounding: "All fees and rebates are rounded to the nearest $0.01 using banker's
+  rounding (round half to even)"; per-fill cumulative cap so an order's total never
+  exceeds the rounding of the cumulative exact fee. Repo expiry_core.py uses
+  Decimal ROUND_HALF_EVEN to 0.01 - MATCHES.
+- Combo fees: maker = 0.03 x C x p x (1-p); taker = C x p x [Theta x (1-p) + 0.06 x
+  (1-p)^4]; curve applies to the combo as a whole. (Not traded by us yet; recorded.)
+- Volume definition: buy volume = C x p, sell = C x (1-p), voided fills excluded, ET
+  calendar days; combo fills count toward both maker and taker volume.
+- Incentives page verbatim: the Liquidity Incentive Program is "Rewards for placing
+  resting orders, whether they fill or not" - CONFIRMS the repo's record that LIP pays
+  independent of fills (docs/POLY_US_MARKETS.md LIP line; poly_us_incentives.py).
+- New-account window (days 1-7 taker 0.0695; days 8-30 higher-of volume extrapolation)
+  is live in the venue's text - recorded for any future account-class change.

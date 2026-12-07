@@ -2206,3 +2206,759 @@ Timestamp: 2026-12-07T00:05:14.478Z
 - FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
 Timestamp: 2026-12-07T00:05:20.984Z
 - FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T01:05:02Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] chrony NTP offset low latency trading host tuning :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] queue position depth short term alpha crypto prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] funding rate carry basis perpetual futures strategy :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T01:05:02.827Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T01:05:12.075Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: arctic-shift: no results for 'Kalshi 15 minute crypto market liquidity rewards program'
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T01:05:24.491Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T01:05:00Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] chrony NTP offset low latency trading host tuning :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] queue position depth short term alpha crypto prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] funding rate carry basis perpetual futures strategy :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T01:05:00.667Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T01:05:09.589Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: arctic-shift: no results for 'Kalshi 15 minute crypto market liquidity rewards program'
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T01:05:24.430Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T02:05:00Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] chrony NTP offset low latency trading host tuning :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] queue position depth short term alpha crypto prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] funding rate carry basis perpetual futures strategy :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T02:05:00.637Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T02:05:10.056Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T02:05:16.491Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T02:05:24Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] chrony NTP offset low latency trading host tuning :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] queue position depth short term alpha crypto prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] funding rate carry basis perpetual futures strategy :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T02:05:24.893Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T02:05:34.620Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T02:05:41.001Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T03:05:00Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: https://marketmaker.cc/blog/fill-simulation-partial-fills-backtest
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: https://www.ingame.com/prediction-market-fees
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: https://polymarket-kalshi.com/kalshi-fees-explained
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: https://vultax.com/research/polymarket-kalshi-liquidity-rewards
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: https://www.botforpolymarket.com/polymarket-bot-fees-july-2026
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: https://johal.in/benchmarking-python-313-asyncio-vs-uvloop-019-websocket
+- [tavily] chrony NTP offset low latency trading host tuning :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] queue position depth short term alpha crypto prediction market :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] funding rate carry basis perpetual futures strategy :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T03:05:00.560Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T03:05:14.720Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: arctic-shift: no results for 'Kalshi 15 minute crypto market liquidity rewards program'
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T03:05:29.901Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T03:05:04Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: https://marketmaker.cc/blog/fill-simulation-partial-fills-backtest
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: https://www.ingame.com/prediction-market-fees
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: https://polymarket-kalshi.com/kalshi-fees-explained
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: https://vultax.com/research/polymarket-kalshi-liquidity-rewards
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: https://www.botforpolymarket.com/polymarket-bot-fees-july-2026
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: https://johal.in/benchmarking-python-313-asyncio-vs-uvloop-019-websocket
+- [tavily] chrony NTP offset low latency trading host tuning :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] queue position depth short term alpha crypto prediction market :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] funding rate carry basis perpetual futures strategy :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T03:05:04.585Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T03:05:15.420Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: arctic-shift: no results for 'Kalshi 15 minute crypto market liquidity rewards program'
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T03:05:32.436Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T04:05:00Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: https://marketmaker.cc/blog/fill-simulation-partial-fills-backtest
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: https://www.ingame.com/prediction-market-fees
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] chrony NTP offset low latency trading host tuning :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] queue position depth short term alpha crypto prediction market :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] funding rate carry basis perpetual futures strategy :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T04:05:00.604Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T04:05:12.807Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: arctic-shift: no results for 'Kalshi 15 minute crypto market liquidity rewards program'
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T04:05:25.645Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T04:05:03Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: https://marketmaker.cc/blog/fill-simulation-partial-fills-backtest
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] chrony NTP offset low latency trading host tuning :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] queue position depth short term alpha crypto prediction market :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] funding rate carry basis perpetual futures strategy :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T04:05:03.549Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T04:05:11.926Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: arctic-shift: no results for 'Kalshi 15 minute crypto market liquidity rewards program'
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T04:05:25.653Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T05:05:04Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: https://marketmaker.cc/blog/fill-simulation-partial-fills-backtest
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] chrony NTP offset low latency trading host tuning :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] queue position depth short term alpha crypto prediction market :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] funding rate carry basis perpetual futures strategy :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T05:05:04.584Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T05:05:13.159Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: arctic-shift: no results for 'Kalshi 15 minute crypto market liquidity rewards program'
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T05:05:26.122Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T05:05:00Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: https://marketmaker.cc/blog/fill-simulation-partial-fills-backtest
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: https://www.ingame.com/prediction-market-fees
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] chrony NTP offset low latency trading host tuning :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] queue position depth short term alpha crypto prediction market :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] funding rate carry basis perpetual futures strategy :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T05:05:00.562Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T05:05:11.524Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: arctic-shift: no results for 'Kalshi 15 minute crypto market liquidity rewards program'
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T05:05:26.121Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T06:05:00Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] chrony NTP offset low latency trading host tuning :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] queue position depth short term alpha crypto prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] funding rate carry basis perpetual futures strategy :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T06:05:00.739Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T06:05:09.894Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T06:05:15.844Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T06:05:12Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] chrony NTP offset low latency trading host tuning :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] queue position depth short term alpha crypto prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] funding rate carry basis perpetual futures strategy :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T06:05:13.102Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T06:05:22.132Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T06:05:28.185Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T07:05:00Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] chrony NTP offset low latency trading host tuning :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] queue position depth short term alpha crypto prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] funding rate carry basis perpetual futures strategy :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T07:05:00.593Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T07:05:09.913Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T07:05:16.516Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T07:05:04Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] chrony NTP offset low latency trading host tuning :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] queue position depth short term alpha crypto prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] funding rate carry basis perpetual futures strategy :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T07:05:04.563Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T07:05:13.395Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T07:05:19.760Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T08:05:04Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] chrony NTP offset low latency trading host tuning :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] queue position depth short term alpha crypto prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] funding rate carry basis perpetual futures strategy :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T08:05:04.272Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T08:05:14.322Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: arctic-shift: no results for 'Kalshi 15 minute crypto market liquidity rewards program'
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T08:05:23.131Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T08:05:00Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] chrony NTP offset low latency trading host tuning :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] queue position depth short term alpha crypto prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] funding rate carry basis perpetual futures strategy :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T08:05:00.632Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T08:05:09.526Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: arctic-shift: no results for 'Kalshi 15 minute crypto market liquidity rewards program'
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T08:05:22.901Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T09:05:00Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] chrony NTP offset low latency trading host tuning :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] queue position depth short term alpha crypto prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] funding rate carry basis perpetual futures strategy :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T09:05:00.768Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T09:05:09.522Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T09:05:15.794Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T09:05:02Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] chrony NTP offset low latency trading host tuning :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] queue position depth short term alpha crypto prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] funding rate carry basis perpetual futures strategy :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T09:05:02.390Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T09:05:12.779Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T09:05:18.715Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T10:05:00Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: https://github.com/aio-libs/aiohttp/issues/664
+- [tavily] chrony NTP offset low latency trading host tuning :: https://amireslampanah.com/tutorials/chrony-time-sync.html
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: https://johal.in/python-web-performance-asyncio-and-uvloop-for-high-throughput-servers-2026
+- [tavily] queue position depth short term alpha crypto prediction market :: https://www.navnoorbawaresearch.com/p/the-mathematical-execution-behind
+- [tavily] funding rate carry basis perpetual futures strategy :: https://tradingstrategy.ai/glossary/funding-rate-carry
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T10:05:00.579Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T10:05:09.382Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T10:05:15.384Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T10:05:01Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: https://github.com/aio-libs/aiohttp/issues/664
+- [tavily] chrony NTP offset low latency trading host tuning :: https://amireslampanah.com/tutorials/chrony-time-sync.html
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: https://johal.in/python-web-performance-asyncio-and-uvloop-for-high-throughput-servers-2026
+- [tavily] queue position depth short term alpha crypto prediction market :: https://benjamincup.substack.com/p/the-advantage-of-queue-position-in
+- [tavily] funding rate carry basis perpetual futures strategy :: https://tradingstrategy.ai/glossary/funding-rate-carry
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T10:05:01.730Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T10:05:10.509Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T10:05:16.016Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T11:05:00Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: https://marketmaker.cc/blog/fill-simulation-partial-fills-backtest
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: https://www.ingame.com/prediction-market-fees
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: https://polymarket-kalshi.com/kalshi-fees-explained
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: https://vultax.com/research/polymarket-kalshi-liquidity-rewards
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] chrony NTP offset low latency trading host tuning :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] queue position depth short term alpha crypto prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] funding rate carry basis perpetual futures strategy :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T11:05:00.623Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T11:05:13.261Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T11:05:19.733Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T11:05:04Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: https://marketmaker.cc/blog/fill-simulation-partial-fills-backtest
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: https://www.ingame.com/prediction-market-fees
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: https://polymarket-kalshi.com/kalshi-fees-explained
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] chrony NTP offset low latency trading host tuning :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] queue position depth short term alpha crypto prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] funding rate carry basis perpetual futures strategy :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T11:05:04.576Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T11:05:13.668Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: arctic-shift: no results for 'Kalshi 15 minute crypto market liquidity rewards program'
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T11:05:27.931Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T12:05:00Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] chrony NTP offset low latency trading host tuning :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] queue position depth short term alpha crypto prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] funding rate carry basis perpetual futures strategy :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T12:05:00.558Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T12:05:09.751Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T12:05:15.877Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T12:05:04Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] chrony NTP offset low latency trading host tuning :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] queue position depth short term alpha crypto prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] funding rate carry basis perpetual futures strategy :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T12:05:04.555Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T12:05:13.476Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T12:05:18.923Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T13:05:00Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] chrony NTP offset low latency trading host tuning :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] queue position depth short term alpha crypto prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] funding rate carry basis perpetual futures strategy :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T13:05:00.548Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T13:05:09.167Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T13:05:15.076Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T13:05:04Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] chrony NTP offset low latency trading host tuning :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] queue position depth short term alpha crypto prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] funding rate carry basis perpetual futures strategy :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T13:05:04.658Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T13:05:13.195Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T13:05:18.594Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T14:05:00Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] chrony NTP offset low latency trading host tuning :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] queue position depth short term alpha crypto prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] funding rate carry basis perpetual futures strategy :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T14:05:00.355Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T14:05:09.024Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T14:05:15.107Z
+- FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-07T14:05:00Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] chrony NTP offset low latency trading host tuning :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] queue position depth short term alpha crypto prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] funding rate carry basis perpetual futures strategy :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T14:05:00.436Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T14:05:09.058Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-07T14:05:15.155Z
+- FAILED arctic-shift: degraded to tavily
