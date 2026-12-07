@@ -147,17 +147,40 @@ class BRTITracker:
         self._thread.start()
 
     def stop(self) -> None:
-        """Stop the background thread."""
+        """Stop the background thread.
+
+        Shutdown runs entirely inside the loop thread. The previous shape
+        (run_coroutine_threadsafe(_shutdown()).result(timeout=5)) blocked a
+        fixed 5s: _shutdown cancelled every task from all_tasks(self._loop),
+        and _main_async's cancellation propagated out of run_until_complete at
+        line 167, so the finally closed the loop before _shutdown's own
+        continuation could run - the future was never set and .result burned
+        the full 5s timeout. There is no future to wait on now; join() is the
+        only wait.
+        """
         self._running = False
         self._stop.set()
         if self._loop is not None:
             try:
-                asyncio.run_coroutine_threadsafe(self._shutdown(), self._loop).result(timeout=5)
-            except Exception as e:
-                log.debug("BRTITracker shutdown error: %s", e)
+                # call_soon_threadsafe wakes the loop from its 1s
+                # BRTI_UPDATE_INTERVAL sleep; a RuntimeError means the loop
+                # already closed (thread finished on its own), which is fine.
+                self._loop.call_soon_threadsafe(self._cancel_loop_tasks)
+            except RuntimeError:
+                pass
         if self._thread is not None:
             self._thread.join(timeout=5)
         self._thread = None
+
+    def _cancel_loop_tasks(self) -> None:
+        """Loop-thread callback (not a task): cancel every pending task.
+
+        Safe to cancel the whole set here: this callback is a plain callback,
+        not a Task, so it cannot cancel itself the way the old _shutdown
+        coroutine did.
+        """
+        for task in asyncio.all_tasks(self._loop):
+            task.cancel()
 
     def _run_loop(self) -> None:
         """Background thread entry: runs asyncio event loop."""
@@ -176,13 +199,15 @@ class BRTITracker:
                 await self._poll_and_update()
             except Exception as e:
                 log.warning("BRTITracker poll error: %s", e)
-            await asyncio.sleep(BRTI_UPDATE_INTERVAL)
+            try:
+                await asyncio.sleep(BRTI_UPDATE_INTERVAL)
+            except asyncio.CancelledError:
+                # stop() cancels this task to skip the remaining sleep; exit
+                # the loop cleanly instead of letting the CancelledError
+                # escape run_until_complete as an unhandled thread error.
+                break
 
-    async def _shutdown(self) -> None:
-        """Cancel all running tasks."""
-        for task in asyncio.all_tasks(self._loop):
-            task.cancel()
-        await asyncio.gather(*asyncio.all_tasks(self._loop), return_exceptions=True)
+    # ── Core polling and update ───────────────────────────────────────────
 
     # ── Core polling and update ────────────────────────────────────────────
 

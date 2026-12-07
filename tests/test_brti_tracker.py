@@ -105,7 +105,7 @@ class TestBRTITrackerProxy:
     def test_running_average(self):
         """Test 60-second running average computation."""
         self.tracker.start()
-        time.sleep(0.2)  # Let it poll
+        assert _wait_for_first_proxy(self.tracker, timeout=10.0), "no first poll within 10s"
         ref = self.tracker.get_index_ref("BTC")
         # With only 1-2 samples, running average ≈ spot
         assert ref is not None
@@ -115,7 +115,7 @@ class TestBRTITrackerProxy:
     def test_cross_venue_deviation(self):
         """Test cross-venue deviation tracking."""
         self.tracker.start()
-        time.sleep(0.2)
+        assert _wait_for_first_proxy(self.tracker, timeout=10.0), "no first poll within 10s"
         proxy = self.tracker.get_proxy("BTC")
         assert proxy is not None
         # 10 cents deviation on 50005 = 2 bps
@@ -131,7 +131,7 @@ class TestBRTITrackerProxy:
         }
         tracker = BRTITracker(symbols=["BTC"], venue_getters=old_getters)
         tracker.start()
-        time.sleep(0.2)
+        assert _wait_for_first_proxy(tracker, timeout=10.0), "no first poll within 10s"
         proxy = tracker.get_proxy("BTC")
         assert proxy is not None
         # One venue is stale (>5s default), so staleness_flag should be True
@@ -157,7 +157,7 @@ class TestBRTITrackerSettlement:
     def test_record_settlement(self):
         """Test recording settlement and computing error."""
         self.tracker.start()
-        time.sleep(0.2)  # Let it build proxy
+        assert _wait_for_first_proxy(self.tracker, timeout=10.0), "no first poll within 10s"
         # Record a settlement
         self.tracker.record_settlement("BTC", 50002.0, minutes_to_expiry=0.0)
         stats = self.tracker.get_error_stats("BTC")
@@ -169,7 +169,7 @@ class TestBRTITrackerSettlement:
     def test_error_stats_by_hour(self):
         """Test error stats grouped by hour."""
         self.tracker.start()
-        time.sleep(0.2)
+        assert _wait_for_first_proxy(self.tracker, timeout=10.0), "no first poll within 10s"
         self.tracker.record_settlement("BTC", 50000.0, minutes_to_expiry=0.0)
         stats = self.tracker.get_error_stats("BTC")
         assert "by_hour" in stats
@@ -211,7 +211,8 @@ class TestBRTITrackerModuleSingleton:
             "coinbase": lambda s: (50010.0, 0.1),
         }
         start_brti_tracker(["BTC"], venue_getters)
-        time.sleep(0.2)
+        tracker = get_brti_tracker()
+        assert _wait_for_first_proxy(tracker, timeout=10.0), "no first poll within 10s"
         proxy = get_brti_proxy("BTC")
         spot = get_brti_spot("BTC")
         assert proxy is not None
@@ -239,7 +240,10 @@ class TestBRTITrackerMultipleSymbols:
     def test_multiple_symbols(self):
         """Test tracking multiple symbols independently."""
         self.tracker.start()
-        time.sleep(0.2)
+        # One poll updates both symbols under the lock, so waiting for BTC
+        # covers ETH; the helper is the file's existing bounded wait.
+        assert _wait_for_first_proxy(self.tracker, symbol="BTC", timeout=10.0), \
+            "no first poll within 10s"
         btc_spot = self.tracker.get_spot("BTC")
         eth_spot = self.tracker.get_spot("ETH")
         assert btc_spot == 50005.0
@@ -265,6 +269,37 @@ class TestBRTIProxyDataclass:
         assert proxy.current_average == 50005.0
         assert proxy.current_spot == 50005.0
         assert proxy.samples_in_window == 60
+
+
+class TestBRTITrackerStopContract:
+    """Pin the stop() contract: prompt return AND fail-closed None spot.
+
+    2138de9-era stop() blocked 5000ms because _shutdown cancelled every task
+    from asyncio.all_tasks(self._loop), which includes _shutdown itself, so the
+    future .result(timeout=5) waited on never resolved. A reader must not be
+    able to make that shutdown "fast" by deleting the fail-closed behaviour,
+    so both halves are asserted by the same test.
+    """
+
+    def setup_method(self):
+        # Getters that yield no prices: no proxy ever lands, so every accessor
+        # must fail closed to None, before and after the stop.
+        self.no_data_getters = {
+            "binance": lambda s: (None, None),
+            "coinbase": lambda s: (None, None),
+        }
+        self.tracker = BRTITracker(symbols=["BTC"], venue_getters=self.no_data_getters)
+
+    def test_stop_is_prompt_and_fail_closed(self):
+        """stop() returns in bounded time and None stays None around it."""
+        assert self.tracker.get_spot("BTC") is None  # before any start
+        self.tracker.start()
+        time.sleep(0.05)  # start/stop race window, data-independent
+        t0 = time.monotonic()
+        self.tracker.stop()
+        elapsed = time.monotonic() - t0
+        assert elapsed < 1.0, f"stop() blocked {elapsed:.3f}s (was ~5.0s: self-cancel deadlock)"
+        assert self.tracker.get_spot("BTC") is None  # fail-closed survives stop()
 
 
 if __name__ == "__main__":
