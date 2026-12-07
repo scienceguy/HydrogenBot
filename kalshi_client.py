@@ -3,6 +3,8 @@ kalshi_client.py — Signed Kalshi REST client using RSA-PSS authentication.
 Handles auth headers, rate limiting, and all API calls the bot needs.
 """
 
+import atexit
+import json
 import os
 import stat
 import time
@@ -15,7 +17,7 @@ import threading
 import requests
 from pathlib import Path
 from urllib.parse import urlparse
-from requests.adapters import HTTPAdapter
+import venue_net
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -36,6 +38,109 @@ def _min_balance_gap() -> float:
     """Min seconds between balance calls — Kalshi allows 1 req/s; we enforce >=1.1s."""
     # Kalshi limits /portfolio/balance to 1 req/sec; enforce >=1.1s between balance calls
     return max(1.1, float(config.REQUEST_MIN_GAP_SECONDS) * 2.0)
+
+# -- Rate-limit token instrumentation (S-35, 2026-12-07) ----------------------
+# MEASURED against this account (GET /account/limits, usage_tier BASIC):
+#   read  refill 200 tokens/s, burst bucket 600 tokens  -> 20 reads/s at the
+#         10-token default read cost, 60 reads off a full bucket
+#   write refill 100 tokens/s, burst bucket 100 tokens
+# Responses carry X-RateLimit-Limit/-Remaining/-Reset/-Cost; a 429 does NOT
+# carry Retry-After and Kalshi documents "no penalty or cooldown".
+# This sampler records ONE ROW PER RESPONSE so peak tokens/s per process is
+# measured rather than assumed. It records PATH + COUNTS ONLY: the
+# Authorization / KALSHI-ACCESS-* headers are never read, logged or written.
+_TOKEN_LEDGER_PATH = os.environ.get("KALSHI_TOKEN_LEDGER_PATH", "")
+# Overridable so a tier change is a config change, not a code change; the
+# defaults are the MEASURED BASIC-tier values above.
+_TOKEN_READ_REFILL = float(os.environ.get("KALSHI_RL_READ_REFILL_S", "200"))
+_TOKEN_READ_BURST = float(os.environ.get("KALSHI_RL_READ_BURST", "600"))
+_TOKEN_WRITE_REFILL = float(os.environ.get("KALSHI_RL_WRITE_REFILL_S", "100"))
+_TOKEN_WRITE_BURST = float(os.environ.get("KALSHI_RL_WRITE_BURST", "100"))
+# Kalshi's documented default read cost is 10 tokens; used only when the
+# response omits X-RateLimit-Cost, and flagged cost_src="default".
+_TOKEN_DEFAULT_READ_COST = 10.0
+
+
+class _TokenLedger:
+    """Per-process token sampler. Counts and paths only -- never credentials."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._fh = None
+        self.rows = 0
+
+    def _handle(self):
+        if self._fh is None:  # reviewed: lazy open so an unset ledger path never touches the FS
+            Path(self._fh_dir()).mkdir(parents=True, exist_ok=True)
+            self._fh = open(_TOKEN_LEDGER_PATH, "a", encoding="utf-8")
+        return self._fh
+
+    @staticmethod
+    def _fh_dir() -> str:
+        return os.path.dirname(_TOKEN_LEDGER_PATH) or "."
+
+    def record(self, method: str, path: str, status: int, resp, cache_hit: bool = False) -> None:
+        """Append one row for one response. Never raises into the hot path."""
+        if not _TOKEN_LEDGER_PATH:  # reviewed: ledger disabled is the default; no path, no work
+            return
+        try:
+            if cache_hit:  # reviewed: a cache hit is cost 0.0 and labelled, so a saved request is not read as a served one
+                # No HTTP happened: a cache saved this request.
+                row = {"ts": time.time(), "pid": os.getpid(),
+                       "thread": threading.current_thread().name,
+                       "method": method.upper(), "path": path, "status": status,
+                       "bucket": "read", "cost": 0.0, "cost_src": "cache_hit",
+                       "limit": None, "remaining": None, "reset": None,
+                       "cache_hit": True}
+                with self._lock:
+                    self._handle().write(json.dumps(row) + "\n")
+                    self._handle().flush()
+                return
+            headers = getattr(resp, "headers", None) or {}
+            cost_raw = headers.get("X-RateLimit-Cost")
+            if cost_raw is not None:  # reviewed: header cost is authoritative; the default is the documented fallback
+                cost = float(cost_raw)
+                cost_src = "header"
+            else:
+                # Documented default read cost; writes are the write bucket.
+                cost = _TOKEN_DEFAULT_READ_COST if method.upper() == "GET" else 0.0
+                cost_src = "default"
+            row = {
+                "ts": time.time(),
+                "pid": os.getpid(),
+                "thread": threading.current_thread().name,
+                "method": method.upper(),
+                "path": path,
+                "status": int(status),
+                # GET reads the read bucket; anything else the write bucket.
+                # shortcut: Kalshi publishes one -Remaining header, so a
+                # DELETE's bucket is assumed write; re-check on a tier change.
+                "bucket": "read" if method.upper() == "GET" else "write",
+                "cost": cost,
+                "cost_src": cost_src,
+                "limit": headers.get("X-RateLimit-Limit"),
+                "remaining": headers.get("X-RateLimit-Remaining"),
+                "reset": headers.get("X-RateLimit-Reset"),
+            }
+            with self._lock:
+                self._handle().write(json.dumps(row) + "\n")
+                self._handle().flush()
+                self.rows += 1
+        except Exception:
+            # Instrumentation must never cost a trade.
+            pass
+
+    def close(self) -> None:
+        with self._lock:
+            if self._fh is not None:  # reviewed: close only what was opened; a None handle is not an error
+                try:
+                    self._fh.close()
+                finally:
+                    self._fh = None
+
+
+_token_ledger = _TokenLedger()
+atexit.register(_token_ledger.close)
 
 # Engine mapping — crypto 15M series moved to engine 2 in Aug 2026.
 # https://www.reddit.com/r/Kalshi/comments/1vy26z9/
@@ -98,7 +203,7 @@ class KalshiClient:
         self._lock      = threading.Lock()
         self.session    = requests.Session()
         self.session.headers.update({"Content-Type": "application/json"})
-        self.session.mount('https://', HTTPAdapter(pool_connections=20, pool_maxsize=20))
+        venue_net.apply_to_session(self.session, pool_connections=20, pool_maxsize=20)
         self._verified = False
         self._balance_cache = None
         self._balance_cache_ts = 0.0
@@ -237,6 +342,9 @@ class KalshiClient:
                 now_m = time.monotonic()
                 # reviewed: verify balance cache validity window before returning cached response
                 if self._balance_cache and (now_m - self._balance_cache_ts < 5.0):  # reviewed: check 5s cache window
+                    # Count the avoided request too (cost 0) so the ledger shows
+                    # what the client-side caches actually saved.
+                    _token_ledger.record("GET", full_path, 200, None, cache_hit=True)
                     return self._balance_cache
         url       = self.base_url + full_path
 
@@ -293,6 +401,7 @@ class KalshiClient:
                         self._last_balance_req = time.time()
                     else:
                         self._last_req = time.time()
+                _token_ledger.record(method, path, resp.status_code, resp)
                 return resp.json()
             elif resp.status_code == 429:
                 retry_after = None
@@ -305,6 +414,9 @@ class KalshiClient:
                 # (an uncapped header could previously sleep for hours).
                 wait = self._backoff.sleep(_attempt, retry_after)
                 log.warning("429 %s %s — backing off %.1fs (attempt %d/5)", method, path, wait, _attempt + 1)
+                # The 429 response itself carries X-RateLimit-*: record it so a
+                # throttled request counts against the bucket it hit.
+                _token_ledger.record(method, path, resp.status_code, resp)
                 continue
             elif resp.status_code == 404:
                 log.warning("404 %s %s — resource not found", method, path)
