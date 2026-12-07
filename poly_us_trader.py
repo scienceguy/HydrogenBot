@@ -359,6 +359,39 @@ _bbo_ttl_lock = threading.Lock()
 _book_ttl_cache: dict = {}
 _book_ttl_lock = threading.Lock()
 
+# == S-42: one cycle-scoped register of every slug whose book is polled ==
+# MEASURED (2026-12-07): the S-5 prune publishes rows_in/with_strike/
+# modelable/inside_cushion/pruned/daily_crypto_excluded, but no counter names
+# the KEPT rows or the rows actually POLLED, so the polled set could only be
+# reconstructed - and the reconstruction that read "197 in-cushion + 111 daily"
+# against the 645 kept rows reported 337 polled rows from an unfunnelled path.
+# The truth is rows_in == pruned + daily + kept, polled <= kept UNION the own
+# branch (positions + resting orders), and no daily slug is ever polled. This
+# register is accounting only: it records what the two funnel points below
+# already do, and never changes which rows are polled.
+_cycle_polled_slugs: set = set()
+_cycle_polled_lock = threading.Lock()
+
+
+def _poll_reset() -> None:
+    """Clear the per-cycle polled-slug register (cycle() start)."""
+    with _cycle_polled_lock:
+        _cycle_polled_slugs.clear()
+
+
+def _poll_record(slug) -> None:
+    """Record one polled slug, whatever served it (stream or REST)."""
+    if not slug:
+        return
+    with _cycle_polled_lock:
+        _cycle_polled_slugs.add(str(slug))
+
+
+def _polled_snapshot() -> set:
+    """The distinct slugs polled since the last _poll_reset()."""
+    with _cycle_polled_lock:
+        return set(_cycle_polled_slugs)
+
 
 def _book_ttl_get(slug: str) -> Optional[dict]:
     """Cached REST book for a slug, or None when absent or older than the TTL."""
@@ -389,6 +422,7 @@ def _market_book(slug: str) -> dict:
     slug was re-requested on every cycle for the whole window. THIS is the single
     fetch point: both paths now share one TTL window per slug.
     """
+    _poll_record(slug)  # reviewed: accounting only - the S-42 polled register
     hit = _book_ttl_get(slug)
     if hit is not None:
         return hit
@@ -425,6 +459,10 @@ def _bbo_for_slug(slug: str) -> tuple[Optional[float], Optional[float]]:
     unavailable or has no data for the slug. L4: streaming price feed with
     REST fallback; Alpha 429 remedy (a): the REST fallback is TTL-cached."""
     stream = poly_us_stream.get_poly_stream()
+    # S-42: this is the BBO poll - record the slug whichever branch serves it.
+    # The REST fallback is also recorded inside _market_book, which is the
+    # point _depth_at_price uses, so the union covers every book poll.
+    _poll_record(slug)  # reviewed: accounting only - the S-42 polled register
     if stream is not None and stream.is_connected():
         bbo = stream.get_bbo(slug)
         if bbo is not None and (bbo.yes_bid is not None or bbo.yes_ask is not None):
@@ -2354,17 +2392,29 @@ class PolyUSPaperTrader:
         funnel = {"rows_in": len(markets), "with_strike": 0, "modelable": 0,
                   "inside_cushion": 0, "pruned": 0,
                   "daily_crypto_excluded": 0,
-                  "cushion_sigma": cushion, "sigma": sigma}
+                  "cushion_sigma": cushion, "sigma": sigma,
+                  # S-42: the KEPT buckets the accountability check needs.
+                  # Without them rows_in cannot be reconciled to the poll-eligible
+                  # set, and the only way to reconstruct it was arithmetic that
+                  # read the 111 EXCLUDED daily slugs as ADDED to the polled set.
+                  "kept_total": 0, "kept_unmodelled": 0,
+                  "kept_no_spot": 0, "kept_no_end_date": 0,
+                  "kept_expired": 0, "kept_no_sigma": 0,
+                  "non_row_dropped": 0}
         if not (sigma > 0.0 and cushion > 0.0):
             funnel["inside_cushion"] = len(markets)
+            funnel["kept_unmodelled"] = len(markets)
+            funnel["kept_total"] = len(markets)
             return list(markets), funnel
         now = datetime.now(timezone.utc)
         kept: list = []
         for m in markets:
             if not isinstance(m, dict):
+                funnel["non_row_dropped"] += 1
                 continue
             slug = m.get("slug")
             if not slug:
+                funnel["non_row_dropped"] += 1
                 continue
             # S-32: the daily above/below crypto slugs are dead weight - 87-90% of the
             # unit's bbo attempts for zero candidates (Lane AA's 40m01s live window and
@@ -2380,6 +2430,8 @@ class PolyUSPaperTrader:
             strike_val = static.get("strike_val")
             if not (strike_val and strike_val > 0.0):
                 # Unmodelled: the entry gates pass these through by design.
+                funnel["kept_unmodelled"] += 1
+                funnel["kept_total"] += 1
                 kept.append(m)
                 continue
             funnel["with_strike"] += 1
@@ -2391,19 +2443,29 @@ class PolyUSPaperTrader:
                     spot = None
             end_dt = static.get("end_dt")
             if not (spot and spot > 0.0) or end_dt is None:
+                if not (spot and spot > 0.0):
+                    funnel["kept_no_spot"] += 1
+                if end_dt is None:
+                    funnel["kept_no_end_date"] += 1
+                funnel["kept_total"] += 1
                 kept.append(m)
                 continue
             funnel["modelable"] += 1
             minutes_left = (end_dt - now).total_seconds() / 60.0
             if minutes_left <= 0.0:
+                funnel["kept_expired"] += 1
+                funnel["kept_total"] += 1
                 kept.append(m)
                 continue
             sigma_t = sigma * math.sqrt(minutes_left / 525600.0)
             if sigma_t <= 0.0:
+                funnel["kept_no_sigma"] += 1
+                funnel["kept_total"] += 1
                 kept.append(m)
                 continue
             if abs(math.log(spot / strike_val)) <= cushion * sigma_t:
                 funnel["inside_cushion"] += 1
+                funnel["kept_total"] += 1
                 kept.append(m)
             else:
                 funnel["pruned"] += 1
@@ -3509,6 +3571,7 @@ class PolyUSPaperTrader:
     def cycle(self):
         """Run one full cycle."""
         self._cycle_requests = 0
+        _poll_reset()  # reviewed: accounting only - the S-42 polled register
         self.state["cycles"] = int(self.state.get("cycles", 0) or 0) + 1
         # Sweep the MemPalace inbox for task.request events addressed to this agent.
         # M1: bridge.drain_tasks() reads from the inbound subscriber queue
@@ -3839,6 +3902,25 @@ class PolyUSPaperTrader:
             opp = self.evaluate_opportunity(m)
             if opp:
                 opportunities.append(opp)
+
+        # S-42: publish the MEASURED polled set beside the funnel that produced
+        # it, so the identity can be checked instead of reconstructed. Every
+        # polled slug is either in the pruned ladder (the funnel's own output)
+        # or in the OWN branch (open positions + resting orders, which are
+        # polled from market_map and are deliberately outside the ladder
+        # prune). Anything else would be an unfunnelled path, and it is named
+        # here by slug. Accounting only: no poll is added or removed.
+        polled = _polled_snapshot()
+        ladder_slugs = {m.get("slug") for m in ladder if m.get("slug")}
+        outside = sorted(p for p in polled if p not in ladder_slugs)
+        funnel["polled_distinct"] = len(polled)
+        funnel["polled_in_pruned_ladder"] = len(polled & ladder_slugs)
+        funnel["polled_not_in_pruned_ladder"] = len(outside)
+        funnel["polled_own_branch"] = len([s for s in outside if s in set(own_slugs)])
+        funnel["polled_unattributed"] = len([s for s in outside
+                                              if s not in set(own_slugs)])
+        funnel["polled_unattributed_slugs"] = [s for s in outside
+                                               if s not in set(own_slugs)][:20]
 
         self.state["available_markets_count"] = len(markets)
         self.state["tradeable_brackets_count"] = len(opportunities)

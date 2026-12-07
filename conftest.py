@@ -188,7 +188,6 @@ def _isolate_config():
     try:
         import report_state
         report_state._n8n_client = None
-        report_state._supabase_client = None
     except Exception:
         pass
     try:

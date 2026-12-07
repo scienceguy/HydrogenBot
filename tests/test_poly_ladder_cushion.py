@@ -494,5 +494,13 @@ def test_prune_reports_its_funnel_for_the_429_check(temp_trader):
         "daily_crypto_excluded": 0,
         "cushion_sigma": config.POLY_MAX_STRIKE_CUSHION_SIGMA,
         "sigma": temp_trader.adjusted_sigma,
+        # S-42: the KEPT buckets, so rows_in reconciles to the kept set
+        "kept_total": 3,
+        "kept_unmodelled": 2,
+        "kept_no_spot": 0,
+        "kept_no_end_date": 0,
+        "kept_expired": 0,
+        "kept_no_sigma": 0,
+        "non_row_dropped": 0,
     }
     assert len(kept) == 3
