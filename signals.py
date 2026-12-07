@@ -776,6 +776,15 @@ def _evaluate_common(
     if isinstance(avail, (int, float)) and avail and n > avail:
         n = min(n, float(avail))
     if n <= 0:
+        # S-MF1: the budget cannot express one 0.01 lot at this price. This used
+        # to return a PASS row with NO log line at all, so a bankroll under the
+        # granularity floor was indistinguishable from "the strategy never
+        # fired" in every output. The log carries the numbers that made the
+        # quantity zero; the PASS row and its reason are unchanged.
+        log.warning(
+            "QTY FLOOR %s - budget $%.4f buys 0.00 lot(s) at %dc "
+            "(one 0.01 lot costs $%.4f; %s)",
+            market.ticker, max_dollars, ep, ep / 100.0, source)
         return _pass(f"Budget ${max_dollars:.2f} too low for {ep}c entry")
 
     direction = "YES" if bullish else "NO"
