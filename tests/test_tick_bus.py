@@ -510,5 +510,79 @@ class TestTickBusIngestionAPI:
         bus.stop()
 
 
+class TestStopBoundedAndStaleClosed:
+    """Regression pins for the tick_bus _shutdown self-cancel fix.
+
+    Same shape as brti_tracker at ba6d078: the old stop() ran _shutdown() as a
+    Task that cancelled every task from all_tasks(self._loop) INCLUDING ITSELF,
+    so the escaping CancelledError closed the loop before the future was set and
+    .result(timeout=5) always burned the full 5.000s (measured 5.0002s, 10/10,
+    with _shutdown left pending at line 221). The first pin below forbids that
+    5s block from returning; the second pins the fail-stale contract UNCHANGED
+    so a reader cannot mistake "stopping is fast now" for "the staleness guard
+    is gone" - tick_bus feeds gates.spot_for on the entry path, so stale spot
+    data must still fail closed to None.
+    """
+
+    def setup_method(self):
+        set_test_mode(True)
+
+    def teardown_method(self):
+        set_test_mode(False)
+
+    def test_stop_returns_promptly_not_full_timeout(self):
+        """stop() must return promptly, not eat the full 5s result() timeout."""
+        bus = TickBus(symbols=["BTC"])
+        bus.start()
+        time.sleep(0.05)
+        thread = bus._thread
+        assert thread is not None
+        t0 = time.perf_counter()
+        bus.stop()
+        elapsed = time.perf_counter() - t0
+        # 2.0s clears the 5.000s the self-cancel deadlock always hit while
+        # leaving ample head-room over the fixed path's ~0.001s, so neither a
+        # regression to the deadlock nor ordinary start-up jitter on this host
+        # can pass or fail by accident.
+        assert elapsed < 2.0, (
+            f"stop() blocked {elapsed:.4f}s - the _shutdown self-cancel is "
+            "still eating the full run_coroutine_threadsafe result(timeout=5)"
+        )
+        # The loop thread must actually have finished, not merely been detached.
+        assert not thread.is_alive()
+
+    def test_stop_fix_keeps_stale_spot_fail_closed(self):
+        """Fail-stale contract UNCHANGED: stale spot data still returns None.
+
+        Guard pin. It is GREEN before and after the fix; a reader who relaxed
+        the staleness handling while speeding up shutdown would flip it RED.
+        """
+        stop_tick_bus()
+        start_tick_bus(["BTC"])
+        bus = get_tick_bus()
+        time.sleep(0.1)
+        from tick_bus import spot_price
+        # Fresh tick -> a real price is served (identical to test_spot_price_shim).
+        with bus._latest_ticks_lock:
+            bus._latest_ticks["binance"]["BTC"] = Tick(
+                symbol="BTC", venue="binance", price=50000.0
+            )
+        bus._build_snapshots()
+        time.sleep(0.05)
+        assert spot_price("BTC") == 50000.0
+        # Stale tick (10s old, threshold WS_SPOT_STALE_SECONDS=1.0s): same
+        # mechanism as test_staleness_flag; spot_price must fail closed.
+        old_time = time.monotonic() - 10.0
+        with bus._latest_ticks_lock:
+            bus._latest_ticks["binance"]["BTC"] = Tick(
+                symbol="BTC", venue="binance", price=50000.0, timestamp=old_time
+            )
+        bus._build_snapshots()
+        time.sleep(0.05)
+        bus._update_snapshots()
+        assert spot_price("BTC") is None
+        stop_tick_bus()
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

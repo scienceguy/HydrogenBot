@@ -181,17 +181,39 @@ class TickBus:
         time.sleep(0.5)
 
     def stop(self) -> None:
-        """Stop the background thread and close websockets."""
+        """Stop the background thread and close websockets.
+
+        Shutdown runs inside the loop thread as a plain callback. The previous
+        shape scheduled _shutdown() via run_coroutine_threadsafe and waited on
+        its future; _shutdown cancelled every task from all_tasks(self._loop)
+        INCLUDING ITSELF, so the escaping CancelledError closed the loop before
+        that future could be set and .result(timeout=5) always burned the full
+        5.000s (measured 5.0002s, 10/10). There is no future to wait on now;
+        join() on the thread is the only wait.
+        """
         self._running = False
         self._stop.set()
         if self._loop is not None:
             try:
-                asyncio.run_coroutine_threadsafe(self._shutdown(), self._loop).result(timeout=5)
-            except Exception as e:
-                log.debug("TickBus shutdown error: %s", e)
+                # call_soon_threadsafe wakes the loop from its per-feed sleep;
+                # a RuntimeError means the loop already closed (the thread
+                # finished on its own), which is fine.
+                self._loop.call_soon_threadsafe(self._cancel_loop_tasks)
+            except RuntimeError:
+                pass
         if self._thread is not None:
             self._thread.join(timeout=5)
         self._thread = None
+
+    def _cancel_loop_tasks(self) -> None:
+        """Loop-thread callback (NOT a Task): cancel every pending task.
+
+        Safe to cancel the whole set here: this is a plain callback scheduled
+        by stop(), so it never appears in all_tasks(self._loop) and cannot
+        cancel itself the way the old _shutdown coroutine did.
+        """
+        for task in asyncio.all_tasks(self._loop):
+            task.cancel()
 
     def _run_loop(self) -> None:
         """Background thread entry: runs uvloop event loop."""
@@ -212,13 +234,14 @@ class TickBus:
             asyncio.create_task(self._snapshot_builder_task()),
             asyncio.create_task(self._atr_sigma_task()),
         ]
-        await asyncio.gather(*tasks, return_exceptions=True)
-
-    async def _shutdown(self) -> None:
-        """Cancel all running tasks."""
-        for task in asyncio.all_tasks(self._loop):
-            task.cancel()
-        await asyncio.gather(*asyncio.all_tasks(self._loop), return_exceptions=True)
+        try:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        except asyncio.CancelledError:
+            # stop() cancels these tasks to end the feeds; return cleanly so
+            # run_until_complete finishes without an unhandled CancelledError
+            # that would otherwise close the loop before join() observes the
+            # thread is finished.
+            return
 
     # ── Venue Feed Tasks ──────────────────────────────────────────────────
 
