@@ -12,10 +12,16 @@ This test verifies:
 """
 import sys
 import os
+import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 
 from tools.cancel_race_fill_model import _run_model
+
+# `data` by the same measurement: this file's model loads the 152,345,943-byte
+# collected depth tape wholesale and never produced a summary line at 500s, 900s
+# or 1200s. pytest.ini defines `data` for exactly this class.
+pytestmark = pytest.mark.data
 
 
 def test_n_guard_30_suppresses_small_buckets():

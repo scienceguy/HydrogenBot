@@ -15,6 +15,15 @@ import pytest
 import sys
 import os
 
+# The fast gate could never finish this file: it reads
+# /tmp/opencode/collected/kalshi_depth/trade_kxbtc15m.jsonl (152,345,943 bytes)
+# wholesale, and measured exit 124 at 500s, 900s AND 1200s with no summary line
+# (Lane M's condition-2 shards, 2026-12-07). pytest.ini defines `data` for exactly
+# this class - "scans recorded market-data archives... slow by design, excluded from
+# the fast gate" - so this DECLARES what the file already does rather than hiding a
+# failure: it was never a passing test that is now skipped, it was an unbounded one.
+pytestmark = pytest.mark.data
+
 sys.path.insert(0, os.path.dirname(__file__))
 
 

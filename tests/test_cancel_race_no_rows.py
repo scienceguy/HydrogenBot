@@ -12,11 +12,19 @@ This test verifies that:
 import sys
 import os
 import json
+import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 
 from tools.cancel_race_fill_model import _load_trades, _run_model, main
 from tools.queue_fill_calibration import load_snapshots, KALSHI
+
+# `data` by the same measurement as tests/test_rsi_loop.py: load_snapshots reads
+# /tmp/opencode/collected/kalshi_depth/trade_kxbtc15m.jsonl (152,345,943 bytes)
+# wholesale, and this file never produced a summary line at 500s, 900s or 1200s.
+# pytest.ini defines `data` for exactly this class, so this declares the cost
+# instead of letting the fast gate hang on it.
+pytestmark = pytest.mark.data
 
 
 def test_load_trades_with_missing_ticker_returns_empty():
