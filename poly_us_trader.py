@@ -2281,6 +2281,7 @@ class PolyUSPaperTrader:
         cushion = float(getattr(config, "POLY_MAX_STRIKE_CUSHION_SIGMA", 3.0))
         funnel = {"rows_in": len(markets), "with_strike": 0, "modelable": 0,
                   "inside_cushion": 0, "pruned": 0,
+                  "daily_crypto_excluded": 0,
                   "cushion_sigma": cushion, "sigma": sigma}
         if not (sigma > 0.0 and cushion > 0.0):
             funnel["inside_cushion"] = len(markets)
@@ -2292,6 +2293,16 @@ class PolyUSPaperTrader:
                 continue
             slug = m.get("slug")
             if not slug:
+                continue
+            # S-32: the daily above/below crypto slugs are dead weight - 87-90% of the
+            # unit's bbo attempts for zero candidates (Lane AA's 40m01s live window and
+            # Lane AC's independent 68-minute re-measure). This prune runs BEFORE any
+            # fetch, so unlike the evaluate_opportunity call site the exclusion here
+            # actually keeps the slug away from _bbo_for_slug / _market_book - verified
+            # on the live unit: ebbd632's evaluate_opportunity-only placement left 115
+            # daily-above book calls in the first three minutes after restart.
+            if _daily_crypto_slug_excluded(slug):
+                funnel["daily_crypto_excluded"] += 1
                 continue
             static = self._slug_static(slug, m)
             strike_val = static.get("strike_val")

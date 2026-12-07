@@ -213,10 +213,10 @@ def test_prune_cuts_the_live_call_count_over_a_full_cycle(temp_trader, monkeypat
     -71.4% this ladder produces, and the POLLED SET is the assertion that
     matters - a far-tail slug must be absent, an in-window slug present.
     """
-    rows = (_ladder_rows(FAR_MULTS, "cpc-btc-above-day-far")
-            + _ladder_rows(NEAR_MULTS, "cpc-btc-above-day-near"))
+    rows = (_ladder_rows(FAR_MULTS, "cpc-btc-updown-1h-far")
+            + _ladder_rows(NEAR_MULTS, "cpc-btc-updown-1h-near"))
     all_slugs = {r["slug"] for r in rows}
-    near_slugs = {r["slug"] for r in _ladder_rows(NEAR_MULTS, "cpc-btc-above-day-near")}
+    near_slugs = {r["slug"] for r in _ladder_rows(NEAR_MULTS, "cpc-btc-updown-1h-near")}
 
     monkeypatch.setattr(config, "POLY_MAX_STRIKE_CUSHION_SIGMA", 3.0)
     on = _cycle_call_counts(temp_trader, rows)
@@ -435,9 +435,9 @@ def test_pruned_slug_never_reaches_bbo_or_market_book(temp_trader):
     book = {"bbo": {"yes_bid": "0.90", "yes_ask": "0.95"}}
     from datetime import datetime, timezone
     rows = [
-        _row("cpc-btc-above-day-2026-12-06-inside",
+        _row("cpc-btc-updown-1h-2026-12-06-inside",
              strike=round(SPOT * 0.90, 2), quote=("0.93", "0.07")),
-        _row("cpc-btc-above-day-2026-12-06-30500",
+        _row("cpc-btc-updown-1h-2026-12-06-30500",
              strike=round(SPOT * 0.70, 2), quote=("0.93", "0.07")),
     ]
     # MEASURED 2026-12-06 and it is why this fixture failed at published HEAD:
@@ -455,7 +455,7 @@ def test_pruned_slug_never_reaches_bbo_or_market_book(temp_trader):
     # (the same function cancels anything older than
     # POLY_RESTING_ORDER_TTL_SECONDS, 900s by default, before it ever polls).
     temp_trader.state["resting_orders"] = [{
-        "order_id": "SEED-INSIDE", "slug": "cpc-btc-above-day-2026-12-06-inside",
+        "order_id": "SEED-INSIDE", "slug": "cpc-btc-updown-1h-2026-12-06-inside",
         "question": "Q", "side": "yes", "price": 0.93, "qty": 1, "cost": 0.93,
         "fee": 0.0, "source": "", "category": "", "state": "resting",
         "paper_fill_model": "maker",
@@ -469,8 +469,8 @@ def test_pruned_slug_never_reaches_bbo_or_market_book(temp_trader):
         temp_trader.cycle()
     polled = {c.args[0] for c in book_call.call_args_list}
     polled |= {c.args[0] for c in bbo_call.call_args_list}
-    assert "cpc-btc-above-day-2026-12-06-30500" not in polled
-    assert "cpc-btc-above-day-2026-12-06-inside" in polled, polled
+    assert "cpc-btc-updown-1h-2026-12-06-30500" not in polled
+    assert "cpc-btc-updown-1h-2026-12-06-inside" in polled, polled
     funnel = temp_trader.state.get("ladder_funnel") or {}
     assert funnel.get("pruned") == 1
     assert funnel.get("rows_in") == 2
@@ -491,6 +491,7 @@ def test_prune_reports_its_funnel_for_the_429_check(temp_trader):
         "modelable": 2,
         "inside_cushion": 1,
         "pruned": 1,
+        "daily_crypto_excluded": 0,
         "cushion_sigma": config.POLY_MAX_STRIKE_CUSHION_SIGMA,
         "sigma": temp_trader.adjusted_sigma,
     }
