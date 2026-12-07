@@ -1,0 +1,13 @@
+# Standing research-round queries (scripts/research_round.py --queries-file).
+# Task-relevant to HydrogenBot: entry model, fees, fills, venues, tooling.
+# Lanes edit this file when the current question changes; '#' lines are ignored.
+maker fill realism limit order book queue model prediction market
+prediction market maker taker fee schedule comparison 2026
+Kalshi trading fee formula taker fee cents per contract
+Kalshi 15 minute crypto market liquidity rewards program
+Polymarket US fee schedule maker rebate 2026
+websockets asyncio TCP_NODELAY latency benchmark
+chrony NTP offset low latency trading host tuning
+asyncio uvloop orjson json parsing throughput benchmark
+queue position depth short term alpha crypto prediction market
+funding rate carry basis perpetual futures strategy
