@@ -115,28 +115,6 @@ def test_fallback_ref_prob_maps_to_the_chosen_side(temp_trader, monkeypatch):
     assert opp["ref_prob"] == pytest.approx(0.03)  # 1 - 0.97, our side only
 
 
-def test_fallback_refuses_a_market_no_model_can_score(temp_trader, monkeypatch,
-                                                      caplog):
-    """F-01 part 2: an unscoreable market is refused instead of priced at zero."""
-    monkeypatch.setattr(config, "PM_ALLOW_UNMODELLED", True)
-    market = {
-        "slug": "soccer-final-winner",
-        "question": "Will the favourite win?",
-        "category": "sports",
-        "outcomePrices": ["0.95", "0.05"],
-        "endDate": (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat(),
-    }
-    with patch("poly_us_trader.crossvenue_edge.evaluate_crossvenue_edge",
-               return_value=None):
-        opp = temp_trader.evaluate_opportunity(market)
-
-    assert opp is None
-    with caplog.at_level("INFO"):
-        temp_trader.evaluate_opportunity(market)
-    assert "Fallback refusal" in caplog.text
-    assert "no model probability" in caplog.text
-
-
 def test_primary_bbo_backed_path_is_unchanged(temp_trader, monkeypatch):
     """F-01 part 3: the regression pin on the BBO-backed branch."""
     monkeypatch.setattr(config, "PM_ALLOW_UNMODELLED", False)
@@ -161,3 +139,24 @@ def test_primary_bbo_backed_path_is_unchanged(temp_trader, monkeypatch):
     assert opp["price"] == 0.95
     assert opp["ref_prob"] == pytest.approx(0.99)  # side_prob, not the raw Up/long
     assert opp["cross_edge_cents"] == 10.0
+
+def test_unmodelled_flag_on_lets_the_market_proceed_with_no_model_number(
+        temp_trader, monkeypatch):
+    """The policy this fix must NOT override: PM_ALLOW_UNMODELLED=true lets an
+    unscoreable market through, carrying no model probability rather than a
+    zero dressed as one. A2 then refuses it on that basis downstream."""
+    monkeypatch.setattr(config, "PM_ALLOW_UNMODELLED", True)
+    market = {
+        "slug": "soccer-final-winner",
+        "question": "Will the favourite win?",
+        "category": "sports",
+        "outcomePrices": ["0.95", "0.05"],
+        "endDate": (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat(),
+    }
+    with patch("poly_us_trader.crossvenue_edge.evaluate_crossvenue_edge",
+               return_value=None):
+        opp = temp_trader.evaluate_opportunity(market)
+
+    assert opp is not None, "the PM_ALLOW_UNMODELLED policy was overridden"
+    assert opp["source"] == "fallback"
+    assert opp["ref_prob"] is None, "no model number must never be imputed as zero"

@@ -583,6 +583,61 @@ def price_for_maker_entry(book: dict, side: str) -> float | None:
         return price if price <= cap else None
 
 
+MAKER_TICK = 0.01
+# shortcut: the 2-tick minimum is price_for_maker_entry's own rule, restated here
+# for attribution only; if that rule changes, change it in both places.
+MAKER_MIN_SPREAD_TICKS = 2
+
+
+def _refusal_float(value):
+    """float(value) or None - the same coercion price_for_maker_entry relies on."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def maker_refusal_reason(book: dict, side: str) -> tuple:
+    """Attribution for a maker-entry refusal: (class_name, log_detail).
+
+    Read-only twin of price_for_maker_entry's None branches. It is never called
+    from that function, so the decision is unchanged: for the same input
+    price_for_maker_entry returns the same value it returned before this
+    existed. bid/ask are the YES book legs, which is what the rule itself reads.
+
+    Classes:
+      unquoted          - bid or ask is None (or not a number): the venue quoted
+                          neither leg, so there is no spread to measure. This is
+                          the class the venue's own bidDepth=0/askDepth=0 books
+                          land in - a successful READ, not a failed one.
+      locked_or_crossed - bid >= ask: no maker price can rest between them.
+      sub_2tick_spread  - a real spread narrower than MAKER_MIN_SPREAD_TICKS
+                          ticks, so bid + 1 tick sits at or through ask - 1 tick.
+      valid_maker_price - defensive: the rule would have returned a price, so a
+                          refusal logged with this class is a divergence.
+    """
+    bid_raw = ask_raw = None
+    if isinstance(book, dict):
+        bbo = book.get("bbo") if isinstance(book.get("bbo"), dict) else book
+        if isinstance(bbo, dict):
+            bid_raw, ask_raw = bbo.get("yes_bid"), bbo.get("yes_ask")
+    bid = _refusal_float(bid_raw)
+    ask = _refusal_float(ask_raw)
+    if bid is None or ask is None:
+        cls, spread = "unquoted", None
+    elif bid >= ask:
+        cls, spread = "locked_or_crossed", round((ask - bid) / MAKER_TICK, 2)
+    elif (ask - bid) < (MAKER_MIN_SPREAD_TICKS * MAKER_TICK) - 1e-9:
+        cls, spread = "sub_2tick_spread", round((ask - bid) / MAKER_TICK, 2)
+    else:
+        cls, spread = "valid_maker_price", round((ask - bid) / MAKER_TICK, 2)
+    detail = "bid=%s ask=%s spread_ticks=%s class=%s" % (
+        bid_raw if bid is None else round(bid, 4),
+        ask_raw if ask is None else round(ask, 4),
+        spread, cls)
+    return cls, detail
+
+
 _POLY_KNOWN_ASSETS = {"BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC", "NEAR"}
 
 
@@ -1267,6 +1322,17 @@ class PolyUSPaperTrader:
         self._reconcile_ledger(fresh)
         self._save_state(fresh)
         return fresh
+
+    def _count_maker_refusal(self, cls: str) -> None:
+        """Per-class maker-refusal counter, so the book_unreadable share of
+        rejections becomes attributable. The legacy "book_unreadable" key keeps
+        its exact meaning (every maker refusal, one each); this only SPLITS what
+        that key counts, it never re-points it."""
+        buckets = self.state.get("maker_refusal_classes")
+        if not isinstance(buckets, dict):
+            buckets = {}
+        buckets[cls] = int(buckets.get(cls, 0) or 0) + 1
+        self.state["maker_refusal_classes"] = buckets
 
     def _save_state(self, state: dict):
         state["updated_at"] = datetime.now(timezone.utc).isoformat()
@@ -2640,14 +2706,6 @@ class PolyUSPaperTrader:
         #     chosen side, via _own_side_prob, exactly as the BBO-backed branch
         #     computes it, so A2 judges the displayed quote against a real
         #     number instead of against zero.
-        if cv_edge is None:
-            log.info(
-                "Fallback refusal %s: no model probability (cv_edge absent) - "
-                "only the displayed quote is available and no BBO backs it",
-                slug,
-            )
-            return None
-
         return {
             "slug": slug,
             "question": market.get("question", slug),
@@ -2661,9 +2719,14 @@ class PolyUSPaperTrader:
             "hours_left": hours_left,
             "event_slug": event_slug,
             # The model's Up/long probability, mapped onto our side; see
-            # _own_side_prob. Missing before, so every fallback candidate died
-            # in the A2 re-check with side_prob=0.0000.
-            "ref_prob": _own_side_prob(cv_edge["ref_prob"], side),
+            # _own_side_prob. Was ABSENT before 38c103f, so every fallback
+            # candidate died in the A2 re-check with side_prob=0.0000. With
+            # cv_edge absent (only reachable when PM_ALLOW_UNMODELLED=true,
+            # since :2577 already refuses unscoreable markets when it is off)
+            # the market proceeds under the documented policy and carries NO
+            # model number - never a zero dressed as one.
+            "ref_prob": (_own_side_prob(cv_edge["ref_prob"], side)
+                         if cv_edge is not None else None),
             "source": "fallback",
         }
 
@@ -2840,8 +2903,10 @@ class PolyUSPaperTrader:
             maker_price = price_for_maker_entry(book, side)
             if maker_price is None:
                 self.state["book_unreadable"] = int(self.state.get("book_unreadable", 0)) + 1
+                refusal_class, refusal_detail = maker_refusal_reason(book, side)
+                self._count_maker_refusal(refusal_class)
                 self._save_state(self.state)
-                log.info("A3 unreadable book for %s %s — skipping live maker order", slug, side)
+                log.info("A3 unreadable book for %s %s — skipping live maker order %s", slug, side, refusal_detail)
                 return False
             fill_price = maker_price
             entry_fee = 0.0  # makers pay nothing
@@ -2851,8 +2916,10 @@ class PolyUSPaperTrader:
             maker_price = price_for_maker_entry(book, side)
             if maker_price is None:
                 self.state["book_unreadable"] = int(self.state.get("book_unreadable", 0)) + 1
+                refusal_class, refusal_detail = maker_refusal_reason(book, side)
+                self._count_maker_refusal(refusal_class)
                 self._save_state(self.state)
-                log.info("A3 unreadable book for %s %s — skipping paper maker order", slug, side)
+                log.info("A3 unreadable book for %s %s — skipping paper maker order %s", slug, side, refusal_detail)
                 return False
             fill_price = maker_price
             entry_fee = 0.0  # no maker fee
@@ -2990,8 +3057,10 @@ class PolyUSPaperTrader:
             maker_price = price_for_maker_entry(book, side)
             if maker_price is None:
                 self.state["book_unreadable"] = int(self.state.get("book_unreadable", 0)) + 1
+                refusal_class, refusal_detail = maker_refusal_reason(book, side)
+                self._count_maker_refusal(refusal_class)
                 self._save_state(self.state)
-                log.info("A3 unreadable book for %s %s — skipping live maker order", slug, side)
+                log.info("A3 unreadable book for %s %s — skipping live maker order %s", slug, side, refusal_detail)
                 return False
             fill_price = maker_price
             entry_fee = 0.0  # makers pay nothing
@@ -3001,8 +3070,10 @@ class PolyUSPaperTrader:
             maker_price = price_for_maker_entry(book, side)
             if maker_price is None:
                 self.state["book_unreadable"] = int(self.state.get("book_unreadable", 0)) + 1
+                refusal_class, refusal_detail = maker_refusal_reason(book, side)
+                self._count_maker_refusal(refusal_class)
                 self._save_state(self.state)
-                log.info("A3 unreadable book for %s %s — skipping paper maker order", slug, side)
+                log.info("A3 unreadable book for %s %s — skipping paper maker order %s", slug, side, refusal_detail)
                 return False
             fill_price = maker_price
             entry_fee = 0.0  # no maker fee
