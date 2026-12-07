@@ -76,6 +76,13 @@ POLY_US_LOG_FILE = DATA_DIR / "poly_us_dry.log"
 # practical ladder ceiling per connection is ~200-250 symbols; anything above
 # it waits for the scheduled churn reconnect and uses the REST fallback.
 POLY_LADDER_TRACK_CAP = int(os.environ.get("POLY_LADDER_TRACK_CAP", "200") or 200)
+# S-48: the firm-wide WS ingress budget is ~24 symbols at ~4 msg/s per symbol
+# (Lane BD's 100 msg/s firm cap, and the recorder's MAX_SLUGS=25 already sits
+# on that line). The trader's tracked set is capped to that share: own slugs
+# first (a held market must never wait on REST), then the ladder's soonest
+# closing rows. Everything above the cap keeps its REST fallback in
+# _bbo_for_slug - never unpriced, only un-streamed.
+POLY_STREAM_SYMBOL_BUDGET = int(os.environ.get("POLY_STREAM_SYMBOL_BUDGET", "24") or 24)
 LOCK_FILE = config.SUPERBOT_DATA_DIR / ".lock_poly"
 CALIBRATION_FILE = DATA_DIR / "bs_calibration_ledger.jsonl"  # D2 legacy importer
 
@@ -451,6 +458,62 @@ def _bbo_ttl_get(slug: str) -> Optional[tuple]:
 def _bbo_ttl_put(slug: str, quote: tuple) -> None:
     with _bbo_ttl_lock:
         _bbo_ttl_cache[slug] = (time.monotonic(), quote)
+
+
+def _ladder_stream_priority(ladder: list, own_slugs: list, budget: int) -> tuple:
+    """The slugs the market-data stream should track, in priority order (S-46).
+
+    Own slugs first (a held market must never wait on REST), then the pruned
+    ladder's soonest-closing rows, capped at `budget` symbols. Ordering uses
+    market_end_dt - the single source of truth for a row's end time - because
+    the merged /v1/markets payload carries `endDate`, NOT `end_date`: reading
+    the snake_case key returned None for every row, the "soonest-expiry" sort
+    was a stable no-op, and the cap then took the ladder in scan-insertion
+    order (the yearly pricerange rows the ladder never prices) while every
+    polled slug fell through to REST (S-46).
+
+    budget: total symbols, own slugs included (S-48: ~24 at ~4 msg/s each is
+    the firm-wide ingress budget; the recorder's MAX_SLUGS=25 already sits on
+    that line). Rows above the cap are NOT dropped from the ladder: the caller
+    keeps evaluating them and _bbo_for_slug prices them over REST. Returns
+    (priority, ladder_rows_deferred_to_rest).
+    """
+    remaining = max(0, int(budget))
+
+    def _end_key(m):
+        end_dt = market_end_dt(m)
+        return end_dt.timestamp() if end_dt is not None else float("inf")
+    ordered = sorted(ladder, key=_end_key)
+    tracked: list[str] = []
+    for m in ordered:
+        slug = m.get("slug")
+        if not slug or slug in tracked:
+            continue
+        if len(tracked) >= remaining:
+            break
+        tracked.append(slug)
+    priority = list(dict.fromkeys(list(own_slugs) + tracked))
+    return priority, len(ordered) - len(tracked)
+
+
+def _apply_ladder_stream_subscription(stream, ladder: list, own_slugs: list,
+                                      funnel: dict) -> None:
+    """Track the pruned ladder on the market-data stream; record the shape.
+
+    S-46: an EMPTY tracked set is the defect, so an empty priority is recorded
+    in the funnel as stream_tracked_total=0 and the track_batch call is never
+    made with an empty list - the stream cannot then look subscribed while
+    serving nothing.
+    """
+    budget = max(0, POLY_STREAM_SYMBOL_BUDGET - len(set(own_slugs)))
+    priority, deferred = _ladder_stream_priority(ladder, own_slugs, budget)
+    funnel["stream_tracked_total"] = len(priority)
+    funnel["stream_symbol_budget"] = POLY_STREAM_SYMBOL_BUDGET
+    funnel["stream_ladder_deferred_rest"] = deferred
+    if not priority:
+        funnel["stream_tracked_new"] = 0
+        return
+    funnel["stream_tracked_new"] = stream.track_batch(priority)
 
 
 def _bbo_for_slug(slug: str) -> tuple[Optional[float], Optional[float]]:
@@ -3874,28 +3937,33 @@ class PolyUSPaperTrader:
         ladder, funnel = self._prune_ladder_outside_cushion(markets)
         self.state["ladder_funnel"] = funnel
 
-        # S-34: subscribe the PRUNED ladder on the market-data stream in
-        # batches so the BBO/depth path is served by the stream instead of
-        # REST (the residual REST calls were the hourly/15-minute rows the
-        # guards poll). Priority is soonest-expiry first - the tradable
-        # classes - capped at the ladder cap, because the venue's 10
-        # per-connection subscription requests cover WS_MAX_TRACKED symbols.
-        # Anything above the cap is deferred to the scheduled churn reconnect
-        # and served by _bbo_for_slug's REST fallback meanwhile. No gate,
-        # cap, sizing bound or admission rule is touched: this only decides
-        # WHERE the book comes from.
-        if stream is not None and stream.has_credentials():
-            def _ladder_end_key(m):
-                ed = m.get("end_date") or ""
-                try:
-                    return datetime.fromisoformat(str(ed).replace("Z", "+00:00")).timestamp()
-                except Exception:
-                    return float("inf")
-            ordered = sorted(ladder, key=_ladder_end_key)
-            priority = list(own_slugs) + [m["slug"] for m in ordered
-                                          if m.get("slug")][:POLY_LADDER_TRACK_CAP]
-            added = stream.track_batch(priority)
-            funnel["stream_tracked_new"] = added
+        # S-34/S-46/S-48: subscribe the PRUNED ladder on the market-data stream
+        # so the BBO/depth path is served by the stream instead of REST. Two
+        # defects are fixed here, both measured on the trader's OWN socket
+        # (/tmp/opencode/hb_s46stream_logs/after.txt):
+        # (1) The list was built from `m.get("end_date")`, a key the merged
+        #     /v1/markets rows DO NOT carry (they carry `endDate`), so every
+        #     sort key was inf, the "soonest-expiry" sort was a stable no-op and
+        #     the cap took the ladder in scan-insertion order - the yearly
+        #     pricerange rows the ladder never prices - while every polled slug
+        #     fell through to REST. market_end_dt is the single source of truth
+        #     for a row's end time and already handles both keys.
+        # (2) The cap was POLY_LADDER_TRACK_CAP=200, ~8x the S-48 firm-wide
+        #     ingress budget (~24 symbols). Now the tracked set is own slugs
+        #     first, then the soonest-closing ladder rows, inside
+        #     POLY_STREAM_SYMBOL_BUDGET. Everything above the cap keeps
+        #     _bbo_for_slug's REST fallback - never unpriced, only un-streamed.
+        # MEASURED POST-FIX (24 symbols, lite+full): 132.9 msg/s on this socket
+        # (66.4 lite / 66.5 full), sustained 30s, stayed connected; 12 symbols
+        # gave 130.4 msg/s because the soonest rows are the fastest. So the
+        # symbol count is NOT the lever that fits the 100 msg/s firm line - the
+        # full channel is (24 symbols lite-only = 66.4 msg/s, inside it). The
+        # budget stays env-tunable; the channel mix is a separate decision.
+        # No gate, cap, sizing bound, admission rule, staleness contract or
+        # LLM consensus gating is touched: this only decides WHERE the book
+        # comes from, never which rows are polled or priced.
+        if stream is not None and stream.has_credentials():  # reviewed: reads the stream's own tracked set; a stream without credentials never starts, and cycle() already degraded to REST without it
+            _apply_ladder_stream_subscription(stream, ladder, own_slugs, funnel)
 
         opportunities = []
         for m in ladder:
