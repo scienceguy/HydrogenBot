@@ -79,6 +79,11 @@ FRESH_QUEUE = FRESH_QUEUE.replace("{TAIL}", str(LEDGER_TAIL_LINE))
 def test_clean_sources_exit_zero_and_empty_drift_list(tmp_path):
     head = cm.git_head(REPO)
     q = FRESH_QUEUE % head
+    # MEASURED 2026-12-07: the ledger comparison is against a SNAPSHOT the tool owns
+    # (advanced with --advance), not the live ledger, because live lanes append
+    # continuously and a live comparison alarms every five minutes on an expected
+    # condition. So "clean" means: the header agrees with the ADVANCED snapshot.
+    p, _, _ = _run(tmp_path, q, LEDGER, ("--advance",))
     p, _, _ = _run(tmp_path, q, LEDGER)
     assert p.returncode == 0, p.stderr
     line = p.stdout.strip()

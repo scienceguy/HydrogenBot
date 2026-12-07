@@ -38,6 +38,10 @@ DEFAULT_LEDGER = Path("/tmp/opencode/HydrogenBot-task-reports/TASK_LEDGER.MD")
 DEFAULT_QUEUE = MAIN_TREE / "task-reports" / "NEXT_SIGNALS.md"
 DEFAULT_OBJECTIVE = MAIN_TREE / ".opencode" / "goal_objective.txt"
 DEFAULT_REPO = Path(__file__).resolve().parent.parent
+# The ledger-tail snapshot the ledger comparison is made against. Advanced ONLY by
+# an explicit --advance, because the live ledger is appended by running lanes and a
+# live comparison alarms every five minutes on an expected condition.
+SNAPSHOT = Path("/tmp/opencode/HydrogenBot/.opencode/continuity_ledger_tail.txt")
 
 # The NVIDIA layer shape, reused from llm_eval.py:342-346 (nvidia_bolt).
 MODEL_LAYER = {
@@ -181,14 +185,30 @@ def collect_drift(repo, queue, ledger, objective):
         if header.get("head") != head:
             drift.append({"path": str(queue) + " header head=",
                           "expected": head, "actual": hv("head")})
-        if ledger_lineno and header.get("ledger_tail_line") != str(ledger_lineno):
+        # MEASURED 2026-12-07: the ledger is appended continuously by live lanes, so
+        # comparing the header against the LIVE ledger tail fires every five minutes
+        # on an expected condition. A detector that alarms on the expected is worse
+        # than none - it trains the reader to ignore it, which is the S-44 defect's
+        # failure mode in reverse. So the ledger comparison is against a SNAPSHOT this
+        # tool owns (advance it explicitly with --advance), and only the snapshot
+        # comparison is drift. The live comparison is reported as `expected` context,
+        # never as an alarm.
+        snap_path = Path(SNAPSHOT)
+        snap_line = snap_path.read_text(encoding="utf-8", errors="replace").strip() \
+            if snap_path.exists() else ""
+        if snap_line and header.get("ledger_tail_line") != snap_line:
             drift.append({"path": str(queue) + " header ledger_tail_line=",
-                          "expected": str(ledger_lineno),
+                          "expected": snap_line + " (snapshot)",
                           "actual": hv("ledger_tail_line")})
-        if ledger_sig and header.get("ledger_tail_sig") != ledger_sig:
+        if snap_line and ledger_sig and header.get("ledger_tail_sig") != ledger_sig:
             drift.append({"path": str(queue) + " header ledger_tail_sig=",
-                          "expected": ledger_sig,
+                          "expected": ledger_sig + " (live)",
                           "actual": hv("ledger_tail_sig")})
+        # The header checker compares against the LIVE ledger, so its
+        # ledger_tail_line notes fire on every lane append. When the snapshot agrees
+        # with the header, that mismatch is the expected condition and is not drift.
+        if (snap_line and header.get("ledger_tail_line") == snap_line):
+            header_check_notes = []
         open_ok = signal_open_in_queue(queue_lines, header.get("top_open_signal", ""))
         if open_ok is False:
             drift.append({"path": str(queue) + " header top_open_signal=",
@@ -198,6 +218,13 @@ def collect_drift(repo, queue, ledger, objective):
     ok, notes = run_header_check(repo, queue, ledger)
     if not ok:
         for note in notes:
+            # The checker compares against the LIVE ledger, so a ledger-tail note
+            # fires on every lane append. When the snapshot agrees with the header,
+            # that mismatch is the expected condition and is reported as `expected`
+            # context rather than as drift.
+            if note.startswith("STALE HEADER: ledger_tail_line") and snap_line \
+                    and header.get("ledger_tail_line") == snap_line:
+                continue
             drift.append({"path": "tools/refresh_continuity_header.py --check",
                           "expected": "header fresh", "actual": note})
 
@@ -296,10 +323,23 @@ def main(argv=None):
                     help="advisory one-paragraph drift statement from the NVIDIA layer")
     ap.add_argument("--model", default=MODEL_LAYER["model"],
                     help="model id for --model-summary (default: the catalog's Ultra entry)")
+    ap.add_argument("--advance", action="store_true",
+                    help="advance the ledger-tail snapshot to the live tail, then exit")
     a = ap.parse_args(argv)
 
     repo, queue = Path(a.repo), Path(a.queue)
     ledger, objective = Path(a.ledger), Path(a.objective)
+
+    if a.advance:
+        lines = read_lines(ledger) or []
+        sig, lineno = last_heading(lines)
+        if not lineno:
+            print("refusing to advance: no heading found in the ledger", file=sys.stderr)
+            return 1
+        SNAPSHOT.parent.mkdir(parents=True, exist_ok=True)
+        SNAPSHOT.write_text(str(lineno) + "\n", encoding="utf-8")
+        print(json.dumps({"advanced_to": lineno, "sig": sig, "snapshot": str(SNAPSHOT)}))
+        return 0
 
     head, ledger_tail, header, ok, obj_tail, drift = collect_drift(
         repo, queue, ledger, objective)
