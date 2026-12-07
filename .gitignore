@@ -121,6 +121,12 @@ data/cfb/
 # Planning/audit docs moved to docs/ (B18); !docs/*.md covers them there.
 # Audit reports written under docs/ are part of the record (same reason as above).
 !docs/*.md
+# The named-signal queue the resume-watch automation reads every 5 minutes. Its
+# continuity header quotes HEAD and the ledger's tail, so it must be tracked or the
+# staleness the header detects is invisible to git (measured 2026-12-07: 6 of the
+# queue's top 10 signals were closed in the ledger while the queue still sold them
+# open, and nothing in history could see it).
+!task-reports/NEXT_SIGNALS.md
 # A blanket `!*.md` would sweep unrelated new notes onto the private remote.
 # Add each doc's name here when it earns tracking.
 SUMMARY_README
