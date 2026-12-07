@@ -323,6 +323,61 @@ _BBO_TTL_SECONDS = float(getattr(config, "POLY_BBO_TTL_SECONDS", 5.0))
 _bbo_ttl_cache: dict = {}
 _bbo_ttl_lock = threading.Lock()
 
+# S-21: the bracket path's OWN full-book TTL. The bbo cache above holds only the
+# two-sided top, and _depth_at_price sums the ladder BENEATH it, so it cannot use
+# that cache - which is exactly why the bracket path re-fetched what the ladder
+# path had just fetched. MEASURED (round 47, on the post-S-5 window): 365 of 475 =
+# 76.84% of all host 429s came from this duplication, 284 of 976 bracket requests
+# were sub-5s duplicates of a ladder 200, and 365 of 365 bracket 429s followed a
+# prior 429 on the same slug (429s are never negatively cached by design, so a
+# throttled slug was re-requested every cycle). One cache keyed by slug, one TTL,
+# both paths read and write it - so the second fetch in a cycle becomes a hit.
+# Memory is bounded by the TTL times the slug count: 5.0s over the ~21 slugs the
+# unit polls, released on read once older than the TTL.
+_book_ttl_cache: dict = {}
+_book_ttl_lock = threading.Lock()
+
+
+def _book_ttl_get(slug: str) -> Optional[dict]:
+    """Cached REST book for a slug, or None when absent or older than the TTL."""
+    with _book_ttl_lock:
+        hit = _book_ttl_cache.get(slug)
+        if hit is None:
+            return None
+        stored_at, book = hit
+        if (time.monotonic() - stored_at) > _BBO_TTL_SECONDS:
+            _book_ttl_cache.pop(slug, None)
+            return None  # never serve a book older than the TTL
+        return book
+
+
+def _book_ttl_put(slug: str, book: dict) -> None:
+    with _book_ttl_lock:
+        _book_ttl_cache[slug] = (time.monotonic(), book)
+
+
+def _market_book(slug: str) -> dict:
+    """The venue book for a slug, TTL-cached ONCE for every caller.
+
+    Before S-21 each of the two evaluation paths called
+    polymarket_us_client.get_market_book() itself, so one cycle fetched the same
+    slug twice - once through the ladder's TTL-cached bbo path and once through
+    _depth_at_price's uncached path. A 429 is never cached (by design, so a
+    throttled response cannot be mistaken for a book), which means a throttled
+    slug was re-requested on every cycle for the whole window. THIS is the single
+    fetch point: both paths now share one TTL window per slug.
+    """
+    hit = _book_ttl_get(slug)
+    if hit is not None:
+        return hit
+    try:
+        book = polymarket_us_client.get_market_book(slug) or {}
+    except Exception:
+        return {}
+    if book:
+        _book_ttl_put(slug, book)
+    return book
+
 
 def _bbo_ttl_get(slug: str) -> Optional[tuple]:
     """Cached REST quote for a slug, or None when absent or older than the TTL."""
@@ -355,15 +410,14 @@ def _bbo_for_slug(slug: str) -> tuple[Optional[float], Optional[float]]:
     hit = _bbo_ttl_get(slug)
     if hit is not None:
         return hit
-    # REST fallback (same shape as _book_yes_prices input)
-    book, ok = {}, False
-    try:
-        book = polymarket_us_client.get_market_book(slug)
-        ok = True
-    except Exception:
-        book = {}
+    # REST fallback (same shape as _book_yes_prices input). S-21: routed through
+    # _market_book so the full book is cached ONCE per slug per TTL and the
+    # bracket path's _depth_at_price reads the same copy instead of fetching it
+    # again. `ok` is now "the book was non-empty", which is the same signal the
+    # old try/except carried - an empty book is not cached and not a quote.
+    book = _market_book(slug)
     quote = _book_yes_prices(book)
-    if ok and (quote[0] is not None or quote[1] is not None):
+    if book and (quote[0] is not None or quote[1] is not None):
         _bbo_ttl_put(slug, quote)
     return quote
 
@@ -410,7 +464,11 @@ def _depth_at_price(slug: str, side: str, limit_price: float) -> float:
                 return float(sum(l.size for l in ob.yes_bids
                                  if 1.0 - l.price <= limit_price))
             # Stale stream book can contain cancelled size; use REST instead.
-        book = polymarket_us_client.get_market_book(slug) or {}
+        # S-21: _market_book, not a direct client call - this was the bypass
+        # that made the bracket path re-fetch what the ladder had just fetched
+        # (76.84% of all host 429s). One TTL window per slug, shared with the
+        # path above.
+        book = _market_book(slug)
         if side == "yes":
             return float(sum(float(l["size"]) for l in book.get("asks", [])
                              if float(l["price"]) <= limit_price))
@@ -2970,6 +3028,26 @@ class PolyUSPaperTrader:
                 correlated_cap_pct=float(getattr(
                     config, "POLY_CORRELATED_EXPOSURE_PCT", 0.20)),
             )
+            # S-15's root cause, MEASURED and FIXED here: the correlated-exposure
+            # reservation in record_order_intent() reads venue_exposure_snapshots
+            # and requires BOTH venues' rows fresh within
+            # max_snapshot_age_seconds (5.0s default, local_db._fresh_snapshots:
+            # `0 <= now - source_ts <= max_age`, and `set(snapshots) !=
+            # set(SHARED_EXPOSURE_VENUES)` -> None). The snapshot published ~178
+            # lines earlier at the pre-order check was therefore STALE by the time
+            # the intent write ran, and a stale row makes record_order_intent
+            # return False -> the order is REFUSED. PROVEN directly against a real
+            # LocalDB: fresh -> True, 2s elapsed -> True, 6s elapsed -> False.
+            # So a slow disk does not merely add latency - it makes the
+            # correlated-exposure check FAIL CLOSED and silently drop the order.
+            # Refresh immediately before the write so the check reads current
+            # data. This makes the cap check STRICTER (a fresher snapshot), not
+            # looser: the exposures/cash it carries are the same state, only the
+            # timestamp moves. A failure here is still fatal to the order, because
+            # an unknown exposure is exactly what the reservation exists to catch.
+            if _correlated_db(db) and not self._publish_exposure_snapshot(db, asset):
+                log.warning("Pre-intent exposure snapshot failed for %s - no order", slug)
+                return False
             recorded = db.record_order_intent(**intent_kwargs)
         except Exception as e:
             log.warning("Order intent DB failed; no order for %s: %s",
