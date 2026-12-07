@@ -17,6 +17,22 @@ from brti_tracker import (
 )
 
 
+def _wait_for_first_proxy(tracker, symbol: str = "BTC", timeout: float = 10.0) -> bool:
+    """Wait, bounded, for the tracker thread's first poll to land.
+
+    A fixed sleep is a race, not a wait: under CPU load the tracker thread's
+    first _poll_and_update() can take longer than 0.2s, get_spot() then returns
+    None, and the assertion fails on None instead of on a wrong median.
+    shortcut: polling at 10ms; enter the gate only under load, which this host is.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if tracker.get_proxy(symbol) is not None:
+            return True
+        time.sleep(0.01)
+    return False
+
+
 class TestBRTITrackerBasics:
     """Basic BRTI tracker functionality tests."""
 
@@ -80,7 +96,7 @@ class TestBRTITrackerProxy:
     def test_median_spot(self):
         """Test median-of-mids spot computation."""
         self.tracker.start()
-        time.sleep(0.2)  # Let it poll once
+        assert _wait_for_first_proxy(self.tracker, timeout=10.0), "no first poll within 10s"
         spot = self.tracker.get_spot("BTC")
         # Median of 50000 and 50010 = 50005
         assert spot == 50005.0
