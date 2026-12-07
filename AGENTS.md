@@ -139,7 +139,21 @@ The two rules that cost the most cycles to learn, written down here so they are 
 - `verify_operators.py` reads `git diff --cached`; the Orchestrator stages the
   candidate, then runs it. Lanes never stage.
 - Use a focused suite while iterating; do not claim full readiness without a
-  fresh full-gate result (budget ~17 min).
+  fresh full-gate result (budget ~17 min; MEASURED 2026-12-07: the suite now needs
+  ~25 min, so budget 30).
+- **A full-gate count is not a number until it carries its host.** Record, for every
+  gate run: the loadavg at the start (`cat /proc/loadavg`), the HEAD, and whether the
+  tree was clean. And for every failure, record whether it ALSO fails in isolation at
+  the same HEAD (`pytest <file>::<test> -q`) and whether the loadavg explains it.
+  Measured: the same suite is green at loadavg 4.2 and red at 7.3, and 3 of one run's
+  10 failures passed in isolation at a clean checkout - so a bare "N failed" line
+  conflates real defects with the host, and the split must be MEASURED, not argued.
+  Two published defect classes are behind this and both are already recorded: the
+  order-dependent "favourable predecessor" case (conftest.py:52's session-scoped
+  shared DB, fixed and guarded) and the wall-clock-under-load case (a 2.0s assertion
+  on a loop that takes 5.2s under burners). NEVER make the count honest by retrying
+  until green: a retry whose result is RECORDED is a detector, a silent retry is a
+  forgery.
 - Read money-path diffs even when every gate is green.
 
 ## 6. Data plane and latency
