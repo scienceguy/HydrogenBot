@@ -69,7 +69,7 @@ def test_l2_row_carries_the_full_ladder_and_our_fill_tag(tmp_path, monkeypatch):
                                          # fixed-point (x100) as in the book
     assert r["client_order_id"] == "hb-abc-123"          # our own fill is tagged
     assert r["delta_fp"] == "-50.00"
-    assert rec.books_logged == 1
+    assert rec.l2_logged == 1
 
 
 def test_l2_default_off_writes_only_the_l1_summary(tmp_path, monkeypatch):
