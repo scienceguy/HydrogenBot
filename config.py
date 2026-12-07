@@ -1025,6 +1025,29 @@ NVIDIA_MODEL = os.environ.get("NVIDIA_MODEL", "nvidia/nemotron-3.5-bolt-e4b")
 LLM_EVALUATION_ENABLED = _env_bool("LLM_EVALUATION_ENABLED", True)
 LLM_EVAL_MIN_PROBABILITY = _env_float("LLM_EVAL_MIN_PROBABILITY", 0.55)
 LLM_EVAL_MIN_CONFIDENCE = _env_float("LLM_EVAL_MIN_CONFIDENCE", 0.35)
+# hb-llmcalib-20261207 (corrected per review hb-vetorev-20261207, R4): the
+# VETO's probability input. The free-text `probability_of_net_profit`
+# measured LOW against realized outcomes (+0.219 gap, Brier 0.2195 on 854
+# settled rows) while the GATES-LOG q measured +0.115 / 0.1719 on the SAME
+# 854 rows, and at threshold 0.55 the free-text veto blocked 383 rows of
+# which 70.8% were WINNERS against 53 rows of which 84.9% were losers for
+# that gates q.
+# R4, the part the earlier comment got wrong: with this ON the veto tests
+# TradeSignal.win_prob (signals.py from model.model_probability_from_market,
+# side-flipped), which is NOT the quantity the 854 rows measured and NOT
+# "the GBM quantity gates.py prices net_ev against" - gates.py:882 prices
+# net_ev against its OWN q (ATR-sigma normal_cdf + measured floor + momentum
+# boost), and signals.py sizes Kelly against win_prob: two parallel model
+# numbers. NO TAPE carries win_prob beside an LLM verdict and a settled
+# outcome, so the magnitude of THIS substitution is unquantified; the
+# direction (repo model probability beats the free-text number) is measured,
+# the win_prob numbers are not. R1 books prob_tested on every row this
+# decides so that gap can be closed from booked rows (n>=30 needed); until
+# then the verdict is "supported in direction, unquantified in magnitude".
+# Nothing else moves: same min_probability, same min_confidence, same
+# fail-open/fail-safe, same advisory/override/enforce paths, same deadline
+# and quorum. LLM_VETO_USE_REPO_Q=false restores the previous behaviour.
+LLM_VETO_USE_REPO_Q = _env_bool("LLM_VETO_USE_REPO_Q", True)
 # B9: fail-open streak that fires the alert hook, and the JSONL ledger that
 # stores llm_prob/hold_conf with settlement outcomes for calibration.
 LLM_FAIL_OPEN_ALERT_STREAK = _env_int("LLM_FAIL_OPEN_ALERT_STREAK", 3)

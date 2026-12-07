@@ -3476,6 +3476,10 @@ def cycle(client: KalshiClient) -> None:
                 try:
                     _llm_record_outcome(t, _insight.get("probability"),
                                         _insight.get("hold_confidence"), won,
+                                        # R1 (review hb-vetorev-20261207): book the
+                                        # quantity the veto actually tested, beside
+                                        # the free-text prob already written.
+                                        tested_prob=_insight.get("prob_tested"),
                                         layers=_insight.get("layers"),
                                         candidate_class=_insight.get("candidate_class"),
                                         modifier=_insight.get("modifier"),
@@ -3994,7 +3998,22 @@ def cycle(client: KalshiClient) -> None:
                 }
                 should_block, eval_result = should_block_trade(
                     signal_info, min_probability=config.LLM_EVAL_MIN_PROBABILITY,
-                    min_confidence=config.LLM_EVAL_MIN_CONFIDENCE
+                    min_confidence=config.LLM_EVAL_MIN_CONFIDENCE,
+                    # hb-llmcalib-20261207: the repo's own GBM win probability
+                    # for this candidate's side, the quantity the veto now
+                    # tests (see should_block_trade's docstring).
+                    # R3 (review hb-vetorev-20261207), the three measured
+                    # shapes of "absent", none of them a fallback:
+                    #  (A) TradeSignal.win_prob dataclass default 0.5
+                    #      (signals.py:54): getattr returns 0.5, so the
+                    #      candidate is BLOCKED at 0.5 < 0.55, not fell back.
+                    #  (B) an object with no win_prob attribute at all:
+                    #      getattr returns None and the free-text test is
+                    #      restored exactly - the ONLY fallback shape.
+                    #  (C) win_prob=nan: refused by should_block_trade's R2
+                    #      non-finite guard, logged, and fell back - never a
+                    #      silent pass.
+                    repo_win_prob=getattr(sig, "win_prob", None),
                 )
                 # Capture the raw verdict before any enforce/advisory clearing:
                 # the advisory path must record the veto it did not apply, or the
@@ -4063,12 +4082,25 @@ def cycle(client: KalshiClient) -> None:
                             # Record both numbers and the effective thresholds: a prob-only
                             # record cannot distinguish a conf-triggered veto, and that
                             # ambiguity misdirected the 2026-12-04 veto investigation.
+                            # R1 (review hb-vetorev-20261207): the booked prob IS the
+                            # quantity the veto's threshold was applied to (prob_tested,
+                            # which equals the free-text value whenever no repo q
+                            # substituted, so this string is unchanged on the old shape);
+                            # the free-text value follows, labelled, when it differs.
                             "blocked_reason": (
-                                f"LLM prob {eval_result['probability_of_net_profit']:.2f} conf "
-                                f"{eval_result.get('confidence_hold_to_expiry', 0.0):.2f} "
-                                f"(min {config.LLM_EVAL_MIN_PROBABILITY:.2f}/"
-                                f"{config.LLM_EVAL_MIN_CONFIDENCE:.2f})"
-                            ) if eval_result else "LLM eval failed",
+                                (
+                                    f"LLM prob {eval_result.get('prob_tested', eval_result['probability_of_net_profit']):.2f} conf "
+                                    f"{eval_result.get('confidence_hold_to_expiry', 0.0):.2f} "
+                                    f"(min {config.LLM_EVAL_MIN_PROBABILITY:.2f}/"
+                                    f"{config.LLM_EVAL_MIN_CONFIDENCE:.2f})"
+                                    + (
+                                        f" [prob_tested is repo q; free-text prob "
+                                        f"{eval_result['probability_of_net_profit']:.2f}]"
+                                        # reviewed: R1 - the label names WHICH quantity the threshold was applied to, so prob_tested is never ambiguous
+                                        if eval_result.get("repo_win_prob") is not None else ""
+                                    )
+                                ) if eval_result else "LLM eval failed"
+                            ),
                         })
                     except Exception as e:
                         log.warning("insert_signal failed for %s: %s", sig.market.ticker, e)
@@ -4077,6 +4109,11 @@ def cycle(client: KalshiClient) -> None:
                 if eval_result:
                     state.llm_trade_insights[sig.market.ticker.upper()] = {
                         "probability": eval_result["probability_of_net_profit"],
+                        # R1 (review hb-vetorev-20261207): the quantity this
+                        # veto's threshold was applied to, so the settlement
+                        # row's tested_prob books the tested value.
+                        "prob_tested": eval_result.get(
+                            "prob_tested", eval_result["probability_of_net_profit"]),
                         "hold_confidence": eval_result["confidence_hold_to_expiry"],
                         "layer": eval_result.get("layer", ""),
                         "layers": eval_result.get("layers") or [],
@@ -4103,10 +4140,17 @@ def cycle(client: KalshiClient) -> None:
                             "ticker": sig.market.ticker,
                             "side": sig.side,
                             "price_cents": sig.entry_price,
-                            "model_prob": eval_result["probability_of_net_profit"],
+                            # R1 (review hb-vetorev-20261207): model_prob books the quantity the veto's
+                            # threshold was applied to (prob_tested); the free-text
+                            # consensus value travels under free_text_prob in the
+                            # reason JSON so neither number is lost.
+                            "model_prob": eval_result.get(
+                                "prob_tested", eval_result["probability_of_net_profit"]),
                             "edge": eval_result["confidence_hold_to_expiry"],
                             "contracts": sig.contracts,
                             "reason": json.dumps({
+                                "free_text_prob": eval_result["probability_of_net_profit"],
+                                "repo_win_prob": eval_result.get("repo_win_prob"),
                                 "candidate_class": _llm_candidate_class(sig),
                                 "layers": eval_result.get("layers") or [],
                                 # The modifier as applied + the model-side

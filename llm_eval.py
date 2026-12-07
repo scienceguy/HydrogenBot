@@ -22,6 +22,7 @@ Returns None if every layer fails (caller decides fail-open vs fail-safe).
 
 import json
 import logging
+import math
 import os
 import re
 import stat
@@ -54,7 +55,7 @@ def _sanitize_text(value, limit=_TEXT_FIELD_LIMIT):
 def record_outcome(ticker, llm_prob, hold_conf, outcome_won, ts=None,
                    layers=None, candidate_class=None,
                    modifier=None, spread=None, override_taken=None,
-                   veto_advisory=None):
+                   veto_advisory=None, tested_prob=None):
     """Append one eval/outcome row to the calibration ledger (JSONL, B9).
 
     Feeds calibration_report(); a no-op on empty tickers. Callers book this
@@ -68,6 +69,13 @@ def record_outcome(ticker, llm_prob, hold_conf, outcome_won, ts=None,
     "taker-yes-90"), the grouping a PICK/SELL calibration gate reads.
     modifier/spread/override_taken: the confidence delta applied to the trade,
     the per-layer disagreement, and whether the model-side override was taken.
+    tested_prob (R1, review hb-vetorev-20261207): the probability the VETO's
+    threshold was applied to on this row - the repo q when
+    LLM_VETO_USE_REPO_Q substituted it, else llm_prob. Booked beside llm_prob
+    so the veto's calibration population names the quantity its own decision
+    used; without it a repo-q decision is booked beside the free-text number
+    and the stated reversal condition can never be evaluated. Omitted when
+    None, so pre-patch callers write exactly the rows they wrote.
     """
     try:
         prob = float(llm_prob)
@@ -104,6 +112,22 @@ def record_outcome(ticker, llm_prob, hold_conf, outcome_won, ts=None,
     # hard-veto option can be re-armed on evidence rather than on trust.
     if veto_advisory is not None:
         row["veto_advisory"] = bool(veto_advisory)
+    # R1 (review hb-vetorev-20261207): the quantity the VETO actually tested
+    # (repo q when LLM_VETO_USE_REPO_Q substituted it, else the free-text
+    # value). Booked beside llm_prob so the veto's calibration population
+    # names the quantity its own decision used; without it every post-patch row
+    # pairs the free-text number with a decision made on the repo number and
+    # the reversal condition can never be evaluated.
+    if tested_prob is not None:
+        try:
+            tested = float(tested_prob)
+        except (TypeError, ValueError):
+            log.warning("calibration row skipped: tested_prob %r not a number", tested_prob)
+            return False
+        if not math.isfinite(tested):
+            log.warning("calibration row refused: non-finite tested_prob %r", tested_prob)
+            return False
+        row["tested_prob"] = tested
     path = getattr(config, "LLM_CALIBRATION_FILE", "llm_calibration.jsonl")
     try:
         import fcntl
@@ -864,14 +888,46 @@ def _evaluate_trade_uncached(signal_info: dict) -> Optional[Dict[str, Any]]:
     log.warning("LLM eval failed across all layers — last error: %s", last_error)
     return None
 
-def should_block_trade(signal_info: dict, min_probability: float = 0.65, min_confidence: float = 0.45) -> tuple:
+def should_block_trade(signal_info: dict, min_probability: float = 0.65, min_confidence: float = 0.45,
+                       repo_win_prob: float | None = None) -> tuple:
     """
     Determine if a trade should be blocked based on LLM evaluation.
 
     Returns (should_block: bool, eval_result: dict or None).
     Blocks if probability < min_probability OR confidence < min_confidence.
-    """
 
+    repo_win_prob: the caller's own model win probability for this candidate's
+    SIDE (TradeSignal.win_prob, set by signals.py from
+    model.model_probability_from_market, side-flipped). When supplied and
+    LLM_VETO_USE_REPO_Q is on it REPLACES the free-text
+    `probability_of_net_profit` in the probability test only
+    (hb-llmcalib-20261207).
+
+    WHAT IS MEASURED AND WHAT IS NOT (R4, review hb-vetorev-20261207): the
+    quantity actually substituted here is TradeSignal.win_prob, and NO TAPE
+    carries it beside an LLM verdict and a settled outcome, so its
+    calibration magnitude is UNQUANTIFIED. The 854-row measurement quoted in
+    the config flag measured the GATES-LOG "q" (ATR-sigma normal_cdf plus the
+    measured YES-side floor and the momentum boost), which is a SIBLING of
+    win_prob - same semantics, different volatility source and post
+    processing - NOT gates.py's net_ev input in the sense the earlier comment
+    claimed: gates.py prices net_ev against its own q, and signals.py sizes
+    Kelly against win_prob, so they are two parallel model numbers. The
+    direction is supported (both are the repo's model probability of the
+    candidate side winning and the free-text one measured low); the magnitude
+    of the win_prob substitution is NOT. Reversal condition and measurement
+    plan: R1's prob_tested is booked on every row this decides, so the
+    win_prob-vs-realized calibration can be computed from booked rows; until
+    n>=30 such rows exist the honest verdict is "supported in direction,
+    unquantified in magnitude".
+
+    This is a substitution of the input quantity, never a threshold change:
+    when repo_win_prob is None or the flag is off the behaviour is unchanged.
+    The confidence test, fail-open/fail-safe, quorum, deadline and the
+    advisory/override paths are untouched, and the free-text value still
+    travels in eval_result so the calibration ledger keeps pairing it with
+    realized outcomes.
+    """
     result = evaluate_trade(signal_info)
     if not result:
         if config.LLM_EVAL_FAIL_OPEN:
@@ -889,14 +945,36 @@ def should_block_trade(signal_info: dict, min_probability: float = 0.65, min_con
     _FAIL_OPEN_STREAK = 0  # a successful eval clears the streak
     prob = result["probability_of_net_profit"]
     conf = result.get("confidence_hold_to_expiry", 0.0)
+    # hb-llmcalib-20261207: substitute the measured quantity for the free-text
+    # one in the probability test ONLY. Absent repo evidence (repo_win_prob is
+    # None), a non-finite value, or the flag off -> the free-text value is used
+    # exactly as before. R2 (review hb-vetorev-20261207): float("nan") succeeds
+    # and "nan < min_probability" is False, which would silently disable the
+    # probability test, so a non-finite repo q is refused loudly instead.
+    repo_q = None
+    if repo_win_prob is not None and getattr(config, "LLM_VETO_USE_REPO_Q", False):  # reviewed: None repo evidence must fall back to the free-text value, never to a fabricated probability
+        try:
+            repo_q = float(repo_win_prob)
+        except (TypeError, ValueError):
+            repo_q = None
+        if repo_q is not None and not math.isfinite(repo_q):  # reviewed: a non-finite repo q would make the probability test a silent no-op (nan < thr is False) - refuse and fall back, loudly
+            log.error(
+                "LLM VETO repo q non-finite for %s (repo_win_prob=%r) - "
+                "falling back to the free-text probability, NOT to a pass",
+                signal_info.get("ticker", "?"), repo_win_prob)
+            repo_q = None
+    prob_tested = repo_q if repo_q is not None else prob
+    result["repo_win_prob"] = repo_q
+    result["prob_tested"] = prob_tested
 
     # Use the caller's thresholds. Reading config here made the arguments
     # no-ops, so a caller that tightened them silently changed nothing.
-    should_block = prob < min_probability or conf < min_confidence
+    should_block = prob_tested < min_probability or conf < min_confidence
     if should_block:
         log.info(
-            "LLM BLOCK %s — prob=%.2f conf=%.2f (min_prob=%.2f min_conf=%.2f)",
-            signal_info.get("ticker", "?"), prob, conf,
+            "LLM BLOCK %s - prob=%.2f%s conf=%.2f (min_prob=%.2f min_conf=%.2f)",
+            signal_info.get("ticker", "?"), prob_tested,
+            "" if repo_q is None else " (repo q)", conf,
             min_probability, min_confidence
         )
     return should_block, result

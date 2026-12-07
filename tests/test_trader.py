@@ -4,6 +4,7 @@ Tests _pre_trade_check caps, settlement PnL booking, and resting_value behavior.
 Mocks KalshiClient and n8n_client to avoid real API calls.
 """
 import sys
+import json
 import pytest
 from unittest.mock import MagicMock, patch
 from datetime import datetime, timezone
@@ -1187,6 +1188,81 @@ class TestLLMVetoAdvisoryVsEnforced:
         assert row["blocked_reason"] == "LLM prob 0.30 conf 0.20 (min 0.65/0.45)"
         assert trader.state.trades_placed == 0
 
+    def test_enforced_block_books_the_tested_quantity(self, monkeypatch, tmp_path):
+        """R1 (hb-vetorev-20261207): a repo-q veto books the quantity its
+        threshold was applied to (prob_tested), with the free-text value kept
+        beside it labelled - never the free-text value alone beside a
+        repo-q decision, which is what made the calibration population
+        mislabelled and the reversal condition unevaluable."""
+        eval_result = {
+            "probability_of_net_profit": 0.60,
+            "prob_tested": 0.20,
+            "repo_win_prob": 0.20,
+            "confidence_hold_to_expiry": 0.80,
+            "layer": "test",
+            "reasoning": "repo q below threshold",
+        }
+        client = _llm_cycle_fixture(monkeypatch, tmp_path, eval_result)
+        monkeypatch.setattr(trader.config, "LLM_EVAL_ENFORCE", True, raising=False)
+        monkeypatch.setattr(trader.config, "LLM_MODEL_OVERRIDE_ENABLED", False, raising=False)
+        spy = _SpyLocalDB(trader.get_local_db())
+        monkeypatch.setattr(trader, "get_local_db", lambda *a, **k: spy)
+
+        trader.cycle(client)
+
+        row = spy.inserted[0]
+        assert row["blocked_reason"] == (
+            "LLM prob 0.20 conf 0.80 (min 0.65/0.45) "
+            "[prob_tested is repo q; free-text prob 0.60]")
+
+    def test_free_text_block_row_is_unchanged_when_no_repo_q(self, monkeypatch, tmp_path):
+        """R1's other half: with no repo q the booked string is the pre-patch
+        one, byte for byte (the tested value IS the free-text value)."""
+        eval_result = {
+            "probability_of_net_profit": 0.30,
+            "prob_tested": 0.30,
+            "repo_win_prob": None,
+            "confidence_hold_to_expiry": 0.20,
+            "layer": "test",
+            "reasoning": "low prob",
+        }
+        client = _llm_cycle_fixture(monkeypatch, tmp_path, eval_result)
+        monkeypatch.setattr(trader.config, "LLM_EVAL_ENFORCE", True, raising=False)
+        monkeypatch.setattr(trader.config, "LLM_MODEL_OVERRIDE_ENABLED", False, raising=False)
+        spy = _SpyLocalDB(trader.get_local_db())
+        monkeypatch.setattr(trader, "get_local_db", lambda *a, **k: spy)
+
+        trader.cycle(client)
+
+        assert spy.inserted[0]["blocked_reason"] == "LLM prob 0.30 conf 0.20 (min 0.65/0.45)"
+
+    def test_consensus_telemetry_row_books_the_tested_quantity(self, monkeypatch, tmp_path):
+        """R1: the type="llm_consensus" row's model_prob is the tested value,
+        with the free-text value preserved in the reason JSON."""
+        eval_result = {
+            "probability_of_net_profit": 0.60,
+            "prob_tested": 0.20,
+            "repo_win_prob": 0.20,
+            "confidence_hold_to_expiry": 0.80,
+            "layer": "test",
+            "reasoning": "allowed",
+        }
+        client = _llm_cycle_fixture(monkeypatch, tmp_path, eval_result)
+        monkeypatch.setattr(trader.config, "LLM_EVAL_ADVISORY", True, raising=False)
+        monkeypatch.setattr(trader, "should_block_trade",
+                            lambda *a, **k: (False, eval_result))
+        spy = _SpyLocalDB(trader.get_local_db())
+        monkeypatch.setattr(trader, "get_local_db", lambda *a, **k: spy)
+
+        trader.cycle(client)
+
+        rows = [r for r in spy.inserted if r.get("type") == "llm_consensus"]
+        assert rows
+        row = rows[0]
+        assert row["model_prob"] == 0.20
+        assert json.loads(row["reason"])["free_text_prob"] == 0.60
+        assert json.loads(row["reason"])["repo_win_prob"] == 0.20
+
     def test_enforced_verdict_is_advisory_when_override_enabled(self, monkeypatch, tmp_path):
         """Same enforced verdict with the model-side override ENABLED (the
         operator's 2026-12-04 clause: the consensus is a modifier, never the
@@ -1305,7 +1381,11 @@ class TestLLMVetoAdvisoryVsEnforced:
 
         trader.cycle(client)
 
-        assert captured == {"min_probability": 0.65, "min_confidence": 0.45}
+        # hb-llmcalib-20261207: the veto also receives the repo's own model
+        # win probability for the candidate's side, which the measured
+        # calibration substitutes for the free-text quantity.
+        assert captured == {"min_probability": 0.65, "min_confidence": 0.45,
+                           "repo_win_prob": 0.5}
 
 
 class TestShardAwareCash:
