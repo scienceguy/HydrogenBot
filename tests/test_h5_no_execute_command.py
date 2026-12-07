@@ -76,9 +76,20 @@ def test_watchdog_alert_key_rounds_age():
     assert key1 != key3
 
 
-def test_run_due_runs_only_due_jobs_and_emits_alerts(monkeypatch):
-    """J8: run_due calls runner for due jobs and records alert in history."""
+def test_run_due_runs_only_due_jobs_and_emits_alerts(tmp_path, monkeypatch):
+    """J8: run_due calls runner for due jobs and records alert in history.
+
+    The DB is pinned to this test's tmp_path (NOT the session-shared one) because
+    the assertion reads a real on-disk artifact: run_due writes an alert_history
+    row into whatever get_local_db() resolves to, and was_alert_sent() reads it
+    back through the 3600 s age window. Any earlier test in the same session that
+    leaves (or ages) a ('heartbeat-kalshi', <same alert_key>) row changes this
+    test's outcome - proven by tests/test_h5_alert_history_isolation_guard.py.
+    """
+    import local_db
     from local_db import get_local_db
+    monkeypatch.setenv("SUPERBOT_LOCAL_DB_PATH", str(tmp_path / "h5.db"))
+    monkeypatch.setattr(local_db, "_local_dbs", {})
     db = get_local_db()
 
     ran = []
