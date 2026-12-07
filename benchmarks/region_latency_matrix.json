@@ -1,0 +1,414 @@
+{
+  "decision": {
+    "primary_exec_region": null,
+    "ranking": [],
+    "reason": "no node has a complete CLS (missing venue p95)",
+    "split_feed_relay_enabled": false,
+    "tie_breaker_applied": false
+  },
+  "generated_at_utc": "2026-12-05T06:01:58Z",
+  "git_head": "ed5494a3de74bdb3c5571dcc6b094a5149844694",
+  "inter_node_rtt_ms": {
+    "ASHBURN<->PHX": {
+      "count": 0,
+      "p50_ms": null,
+      "p95_ms": null,
+      "p99_ms": null,
+      "reachable": false,
+      "reason": "peer not configured (BENCH_SSH_* absent, --no-peers)"
+    },
+    "ASHBURN<->USEAST_COLO": {
+      "count": 0,
+      "p50_ms": null,
+      "p95_ms": null,
+      "p99_ms": null,
+      "reachable": false,
+      "reason": "peer not configured (BENCH_SSH_* absent, --no-peers)"
+    },
+    "PHX<->USEAST_COLO": {
+      "count": 0,
+      "p50_ms": null,
+      "p95_ms": null,
+      "p99_ms": null,
+      "reachable": false,
+      "reason": "peer not configured (BENCH_SSH_* absent, --no-peers)"
+    }
+  },
+  "local_node": {
+    "cls_ms": null,
+    "cls_partial_missing_excluded": 105.695,
+    "endpoints": {
+      "binance_us_rest": {
+        "auth_or_error_status": false,
+        "count": 25,
+        "errors": 0,
+        "jitter_ms": 41.448,
+        "kind": "rest",
+        "label": "Binance.US REST",
+        "max_ms": 162.015,
+        "min_ms": 118.612,
+        "negotiated": "HTTP/2",
+        "p50_ms": 120.04,
+        "p95_ms": 161.466,
+        "p99_ms": 161.488,
+        "reachable": true,
+        "reason": null,
+        "samples_collected": 25,
+        "samples_requested": 25,
+        "status_counts": {
+          "200": 50
+        },
+        "unsolicited_frames": 0,
+        "url": "https://api.binance.us/api/v3/ping",
+        "warmup_discarded": 25
+      },
+      "binance_us_ws": {
+        "auth_or_error_status": false,
+        "count": 25,
+        "errors": 0,
+        "jitter_ms": 5.867,
+        "kind": "ws",
+        "label": "Binance.US WS",
+        "max_ms": 221.515,
+        "min_ms": 169.549,
+        "negotiated": "ws",
+        "p50_ms": 199.593,
+        "p95_ms": 203.846,
+        "p99_ms": 205.461,
+        "reachable": true,
+        "reason": null,
+        "samples_collected": 25,
+        "samples_requested": 25,
+        "status_counts": {},
+        "unsolicited_frames": 504,
+        "url": "wss://stream.binance.us:9443/ws/btcusdt@bookTicker",
+        "warmup_discarded": 25
+      },
+      "kalshi_rest": {
+        "auth_or_error_status": false,
+        "count": 25,
+        "errors": 0,
+        "jitter_ms": 53.074,
+        "kind": "rest",
+        "label": "Kalshi REST",
+        "max_ms": 103.095,
+        "min_ms": 6.446,
+        "negotiated": "HTTP/2",
+        "p50_ms": 8.002,
+        "p95_ms": 49.345,
+        "p99_ms": 61.076,
+        "reachable": true,
+        "reason": null,
+        "samples_collected": 25,
+        "samples_requested": 25,
+        "status_counts": {
+          "200": 50
+        },
+        "unsolicited_frames": 0,
+        "url": "https://api.elections.kalshi.com/trade-api/v2/exchange/status",
+        "warmup_discarded": 25
+      },
+      "kalshi_ws": {
+        "count": 0,
+        "errors": 1,
+        "jitter_ms": null,
+        "kind": "ws",
+        "label": "Kalshi WS",
+        "max_ms": null,
+        "min_ms": null,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "reachable": false,
+        "reason": "WSServerHandshakeError: 401, message='Invalid response status', url='wss://api.elections.kalshi.com/trade-api/ws/v2'",
+        "samples_collected": 0,
+        "samples_requested": 25,
+        "url": "wss://api.elections.kalshi.com/trade-api/ws/v2",
+        "warmup_discarded": 25
+      },
+      "polymarket_us_rest": {
+        "auth_or_error_status": true,
+        "count": 25,
+        "errors": 0,
+        "jitter_ms": 46.987,
+        "kind": "rest",
+        "label": "Polymarket US REST",
+        "max_ms": 177.505,
+        "min_ms": 120.027,
+        "negotiated": "HTTP/2",
+        "p50_ms": 124.12,
+        "p95_ms": 160.375,
+        "p99_ms": 171.107,
+        "reachable": true,
+        "reason": null,
+        "samples_collected": 25,
+        "samples_requested": 25,
+        "status_counts": {
+          "401": 50
+        },
+        "unsolicited_frames": 0,
+        "url": "https://api.polymarket.us/v1/markets",
+        "warmup_discarded": 25
+      },
+      "polymarket_us_ws": {
+        "count": 0,
+        "errors": 1,
+        "jitter_ms": null,
+        "kind": "ws",
+        "label": "Polymarket US WS",
+        "max_ms": null,
+        "min_ms": null,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "reachable": false,
+        "reason": "ClientConnectorDNSError: Cannot connect to host ws.polymarket.us:443 ssl:default [Domain name not found]",
+        "samples_collected": 0,
+        "samples_requested": 25,
+        "url": "wss://ws.polymarket.us",
+        "warmup_discarded": 25
+      },
+      "redstone_ws": {
+        "count": 0,
+        "errors": 1,
+        "jitter_ms": null,
+        "kind": "ws",
+        "label": "RedStone WS",
+        "max_ms": null,
+        "min_ms": null,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "reachable": false,
+        "reason": "ClientConnectorDNSError: Cannot connect to host gateway.redstone.finance:443 ssl:default [DNS server returned answer with no data]",
+        "samples_collected": 0,
+        "samples_requested": 25,
+        "url": "wss://gateway.redstone.finance/ws",
+        "warmup_discarded": 25
+      }
+    },
+    "feed_rtt_p95_ms": null,
+    "inputs": {
+      "binance_us": 161.466,
+      "kalshi": 49.345,
+      "polymarket_us": 160.375,
+      "redstone": null
+    },
+    "jitter_penalty_ms": 50.03,
+    "jitter_penalty_venues": [
+      "kalshi_rest",
+      "polymarket_us_rest"
+    ],
+    "meta": {
+      "availability_domain": "GQvw:PHX-AD-2",
+      "canonical_region": "us-phoenix-1",
+      "host": "superbot-trader",
+      "redstone_endpoint_source": "default REDSTONE_WS_URL (binance_feed.py:263)",
+      "region_source": "oci-metadata",
+      "samples_requested": 25,
+      "warmup_discarded": 25
+    },
+    "missing": [
+      "redstone"
+    ],
+    "region_label": "PHX"
+  },
+  "methodology_notes": [
+    "CLS weights: kalshi 0.35, polymarket_us 0.35, binance_us 0.20, redstone 0.10 (directive C 2.2), each input is the endpoint p95 RTT over a warmed persistent connection.",
+    "CLS inputs: kalshi_rest, polymarket_us_rest, binance_us_rest, redstone_ws; the WS endpoints are recorded as supplementary data (ping/pong RTT, bounded frames).",
+    "ws_note: WS endpoints report samples_collected actually collected; a bounded frame count is stated, never assumed.",
+    "unreachable endpoints carry a reason and never 0.0 ms.",
+    "RedStone endpoint: default REDSTONE_WS_URL (binance_feed.py:263)"
+  ],
+  "nodes": [
+    {
+      "cls_ms": null,
+      "cls_partial_missing_excluded": 105.695,
+      "endpoints": {
+        "binance_us_rest": {
+          "auth_or_error_status": false,
+          "count": 25,
+          "errors": 0,
+          "jitter_ms": 41.448,
+          "kind": "rest",
+          "label": "Binance.US REST",
+          "max_ms": 162.015,
+          "min_ms": 118.612,
+          "negotiated": "HTTP/2",
+          "p50_ms": 120.04,
+          "p95_ms": 161.466,
+          "p99_ms": 161.488,
+          "reachable": true,
+          "reason": null,
+          "samples_collected": 25,
+          "samples_requested": 25,
+          "status_counts": {
+            "200": 50
+          },
+          "unsolicited_frames": 0,
+          "url": "https://api.binance.us/api/v3/ping",
+          "warmup_discarded": 25
+        },
+        "binance_us_ws": {
+          "auth_or_error_status": false,
+          "count": 25,
+          "errors": 0,
+          "jitter_ms": 5.867,
+          "kind": "ws",
+          "label": "Binance.US WS",
+          "max_ms": 221.515,
+          "min_ms": 169.549,
+          "negotiated": "ws",
+          "p50_ms": 199.593,
+          "p95_ms": 203.846,
+          "p99_ms": 205.461,
+          "reachable": true,
+          "reason": null,
+          "samples_collected": 25,
+          "samples_requested": 25,
+          "status_counts": {},
+          "unsolicited_frames": 504,
+          "url": "wss://stream.binance.us:9443/ws/btcusdt@bookTicker",
+          "warmup_discarded": 25
+        },
+        "kalshi_rest": {
+          "auth_or_error_status": false,
+          "count": 25,
+          "errors": 0,
+          "jitter_ms": 53.074,
+          "kind": "rest",
+          "label": "Kalshi REST",
+          "max_ms": 103.095,
+          "min_ms": 6.446,
+          "negotiated": "HTTP/2",
+          "p50_ms": 8.002,
+          "p95_ms": 49.345,
+          "p99_ms": 61.076,
+          "reachable": true,
+          "reason": null,
+          "samples_collected": 25,
+          "samples_requested": 25,
+          "status_counts": {
+            "200": 50
+          },
+          "unsolicited_frames": 0,
+          "url": "https://api.elections.kalshi.com/trade-api/v2/exchange/status",
+          "warmup_discarded": 25
+        },
+        "kalshi_ws": {
+          "count": 0,
+          "errors": 1,
+          "jitter_ms": null,
+          "kind": "ws",
+          "label": "Kalshi WS",
+          "max_ms": null,
+          "min_ms": null,
+          "p50_ms": null,
+          "p95_ms": null,
+          "p99_ms": null,
+          "reachable": false,
+          "reason": "WSServerHandshakeError: 401, message='Invalid response status', url='wss://api.elections.kalshi.com/trade-api/ws/v2'",
+          "samples_collected": 0,
+          "samples_requested": 25,
+          "url": "wss://api.elections.kalshi.com/trade-api/ws/v2",
+          "warmup_discarded": 25
+        },
+        "polymarket_us_rest": {
+          "auth_or_error_status": true,
+          "count": 25,
+          "errors": 0,
+          "jitter_ms": 46.987,
+          "kind": "rest",
+          "label": "Polymarket US REST",
+          "max_ms": 177.505,
+          "min_ms": 120.027,
+          "negotiated": "HTTP/2",
+          "p50_ms": 124.12,
+          "p95_ms": 160.375,
+          "p99_ms": 171.107,
+          "reachable": true,
+          "reason": null,
+          "samples_collected": 25,
+          "samples_requested": 25,
+          "status_counts": {
+            "401": 50
+          },
+          "unsolicited_frames": 0,
+          "url": "https://api.polymarket.us/v1/markets",
+          "warmup_discarded": 25
+        },
+        "polymarket_us_ws": {
+          "count": 0,
+          "errors": 1,
+          "jitter_ms": null,
+          "kind": "ws",
+          "label": "Polymarket US WS",
+          "max_ms": null,
+          "min_ms": null,
+          "p50_ms": null,
+          "p95_ms": null,
+          "p99_ms": null,
+          "reachable": false,
+          "reason": "ClientConnectorDNSError: Cannot connect to host ws.polymarket.us:443 ssl:default [Domain name not found]",
+          "samples_collected": 0,
+          "samples_requested": 25,
+          "url": "wss://ws.polymarket.us",
+          "warmup_discarded": 25
+        },
+        "redstone_ws": {
+          "count": 0,
+          "errors": 1,
+          "jitter_ms": null,
+          "kind": "ws",
+          "label": "RedStone WS",
+          "max_ms": null,
+          "min_ms": null,
+          "p50_ms": null,
+          "p95_ms": null,
+          "p99_ms": null,
+          "reachable": false,
+          "reason": "ClientConnectorDNSError: Cannot connect to host gateway.redstone.finance:443 ssl:default [DNS server returned answer with no data]",
+          "samples_collected": 0,
+          "samples_requested": 25,
+          "url": "wss://gateway.redstone.finance/ws",
+          "warmup_discarded": 25
+        }
+      },
+      "feed_rtt_p95_ms": null,
+      "inputs": {
+        "binance_us": 161.466,
+        "kalshi": 49.345,
+        "polymarket_us": 160.375,
+        "redstone": null
+      },
+      "jitter_penalty_ms": 50.03,
+      "jitter_penalty_venues": [
+        "kalshi_rest",
+        "polymarket_us_rest"
+      ],
+      "meta": {
+        "availability_domain": "GQvw:PHX-AD-2",
+        "canonical_region": "us-phoenix-1",
+        "host": "superbot-trader",
+        "redstone_endpoint_source": "default REDSTONE_WS_URL (binance_feed.py:263)",
+        "region_source": "oci-metadata",
+        "samples_requested": 25,
+        "warmup_discarded": 25
+      },
+      "missing": [
+        "redstone"
+      ],
+      "region_label": "PHX"
+    }
+  ],
+  "quick_run": true,
+  "region_profile_recommended": {
+    "knobs": {},
+    "note": "CLS or region undetermined",
+    "profile": "unresolved"
+  },
+  "samples_requested": 25,
+  "schema": "bench_region_latency",
+  "version": 1,
+  "warmup_discarded": 25
+}
