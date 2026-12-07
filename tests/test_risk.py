@@ -111,6 +111,12 @@ def test_consecutive_loss_cooldown_expires_after_configured_minutes(monkeypatch)
     clock = {"t": 1000.0}
     monkeypatch.setattr(risk.time, "time", lambda: clock["t"])
     monkeypatch.setattr(config, "DRY_RUN", False)
+    # This test asserts the COOLDOWN expires; the default drawdown-bound
+    # per-trade cap (0.18% => $0.18 on $100) would additionally block the $1.00
+    # probe on max_trade_dollars, masking the cooldown assertion. Pin the
+    # historical 5% so a trade is expressible; the drawdown bound is tested
+    # elsewhere (test_bootstrap_sizing/test_parity_sizing).
+    monkeypatch.setattr(config, "PER_TRADE_PCT", 0.05)
     r = RiskManager()
     r.initialize(100.0)
     for _ in range(3):
@@ -313,9 +319,10 @@ def test_kelly_sizing_with_min_ev_edge(monkeypatch):
 
     # Test case: MAKER mode (aggressive_fill=False) has no fee, so edge is higher
     # Entry at 98c, win_prob = 0.99, fee=0 -> EV = 0.99*0.02 - 0.01*0.98 = 0.01
-    # With MIN_EV_EDGE_PCT=0.01, this should pass
+    # With MIN_EV_EDGE_PCT=0.01 and MIN_ROI_PCT=0.0, this should pass
     import config as _cfg
     monkeypatch.setattr(_cfg, "MIN_EV_EDGE_PCT", 0.01)
+    monkeypatch.setattr(_cfg, "MIN_ROI_PCT", 0.0)
     kelly_maker = r.kelly_size(0.99, 98, 100.0, aggressive_fill=False)
     assert kelly_maker > 0.0  # MAKER mode with no fee should have positive Kelly
     # Same params with TAKER mode (fee=0.07) should fail min edge
@@ -542,6 +549,11 @@ def test_check_calls_check_halt_and_reset(monkeypatch):
     monkeypatch.setattr(config, "DRY_RUN", False)
     monkeypatch.setattr(config, "DAILY_LOSS_LIMIT_PCT", 0.05)
     monkeypatch.setattr(config, "PAPER_GUARDS_ENABLED", True)
+    # check() must reach (True,"ok") after the daily window rolls; the default
+    # drawdown-bound per-trade cap (0.18% => $0.18 on $100) would otherwise
+    # block the $1.00 probe on max_trade_dollars. Pin 5% so the assertion is
+    # about the halt/window roll, not the drawdown bound (tested separately).
+    monkeypatch.setattr(config, "PER_TRADE_PCT", 0.05)
 
     r = RiskManager()
     r.initialize(100.0)
