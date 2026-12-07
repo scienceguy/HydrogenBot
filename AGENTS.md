@@ -210,17 +210,29 @@ The two rules that cost the most cycles to learn, written down here so they are 
 
 ## 9. Inter-agent protocol
 
-0a. **NEVER run a destructive git operation in a worktree you did not create (measured
-    2026-12-07, Lane AQ's collision audit).** A plain `git stash` - with NO pathspec - in a
-    shared worktree swept another live lane's uncommitted edit into stash@{0}, and the pop
-    conflicted. Recovery worked only because stash writes the tree into the object DB before
-    clearing it, and OBJECT-DB COPIES SURVIVE ONLY UNTIL THE NEXT `git gc --prune`. The audit
-    behind this rule counted 101 worktrees, 69 at-risk dirty trees, and 298 FILES THAT EXIST
-    NOWHERE ELSE. So: `git stash`, `git reset`, `git checkout --` and `git clean` belong to the
-    worktree's owner, never to a visitor. When you must stash in a tree you did not create,
-    use `git stash push -- <path>` so only that path can move. Before any operation that
-    could clear a path, copy the file out with its sha256 recorded - a deletion whose bytes
-    are gone is a guess about what it was.
+0a. **NEVER run a destructive git operation in a worktree you did not create, WITH AN ORPHAN
+    CLAUSE (measured 2026-12-07, Lane AQ's collision audit; amended the same day on the
+    operator's correction).** A plain `git stash` - with NO pathspec - in a shared worktree
+    swept another live lane's uncommitted edit into stash@{0}, and the pop conflicted.
+    Recovery worked only because stash writes the tree into the object DB before clearing it,
+    and OBJECT-DB COPIES SURVIVE ONLY UNTIL THE NEXT `git gc --prune`. The audit behind this
+    rule counted 101 worktrees, 69 at-risk dirty trees, and 298 FILES THAT EXIST NOWHERE ELSE.
+    So: `git stash`, `git reset`, `git checkout --` and `git clean` belong to the worktree's
+    owner, never to a visitor. When you must stash in a tree you did not create, use
+    `git stash push -- <path>` so only that path can move. Before any operation that could
+    clear a path, copy the file out with its sha256 recorded - a deletion whose bytes are
+    gone is a guess about what it was.
+
+    THE ORPHAN CLAUSE, and it is what makes the rule usable rather than paralyzing: a
+    worktree whose lane has been REPLACED by a fresh session will never reply - the owner
+    will not be respawned - so consent to modify it cannot be obtained and must not be
+    waited for. Such a tree is ORPHANED, and the Orchestrator may act on it once three
+    things are done and recorded: (i) PRESERVATION FIRST - the at-risk work is copied out
+    with sha256s via `python3 tools/preserve_worktree_work.py` and its manifest verified;
+    (ii) CLASSIFICATION - each file is named WANTED, OBSOLETE-WITH-SUPERSEDING-COMMIT, or
+    UNKNOWN, and only the obsolete set may be removed; (iii) THE CLASSIFICATION IS LEDGERD.
+    A lane that is STILL RUNNING is never in this class: its consent is pending, not
+    impossible, and this clause does not apply to it.
 
 0. **A TURN DOES NOT END WHILE WORK REMAINS (operator directive 2026-12-06).**
    The Orchestrator ends a turn only when one of these holds, and the turn says
