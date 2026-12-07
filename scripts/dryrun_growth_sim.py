@@ -264,6 +264,7 @@ class _recorded_feed:
 
     def __init__(self, spot, sigma):
         self.spot, self.sigma = spot, sigma
+        self._guard_patched = False
 
     def __enter__(self):
         self._saved = (gates.spot_for, gates.sigma_per_min)
@@ -276,13 +277,21 @@ class _recorded_feed:
         # is ever exercised. The recorded spot pinned above is the price the
         # gate prices; there is no live feed here to spoof. Restored on exit so
         # every live path (including trader.py --dry) keeps the guard.
-        self._saved_guard = sig._reference_divergence_block
-        sig._reference_divergence_block = lambda asset: None
+        # shortcut: the guard is a LIVE-only symbol (coinbase_reference); when
+        # it is not in the build there is nothing to neutralise, and reading it
+        # unconditionally raised AttributeError into the bare `except` below,
+        # which silently blanked every window. Upgrade: when the guard lands,
+        # this read resolves and the neutralisation applies unchanged.
+        if hasattr(sig, "_reference_divergence_block"):
+            self._saved_guard = sig._reference_divergence_block
+            sig._reference_divergence_block = lambda asset: None
+            self._guard_patched = True
         return self
 
     def __exit__(self, *exc):
         gates.spot_for, gates.sigma_per_min = self._saved
-        sig._reference_divergence_block = self._saved_guard
+        if self._guard_patched:
+            sig._reference_divergence_block = self._saved_guard
         return False
 
 
