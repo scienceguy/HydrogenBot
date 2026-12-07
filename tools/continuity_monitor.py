@@ -160,6 +160,25 @@ def _is_expected_note(note, snap_line, header):
             or note.startswith("remedy:"))
 
 
+def header_values(lines):
+    """The header's key=value map, read without regenerating it.
+
+    Used by --write-and-advance to CARRY the descriptive fields a ledger append
+    does not change (lanes, last_event, the top signal and its status), so one
+    command leaves both artefacts consistent instead of the caller restating four
+    values that did not move.
+    """
+    out = {}
+    for line in lines:
+        if "=" not in line:
+            continue
+        k, _, v = line.partition("=")
+        k = k.strip()
+        if k and " " not in k:
+            out[k] = v.strip()
+    return out
+
+
 def collect_drift(repo, queue, ledger, objective):
     drift = []
 
@@ -343,19 +362,48 @@ def main(argv=None):
                     help="model id for --model-summary (default: the catalog's Ultra entry)")
     ap.add_argument("--advance", action="store_true",
                     help="advance the ledger-tail snapshot to the live tail, then exit")
+    ap.add_argument("--write-and-advance", action="store_true",
+                    help="one command for the two: rewrite the queue header AND "
+                         "advance the snapshot, so a lane append costs one call "
+                         "instead of re-firing the automation twice")
     a = ap.parse_args(argv)
 
     repo, queue = Path(a.repo), Path(a.queue)
     ledger, objective = Path(a.ledger), Path(a.objective)
 
-    if a.advance:
-        lines = read_lines(ledger) or []
-        sig, lineno = last_heading(lines)
+    lines = read_lines(ledger) or []
+    sig, lineno = last_heading(lines)
+
+    if a.advance or a.write_and_advance:
         if not lineno:
             print("refusing to advance: no heading found in the ledger", file=sys.stderr)
             return 1
         SNAPSHOT.parent.mkdir(parents=True, exist_ok=True)
         SNAPSHOT.write_text(str(lineno) + "\n", encoding="utf-8")
+        if a.write_and_advance:
+            # The header's own --write, invoked rather than reimplemented: one
+            # code path for the rewrite, one for the snapshot, one command for both.
+            # The four descriptive fields are CARRIED from the existing header -
+            # a ledger append does not change who is running or what is open, and
+            # making the caller restate them every time is the two-command loop
+            # this flag exists to remove.
+            q_lines = read_lines(queue) or []
+            cur = header_values(q_lines)
+            argv = [sys.executable,
+                    str(Path(__file__).resolve().parent /
+                         "refresh_continuity_header.py"),
+                    "--write", "--queue", str(queue), "--ledger", str(ledger),
+                    "--repo", str(repo),
+                    "--census", cur.get("lanes", ""),
+                    "--last-event", cur.get("last_event", ""),
+                    "--top-signal", cur.get("top_open_signal", ""),
+                    "--top-status", cur.get("top_open_status", "")]
+            rc = subprocess.run(argv, capture_output=True, text=True,
+                                timeout=120).returncode
+            print(json.dumps({"advanced_to": lineno, "sig": sig,
+                              "header_write_rc": rc,
+                              "snapshot": str(SNAPSHOT)}))
+            return 0 if rc == 0 else 1
         print(json.dumps({"advanced_to": lineno, "sig": sig, "snapshot": str(SNAPSHOT)}))
         return 0
 
