@@ -599,3 +599,23 @@ cron workflows with zero executions ever) reproduced inside a single workflow. S
 is: the dangling-edge half is repaired and live-verified; the credential half is open and needs an
 operator decision; and the workflow is currently an active schedule trigger with no work to do, which
 should be either completed or deactivated - not left firing into the void.
+
+## 22. THE WORKFLOW IS DEACTIVATED RATHER THAN LEFT FIRING INTO NOTHING (2026-12-09)
+
+THE DECISION AND ITS REASON: 5CDrkWLvGBW7C1fJ was left ACTIVE with empty connections after the
+dangling-edge removal, so its Every 20 Minutes schedule trigger fired into nothing - the R2 class Lane
+BD measured (active cron workflows with zero executions ever) reproduced inside a single workflow. A
+trigger that fires and does nothing is worse than a stopped one: it produces execution records that
+look like work. Deactivated through the documented API (POST
+/api/v1/workflows/5CDrkWLvGBW7C1fJ/deactivate, HTTP 200) and verified TWICE - the API re-read shows
+active: False with nodes: 2 and connections sources: [], and an independent read-only database query
+shows active=0 and length(connections)=2 (the JSON literal "{}"). Both channels agree, so this is not
+a response-code impression again.
+
+WHAT THIS DOES AND DOES NOT CLOSE: it closes the "firing into the void" half. It does NOT close
+S-48's remaining half - the workflow still cannot publish, because the Authenticated Research Webhook
+node sets authentication=headerAuth with an empty credentials object, and its six search nodes do not
+exist. Reactivating it requires the operator's credential decision first (the header name and value
+are a design decision about who calls this webhook, and inventing one would be fabricating a secret),
+and then the six Search nodes to be built. Both are recorded as the conditions for reactivation rather
+than left as an open question.
