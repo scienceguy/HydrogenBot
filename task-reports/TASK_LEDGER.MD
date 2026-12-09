@@ -743,3 +743,35 @@ THE NAMED SIGNAL THIS CREATES: S-53, verify the retention hook runs unattended o
 acceptance evidence is a RETENTION_DELETED line (or an absence of the raw beside its .zst) on the next
 genuine rotation, with no manual compression involved. The disk reading is recorded now so the
 wait-and-check has a baseline: kalshi_depth 1.1G, plane 1.4G, free 16G at 84%.
+
+## 27. S-53 ADVANCED FROM "UNPROVEN" TO "MACHINERY PROVEN, INVOCATION PENDING WITH A MEASURED ETA"
+
+THE CONTROLLED TEST, which is the part that was missing: the Orchestrator built a throwaway family
+(/tmp/opencode/retain-probe) with an active file plus two cold rotations of known line counts (1001
+and 1002) and called recorder_retention.retain() directly. Result: both raws deleted, both replaced by
+.zst files that decompress to EXACTLY 1001 and 1002 lines, the active file untouched, and no pruning
+because only two compressed segments exist against keep=6. So compress, verify, delete-the-raw, and
+prune-beyond-keep all work, and the existing suite agrees (13 passed in 4.93s). The machinery was
+never the problem.
+
+WHAT THE LIVE STATE ACTUALLY SHOWS, once the ROLL_FAIL flood is read correctly: 52 ROLL_FAIL lines look
+like a broken rotation but are almost entirely benign noise. _open() calls __roll__(path) for each
+family at startup, before the file exists, so os.path.getsize raises FileNotFoundError and gets logged
+- the code comments call this the "loud failure" requirement, and it is firing on a file that was never
+supposed to be there yet. The genuine rotation path is the size check in _write, and it has not fired
+under the new settings because the active file is 191MB against a 300MB cap.
+
+SO THE RAW+.Zst PAIR HAS ITS EXPLANATION AND IT IS NOT A RETENTION DEFECT: the .1 segment was created
+by the PREVIOUS process under the old 400MB+ default, and the .zst beside it was made by hand (Lane
+BM's report quotes the exact line count the Orchestrator independently measured). Retention never ran
+on it because retention only runs from a roll, and that segment has not been rolled since.
+
+THE ETA, so the wait-and-check is bounded rather than open-ended: the active book file must grow from
+191MB to the 300MB cap, and the plane writes at the measured 234,573 bytes/sec overall with book
+carrying the bulk, so the first genuine roll under the new settings is on the order of ten minutes away.
+Baseline recorded for that check: kalshi_depth 1.1G, plane 1.4G, free 16G at 84%, active
+book_kxbtc15m.jsonl 191MB, cap 300MB, keep 6.
+
+THE ACCEPTANCE THAT CLOSES S-53, unchanged and now reachable: one genuine roll under these settings
+that produces a .zst WITHOUT a raw beside it, and a RETENTION_DELETED line in recorder.log when the
+count exceeds six. Anything else - including a hand-made .zst - does not close it.
