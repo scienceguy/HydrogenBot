@@ -517,11 +517,30 @@ def refresh_diff(current, fresh):
 LOCK_PATH = os.path.join(OUT_DIR, ".recorder.lock")
 
 
+def _pid_alive(pid):
+    """Reuse recorder_retention's PID check: false if ESRCH, true if EPERM,
+    otherwise the process is alive.  Called after flock is held so we know
+    we are the sole prover of liveness for this inode."""
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except OSError as e:
+        return e.errno == errno.ESRCH  # not alive
+    return True
+
+
 def try_primary():
     """Take the writer lock, or None if another recorder already holds it.
 
     flock is released by the kernel when the process dies, so a killed
     primary cannot leave a stale lock behind.
+
+    Additionally, the lock file records the holding process PID.  If another
+    process holds the lock and its PID is still alive, the new process must
+    not acquire the lock - this prevents a standby twin from promoting when
+    a reclaim deletes the live lock file, which would make the cold segment
+    not cold and trigger zstd exit 27.
     """
     try:
         os.makedirs(OUT_DIR, exist_ok=True)
@@ -531,10 +550,33 @@ def try_primary():
         return None
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return fd
     except OSError:
         os.close(fd)
         return None
+
+    # Check the lock file for a held PID; if another process lives, yield
+    try:
+        with open(LOCK_PATH, "r") as lf:
+            saved = lf.read().strip()
+        if saved:
+            lock_pid = int(saved)
+            if lock_pid != os.getpid() and _pid_alive(lock_pid):
+                # Another process holds the lock and is still alive - do not
+                # usurp it.  Release our flock and stay standby.
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                os.close(fd)
+                return None
+    except (ValueError, OSError):
+        pass  # malformed lock file: proceed without PID guard
+
+    # Record our PID in the lock file so later invocations can validate liveness
+    try:
+        with open(LOCK_PATH, "w") as lf:
+            lf.write(str(os.getpid()))
+    except OSError:
+        pass
+
+    return fd
 
 
 class Reconnect(Exception):
