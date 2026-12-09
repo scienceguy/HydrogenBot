@@ -142,3 +142,27 @@ differ from the bulk of the distribution).
   Until they read, only the per-workflow re-save is safe.
 - Suprised-evidence gaps: the n8n API returns no payload for the 5 errored bridge executions,
   so their root cause is unidentified.
+## 7. SECOND WIPE (2026-12-09, minutes after the restore) - and why nothing durable was lost
+
+DISCOVERED WHEN: an Orchestrator command in /tmp/opencode/HydrogenBot returned exit 1 with no output;
+`ls -tmp/opencode` showed the directory empty except for `.` and `..` - no HydrogenBot, no worktrees,
+no task-reports, no logs. The restore from the previous wipe survived on disk for minutes only.
+
+WHY NOTHING DURABLE WAS LOST, which is the whole point of publishing before drifting: the restore
+commit 1484a50 had been PUSHED to origin with remote/local equality verified (1484a50 == 1484a50)
+before the wipe. So the re-clone cost one git clone and returned HEAD == origin/main == 1484a50 with
+a clean tree and every authority file present - .opencode/goal_objective.txt, .opencode/memory/,
+task-reports/{TASK_LEDGER.MD,TASK_SIGNALS.md,NEXT_SIGNALS.md}. The first wipe cost real information
+because the ledger and signals files had never been committed; the second one cost nothing, which is
+the measurable payoff of the consolidation rule rather than a claim about it.
+
+THE ACTIVATION-FIXES WORKTREE was re-registered as a git worktree of the fresh clone (its .git file
+points at .git/worktrees/hydrogenbot-activation-fixes inside the primary tree, and that registration
+died with the tree again). It now resolves at 1484a50 detached, carrying 733 dirty paths - MORE than
+the 39 the record carried at the first wipe, so the worktree's backlog is larger than any record has
+captured and its first consolidation unit remains the tests group with the 8 untracked test files
+preserved first.
+
+RECORDED CONSEQUENCE, not a silent drop: the probe lane spawned this turn to test the model route was
+briefed against /tmp/opencode/HydrogenBot, which did not exist for the first part of its life. Whatever
+it returns, its path-dependent steps are measured against a directory that was absent when it started.
