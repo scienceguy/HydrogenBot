@@ -418,3 +418,34 @@ S-51 the recorder units were restored against the current tree, so the evidence 
 now depends on a unit file that exists only because a lane recreated it after the wipe. Acceptance:
 the recorder unit files are restored to a location that survives a /tmp wipe, or their fragility is
 recorded with the exact restore command.
+
+## 15. THE EVIDENCE PLANE IS ALIVE AND WRITING NOTHING (2026-12-09) - and BE's fix has the same fail-closed hole BF's did
+
+MEASURED, not inferred: two kalshi_depth_recorder processes are running (PID 188395 started ~21:08,
+PID 196499 started ~21:13), both executing /opt/superbot/.venv/bin/python
+/tmp/opencode/HydrogenBot/scripts/kalshi_depth_recorder.py. Their output directory
+/tmp/opencode/collected/kalshi_depth holds a lock file .recorder.lock containing PID 72382, which is
+DEAD, with mtime 19:59 - so NEITHER running process has written its PID since it started. The data
+file book_kxbtc15m.jsonl is 24 bytes, last written 21:12. Every heartbeat line in recorder.log reads
+"books_logged=0 trades_logged=0 l2_logged=0 books/s=0.0 trades/s=0.0 mode=standby tickers=2
+refreshes=4-5 resyncs=0" - they SUBSCRIBE to orderbook_delta and trade channels and write zero rows.
+
+WHY THIS OUTRANKS S-48: a recorder that looks alive and records nothing is worse than a dead one,
+because every downstream number inherits silence - the honest-fill floor, the maker/NO-only bands, the
+$3.25M path's own evidence. S-48 is a repair that reverts at the next restart; this is the plane that
+produces the data both conditions need, producing none of it right now.
+
+THE DIAGNOSIS THE ORCHESTRATOR FORMED AND HANDED TO THE LANE: this is the SAME fail-closed shape as
+BF's poly change earlier today. BE's PID-liveness guard reads the lock file and yields when the
+recorded PID is alive; with a stale file holding a DEAD pid, both processes sit in standby, so the
+guard has a hole - a lock file that is stale, malformed, or holds a dead or unrelated PID must fail
+OPEN and let a writer in, never leave the family without one. The genuine protection must stay: a
+LIVE holder must still make a newcomer yield. Lane BL carries this brief.
+
+TWO FURTHER DEFECTS RECORDED WITH IT: (a) both processes run on /opt/superbot/.venv - the foregone
+environment the operator ruled out on 2026-12-04 - while executing the current tree's script, so the
+evidence plane's provenance is not the operative environment; (b) NO systemd unit file exists at
+/etc/systemd/system/hydrogenbot-recorder-kalshi-depth.service (only its .d drop-in survived two host
+wipes), so nothing will restart these on failure or at boot. Lane BI reported restoring and starting
+the units with "exactly one writer holding the lock"; the Orchestrator's checks contradict that (no
+unit files, two processes, no writer), so BI's claim is recorded as UNVERIFIED rather than adopted.
