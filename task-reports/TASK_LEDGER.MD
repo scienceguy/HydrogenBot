@@ -473,3 +473,28 @@ the Orchestrator's catalog is dominated by names it cannot use for reasons that 
 config fix exists, proven four ways), quota-exhausted providers, and auth states. The gap that
 configuration CAN close was one boolean. The rest is either a reload, an operator credential, or a
 platform limitation, and the audit says so rather than implying a config edit would have fixed it.
+
+## 17. THE OPENCODE PROMPT ENHANCER IS INSTALLED GLOBALLY AND IS CLI-VERIFIED (operator-directed 2026-12-09)
+
+Installed via OpenCode's own plugin path rather than by hand-copying files: `opencode plugin add
+opencode-prompt-enhancer`, which added 'opencode-prompt-enhancer' to the plugins array in
+/home/ubuntu/.config/opencode/opencode.json and placed four compiled files (config.js, enhance.js,
+index.js, tui.js) in ~/.config/opencode/plugins/opencode-prompt-enhancer/. It provides an /enhance
+command that rewrites rough prompts into clearer ones.
+
+VERIFIED BY THE CLI, WHICH IS THE PART THE PREVIOUS INSTALL COULD NOT CLAIM: `opencode plugin list`
+shows it - the first row, source /home/ubuntu/.config/opencode/plugins/opencode-prompt-enhancer - so
+unlike the i-have-adhd skill and command, whose verification was sha256-against-source plus adherence
+to INSTALL.md because the plugin lister cannot see skills/ or commands/, this one is discoverable by
+the platform's own discovery command. The lane also recorded sha256 matches against source and a
+pre-install rollback snapshot, and left the i-have-adhd files untouched.
+
+THE TWO INSTALLS NOW DIFFER IN THEIR VERIFICATION STRENGTH AND THE RECORD SAYS SO: prompt-enhancer is
+CLI-verified and enabled; i-have-adhd is installed at its documented paths and verified only by
+checksum and path adherence, so if it ever silently fails to load, that weaker verification is the
+reason nobody would notice from the CLI. The install report is at
+/home/ubuntu/prompt-enhancer-install-report.md.
+
+NOTE ON THE SHARED CONFIG FILE: this install and Lane BK's redstone-oracle enable both edited
+~/.config/opencode/opencode.json this session, on different keys (plugins array, and mcp.servers'
+enabled flag). Both are recorded so a future reader does not attribute one to the other.
