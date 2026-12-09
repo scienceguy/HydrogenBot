@@ -713,3 +713,33 @@ segments, so the plane should settle rather than grow without limit. That bound 
 seventh segment appears and the oldest is pruned, so the verification to perform is a wait-and-check,
 not a claim: record the directory size now, and confirm pruning actually removes the oldest segment
 when the count exceeds six.
+
+## 26. THE DISK BOUND IS STILL UNPROVEN, AND THE .zst WAS MADE BY HAND RATHER THAN BY RETENTION
+
+THE ORCHESTRATOR WENT LOOKING FOR THE PROOF THAT THE BOUND WORKS AND FOUND THE OPPOSITE. The directory
+holds book_kxbtc15m.jsonl.1 (420MB raw) beside book_kxbtc15m.jsonl.1.zst (8.8MB), and the pair is
+genuine: different inodes, the correct zstd magic, and both sides count 2,268,993 lines. But the code's
+own contract says that cannot be the retention machinery's output. compress_segment() compresses,
+verifies the line count, and THEN unlinks the raw - "Returns True when the raw file is gone. Any
+failure keeps the raw file (the uncompressed segment is the honest record)." A raw file surviving
+beside its verified .zst is therefore not a success state and not a failure state; it is a state the
+function cannot produce.
+
+THE EVIDENCE THAT IDENTIFIES WHO MADE IT: recorder.log contains NO RETENTION_* line of any kind for
+this segment - no RETENTION_SKIPPED, no VERIFY_FAIL, no COMPRESS_FAIL, no DELETED - and every one of
+those paths logs. So retention never ran on this rotation. Meanwhile Lane BM's report quotes exactly
+"Decompression restores 2,268,993 lines byte-exact", which is the number the Orchestrator independently
+measured. The .zst was produced by hand to demonstrate a 12x ratio, not by the hook that would also
+have deleted the raw.
+
+CONSEQUENCE FOR THE BOUND, stated as the honest status rather than a partial credit: the rotation
+settings are real (RECORDER_ROLL_MB=300 and RECORDER_KEEP_SEGMENTS=6 verified in /proc/353225/environ),
+and a correctly-formed compressed segment exists, but the mechanism that turns rotation into a BOUND -
+compress, verify, delete the raw, then prune beyond keep - has never been observed to run end to end.
+Until it does, the footprint is raw-plus-compressed rather than compressed-only, so the effective bound
+is twice what was claimed, and the directory has grown 624M to 1.1G with 16G free / 84% used.
+
+THE NAMED SIGNAL THIS CREATES: S-53, verify the retention hook runs unattended on a real rotation. Its
+acceptance evidence is a RETENTION_DELETED line (or an absence of the raw beside its .zst) on the next
+genuine rotation, with no manual compression involved. The disk reading is recorded now so the
+wait-and-check has a baseline: kalshi_depth 1.1G, plane 1.4G, free 16G at 84%.
