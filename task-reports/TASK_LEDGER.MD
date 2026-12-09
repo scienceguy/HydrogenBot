@@ -201,3 +201,38 @@ zero executions ever via the in-memory ActiveWorkflowTriggers cause class), and 
 guesswork-slug 404s (harvest-first routing, which also lands the venue's own /v1/ws/markets remedy
 for S-7). Each brief tells the lane that the tree may be absent on arrival and how to re-clone it,
 because the second wipe proved that a lane can be briefed against a directory that has since vanished.
+
+## 9. THE MODEL-ROUTE CONTRADICTION, RECORDED RATHER THAN RESOLVED BY ASSERTION (2026-12-09)
+
+A palace search for the lane-death cause found three PRIOR records that disagree with each other and
+with the config, so the record here states all three and what this session measured.
+
+(a) AGENTS.md (subagent model configuration table): delegation is verified via
+`opencode run --agent --model nvidia/nvidia/nemotron-3.5-lightning-30b-a3b` - a DOUBLE prefix, and
+the table notes the model "works when specified without the nvidia/ prefix" for opencode.json entries.
+(b) A palace sync record (sync_dfca) states the opposite for a SINGLE prefix: the subagent harness
+"cannot route" `nvidia/nemotron-3.5-lightning-30b-a3b` and returns "Model unavailable", so the model
+"must be specified WITHOUT the nvidia/ prefix" - i.e. a bare string.
+(c) Another palace sync record (sync_e3b1) explains the mechanism that reconciles (a) and (b): under
+provider `nvidia`, opencode.json model keys are themselves prefixed with their own provider name
+(`nvidia/nemotron-3.5-lightning-30b-a3b`), so resolving provider `nvidia` + key
+`nemotron-3.5-lightning-30b-a3b` (a single prefix on the wire) misses entirely - the provider prefix
+and the model key's own namespace prefix are two different prefixes, which is why one string looks
+prefixed and the other bare for the same model.
+
+WHAT THIS SESSION MEASURED, with its honest sample size: six lanes spawned with NO model parameter,
+inheriting opencode.json's bare string, died with ECONNRESET; one lane spawned with the explicit
+DOUBLE prefix (`nvidia/nvidia/nemotron-3.5-lightning-30b-a3b`, matching (a)) completed, self-identified
+as nemotron-3.5-lightning-30b-a3b, and did its work. That is n=1 success against n=6 failure - enough
+to justify spawning with the explicit double prefix and NOT enough to declare the bare string broken
+in general, because the six failures and the one success were not a controlled A/B (they differ in
+timing, in whether the tree existed on arrival, and in task content). The claim recorded is therefore
+the weaker, defensible one: the double prefix is MEASURED WORKING, the bare string is MEASURED
+INSUFFICIENT, and a proper test is a same-task A/B across the two routes.
+
+THE ACTION THAT FOLLOWS FROM THE MEASURED PART ALONE: every lane spawn this session carries the
+explicit model, and opencode.json's general/explore/researcher/reviewer/coder entries still hold the
+bare string - rewriting them to `nvidia/nvidia/nemotron-3.5-lightning-30b-a3b` is recorded as the
+half of the fix that is NOT done, because the operator's request ("all future sub agents use nemotron
+lightning from the Nvidia provider") is satisfied by the spawn parameter regardless and the config
+rewrite should not be made on n=1 evidence.
