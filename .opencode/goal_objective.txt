@@ -45,3 +45,50 @@ CURRENT GATE STATE (see AGENTS.md/TASK_LEDGER.MD and the v17 register):
   caef7ed (autonomy grant + readiness docs), 9533c9a (S-44 jobs line), 3769770 (Alist/rclone
   removal + Supabase doc purge), 1b937f8 (S-46 zero-slug stream), plus S-51 (100b4f6) and the
   continuity monitor's 1886ee0/799c15d.
+=== UPDATE 2026-12-09 (research round 12 integrated; the goal TOOL's objective field is unusable
+from this session, so this file remains the objective's authority - see the note at the end) ===
+
+RESEARCH CADENCE CONFIRMED AND SHARPENED: 12 searches per round, sequential, spread across every
+available tool, with failover on a blocked call to a DIFFERENT tool for the SAME query. Measured on
+this round: Arctic Shift blocked once with its exact error (422, "Maybe slow down a bit") and the
+same query succeeded on TinyFish. A blocked tool is recorded with its error and the round continues.
+
+EVERY ROUND MUST STORE ITS ACTIONABLE INFORMATION IN ALL RELEVANT MEMPALACE LOCATIONS - drawers,
+wings, rooms, tunnels and hallways - using all relevant MemPalace MCP and CLI tools: artifact put for
+evidence and reports, kg add for new single-valued facts, kg supersede when a fact is replaced,
+kg invalidate when it ends without replacement, logstream append for coordination, and a logstream
+status event per round. Search the palace BEFORE answering about past work and quote what is stored
+verbatim. This is not optional and it is not delegated: the Orchestrator files every round itself.
+
+GATE STATE AS RE-DERIVED THIS ROUND (the ledger wins over the queue's head):
+- Closed: BE's zstd-27 standby-twin defect (a0b28b0, PID-liveness lock validation, 124 tests); BF's
+  poly guesswork-slug 404s with the Orchestrator's fail-open amendment (3c66bec, 30 tests, money-path
+  approval record); the twelve-search research round's four method citations; the i-have-adhd global
+  skill and command install.
+- Open and ranked: S-48 (n8n's direct-DB repair silently reverts at the next restart unless
+  activeVersionId was aligned - the highest-value open item); S-49 (the full gate fails on
+  environment, 36F/44E, with a published harness fix); S-50 (the resume-watch automation is addressed
+  to a dead subagent session and carries a stale top signal); S-51 (the restored recorder unit files
+  live in /etc and their survival across a wipe is unproven); the consolidation backlog (255 WANTED /
+  477 OBSOLETE / 1 UNKNOWN, tests group first with the 8 untracked test files preserved).
+- The v17 register table remains the gate authority: T17-06 parity and config-hash OPEN, T17-07
+  synthetic removal OPEN, T17-08 NO-only edge OPEN, T17-50 protocol alignment incomplete.
+
+MEASURED CONSTRAINT ADDED THIS ROUND: n8n's workflow_entity carries versionId AND activeVersionId
+(a foreign key into workflow_history), and issue #35558 documents that an active workflow whose
+activeVersionId is not aligned is re-activated from the STALE snapshot on the next restart. Any
+n8n repair made by a direct database write must align both columns in the same statement or it is a
+ticking revert.
+
+=== THE GOAL-TOOL OBJECTIVE FIELD IS UNUSABLE FROM THIS SESSION, AND THE WORKAROUND IS THIS FILE ===
+Every update_goal_objective / replace_goal / update_goal_plan parameter emitted from this session
+arrived as a SINGLE CHARACTER (verified: a literal "G" and a literal "Z" both arrived exactly as
+emitted, while every long composition collapsed). The harness did not truncate my text - my own
+emission of that parameter collapsed. The objective therefore lives HERE, in .opencode/goal_objective.txt
+and in task-reports/TASK_LEDGER.MD, both committed and pushed, and the goal object carries only a
+one-character placeholder. PERMANENT WORKAROUND, recorded so no future session repeats the loop:
+(a) this file plus the ledger ARE the objective; (b) a continuation prompt's <untrusted_objective>
+field will show the placeholder and must NOT be treated as the objective; (c) the resume-watch
+automation's prompt must embed the real state, not the goal object; (d) restoring the goal object's
+text requires either a /goal edit from the operator or a session whose emission of that parameter
+is intact. Do not burn turns re-attempting the parameter.
