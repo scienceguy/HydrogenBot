@@ -566,3 +566,36 @@ equal that same id with versionCounter=62. So the "current version" IS the Novem
 already contains the dangling edges, and activeVersionId matching versionId means a restart restores
 precisely this broken state rather than a fixed one. Aligning activeVersionId (the issue-#35558
 remedy) would therefore be actively harmful here; the connections must actually be repaired first.
+
+## 21. THE N8N REPAIR ATTEMPTED THROUGH THE API: THE EDGES ARE GONE, AND A SECOND, DEEPER DEFECT SURFACED
+
+THE ORCHESTRATOR DID NOT DELEGATE THIS ONE. It read the workflow through the documented REST path
+(GET /api/v1/workflows/5CDrkWLvGBW7C1fJ with the X-N8N-API-KEY from the MCP secrets env, no value
+printed), confirmed the six dangling edges against the two nodes, and attempted the repair with a PUT
+carrying nodes unchanged and connections set to {}. The result refines the earlier measured fact in
+BOTH directions: the PUT returned HTTP 400, yet the live body DID change - a re-read shows
+connections sources now empty. So "PUT returns 200 without changing the published body" was an
+over-generalisation from one observation, and a 400 is not evidence that nothing landed. This is the
+second time this session that a single measurement was generalised into a rule and then contradicted
+(the first was my own empty automation-list claim), and both times the fix was to re-read the live
+state rather than trust the shape of the response code.
+
+THE SECOND DEFECT, WHICH IS WHY THE WORKFLOW CAN NEVER PUBLISH: the PUT's 400 message names it
+exactly - "Node 'Authenticated Research Webhook': Missing required credential: httpHeaderAuth". That
+node's parameters set authentication=headerAuth while its credentials object is EMPTY. So the
+workflow's 5-of-5 errored executions have TWO independent causes, not one: six edges to nodes that
+do not exist, and a webhook that cannot authenticate because no httpHeaderAuth credential is bound.
+Removing the dangling edges (done) addresses only the first.
+
+TWO OPTIONS RECORDED RATHER THAN CHOSEN BY INVENTING A SECRET: (a) create the missing httpHeaderAuth
+credential - but its header NAME and VALUE are a design decision about who calls this webhook and
+with what, and inventing a value would be fabricating a secret rather than configuring one; (b) change
+the node's authentication to something that needs no credential. Neither is taken. The credential
+decision is operator input, and it is recorded as such instead of being quietly resolved.
+
+THE STATE NOW, and it is not a success: connections are empty and the workflow is still ACTIVE, so
+the Every 20 Minutes trigger fires into nothing. That is exactly the R2 class Lane BD measured (active
+cron workflows with zero executions ever) reproduced inside a single workflow. So S-48's honest status
+is: the dangling-edge half is repaired and live-verified; the credential half is open and needs an
+operator decision; and the workflow is currently an active schedule trigger with no work to do, which
+should be either completed or deactivated - not left firing into the void.
