@@ -449,3 +449,27 @@ evidence plane's provenance is not the operative environment; (b) NO systemd uni
 wipes), so nothing will restart these on failure or at boot. Lane BI reported restoring and starting
 the units with "exactly one writer holding the lock"; the Orchestrator's checks contradict that (no
 unit files, two processes, no writer), so BI's claim is recorded as UNVERIFIED rather than adopted.
+
+## 16. TOOL-EXPOSURE AUDIT CLOSED BY LANE BK, AND THE RESULT IS SMALLER THAN THE PROBLEM LOOKED
+
+Lane BK's audit of "all globally available tools are available to the Orchestrator directly" found
+exactly ONE config defect and made exactly ONE change: redstone-oracle's `enabled` flag was flipped
+from false to true in /home/ubuntu/.config/opencode/opencode.json. Everything else it found is
+recorded rather than changed, for two different reasons that are worth separating:
+
+(a) CHANGES THAT NEED A SESSION RELOAD were deliberately NOT made, because a reload is outside a
+lane's authority and claiming an exposure that is not yet effective would be exactly the "fixed but
+no retest" defect the readiness ruler forbids. The report is at /home/ubuntu/.opencode/task_report.md
+with its sha256 manifest.
+(b) CHANGES THAT WOULD REQUIRE INVENTING CREDENTIALS OR ENDPOINTS were not made, because that is
+fabrication, not configuration. This covers the paypal and firecrawl classes: firecrawl's 26 tools
+advertise and return 402, which is a QUOTA exhaustion, not a config defect, and "fixing" it by
+editing config would be treating a billing wall as a settings problem. Kalshi private returns
+Unauthorized while public search works, which is an auth state, likewise not a config defect.
+
+THE HONEST SUMMARY OF THE TOOL SURFACE, which supersedes the earlier "many tools unavailable" framing:
+the Orchestrator's catalog is dominated by names it cannot use for reasons that are NOT configuration
+- 12 phantom names with zero catalog paths that exist only as @opencode/client SDK endpoints (no
+config fix exists, proven four ways), quota-exhausted providers, and auth states. The gap that
+configuration CAN close was one boolean. The rest is either a reload, an operator credential, or a
+platform limitation, and the audit says so rather than implying a config edit would have fixed it.
