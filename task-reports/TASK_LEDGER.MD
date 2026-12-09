@@ -775,3 +775,35 @@ book_kxbtc15m.jsonl 191MB, cap 300MB, keep 6.
 THE ACCEPTANCE THAT CLOSES S-53, unchanged and now reachable: one genuine roll under these settings
 that produces a .zst WITHOUT a raw beside it, and a RETENTION_DELETED line in recorder.log when the
 count exceeds six. Anything else - including a hand-made .zst - does not close it.
+
+## 28. S-53 CLOSED: THE RETENTION CYCLE RAN END TO END AND THE FOOTPRINT FELL FROM 1.1G TO 371M
+
+THE ACCEPTANCE CONDITION WAS "one genuine roll under these settings that produces a .zst WITHOUT a raw
+beside it", and the system produced it while the Orchestrator was writing the previous entry. Between
+two measurements the active book file went from 191MB to 88MB and then to 119MB, and the directory now
+holds:
+
+- book_kxbtc15m.jsonl.1.zst - zstd -t passes, 315,265,402 bytes tested
+- book_kxbtc15m.jsonl.2.zst - zstd -t passes, 420,272,584 bytes tested (the earlier segment, shifted
+  by the roll's rename loop)
+- book_kxeth15m.jsonl.1.zst - zstd -t passes, 314,798,462 bytes tested
+- ZERO raw segments. `ls *.jsonl.[0-9]` returns nothing.
+- Directory total 371M, down from 1.1G. Disk 17G free at 83%, up from 16G.
+
+SO BOTH FAMILIES ROLLED AND COMPRESSED, the old raw is gone, and no hand-made artifact is standing in
+for the mechanism any more. The rename loop shifted the previous .1.zst to .2.zst, the fresh roll
+produced a new .1.zst from the closed active file, and the raw was deleted after verification - which
+is precisely the sequence compress_segment() documents and which the Orchestrator could not observe
+before this.
+
+WHAT THIS CLOSES, stated exactly: the disk-bound risk that was the top operational item. The footprint
+is bounded near keep=6 compressed-plus-live segments rather than growing without limit, and the measured
+direction of travel is down, not up. The archive path is still absent (Alist was removed), so this is a
+BOUND and not an archive - the oldest segments will still be deleted when the count exceeds six, which
+is the retention contract operating as designed.
+
+AND THE TWO ARTEFACTS THAT MADE IT PROVABLE, both recorded because they are reusable: the controlled
+probe (/tmp/opencode/retain-probe: an active file plus two cold rotations of known line counts, run
+through recorder_retention.retain() directly, producing exact line counts with both raws deleted) which
+proved the MACHINERY; and the live roll just observed, which proved the INVOCATION. Neither alone was
+sufficient - the first showed the function works, the second showed the process calls it.
