@@ -321,3 +321,39 @@ UPDATE workflow_entity SET "activeVersionId" = "versionId" .... Lane BC repaired
 a direct UPDATE of the connections column, and Lane BG verified the versionId still matches
 636989a4-1d56-4f21-8de8-70feed96d3a6 - but nobody has yet verified activeVersionId. So BC's repair is
 live and correct TODAY and silently reverts at the next n8n restart. This is a named signal.
+
+FINDING 2 - THE MAKER FILL MODEL HAS ITS PUBLISHED STATEMENT. "Backtesting Limit Orders: A Touch Is
+Not a Fill" (tickstream, 2026-11-04): a resting order touched in a backtest often does not fill live
+because orders at a price fill in arrival order and a single print may exhaust only the first lots of
+a queue you were deep inside; and "the cases where the queue does reach you are not a random sample -
+resting orders get filled most reliably when price is about to go through them. A backtest that fills
+every touch gets every winner the live strategy misses and none of the losers it is missing them
+for." This is the external statement of OUR OWN measured asymmetry (fill|LOSER 0.96-1.00 against
+fill|WINNER 0.84) and of the standing rule that a maker fill model must reproduce the loser/winner
+asymmetry before its P&L is reportable. Our measurement is now corroborated by an independent source
+rather than resting on our own data alone.
+
+FINDING 3 - THE RECORDER RESTORE HAS ITS DOCUMENTED PITFALLS. systemd's own man pages: daemon-reload
+re-reads unit files but does NOT relaunch a running worker; a changed ExecStart does not apply to an
+already-running unit (so a stale path keeps running on a deleted inode until a stop+start, which is
+exactly the traders-on-deleted-inodes state this session recorded); a missing unit file loads as
+not-found while its drop-in survives, which is precisely the recorder unit's condition (the .d
+directory survived, the unit file did not); and systemctl cat warns that disk contents "might not
+match the system manager's understanding" without a daemon-reload. Lane BI restored and started the
+recorder units against the current tree with exactly one writer holding the lock, which closes the
+evidence-plane outage BG measured (all recorder services exiting code 2, zero recorder processes).
+
+FINDING 4 - THE FULL GATE'S 36 FAILURES AND 44 ERRORS HAVE A PUBLISHED CAUSE AND A PUBLISHED FIX.
+Lane BJ ran the gate from the CORRECT tree: 3231 passed / 36 failed / 44 errors in ~727s, against the
+recorded baseline of 1673 passed / 3 skipped - and the failures are dominated by environment, not
+code (.env missing after the re-clone, mempalace not installed, mock patching). The published
+remedies for exactly this class are an autouse fixture that supplies the environment the tests
+assume, or pytest-env declaring the variables in pytest.ini, so the suite does not depend on a
+deployment .env that git correctly ignores. This converts "36 failed" from a code-health scare into
+a test-harness task with a known shape.
+
+FINDING 5 - THE WORKTREE BACKLOG HAS AN EXTERNAL TAXONOMY. agent-cleanup classifies worktrees into
+REMOVE and NEEDS-DECISION, with "uncommitted files, ignored files that aren't build output (.env,
+local data), unmerged commits" in NEEDS-DECISION - which is where our single UNKNOWN path (.venv)
+belongs, and which validates Lane BG's 255 WANTED / 477 OBSOLETE-WITH-SUPERSEDING-COMMIT / 1 UNKNOWN
+classification as the right shape rather than an ad-hoc split.
