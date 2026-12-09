@@ -392,3 +392,29 @@ LANE BG ALSO RAN THE FULL GATE ON THE WRONG TREE, TWICE. Its final report states
 skipped, 2 failed", and its background shell was still running from /opt/superbot after Lane BJ had
 already terminated an earlier one. That tally is discarded as evidence about this repo. The correct-tree
 tally is Lane BJ's: 3231 passed / 36 failed / 44 errors in ~727s from /tmp/opencode/HydrogenBot.
+
+## 14. NEW NAMED SIGNALS FROM THIS ROUND (the queue's authoritative additions)
+
+S-47 (REPLACED, NOT NEW): the automation lane's "S-47 unowned 239 req/s transient" is not a signal
+this repo measured. It is DELETED from the record here so it cannot be inherited; the lane that
+invented it embedded it in a live automation prompt, and the deletion is recorded rather than silent.
+
+S-48 n8n's direct-DB repair is a ticking revert: 5CDrkWLvGBW7C1fJ's connections were fixed by a direct
+UPDATE, and if activeVersionId was not aligned to versionId in the same statement, the next n8n
+restart re-activates the workflow from the stale workflow_history snapshot and the 6 dangling
+connections return. Acceptance: read activeVersionId and versionCounter for that workflow, align them
+if they differ, and re-verify after a restart or a documented reason a restart is not possible.
+
+S-49 the full gate fails on environment, not code: 36 failed / 44 errors from .env absence, mempalace
+not installed and mock patching after the re-clone. Acceptance: the suite passes with no .env present
+in the tree, via an autouse fixture or pytest-env, with the before/after tally recorded.
+
+S-50 the resume-watch automation is addressed to a dead subagent session and carries a stale top
+signal and a superseded rate-limit number. Acceptance: one automation in the PARENT namespace
+(ses_ddfc10739ffeldSGSJv3VtK...) whose embedded state names the zstd-27 signal, the 25 req/s per
+source-IP-and-Cloudflare-location ceiling, and the current event id, verified by re-reading it.
+
+S-51 the recorder units were restored against the current tree, so the evidence plane's continuity
+now depends on a unit file that exists only because a lane recreated it after the wipe. Acceptance:
+the recorder unit files are restored to a location that survives a /tmp wipe, or their fragility is
+recorded with the exact restore command.
