@@ -303,3 +303,21 @@ commands/. The install is therefore verified by sha256 against source and by exa
 INSTALL.md's own copy commands, and NOT by an OpenCode discovery command - the lane said so
 plainly and that is the honest record. Removal is scoped to exactly the two added paths (rm -rf the
 skill directory, rm the command file, optionally rmdir the now-empty commands directory).
+
+## 12. RESEARCH ROUND (2026-12-09): twelve sequential searches with failover, and the finding that outranks the rest
+
+TOOLS AND SPREAD: built-in websearch x2, webfetch x1 (systemd man), Exa x2, Tavily x2, TinyFish x3,
+Parallel Web Search x2 = 12. Arctic Shift was attempted and BLOCKED with its exact error ("Arctic
+Shift API 422: Timeout. Maybe slow down a bit"), recorded rather than retried; the same query was
+run on TinyFish instead, per the failover rule.
+
+FINDING 1 - THE HIGHEST-VALUE ONE, AND IT IS A LIVE REVERT RISK. n8n's workflow_entity carries BOTH
+versionId and activeVersionId, the latter a foreign key into workflow_history.versionId, plus a
+versionCounter. n8n issue #35558 documents the exact failure mode for the edit Lane BC made: editing
+an active workflow without updating activeVersionId means that on the NEXT n8n RESTART the workflow
+is re-activated from the STALE history snapshot, not the current draft - the "Authorizatior failed"
+bug in that issue is the same mechanism wearing a different costume. The documented remedy is
+UPDATE workflow_entity SET "activeVersionId" = "versionId" .... Lane BC repaired 5CDrkWLvGBW7C1fJ by
+a direct UPDATE of the connections column, and Lane BG verified the versionId still matches
+636989a4-1d56-4f21-8de8-70feed96d3a6 - but nobody has yet verified activeVersionId. So BC's repair is
+live and correct TODAY and silently reverts at the next n8n restart. This is a named signal.
