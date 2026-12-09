@@ -2342,3 +2342,41 @@ ACCEPTANCE: the guard green twice in a row, the failure class recorded, and the 
 the run's output beside it. UNTIL THEN THE BOX STAYS OPEN, per the checklist's own ruler ("fixed but no
 retest" stays open) - the install is done and recorded, but a box is ticked only with a command/test/
 commit recorded beside it.
+
+<!-- RESUME-WATCH JOURNAL -->
+2026-12-08T03:10Z The HydrogenBot tree is GONE from this host (only a stray poly-us-dry.log in
+/tmp/opencode), the session has moved to the v17 activation-fixes worktree, and the resume-watch's
+queue authority cannot be read at all. The v17 register's table (T17-06 parity/config-hash OPEN,
+T17-07 synthetic removal OPEN, T17-08 NO-only edge OPEN, T17-50 protocol alignment incomplete) is now
+the authority in force, and this journal has been moved to a directory that exists.
+TWELVE SEARCHES RUN THIS WAKE, sequential with failover, spread across built-in websearch, webfetch,
+Exa, Tavily, TinyFish and Parallel Web Search, aimed at the v17 gates and the Beta lane's ranked
+threats. THE FOUR RESULTS THAT CHANGE THE WORK:
+  (1) T17-07's synthetic removal has its published method: arXiv 2607.04958 shows look-ahead-freedom is
+      a FORMAL property (availability separated from reference time) but UNDECIDABLE - Pi-0-1-hard - in
+      general, and decidable only on a value-independent fragment. So the honest gate is not "provable
+      clean"; it is a WHITELIST of the constructs we use, proved on that fragment. arXiv 2604.15531
+      supplies the companion: a falsification audit against martingale-difference nulls, which is what
+      catches a pipeline that finds predictability in noise.
+  (2) T17-08's NO-only edge has an external REFERENCE CLASS for its sign: arXiv 2609.12878 on 588
+      million Polymarket trades finds purchases below 10c LOSE 19.3 cents per dollar while purchases at
+      or above 90c EARN 0.83 cents - and the sign FLIPS with grouping (longshots -6.3c per-contract but
+      +4.1c grouped by parent event). Our S-26/S-37 measurements sit exactly there, and the grouping
+      rule is the one our band probes must state.
+  (3) S-6/S-7's rate-limit model is now exact from the venue: polymarket.us publishes 25 req/s general
+      (not the 20 we recorded) "enforced per source IP AND CLOUDFLARE LOCATION, so requests using
+      different API keys from the same IP share counters at that location", and names the exact remedy
+      for repeated bbo/book calls - the /v1/ws/markets market-data subscription. Our recorded 20/s is
+      superseded by the venue's 25/s-per-IP-and-location figure.
+  (4) T17-06's config drift has its taxonomy: arXiv 2603.02345 separates drift from bugs in the spec,
+      manual changes and system updates - three causes with three different controls - and names the
+      agentic failure mode of reading telemetry as ground truth. Our zz-config-hash pin catches only the
+      fourth class.
+TWO BLOCKERS RECORDED, NOT DROPPED: the outbox idempotency pattern (Beta's B7) has its published form
+in the transactional-outbox literature (BEGIN IMMEDIATE + a lease token, RETURNING one row, commit
+before any network call), and the sub-second guard's unimodality has its counter-argument in ClickHouse's
+tail-latency note - percentiles describe a REGION with a different cause from the rest of the
+distribution, so a duration threshold was the wrong instrument and the answer is a tail-shaped
+budget, not a bimodal cut.
+NO SUBAGENT DELIVERED THIS WAKE (BE and BC both errored mid-run with ECONNRESET), and the three-lane
+floor is therefore unmet: only the Beta and Gamma reports survived, both of which are integrated above.

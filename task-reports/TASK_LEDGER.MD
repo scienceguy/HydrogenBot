@@ -1,0 +1,144 @@
+Task Ledger - HydrogenBot Orchestrator
+Recreated 2026-12-08 after the host wipe removed the tree and the ledger (public history intact
+at 41ddf42; this file is rebuilt from the session's record, not from git).
+
+## 1. Completed
+
+- S-5 / S-37 / S-40 / S-42 / S-44 / S-46 / S-51 closed with measured funnels.
+- Kelly/min-EV gate CALIBRATED (S-26). S-6 refuted (per-IP was not the binding constraint).
+- Twelve-search research rounds 48-56 integrated, each landing a change, a refusal with its
+  flip condition, or a re-tasked lane.
+- The resume-watch automation carries: integrate-first, lane floor, the S-41 readiness ladder,
+  step 5 re-derive-the-continuation-set (ledger wins over the queue), and a two-search floor
+  escalating to 12.
+- n8n governance measured: PUT /api/v1/workflows/{id} returns 200 without changing the published
+  body, so live content must be re-read (mode=active), and versionId snapshotted before any edit.
+
+Published: 41ddf42 (patch-completeness gate, S-53), a168012 (VETO reads repo q), f0fc4de
+(fixture-ledger guard), b31b4d1 (--write-and-advance), dce4e61 (S-42 funnel identity), caef7ed
+(autonomy grant + readiness docs), 9533c9a (S-44 jobs line), 3769770 (Alist/rclone removal +
+Supabase doc purge), 1b937f8 (S-46 zero-slug stream), plus S-51 (100b4f6) and the continuity
+monitor's 1886ee0/799c15d.
+
+## 2. Lane BD INTEGRATED: the all-tools measurement, and three recorded defects are refuted by it
+
+Six class counts now against pre-wipe: index/catalog parity is 358 = 358 (the one-path gap
+closed); 2 available-but-not-exposed (paypal - probe lists 28 tools, catalog has 0;
+redstone-oracle - disabled, 401); 2 exposed-but-broken (firecrawl - 26 catalog tools with
+enabled=false and a live call returning 402; kalshi private - Unauthorized while public search
+works); 12 exposed-but-never-used (down from 15, measured from session_part's 83,233 tool parts
+of which 4,535 carry tools. and 235 distinct call-sites); the 12 phantom tools have ZERO catalog
+paths and exist only as @opencode/client SDK endpoints in node_modules, so no config fix exists;
+1 config-doc mismatch (AGENTS.md lists 9 MCP servers against config's 20/18).
+
+The probe settles the flapping question for good: mempalace tools_listed(47) and n8n
+tools_listed(28) are an EXACT-COUNT MATCH and never flapped, so the pre-wipe claim is confirmed
+and the "vanished namespace" readings were the reader's artefact - which is the third time this
+session a suspected infrastructure fault has turned out to be a reader's assumption. No persistent
+intermittency exists: polymarket-us-mcp flapped once (a cold uvx spawn) then listed 4/4 tools on
+every retry.
+
+Three recorded defects are REFUTED by the measurement. (a) "18711 is dead" is FALSE - it is
+listening and answering HTTP 404, so the four routes' problem is the route, not the port.
+(b) "11 nodes fall back to 127.0.0.1:9 which always accepts" is FALSE - curl exits 7 (connection
+refused) with the env var unset, so those nodes fail LOUDLY; the premise was wrong and the fix
+is what swallows the error, not what re-points the port. (c) "5 HydrogenBot bridges errored in
+17ms because 18712 is dead" is FALSE - 18712 is listening and answering HTTP 200 in 125ms, so
+the errors are something else entirely and their root cause is unidentified (the n8n API
+returns no payload, so the actual error text was unreadable).
+
+The ranked chain, with its top five all in the "looks fine, does nothing" class: R1 5CDrkWLv
+(6 dangling connections against 2 nodes, perfect 20-minute cadence, 5 of 5 errored); R2 the 11
+active cron workflows with zero executions ever; R3 firecrawl advertising 26 tools and returning
+402; R4 the 12 never-used namespaces; R5 the 12 phantoms with their four-leg no-fix evidence.
+
+The sessionID proof is REFINED rather than confirmed: a full 30-char id works and a truncated
+one returns HTTP 404, which proves the truncation happens UPSTREAM of the plugin - so the
+earlier "plugin regex" attribution was the wrong layer, and the corrected record names the
+parent's argument text as the cause.
+
+## 3. Lane Gamma INTEGRATED: the n8n API mandate
+
+REST API v1 authenticated via the X-N8N-API-KEY header with the JWT from the MCP secrets env -
+30+ workflows listed with trigger info. The n8n-mcp wrapper proven: 28 tools over a real
+handshake, with the handshake fix being a deadline-bounded reader. Two stale in-memory
+registrations identified: superbot-backtest and superbot-data-collect (active,
+schedule/poll triggers; non-webhook triggers are held in ActiveWorkflowTriggers IN MEMORY). One
+test workflow imported-activated-executed, with executions 213203-213220 confirming it. Four
+MemPalace artifacts filed same-turn.
+
+## 4. Lane Beta INTEGRATED: the B1-B8 execution task list
+
+B1-B7 cap correction CONFIRMED: the qty=0 floor cap is $0.0018 x $12.55 = $0.0226, not $0.18
+(8x too high); at 1c two contracts are expressible, at 10c-95c zero; the highest price for at
+least one contract is 2.26c. B2's sub-second guard is UNIMODAL (mean 5.5bps, p95=10.633,
+p99=13.188, max=15.405 over n=4345 at 50ms sampling over 10 minutes), so a duration threshold
+cannot separate short spikes from sustained periods and a 15bps guard would block only 0.07% of
+normal reads. B3's perps R1-R3 all 4 tests pass: get_funding_history returns None on failure and
+[] on a valid empty result; MEASURED_MARGIN_BUFFER=1.25 and MEASURED_DRAG_BPS=15.0 are now
+measured defaults. B4's config-hash drift CONFIRMED: the bridge unit's reference 0832819076048050
+against the actual d0ded23a36e42bef, with the pin deployed in
+deploy/dropins/hydrogenbot-job-bridge.service/zz-config-hash.conf; kalshi-dry and poly-us-dry
+are unverifiable without a restart. B5 is a DATA GAP: "Available markets: 9 | Tradable
+brackets: 0" over 86,673 cycles carries no per-filter rejection counts, so the top blocker
+cannot be determined from data alone. B6's poly discovery makes 404s from guesswork:
+poly_us_trader.py calls REST /v1/markets/<slug>/bbo and /book directly for
+guesswork-enumerated slugs while crossvenue.list_pm_slugs's 21 real slugs are NOT called by the
+trader - the fix is to route BBO/book calls through the harvest first. B7's outbox blind spot is
+RISK STILL OPEN: n8n_client.py:218-223 treats "if not rows" as an empty queue after
+claim_pending_outbox_events can re-raise OutboxClaimError (local_db.py:1190), and the latent
+risk is an error path converting to [] before the guard sees it. B8's chaos gate tally is
+PENDING (a server restart interrupted the backgrounded full fast gate).
+
+Ranked threats to the two goal conditions: B4 config-hash drift, B6 poly 404s from guesswork
+slugs, B2 the sub-second guard's unimodal distribution, B7 the outbox blind spot, B5 the
+unrecorded funnel blocker.
+
+## 5. Research round landed (v17, 2026-12-08T03:10Z): twelve searches, sequential with failover
+
+Four results that change the work:
+1. T17-07's synthetic removal has its published method. arXiv 2607.04958 shows look-ahead-freedom
+   is a FORMAL property (availability separated from reference time) but UNDECIDABLE - Pi-0-1-hard
+   - in general, and decidable only on a value-independent fragment. So the honest gate is not
+   "provable clean"; it is a WHITELIST of the constructs we use, proved on that fragment. arXiv
+   2604.15531 supplies the companion: a falsification audit against martingale-difference nulls.
+2. T17-08's NO-only edge has an external REFERENCE CLASS for its sign. arXiv 2609.12878 on 588
+   million Polymarket trades by 2.48 million accounts finds purchases below 10c LOSE 19.3 cents
+   per dollar while purchases at or above 90c EARN 0.83 cents - and the sign FLIPS with grouping
+   (longshots -6.3c per-contract but +4.1c grouped by parent event), robust in Crypto and
+   Politics, absent in Sports. Our S-26/S-37 measurements sit exactly there, so the grouping
+   rule must be stated in the study's pre-registration.
+3. S-6/S-7's rate-limit model is now exact from the venue. polymarket.us publishes 25 req/s
+   general (our recorded 20/s is superseded) "enforced per source IP AND Cloudflare location, so
+   requests using different API keys from the same IP share counters at that location", and
+   names the exact remedy for repeated bbo/book calls - the /v1/ws/markets market-data
+   subscription.
+4. T17-06's config drift has its taxonomy. arXiv 2603.02345 separates drift from bugs in the
+   spec, manual changes and system updates - three causes with three controls - and names the
+   agentic failure mode of reading telemetry as ground truth. Our zz-config-hash pin catches only
+   the measured broadcast.
+
+Two blockers now carry published target shapes: B7's outbox (BEGIN IMMEDIATE with a lease token,
+a RETURNING of one row, and a commit before any network call, so an error is distinguishable
+from an empty queue by construction) and B2's sub-second guard (a tail-shaped budget, not a
+duration threshold - per ClickHouse's tail-latency note, percentiles name a REGION whose causes
+differ from the bulk of the distribution).
+
+## 6. Active / blocked (2026-12-08, post-wipe restore)
+
+- HEAD is 41ddf42, restored by reclone from github.com/scienceguy/HydrogenBot.git; remote and
+  local equal; .venv rebuilt from requirements.txt (Python 3.12.3).
+- The three-lane floor is UNMET: BE (zstd error 27 on a growing generation) and BC (the n8n fix
+  chain) both errored mid-run with ECONNRESET and are unowned - recorded blockers, not silent
+  drops.
+- Disk: 24G free / 76% at the restore reading - no longer a failing signal, but the two kalshi
+  depth recorders still write at the measured rate.
+- Consolidation backlog: 39 dirty paths in the worktree as of the wipe, the tests group
+  (+250 lines, 8 files) first, then the money-path block.
+- The v17 register table (T17-06 parity/config-hash OPEN, T17-07 synthetic removal OPEN,
+  T17-08 NO-only edge OPEN, T17-50 protocol alignment incomplete) is the authority.
+- n8n credential remediation needs three checks first: is N8N_ENCRYPTION_KEY pinned, is
+  CREDENTIALS_OVERWRITE_DATA/_FILE set, and is the key identical across queue-mode workers.
+  Until they read, only the per-workflow re-save is safe.
+- Suprised-evidence gaps: the n8n API returns no payload for the 5 errored bridge executions,
+  so their root cause is unidentified.
