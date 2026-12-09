@@ -526,7 +526,7 @@ def _pid_alive(pid):
     try:
         os.kill(pid, 0)
     except OSError as e:
-        return e.errno == errno.ESRCH  # not alive
+        return e.errno != errno.ESRCH  # not alive: False when ESRCH, True otherwise
     return True
 
 
