@@ -498,3 +498,43 @@ reason nobody would notice from the CLI. The install report is at
 NOTE ON THE SHARED CONFIG FILE: this install and Lane BK's redstone-oracle enable both edited
 ~/.config/opencode/opencode.json this session, on different keys (plugins array, and mcp.servers'
 enabled flag). Both are recorded so a future reader does not attribute one to the other.
+
+## 18. THE PLANE IS WRITING AGAIN, AND THE DEFECT WAS ONE INVERTED CHARACTER (2026-12-09, published d9bc1d8)
+
+ROOT CAUSE, and it is the purest instance this session of the pattern that one defect wears many
+costumes: _pid_alive() at scripts/kalshi_depth_recorder.py:529 returned True when os.kill raised
+ESRCH. ESRCH means "no such process" - the one errno that proves the pid is DEAD. So a lock file
+holding a dead pid read as a LIVE holder, both newcomers yielded, and the recorder subscribed to
+orderbook_delta and trade channels while every heartbeat logged books_logged=0 trades_logged=0
+mode=standby. The plane looked healthy and recorded nothing, which is the worst possible failure
+shape for the evidence both completion conditions depend on. One character - == to != - and the
+family fails open on a dead pid exactly as the comment beside the line always claimed it did.
+
+THE ORCHESTRATOR'S DIAGNOSIS WAS RIGHT ABOUT SHAPE AND WRONG ABOUT SITE, AND THE RECORD SAYS SO: it
+named a fail-closed guard leaving the family writerless on a stale lock file, and attributed it to
+the yield branch. The real defect sat one character earlier in the helper the branch calls. Same
+class as BF's poly hole earlier today, one layer down - and the same reason the two are related: a
+guard whose failure mode is silence rather than an error.
+
+VERIFIED INDEPENDENTLY OF THE LANE, not adopted from its report: the diff is that one character;
+PID 257865 holds the lock as PRIMARY from the CURRENT environment's interpreter (/home/ubuntu/.venv
+rather than the foregone /opt/superbot/.venv the two dead processes ran on); the heartbeat reads
+books_logged=272246 trades_logged=20473 mode=primary books/s=986.7; and book_kxbtc15m.jsonl grew
+439,734 bytes in a measured 6-second window (39,968,454 to 40,408,188 bytes).
+
+## 19. S-52: THE SUITE REFERENCES TRADER FUNCTIONS THAT DO NOT EXIST AT HEAD (new named signal)
+
+Proven by git content, not by a test run: at HEAD, trader.py defines get_shared_exposure_db ZERO
+times while tests/test_maker_core.py references it NINE times, and
+tests/test_final_minute_pricer_wiring.py references locked_share_wrap ONCE while HEAD's trader.py
+never does. So the 7 errors and 1 failure in the recorder-focused run are PRE-EXISTING at HEAD and
+are NOT caused by the recorder fix - which matters because absorbing them into that commit's
+evidence would have been a false green.
+
+THIS REFINES S-49 RATHER THAN DUPLICATING IT: S-49 said the full gate's 36 failures and 44 errors
+were environmental (.env, mempalace, mock patching). This run shows a SECOND class - tests written
+against functions the trader module does not have. A suite that fails for two different reasons must
+not be counted as one problem, because one is fixed by a fixture and the other by either
+implementing the function or deleting the test. Acceptance for S-52: every test in the suite either
+exercises a function that exists at HEAD or is removed with its reason recorded, and the tally is
+re-run from the correct tree.
