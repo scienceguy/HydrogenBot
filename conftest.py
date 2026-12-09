@@ -56,6 +56,23 @@ os.environ["SUPERBOT_WEBHOOK_SECRET_FILE"] = os.path.join(_TMP, "no_such_secret"
 # real n8n on 127.0.0.1:5678 (V3 hermeticity: no live service dependence).
 os.environ["N8N_BASE_URL"] = "http://127.0.0.1:9"
 
+# S-49: a fresh clone has no .env (git ignores it), so config._load_env() finds
+# nothing and every test that reads a configured value sees a default instead of
+# the deployment surface. Fall back to the COMMITTED .env.example - it carries
+# only *_FILE references and placeholders, so no secret is ever materialised,
+# and the safety pins above still win because _load_env() never overwrites an
+# already-set key.
+if not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")):
+    _EXAMPLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env.example")
+    for _line in open(_EXAMPLE, encoding="utf-8"):
+        _line = _line.strip()
+        if not _line or _line.startswith("#") or "=" not in _line:
+            continue
+        _k, _, _v = _line.partition("=")
+        _k, _v = _k.strip(), _v.split("#", 1)[0].strip()
+        if _k and _k not in os.environ:
+            os.environ[_k] = _v
+
 import config  # noqa: E402
 import local_db  # noqa: E402
 import paper_mode  # noqa: E402
