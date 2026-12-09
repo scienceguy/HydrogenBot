@@ -166,3 +166,38 @@ preserved first.
 RECORDED CONSEQUENCE, not a silent drop: the probe lane spawned this turn to test the model route was
 briefed against /tmp/opencode/HydrogenBot, which did not exist for the first part of its life. Whatever
 it returns, its path-dependent steps are measured against a directory that was absent when it started.
+
+## 8. THE LANE-DEATH CAUSE IS FOUND, AND IT WAS NOT THE HARNESS (2026-12-09)
+
+SIX CONSECUTIVE LANE FAILURES, ALL THE SAME SIGNATURE: BE, BC and BF each errored mid-run with
+"Connection lost while reading the response: ECONNRESET: The socket connection was closed
+unexpectedly", twice in a row, emptying the three-lane floor both times. The failure mode looked
+like infrastructure. It was not.
+
+THE EXPERIMENT THAT SETTLED IT: one probe lane was spawned with the model parameter set EXPLICITLY
+to the NVIDIA route - model "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b" - where every failing
+lane had been spawned WITHOUT a model parameter, inheriting the config default. The probe lane
+COMPLETED, reported its own identity on its first line ("Running as subagent with model
+nemotron-3.5-lightning-30b-a3b"), read the authority files, ran df, and quoted the top three open
+signals verbatim. So the ECONNRESET was the model-resolution path dying mid-stream, not the
+subagent machinery and not the network.
+
+THE OPERATOR'S REQUEST IS THEREFORE MEASURED RATHER THAN ASSUMED: "all future subagents use nemotron
+lightning from the NVIDIA provider" now has evidence - the bare model id in opencode.json
+(nemotron-3.5-lightning-30b-a3b with no provider prefix) does not reliably resolve, while the same
+model addressed as provider nvidia + model nvidia/nvidia/nemotron-3.5-lightning-30b-a3b does. The
+config already pins the general/explore/researcher/reviewer/coder slots to the bare id and the
+Alpha-Zeta roles to the fully-qualified one; the durable fix is two-part and only half done - the
+half done is that every lane spawn now carries the explicit model, which is what this session's
+lanes will use; the half NOT done is that opencode.json's general/explore/researcher/reviewer/coder
+entries still hold the bare id and should be rewritten to nvidia/nvidia/nemotron-3.5-lightning-30b-a3b
+so a spawn that forgets the parameter still resolves.
+
+THE FLOOR IS RESTORED ON THE MEASURED WORKING ROUTE: three lanes re-tasked this turn with the explicit
+model - BE on the zstd-27 growing-generation defect (standby twin weighted first, the roll's
+rename/open ordering second, the distinguishing proof stated), BC on the n8n ranked chain (R1 the
+5CDrkWLv workflow's 6 dangling connections with 5 of 5 errored, R2 the 11 active cron workflows with
+zero executions ever via the in-memory ActiveWorkflowTriggers cause class), and BF on B6's poly
+guesswork-slug 404s (harvest-first routing, which also lands the venue's own /v1/ws/markets remedy
+for S-7). Each brief tells the lane that the tree may be absent on arrival and how to re-clone it,
+because the second wipe proved that a lane can be briefed against a directory that has since vanished.
