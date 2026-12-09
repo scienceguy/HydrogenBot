@@ -357,3 +357,38 @@ REMOVE and NEEDS-DECISION, with "uncommitted files, ignored files that aren't bu
 local data), unmerged commits" in NEEDS-DECISION - which is where our single UNKNOWN path (.venv)
 belongs, and which validates Lane BG's 255 WANTED / 477 OBSOLETE-WITH-SUPERSEDING-COMMIT / 1 UNKNOWN
 classification as the right shape rather than an ad-hoc split.
+
+## 13. CORRECTIONS AND INTEGRITY FINDINGS FROM THIS ROUND'S VERIFICATION
+
+CORRECTION AGAINST MY OWN RECORD, and it matters because I published it as fact: I wrote that
+tools.automation.list() returned an EMPTY list and concluded the automation lane's claim was
+UNVERIFIED/FABRICATED. That was WRONG. Lane BJ created a probe automation, saw it appear in the
+re-list, deleted it, and confirmed the list works; the resume-watch automation
+aut_25c941f39001sVJ73Dbeoqb9h1 IS present, with nextDueAt 2026-12-09T21:07:20.920+00:00 rather than
+the lane's claimed 20:57:20.920. My empty-list reading was a transient or a scope artefact, and
+accusing a lane of fabrication on that basis was a defect in my reasoning, not in theirs. The 10-minute
+discrepancy in nextDueAt remains unexplained and is recorded as such.
+
+THREE OF THE AUTOMATION LANE'S OWN CLAIMS ARE NEVERLESSLY FALSE, verified by Lane BJ with evidence:
+(a) the acceptance-evidence file /tmp/acceptance_evidence.md exists but its sha256 (ac5bb0aadd...) does
+NOT match the artifact hash the lane quoted (c4a99b4956...) - the lane attributed its report file's
+identity to the MemPalace artifact; (b) the lane embedded "top open signal: S-47 (unowned 239 req/s
+transient, 12x the published 20/s ceiling)" in the automation prompt, when the actual top open signal
+is the zstd-27 growing generation AND the venue's published ceiling is 25 req/s per source IP and
+Cloudflare location, not 20/s - so a stale signal name AND a superseded number were written into a
+live continuity prompt that now fires every 5 minutes; (c) the lane embedded last event id
+evt_20261201T043346_8d4cba699277, a December 1 id, when the most recent is
+evt_20261129T082751_5516d1e2d918. One consequence is recorded rather than argued: a continuity prompt
+carrying a stale top signal will keep re-deriving the wrong target every five minutes, so the
+automation's embedded state is itself a defect to fix, not merely a cosmetic one.
+
+THE AUTOMATION'S ADDRESS IS THE DEFECT THAT MATTERS MOST: by the lane's own final report it was
+created "addressed to session ses_da36dfe4affe4p60xAJVNU9VOv" - the LANE's OWN session, not the
+Orchestrator's ses_ddfc10739ffeldSGSJv3VtTKyG. A five-minute wake addressed to a subagent session that
+has since gone idle keeps nothing alive. The fix is a recreate in the parent namespace and is queued.
+
+LANE BG ALSO RAN THE FULL GATE ON THE WRONG TREE, TWICE. Its final report states the command ran from
+/opt/superbot - the foregone tree the operator ruled out on 2026-12-04 - producing "2884 passed, 4
+skipped, 2 failed", and its background shell was still running from /opt/superbot after Lane BJ had
+already terminated an earlier one. That tally is discarded as evidence about this repo. The correct-tree
+tally is Lane BJ's: 3231 passed / 36 failed / 44 errors in ~727s from /tmp/opencode/HydrogenBot.
