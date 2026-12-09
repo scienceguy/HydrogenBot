@@ -236,3 +236,70 @@ bare string - rewriting them to `nvidia/nvidia/nemotron-3.5-lightning-30b-a3b` i
 half of the fix that is NOT done, because the operator's request ("all future sub agents use nemotron
 lightning from the Nvidia provider") is satisfied by the spawn parameter regardless and the config
 rewrite should not be made on n=1 evidence.
+
+## 10. THREE LANES DELIVERED AND WERE CONSOLIDATED; THE FLOOR IS FULL AGAIN (2026-12-09)
+
+LANE BE (zstd exit 27) CLOSED, and the standby-twin candidate is CONFIRMED over the roll's
+rename/open ordering by code analysis: the lock file carried no PID, so a standby whose lock file
+was deleted by a reclaim always promoted itself, producing two writers on one generation family.
+That is the file that GROWS underneath the compressor, which is precisely zstd exit 27's "Read
+error: Incomplete read". The fix adds PID-based liveness validation to try_primary() in
+scripts/kalshi_depth_recorder.py: after flock, the recorded PID is checked and a live holder makes
+the newcomer yield (stay standby) instead of usurping; the holder records its own PID so the next
+invocation can prove liveness. Two en-dashes in the lane's diff were rewritten to hyphens by the
+Orchestrator before commit (rule 5). TESTS: 124 passed, 3 skipped, 3245 deselected in 66.26s. All
+four source gates clean. Published as a0b28b0, swept set 1 path, diff sha256 and lane evidence
+recorded in the commit message.
+
+LANE BF (B6, poly 404s from guesswork slugs) LANDED AMENDED. The fix harvests BTC/ETH slugs at the
+top of cycle() via crossvenue.list_pm_slugs and _bbo_for_slug skips slugs the harvest did not list.
+THE AMENDMENT WAS REQUIRED: the lane's version gated only on "slug not in _real_slugs" with no
+guard on the set being non-empty, so an errored or empty harvest would have silently blocked EVERY
+slug - the same zero-candidate failure class this repo already recorded (44,786 live cycles, zero
+executed trades, probe-size deadlock). Now the skip is "if _real_slugs and slug not in _real_slugs"
+(fail open on an empty harvest), and only a harvest whose source is "listed" fills the set, using
+list_pm_slugs's own distinguishable-outcome contract rather than a bare list. The lane's test also
+asserted a HARVESTED slug returns (None, None), which would be wrong on the real path; it now
+asserts the guesswork skip and the fail-open guard. Recorded shortcut: one union across assets, so
+an asset whose harvest errored while the other listed has its real slugs skipped for one cycle;
+upgrade by harvesting and filtering per asset at the enumeration site. MONEY-PATH APPROVAL RECORD:
+poly_us_trader.py is money-path; this is a discovery/routing change, not a risk-cap, sizing-bound
+or LLM-consensus change, so Orchestrator approval plus exact-diff review, and NOT a
+different-identity review. Approved for diff sha256 72b265674fb3560b14a6d801b89433bdc7597722ec8c54
+f024345402a67e7a50 against base HEAD a0b28b0, evidence tests/test_crossvenue_pm.py 30 passed in
+8.20s and all four gates clean, expiry this consolidation only. Published as 3c66bec, pushed,
+remote/local equality verified.
+
+LANE BC (n8n ranked chain) DELIVERED but is NOT yet verified, and its method needs scrutiny before
+that happens: it repaired 5CDrkWLvGBW7C1fJ by editing the n8n database's workflow_entity table
+DIRECTLY rather than through the n8n API, which bypasses n8n's own version/registration mechanism -
+measured fact recorded this session: PUT /api/v1/workflows/{id} returns 200 WITHOUT changing the
+published body, so a direct DB write is the only path that changes live content, but it also means
+the change carries no version record and the versionId BC snapped before the edit
+(636989a4-1d56-4f21-8de8-70feed96d3a6) may no longer match. Its 11-workflow zero-execution
+enumeration (2 known stale in-memory registrations plus 9 more, all in the ActiveWorkflowTriggers
+in-memory cause class, none with a genuinely broken schedule) is recorded as its finding.
+Verification is delegated to Lane BG as a read-only integrity check, not assumed.
+
+THE FLOOR: three lanes delivered, three lanes now running (BG the verification set, BH the simple
+fixes, and the plugin install lane which completed below). The two that died twice with ECONNRESET
+are running on the measured-working model route.
+
+## 11. THE I-HAVE-ADHD SKILL AND COMMAND ARE INSTALLED GLOBALLY (operator-directed 2026-12-09)
+
+Installed per the upstream repo's own INSTALL.md, OpenCode "skill and command only (without
+always-on)" method: ~/.config/opencode/skills/i-have-adhd/SKILL.md (sha256
+88955c019bbb1419ff4b49dbb1f80a867467de6233d7865af2e06a7d7b76c7d3) and
+~/.config/opencode/commands/i-have-adhd.md (sha256
+a155f9fa512cda17537fc2d5de77036c1ed20a479f2afd996dc8cb75d0ddf706), both matching the cloned
+source. PRE-INSTALL ROLLBACK SNAPSHOT recorded: ~/.config/opencode/plugins/ already held
+auto-resume.js, claude-mem.js, mempalace.js, opencode-pty/, subagent-status/, superpowers.js and
+tool-finish.js; the command/ directory did not exist; the skill(s) directory did not exist. No
+i-have-adhd content was present before.
+
+VERIFICATION GAP RECORDED RATHER THAN PAPERED OVER: `opencode plugin list` discovers only
+~/.config/opencode/plugins/, so it cannot show a skill or command installed under skills/ and
+commands/. The install is therefore verified by sha256 against source and by exact adherence to
+INSTALL.md's own copy commands, and NOT by an OpenCode discovery command - the lane said so
+plainly and that is the honest record. Removal is scoped to exactly the two added paths (rm -rf the
+skill directory, rm the command file, optionally rmdir the now-empty commands directory).
