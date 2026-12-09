@@ -619,3 +619,36 @@ exist. Reactivating it requires the operator's credential decision first (the he
 are a design decision about who calls this webhook, and inventing one would be fabricating a secret),
 and then the six Search nodes to be built. Both are recorded as the conditions for reactivation rather
 than left as an open question.
+
+## 23. THE PLANE IS HEALTHY AND THAT IS NOW THE RISK: 10 MB/MIN AGAINST 19G, WITH NOTHING CLOSED TO PRUNE
+
+FIRST, A CORRECTION TO MY OWN READING, because I nearly recorded a false alarm: a single heartbeat line
+showing books_logged=0 mode=standby made me report the plane as stopped again. It was one STANDBY
+twin's line - three processes log to the same recorder.log, so a tail -1 samples whichever process
+wrote last. Re-measured: PID 257865 is PRIMARY (alive 52 minutes, holds the lock, the lock file's
+contents are its own PID), and book_kxbtc15m.jsonl grew 473,624 bytes in a measured 5-second window.
+The plane is writing. The lesson is the one this session keeps teaching: a single sampled line is not
+a measurement, and three writers on one log file make tail -1 a lottery.
+
+THE ACTUAL RISK, and it is the top item now: the kalshi_depth directory holds 624M with EVERY file open
+and growing - book_kxbtc15m.jsonl 400M, book_kxeth15m.jsonl 152M, trade_kxbtc15m.jsonl 91M,
+trade_kxeth15m.jsonl 9.5M - and no closed segment anywhere in it. Measured growth is roughly 94 KB/s
+on one file, so the plane grows on the order of 10 MB/min, projecting about 14 GB/day against 19G
+free: roughly 1.4 days to the failing threshold (free <2.0 GiB or >90% used).
+
+WHY THE STANDING RECLAIM RULE CANNOT ACT: compress-verify-prune applies only to VERIFIED-SUPERSEDED
+data, and nothing here is superseded - there is no closed segment. Worse, the archive route that would
+make pruning safe is gone: the Terabox/Alist path was removed (3769770). So the choice is not "prune
+or keep", it is "bound the growth or lose the plane".
+
+THE ANSWER ALREADY EXISTS ON THIS HOST, which is why this is a small task and not a project: the
+poly_us directory carries book_deltas.jsonl.1.zst - a rotated, zstd-compressed CLOSED segment sitting
+beside its live file. Rotation plus compression works for one recorder and not for this one. Lane BM
+carries the brief to reuse that existing machinery rather than invent a scheme, with the constraint
+that a segment must be fully closed and quiescent before compression starts, because zstd exits 27 on
+a file that grows underneath it (the defect BE diagnosed today), and with the constraint that the
+inverted-ESRCH fix must not be reintroduced.
+
+THE STAKE, stated plainly: the evidence plane is the only source of the honest-fill floor that the
+goal's first completion condition needs. Filling the disk destroys the data the goal depends on, and
+it would do so silently, at 10 MB/min, while every heartbeat still reads mode=primary.
