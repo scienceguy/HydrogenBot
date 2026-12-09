@@ -94,6 +94,13 @@ _MP_REPO_ROOT = Path(__file__).resolve().parent
 _MP_GIT_COMMIT = ""
 _MP_CONFIG_HASH = ""
 
+# B6: harvest-first slug routing. Only slugs from a harvest the venue actually
+# LISTED belong here, so an errored or empty harvest leaves the set empty and
+# the skip below stays off. shortcut: one union across assets, so an asset whose
+# harvest errored while another listed has its real slugs skipped for that cycle;
+# upgrade by harvesting and filtering per asset at the enumeration site.
+_real_slugs: set = set()
+
 
 def _mp_git_commit() -> str:
     try:
@@ -526,6 +533,14 @@ def _bbo_for_slug(slug: str) -> tuple[Optional[float], Optional[float]]:
     # The REST fallback is also recorded inside _market_book, which is the
     # point _depth_at_price uses, so the union covers every book poll.
     _poll_record(slug)  # reviewed: accounting only - the S-42 polled register
+    # B6: if the slug is not in the harvested real-slug set, skip all
+    # REST calls (would 404 and waste rate-limit budget). The stream
+    # cache and TTL cache are still valid paths. Gated on a non-empty
+    # set: an empty or errored harvest must fail OPEN to the old path,
+    # never silently block every slug - that is the zero-candidate
+    # failure class this repo has already been bitten by.
+    if _real_slugs and slug not in _real_slugs:
+        return None, None
     if stream is not None and stream.is_connected():
         bbo = stream.get_bbo(slug)
         if bbo is not None and (bbo.yes_bid is not None or bbo.yes_ask is not None):
@@ -3635,6 +3650,25 @@ class PolyUSPaperTrader:
         """Run one full cycle."""
         self._cycle_requests = 0
         _poll_reset()  # reviewed: accounting only - the S-42 polled register
+
+        # B6: harvest real slugs from the venue first, so downstream
+        # _bbo_for_slug calls can skip guesswork-enumerated slugs that 404.
+        # list_pm_slugs returns a DISTINGUISHABLE source, so only a genuine
+        # "listed" harvest fills the set; list_error / list_unavailable /
+        # listed_empty leave it as it was rather than blanking it.
+        try:
+            from crossvenue import list_pm_slugs as _lp
+            now = datetime.now(timezone.utc)
+            listed: set = set()
+            for asset in ("BTC", "ETH"):
+                harvested, source = _lp(asset, now)
+                if source == "listed":
+                    listed.update(harvested)
+            if listed:
+                _real_slugs.clear()
+                _real_slugs.update(listed)
+        except Exception:
+            log.debug("Harvest of real slugs failed")
         self.state["cycles"] = int(self.state.get("cycles", 0) or 0) + 1
         # Sweep the MemPalace inbox for task.request events addressed to this agent.
         # M1: bridge.drain_tasks() reads from the inbound subscriber queue

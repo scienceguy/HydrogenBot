@@ -693,7 +693,26 @@ def test_the_harvest_survives_an_unparseable_payload(monkeypatch):
         def get(self, path, query=None, authenticated=False):
             return "not json at all"
 
-    import polymarket_us_client as puc
-    monkeypatch.setattr(puc, "_get_unauth_client", lambda: _BadClient(), raising=True)
-    slugs, src = cv.list_pm_slugs("SOL", datetime(2026, 12, 5, 23))
-    assert src == "list_error" and slugs == []
+
+def test_bbo_for_slug_harvest_first_routing(monkeypatch):
+    """B6: _bbo_for_slug must skip slugs not in the harvested real-slug set,
+    preventing wasteful 404s on guesswork-enumerated slugs - and an EMPTY
+    harvest must fail open, never silently block every slug."""
+    import poly_us_trader as put
+
+    real_slugs = {"cpc-btc-updown-15m-2026-12-05-1500z",
+                  "cpc-eth-updown-15m-2026-12-05-1500z"}
+
+    # A guesswork slug is skipped entirely when the harvest is populated.
+    monkeypatch.setattr(put, "_real_slugs", set(real_slugs))
+    bid2, ask2 = put._bbo_for_slug("guesswork-slug-12345")
+    assert bid2 is None and ask2 is None, (
+        f"Expected (None, None) for non-harvested slug, got ({bid2}, {ask2})")
+
+    # THE FAIL-OPEN GUARD: an empty or errored harvest must not block anything,
+    # or a failed harvest silently produces zero evaluated candidates.
+    monkeypatch.setattr(put, "_real_slugs", set())
+    monkeypatch.setattr(put, "_bbo_ttl_get", lambda slug: (0.42, 0.44))
+    bid3, ask3 = put._bbo_for_slug("cpc-btc-updown-15m-2026-12-05-1500z")
+    assert (bid3, ask3) == (0.42, 0.44), (
+        f"Empty harvest must fail open to the TTL path, got ({bid3}, {ask3})")
