@@ -1739,3 +1739,80 @@ AND THE SNAPSHOT MOVE IS NOW PROVEN UNSAFE IN-PLACE, not merely unproven: the la
 temp buffer equal to its own size, and the disk cannot supply it. The only safe order is archiving to
 Terabox in a streaming fashion (compressing on the fly to the remote, never to a local temp) or moving
 the pack to another volume first, and that is a different operation from the one the lane attempted.
+
+## 57. THE DISK REACHED ABSOLUTE ZERO AND THE PALACE ITSELF FILLED: THE CHAIN IS THE ONLY FIX
+
+THE TERMINAL STATE, measured in sequence: 1.5G free / 99%, then 490M / 100%, then the MemPalace diary
+write itself failed with "No space left on device", then a shell command could not even create its
+harness output directory, and 1.1M free at the trough. A fetch to the local gateway returned
+ECONNREFUSED. The host was non-functional for writes: not the recorders, not the harness - the storage
+substrate itself.
+
+WHAT WAS RECLAIMED, and all of it was small or was reclaimed by something else: the runaway zstd's two
+stray outputs (about 2.3G at the point of abort, though the net was smaller), stale lane-report files,
+the kgout/kgout2 scratch dirs, and whatever the system rotated on its own that took the disk from 2.2M
+back to 3.6G. Nothing deleted was a live recorder segment and nothing deleted was unverified.
+
+THE ROOT CAUSE IS UNCHANGED AND IS NOW THE ONLY THING THAT MATTERS. The exporter shipped three segments
+this session (trade_kxbtc15m.jsonl.1, book_kxeth15m.jsonl.1, and the content-addressed
+trade_kxbtc15m.jsonl.1.d91053c91a1e1fa3) and every one of them still exists locally, because recorder
+retention re-compresses each shipped segment and the verify-before-delete hash guard then correctly
+refuses. So the operator-authorized deletion has never once executed on this host, the recorder plane
+only grows, and the disk reaching zero is not an incident but the arithmetic of that gap. Six segments
+were pending ship at the last dry-run, including both l2 orderbook families.
+
+AND THE SNAPSHOT MOVE IS STILL BLOCKED, for the same reason plus a new one: /opt/superbot (22G) is
+operator-protected, and kgv3/kgv4 (2.6G) - which I verified are held open by NO process and are two
+distinct Model_Finetuning training runs that are NOT duplicates of each other - would need a tar-then-
+compress-then-ship sequence whose intermediate output exceeds the free space available at the moment of
+the attempt. My first attempt at it used zstd directly on a directory, which produced an empty output
+file rather than an archive; that mistake was caught before any deletion and cost nothing but the
+attempted write.
+
+THE STATE OF THE FIX: two lanes are in flight on the one defect that ends this. Lane CB owns
+recorder_retention.py and scripts/l2_terabox_export.py and is making retention consult the export
+manifest so a verified-shipped segment is deleted rather than re-compressed. Lane CD owns the 400 MB
+roll-compress-ship-delete chain for the l2 orderbook family the operator named, wired so deletion
+happens in the same pass as the verification. Both carry the disk pre-check rule that was violated when
+a lane compressed a 2.3G file onto itself.
+
+## 58. THE SHIP CHAIN RAN CLEAN BUT THE MANIFEST VANISHED, AND FIVE LANES NOW ATTACK THE ONE DEFECT
+
+THE EXPORT SUCCEEDED, which is the first time the chain's second half has worked end to end: a full run
+reported `{"ok": true, "job": "l2-terabox-export", "pending": 6, "shipped": 6, "families":
+{"kalshi_depth": 5, "poly_us": 1}, "dry": false}` with EXIT=0, and the log names each ship -
+trade_kxbtc15m.jsonl.1, the content-addressed trade_kxbtc15m.jsonl.1.d91053c91a1e1fa3,
+book_kxeth15m.jsonl.1, book_kxbtc15m.jsonl.1 and both l2 families (l2_kxbtc15m.jsonl.1,
+l2_kxeth15m.jsonl.1). Six segments reached Terabox, including both orderbook families the operator
+asked about.
+
+BUT THE MANIFEST DISAPPEARED. Immediately after that successful run, the paths
+scripts.l2_terabox_export's constants resolve to and /tmp/opencode/collected/terabox_stage raised
+FileNotFoundError, and the collected kalshi_depth directory measured 36K - so the shipped segments'
+local copies are also gone. Two readings are possible and I recorded both rather than choosing: either
+the manifest never existed at the path the constant implies and the ships are evidenced only by the run
+log, or something deleted the manifest and the .zst files after the run. A ship logged in a run log is
+NOT a verified ship unless the download-back hash was recorded, so the deletion of those local files
+cannot be treated as authorized on the log alone. Lane CE owns that reconciliation.
+
+AND THE DISK IS STILL FAILING: 2.7G to 3.1G free, 97-98% used, falling at the measured 231 MB/min, and
+earlier this wake it hit absolute zero (1.1M free) with the harness's own output directory failing to
+be created and the MemPalace diary write returning "No space left on device". The palace itself was
+full. The recovery to ~3G came from reclaiming strays and small files, not from the chain.
+
+SO THE FIVE LANES, each owning one piece of the single defect that ends this: Lane CE reconciles the
+manifest against the run log and deletes only what a verified hash proves; Lane CF makes recorder
+retention consult the manifest so a verified-shipped segment is never re-compressed, with its test and
+the fail-open-on-absent-manifest case; Lane CG measures the l2 roll cadence at 400 MB and recommends
+the threshold with its measurement basis; and Lane CD owns the 400 MB roll-compress-ship-delete chain
+wired so deletion happens in the same pass as the verification. The continuity lane rebuilds the
+resume-watch prompt from live state.
+
+WHAT I DID THIS WAKE, and what I refused: shipped the six pending segments, attempted a WAL
+consolidation on the two MemPalace logstream databases and chroma (the palace being full was the
+reason the diary failed), reclaimed the runaway zstd's strays, the stale lane reports, and the
+kgout/kgout2 scratch dirs. I refused to delete kgv3/kgv4 (2.6G) beyond verifying they are held by no
+process, because they are two DISTINCT Model_Finetuning training runs - diff showed different
+checkpoints, different data, different optimizer states - so neither supersedes the other and
+"never delete on trust" governs; they are the largest unreclaimed mass and their disposition needs an
+operator decision. I also refused to reconstruct a verified-set from the run log by assumption.
