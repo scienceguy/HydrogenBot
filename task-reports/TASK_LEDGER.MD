@@ -1431,3 +1431,43 @@ tree's poly trader, writing to the same env-pinned store the new unit-managed on
 record's provenance is currently mixed between two code versions at the row level, which is precisely what the
 S-56 cutover was done to stop - and if it is not cleaned up, the cutover's benefit is silently undone while
 both processes still report healthy heartbeats.
+
+## 48. S-57 CLOSED AT ITS REAL ROOT, BQ's GATE MEASURED AND BO REFUTED AGAIN, AND BY's REVIEW LANDED
+
+S-57's FIRST FIX WAS ONE LAYER TOO SHALLOW, AND THE PROOF IS THE RESPAWN. Lane BX terminated PID 2063 (the stray
+foregone poly trader) and PID 2059 (its supervisor), reported the hazard resolved, and was wrong: within a
+minute a NEW pair appeared - PID 705577 (bash wrapper) and PID 705578 (/opt/superbot/.venv/bin/python
+poly_us_trader.py --interval 15) at 02:58. The Orchestrator traced 705578's parent to 705577 to init, then read
+its cgroup: /system.slice/poly-us-dry.service. The respawn source is a SECOND, differently-named unit -
+poly-us-dry.service - with Restart=on-failure and enabled at boot, running the foregone tree's poly trader
+through a log-sanitising bash wrapper.
+
+AND ITS DESCRIPTION IS THE LIE THAT LET IT SURVIVE: poly-us-dry.service's Description= reads "Polymarket US
+Paper Trader (current tree, sanitized log)" while its ExecStart uses /opt/superbot/.venv/bin/python and a
+bare relative poly_us_trader.py - the foregone tree. A unit that advertises itself as the current tree while
+running the foregone one is exactly why the operator's 2026-12-04 foregone-environment ruling never took
+effect on this path, and why the duplicate survived the S-56 audit that repointed the other two units.
+
+THE FIX, WITH ITS ROLLBACK AND ITS VERIFICATION: poly-us-dry.service was backed up
+(/tmp/opencode/poly-us-dry.service.pre-S57.bak, sha256 a58e6a015b14), stopped, disabled (removing it from
+multi-user.target.wants), and daemon-reloaded. After: exactly ONE poly trader process remains - PID 673263,
+the unit-managed one on the operative path - and hydrogenbot-poly-us-dry.service is active with MainPID
+unchanged. So the double writer is gone at its source rather than its symptom, and a reboot will not bring
+the foregone one back.
+
+NOTE ON THE UNIT'S FAILED STATE AND WHY IT IS NOT LEFT SILENT: the duplicate now reads "failed" because it
+was stopped while running. That is the expected consequence of stopping it, not a new defect, and it is
+recorded here so a future reader does not treat the failed state as the problem the way the "activating"
+jobs unit hid one earlier.
+
+LANE BQ MEASURED THE GATE AND REFUTED BO's COUNT AGAIN. BO had claimed 19 failures and 4 errors remained;
+BQ measured 36 failed and 4 errors - so BO's failure count was wrong by 17, its error count right, and its
+"pre-existing, out of scope" framing hiding a set it had not counted. BQ then fixed 8 of them across four
+files (poly_us_incentives.py, signals.py, tests/test_venue_net.py,
+tests/test_live_only_guard_divergence.py), taking the gate to 30 failed and 0 errors with 3282 passing, from a
+baseline of 3231. The errors are now ZERO, which is the first time this session the gate has had none.
+
+LANE BY's PER-FILE MONEY-PATH REVIEW LANDED as task-reports/MONEY_PATH_DIFF_REVIEW.MD in the worktree, closing
+the gap BU flagged in its own report - the per-file diff content that determines which specific sizing-bound
+or LLM-consensus changes each of the 7 money-path paths carries. It is recorded as delivered and not yet
+reviewed by the Orchestrator.
