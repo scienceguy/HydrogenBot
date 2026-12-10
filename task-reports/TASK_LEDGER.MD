@@ -2257,3 +2257,27 @@ box's own instruction (record which of the four are set, do not invent values) i
 answer is none, plus the operator's standing directive that the Supabase leg is retired - so the box is a
 recording action, not a discovery one, and it is recorded here rather than ticked against a service the
 operator removed.
+
+## 83. CORRECTING MY OWN CREDENTIAL MEASUREMENT, AND THE PROMPT FILE THAT WAS CARRYING STALE STATE
+
+Section 82 said "the four credential names have ZERO references in /etc/hydrogenbot - none of the four is
+set". That was measured on the WRONG FORM and is corrected here: the direct names (SUPABASE_URL,
+N8N_API_KEY, SUPERBOT_WEBHOOK_SECRET, SUPBOT_ALERT_WEBHOOK_URL) are indeed set nowhere, but the house
+pattern is the *_FILE reference form, and the checklist's own 2026-12-07 annotation already recorded that
+correctly - I measured the direct form and stated a conclusion that made the annotation look wrong. The
+accurate position, measured this wake without reading any value: ~/.secrets/n8n_api_key is present and
+non-empty (28 bytes) and ~/.secrets/superbot_webhook_secret is present and non-empty (65 bytes); the
+dry-unit drop-ins pin SUPERBOT_WEBHOOK_SECRET_FILE, _OPERATOR_FILE and _CODING_AGENT_FILE; and
+~/.secrets/superbot_webhook_secret_n8n - the default target of the _N8N variant named in the annotation -
+is ABSENT. So three of the four webhook references resolve to present targets and one does not, which is
+a sharper answer than either "none set" or "all five resolve" and it keeps the boxes UNTICKED for the
+right reason: presence is not function, and the match against n8n's actual key is still unverified.
+
+AND THE CONTINUITY PROMPT WAS CARRYING STALE STATE, which is the operator's own directive coming back
+around: orchestrator_resume_watch_prompt.txt's CURRENT STATE line still read "base HEAD 2d49b67 ... disk
+95G 1.5G 99%" while the live tree was at d5e7d6c and 15G/85% - the automation's own report table showed it
+carrying those stale numbers forward while describing the defect of carrying stale numbers forward. The
+file's CURRENT STATE line has been re-derived from live measurement (HEAD, remote/local equality, tree
+clean, the three-lane census, the disk reading, and the now-live ship-delete chain), the rest of the
+24-line prompt is untouched, and it is ASCII-clean. The automation's own prompt is the one place a stale
+number does the most damage, because every wake inherits it.
