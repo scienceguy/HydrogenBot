@@ -2562,3 +2562,34 @@ SO THE FLIP CONDITION IS NOW RECORDED: if the recorder's purpose ever changes fr
 calibration to serving as-of book queries, the top-N-at-1-Hz product is cheaper and the full-ladder
 retention becomes unjustified - and the two are not mutually exclusive, because ADR-027's shape (verbatim
 deltas as the archive, sampled snapshots as the product) is exactly how you would have both.
+
+## 93. WAKE RECORD: NO RESUME WARRANTED - THE FLOOR IS FULL, THE DISK IS INSIDE THRESHOLDS, AND THIS WAKE'S TWO SEARCHES CLOSED TWO OPEN QUESTIONS
+
+CENSUS: three lanes of mine live on disjoint named signals - DD the exporter's stall alarm (the disk's only
+remaining tail risk), DE the sawtooth's quantitative bound (the 50-sample series that determines the real
+ceiling), DF the research-round's yield per unit of work (the newly-live job's quality). No slot was idle,
+so no re-task was due and no finished lane was unswept.
+
+DISK: 14G free / 87% used - inside both thresholds, so the disk did not govern this wake. The sawtooth is
+now measured from both sides and its two rates are recorded (see section 90), which is the answer to the one
+claim a lane got wrong this session.
+
+HEAD: 6e2015b, local and remote main equal, tree clean but for the untracked continuity prompt file.
+
+THE ROUND'S LANDINGS, both closing a question that was open rather than adding a citation. The scheduler
+literature settled the export chain's timer dependency: AccuracySec defaults to one minute (systemd fires at
+a host-specific stable point inside it, so a minutely timer can consistently be up to 60s late) and
+Persistent=true is the only thing that makes up a run missed while the timer was down - and ours already has
+AccuracySec=5s and Persistent=true, so both requirements are met rather than assumed, and the one real gap is
+a stalled pass producing no verified row, which is DD's brief. The market-data literature settled the
+recorder's retention shape: the published alternative (a top-20 snapshot at 1 Hz) destroys exactly the
+sub-second queue dynamics the queue-model calibration exists to measure, and its cost is a
+replay-not-read research cost rather than a storage one - which is a recorded justification for the 2026-12-05
+design choice it had never had, plus its flip condition.
+
+WHAT WAS NOT DONE, and why: no lane was swept (none finished), no readiness box was ticked (the
+credential-presence boxes need an operator-run HMAC challenge-response probe, which section 88 now specifies
+exactly, and LATENCY_REGRESSION_GATE is a money-path behaviour change that needs its own review rather than
+a config flip), and the 12-search round was not run from this prompt because the standing cadence is owned by
+the hourly research-and-state-monitor and this wake's two searches were aimed at the two questions the
+re-derived state actually raised. NO RESUME WARRANTED.
