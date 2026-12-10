@@ -1189,3 +1189,39 @@ AND A NOTE ON THE EVIDENCE THAT CLOSED THIS, because it is the second time a tol
 hidden behind a healthy status: the unit read "activating" for eight minutes while the missing file was
 invisible, and only after removing the reference did its real behaviour - a clean oneshot exit - become
 visible. The status was never lying; it was reporting a backoff for a unit whose actual defect was elsewhere.
+
+## 41. THE FIRST CONSOLIDATION UNIT LANDED WITH A DEFECT THE ORCHESTRATOR CAUGHT AND REPAIRED
+
+WHAT BR DELIVERED: commit f48f4e3 in the worktree ("chore: consolidate worktree backlog -- tests group"),
+base 1484a50, diff sha256 0173557e6fc0b9b6d9c19bae597907450b21fd1cdcfcee5bd07d588abfa2b154, taking the
+worktree's dirty count from 735 to 387 by recording 348 deletions. The three gates' evidence exists: the
+preservation sha256s, the three-way classification (347 OBSOLETE-WITH-SUPERSEDING-COMMIT / 387 WANTED /
+1 UNKNOWN, superseding commit a5d8def), and task-reports/CLASSIFICATION_LEDGER.MD ledgering it. It also
+records the standing disagreement honestly - Lane BG's 477/255/1 against its own 347/387/1, with 130 paths
+shifting from OBSOLETE to WANTED because the re-derivation used a5d8def presence as the sole obsolescence
+criterion.
+
+THE DEFECT, and it is the exact one the brief named in advance: BR classified all 8 swept test files as
+WANTED and then swept them as deletions anyway. WANTED means the file should exist; committing its deletion
+is the opposite of what its own classification says. The Orchestrator had written the brief's warning in
+those words - "if sweeping them would DELETE them from disk, stop and report: preserving the files is the
+point" - and the check was performed rather than assumed, which is why it was caught.
+
+THE REPAIR, with byte-exact proof: all 8 files were restored from 1484a50 (content preserved, so the restore
+is of recorded content, not a reconstruction). Seven match the ledger's recorded sha256 exactly
+(lip_kalshi_programs.json, lip_kalshi_schedules.json, lip_poly_clob_market.json, lip_poly_rewards_page.json,
+test_alpha_429_remedies.py, test_archive_reader.py, test_b17_exposure_fee_sites.py) and the eighth,
+test_b17_residuals_20261204.py, matches its 1484a50 blob exactly - git hash-object returns
+9c87fc42966d88a67ae2f1586581026d6e13de1e and git rev-parse 1484a50:<path> returns the same. The worktree's
+dirty count is now 395 (387 plus the 8 restored files re-appearing).
+
+WHY THIS MATTERS BEYOND THE EIGHT FILES: the consolidation backlog's whole purpose is to reduce noise
+without losing work, and the failure mode that would have achieved the opposite was one keystroke away -
+a sweep of 8 files that the same lane had just labelled WANTED. The classifying and the sweeping were done
+by the same actor in the same turn, with no check between them, which is precisely why the Orchestrator
+re-reads a finished lane's swept set against its own classification rather than trusting the commit message.
+
+THE NEXT UNIT IS UNCHANGED AND NOW BETTER DEFINED: the money-path block, 12 instances (6 deleted + 6
+untracked), each requiring its approval record, and any risk-cap, sizing-bound or LLM-consensus change
+requiring a different-identity review. BR's own report says so, and the Orchestrator has not yet reviewed
+that block's contents.
