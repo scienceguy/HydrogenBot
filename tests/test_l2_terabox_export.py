@@ -767,3 +767,45 @@ def test_absent_manifest_alarm_goes_to_stderr_not_stdout(monkeypatch,
     again = capsys.readouterr().err
     assert again.count("MANIFEST_ABSENT") == 0, \
         "one alarm per process, not one per read: %r" % (again,)
+
+
+# ------------- pass debris: an 'uploading' row no 'verified' row confirms ----
+def test_stale_uploading_rows_are_identified_as_debris(tmp_path):
+    """An 'uploading' row is the pre-upload lock; a crash before the verify
+    leaves it behind forever and archived_names() ignores it by design. That
+    makes a stalled pass look like a slow one to every reader, so it needs a
+    name: a row is debris when no 'verified' row for the same (local,
+    snap_bytes) pair was written at or after it."""
+    import l2_terabox_export as ex
+    m = tmp_path / "manifest.jsonl"
+    m.write_text("\n".join([
+        json.dumps({"status": "uploading", "local": "/a/1.zst",
+                    "snap_bytes": 10, "ts": 100}),
+        # confirmed by a later verified row: NOT debris
+        json.dumps({"status": "verified", "local": "/a/1.zst",
+                    "snap_bytes": 10, "ts": 200}),
+        # never verified: debris
+        json.dumps({"status": "uploading", "local": "/b/2.zst",
+                    "snap_bytes": 20, "ts": 300}),
+    ]) + "\n")
+    debris = ex.stale_uploading_rows(str(m))
+    assert debris == [("/b/2.zst", 20)], debris
+    # an absent manifest is not debris - nothing was ever attempted
+    assert ex.stale_uploading_rows(str(tmp_path / "none.jsonl")) == []
+
+
+def test_debris_is_reported_on_stderr_and_stdout_stays_one_object(
+        tmp_path, monkeypatch, capsys):
+    """The alarm goes to STDERR and stdout remains exactly one JSON object:
+    the scheduled_jobs runner parses stdout, so a stray line there is a protocol
+    break for every caller (the MANIFEST_ABSENT lesson)."""
+    import l2_terabox_export as ex
+    monkeypatch.setattr(ex, "MANIFEST", str(tmp_path / "manifest.jsonl"))
+    monkeypatch.setattr(ex, "stale_uploading_rows",
+                        lambda manifest=None: [("/b/2.zst", 20)] * 3)
+    ex.main(["--dry-run"])
+    err = capsys.readouterr().err
+    assert "ALARM: 3 stale 'uploading' row(s)" in err, err
+    assert "/b/2.zst" in err, "the debris path must be named"
+    out = capsys.readouterr().out
+    assert out == "", "the alarm must not pollute stdout: %r" % (out,)

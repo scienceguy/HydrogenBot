@@ -342,6 +342,37 @@ def archived_names(manifest=MANIFEST):
     return done
 
 
+def stale_uploading_rows(manifest=MANIFEST):
+    """'uploading' rows that no later 'verified' row confirms: pass debris.
+
+    An 'uploading' row is the pre-upload lock written BEFORE the object upload
+    (DEFECT A, below), so a crash between it and the verify leaves the row
+    behind forever. archived_names() ignores it BY DESIGN - a body without its
+    verify is not committed - which means a stalled pass looks exactly like a
+    slow one to every reader, and the recorder keeps recording with no
+    offsetting deletion. This is that tell: a row is debris when no 'verified'
+    row for the same (local, snap_bytes) pair was written at or after it.
+    """
+    uploading, verified = [], {}
+    if not os.path.exists(manifest):
+        return []
+    with open(manifest) as f:
+        for line in f:
+            try:
+                row = json.loads(line)
+            except Exception:
+                continue
+            key = (row.get("local"), row.get("snap_bytes"))
+            ts = row.get("ts") or 0
+            if row.get("status") == "uploading":
+                uploading.append((key, ts))
+            elif row.get("status") == "verified":
+                prev = verified.get(key)
+                if prev is None or ts > prev:
+                    verified[key] = ts
+    return [key for key, ts in uploading if verified.get(key, -1) < ts]
+
+
 def is_archived(local_path, done):
     """True when done certifies this object's CURRENT snapshot: a matching
     (local, snap_bytes) pair, or a truly ancient (local, None) row. A roll
@@ -783,6 +814,21 @@ def main(argv=None):
             print(json.dumps({"alert": True, "job": "l2-terabox-export",
                               "error": "EXPORT_FAIL %s" % e}))
             return 1
+    # A pass that leaves 'uploading' debris is the one failure mode with no
+    # signal at all: archived_names() ignores an unverified row by design, so
+    # nothing downstream notices, and the recorder keeps recording with no
+    # offsetting deletion. Report it once per process, on STDERR - stdout stays
+    # the one JSON object the scheduled_jobs runner parses.
+    debris = stale_uploading_rows(MANIFEST)
+    if debris:
+        sys.stderr.write(
+            "ALARM: %d stale 'uploading' row(s) with no confirming 'verified' "
+            "row - pass debris from an interrupted or stalled ship; those "
+            "generations re-ship but nothing would alarm on the stall\n"
+            % len(debris))
+        for key in debris[:5]:
+            sys.stderr.write("  debris: local=%s snap_bytes=%s\n" % key)
+        sys.stderr.flush()
     if pending and not shipped and not args.dry_run:
         # roll generations exist, were pending, and nothing shipped: the loop
         # cannot reach here on a success path, so it is a defect, not a quiet

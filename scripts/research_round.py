@@ -77,7 +77,7 @@ TOOLS = {
         "~/.tavily credential store; works while the search lane is quota-dead",
     ),
 }
-DEFAULT_ORDER = ["exa", "tavily", "tinyfish", "arctic-shift", "duckduckgo"]
+DEFAULT_ORDER = ["tavily", "arctic-shift", "duckduckgo"]
 CANARY = "kalshi trading bot"
 ARCTIC_DEFAULT_SUBREDDIT = "Kalshi"
 # Tools that answer "nothing found" in prose: an answer, but not a served hit.
@@ -116,6 +116,14 @@ TOOL_COOLDOWN_S = {"arctic-shift": 900.0, "duckduckgo": 1800.0, "tavily": 1800.0
 # (honors 'spaced retry' even without a cooldown having tripped yet).
 TOOL_MIN_SPACING = {"arctic-shift": 20.0, "duckduckgo": 30.0}
 MATRIX_KEYS = {k: k for k in DEFAULT_ORDER}
+# Kept for the --matrix even though neither joins the round-robin here:
+# both are UNAVAILABLE-IN-THIS-ENVIRONMENT (exa 401s without EXA_API_KEY,
+# tinyfish exits 1 without TINYFISH_API_KEY), not permanently broken -
+# MEASURED_MATRIX records both as working when the key is present. Dropping
+# them from DEFAULT_ORDER stops wasting a round slot per round; listing them
+# here keeps the matrix reporting them so the day a key appears is visible.
+MATRIX_KEYS["exa"] = "exa"
+MATRIX_KEYS["tinyfish"] = "tinyfish"
 MATRIX_KEYS["tavily"] = "tavily_search"
 MATRIX_KEYS["tavily-extract"] = "tavily_extract"
 EXTRACT_PROBE_URL = "https://kalshi.com/"
