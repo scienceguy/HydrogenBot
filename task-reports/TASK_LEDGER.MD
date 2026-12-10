@@ -3000,3 +3000,30 @@ bound - the lower bound is the third leg, and it is the one the whole gate turns
 specified here, and the naive implementation (resample daily or per-trade returns iid, read a percentile)
 would produce a lower bound that does not cover, which is precisely the failure mode that lets a negative or
 zero-edge strategy through a gate designed to catch it.
+
+## 106. THE CONTINUITY AUTOMATION'S OWN FILE IS STALE IN A LOOP, AND ITS "RE-DERIVED EACH RUN" CLAIM IS THE FALSE ONE
+
+Recorded once, with the count, so it is not rediscovered. orchestrator_resume_watch_prompt.txt has been
+corrected by the Orchestrator THREE times this session - to d5e7d6c, to 6e4e4e7, to ff9c559, to dbd9faa, to
+a1c976e, to 2e3e495 - and the automation has overwritten each correction on its next cycle with a snapshot of
+its own. The current file reads base HEAD dbd9faa and a three-lane census naming DH, DI and DB, which is three
+commits behind (the real HEAD is f170e50) and two lane generations behind (DH and DI are finished; DJ, DK and
+DB are live). So the file's CURRENT STATE block is stale in a loop, and the automation's own report says
+"live, re-derived each run from git rev-parse, df -h / and git status".
+
+THE DEFECT IS IN THE AUTOMATION, NOT IN THE FILE, and it is worth naming precisely because the automation's
+report is confident about the opposite: it claims to re-derive and it demonstrably does not. The most likely
+mechanism is that it re-emits a CURRENT STATE line it composed earlier in its own long-lived session and never
+re-executes the three commands, or it executes them and writes a different field - either way its report and
+its behaviour disagree, which is the same defect class as the lane reports (a confident claim refuted by a
+direct read), arriving from the automation rather than from a lane.
+
+AND THE OPERATOR'S DIRECTIVE IS STILL SATISFIED, by the ledger rather than by the file. The standing rule is
+that the ledger wins over the queue's head and over any continuation prompt, and every wake this session has
+re-derived the real state before acting - the disk readings, the HEAD sha, the lane census and the top signals
+in this ledger were all measured in the turn that recorded them. So the automation's stale file has caused no
+wrong action; it has only ever been a stale input to a process that re-measures anyway. The fix belongs to the
+automation's prompt-generation (actually run the three commands and record their output, or derive the line
+lazily at read time), and until it is fixed the file should be treated as a cache whose staleness is bounded
+by the automation's cadence rather than as a live measurement. THIS FILE IS NOT THE AUTHORITY - the ledger is,
+and the ledger's numbers carry the command and the turn that produced them.
