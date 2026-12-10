@@ -1299,3 +1299,32 @@ reported was wrong, which is the sixth lane this session to be half-right.
 S-56's ACCEPTANCE: the two dry-trader units execute /tmp/opencode/HydrogenBot's traders with the current
 venv, verified by the journal and by a process listing showing the new paths, OR an operator-recorded decision
 that the foregone run continues deliberately with its provenance labelled in the ledger.
+
+## 44. THE MONEY-PATH BLOCK REVIEWED AND NOT SWEPT - AND THE "PULL EVERYTHING" ANSWER
+
+THE OPERATOR ASKED TO PULL EVERYTHING FROM THE REPO. Measured: after git fetch --all, local main ==
+origin/main == ca81b47 with nothing in either direction, so there is nothing to pull on main. One other
+remote branch exists, origin/lane/beta, and it is 0 commits AHEAD of main and 353 BEHIND it - stale, so
+pulling it would move nothing forward. The only unpulled-shaped thing on this host is the opposite
+direction: the worktree's f48f4e3 (the tests-unit consolidation) is a local commit that main does not have,
+which is a push candidate once its review is complete, not a pull. Recorded so the answer is verifiable rather
+than an assertion.
+
+LANE BU's MONEY-PATH REVIEW, and the outcome is the one the tests unit failed to reach: ZERO files
+recommended for sweep. BU derived its own set rather than adopting BR's, and found 7 deleted money-path paths
+against BR's claimed 6+6=12 - a 5-path disagreement it reported rather than papered over. All 7 are classified
+WANTED by the a5d8def-presence criterion, and BU explicitly refused to sweep them, naming the exact trap:
+classifying a file WANTED and sweeping it would replicate the tests-unit defect (8 files swept, then restored
+byte-exact by the Orchestrator). It also recorded what it did NOT check - the individual diff contents that
+would confirm which specific sizing-bound or LLM-consensus changes each file carries - so the approval
+requirements it lists (Orchestrator approval for all; different-identity review additionally for sizing-bound
+and LLM-consensus changes) are structural rather than per-file verified. That gap is recorded rather than
+hidden, which is what makes the rest of its review usable.
+
+SO THE CONSOLIDATION BACKLOG'S MONEY-PATH UNIT IS: seven files, all WANTED, none swept, approval requirements
+structural rather than per-file. The next step is the per-file diff review BU flagged as its own gap, and that
+is a different lane's work rather than a commitment to make now.
+
+AND THE ANSWER TO "PULL EVERYTHING" IN ONE LINE, because it is worth having in the ledger where a future
+session will look: the repo is already fully pulled; the work that is not in it is the worktree's local commit,
+and the branch that looks unpulled is 353 commits stale.
