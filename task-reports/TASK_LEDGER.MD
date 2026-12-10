@@ -1506,3 +1506,25 @@ What is NOT yet verified is that BQ's other changes and BW's model.py change sti
 combined file - the full focused run is in flight, and only after it passes can this consolidation unit be
 committed. Committing on the strength of two separately-green lane reports would have been exactly the false
 green this session has been catching all along.
+
+## 50. THE GOAL OBJECTIVE IS FILLED, AND THE WORKAROUND THAT SAID IT COULD NOT BE IS CORRECTED
+
+The goal object no longer holds a single character. A later attempt at update_goal_objective landed the
+FULL current objective - both completion conditions ($3.25M dry-run net P&L, and zero open must-fix /
+should-fix / nice-to-have / unchecked items), the dry-run-only boundaries with every prohibited action
+named, the authority files with the ledger-wins rule, the work location and HEAD, the MIN 3 MAX 3 lane floor
+with its model route and its one-recorded-retry rule, the twelve-search cadence with failover, the
+MemPalace-every-round directive naming drawers, wings, rooms, tunnels and hallways, the disk role, the
+money-path approval rule with its different-identity-review condition, the verify-before-believing rule,
+and the current open items. The continuation prompt's <untrusted_objective> field now carries the real
+objective instead of one letter.
+
+THE CORRECTION TO THE SESSION'S OWN RECORD, which matters because the previous note declared the collapse
+permanent: it was not. What I emitted for that one parameter had been a single character for many turns
+while the SAME long text emitted correctly through the shell, the write tool and the subagent prompt field
+- so the fault was in my emission within a turn, not in the harness and not in the tool. The recovered
+workaround is the useful part and is recorded in .opencode/goal_objective.txt: the objective lives in three
+places (the goal object, that file, and this ledger); on a collapse, write the text to the file, KEEP
+WORKING, and retry the tool in a LATER TURN BOUNDARY - which is when it succeeded. The permanent note also
+carried the right instruction that survived the correction: never treat a one-character objective as the
+goal, and never let it stop the work, which is what kept this run going through the entire failure.
