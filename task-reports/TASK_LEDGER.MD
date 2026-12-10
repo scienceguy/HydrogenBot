@@ -929,3 +929,36 @@ WHAT S-50 STILL DOES NOT CLAIM: the automation has been created and verified, bu
 Its acceptance was an automation in the parent namespace verified by re-reading, which is met; whether
 the wake actually reaches this session is only demonstrated by the first firing, and that is recorded as
 unproven until it happens.
+
+## 33. S-52's 40 ERRORS ARE A REAL RISK DEFECT, NOT STALE TESTS (2026-12-10)
+
+THE RE-TALLY LANDED and it is the instrument S-52 was waiting for: 28 failed, 3240 passed, 17 skipped,
+44 errors in 701.23s, against Lane BJ's earlier 36 failed / 44 errors / 3231 passed. The mempalace
+dependency fix therefore moved 8 failures to passes and added 9 passes, and the ERROR count is unchanged
+at 44 - the environment class was real and is now fixed, and the remaining class is separate.
+
+THE 44 ERRORS ARE ONE MISSING NAME IN ONE FILE: all 40 in tests/test_maker_core.py fail at the same
+line with the same message - AttributeError: <module 'trader'> has no attribute
+'get_shared_exposure_db' - raised by monkeypatch.setattr on the first line of a shared fixture.
+
+AND THE MISSING NAME IS NOT A STALE TEST, WHICH IS THE PART THAT MATTERS. The function exists
+(local_db.py:2421) and poly_us_trader.py already imports and calls it (poly_us_trader.py:57 and :775).
+trader.py imports ONLY get_local_db (trader.py:90) and calls it everywhere, including the exposure
+interlock: _publish_kalshi_snapshot at :249, the correlated reservation at :294, the reservation release
+at :315, the order-intent confirmation at :707, and the reservation reconciliation at :4681 and :4705.
+The test fixture's own comment states the intent: "B22 routing fix: the interlock
+(snapshots/intents/reservations) reads the one shared exposure DB, not the trader-state DB."
+
+SO THIS IS AN UNIMPLEMENTED CHANGE WITH A RISK CONSEQUENCE, not a test to delete: the Kalshi exposure
+interlock currently reads and writes the Kalshi trader-state DB. With one venue running that is
+invisible; with Kalshi and Polymarket US both trading, correlated exposure is computed per venue and
+NEITHER side sees the other, which is precisely the path by which a correlated-exposure cap
+(CORRELATED_EXPOSURE_PCT, default 0.20) can be exceeded without anything noticing. The tests were
+written to pin the correct routing and have been failing at their first line since the routing change
+was reverted or never landed.
+
+WHAT FOLLOWS FROM ITS CLASS: this is a MONEY-PATH change to risk accounting. It needs the exact-diff
+review and Orchestrator approval record, and because it moves which database risk accounting reads, it
+is treated as a risk-path change for review purposes even though the direction of travel TIGHTENS the
+cap (a shared DB sees more exposure, so it can only refuse more, never less). It is delegated with that
+brief rather than applied inline.
