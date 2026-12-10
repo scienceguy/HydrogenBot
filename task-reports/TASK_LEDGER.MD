@@ -2438,3 +2438,45 @@ existing code, and record only success or failure. No secret is disclosed to any
 why the box can legitimately be closed by an operator running that probe and cannot be closed by any
 amount of presence-checking from here. Lane DB is on the reference chain and the annotation; this section
 records the code half so the probe is the only thing left.
+
+## 89. THE VERIFICATION LANE'S TWO REFUTED VERDICTS ARE THEMSELVES REFUTED - WHICH IS THE WHOLE REASON THE VERIFICATION LANE EXISTS
+
+Lane DA ran the arc's claims back through direct measurement and returned two REFUTED verdicts. Both were
+re-measured by the Orchestrator before being adopted, and both are wrong - which is not a criticism of the
+idea (this session's eleven refuted lane reports are exactly why the verification lane exists) but of its
+measurements.
+
+ITEM 5, "the plane is NOT bounded, 624M growing at ~10 MB/min, ~1.4 days to free < 2 GiB": REFUTED. Measured
+over 40 seconds, /tmp/opencode/collected SHRANK by 192 MB - about -288 MB/min - because an export pass was
+running and deleting byte-verified local copies, which is the operator's chain doing the one job it exists
+to do. The composition confirms it: six raw .jsonl segments totalling ~571 MB inside kalshi_depth against
+ONE surviving .zst, because the exporter deletes the local copy after the byte-verified transfer. A plane
+whose .zst count falls while its manifest's local_deleted count rises is bounded by definition, and its
+growth is not monotonic: positive while a raw accumulates toward its roll cap, sharply negative whenever an
+export pass reaps. DA's "no closed segments for pruning" is also refuted by the manifest's 28 local_deleted
+rows. THE HONEST RESTATEMENT OF THE REAL RISK, which DA was reaching for and missed: the plane's size is a
+SAWTOOTH, not a trend, so no single du sample proves anything either way - what bounds it is the ratio of
+recording rate to export rate, and that ratio now favours reaping by a wide margin.
+
+ITEM 6, "the effective roll threshold is 300 MB, not 400": CORRECT IN SUBSTANCE, WRONG IN REASON. Both
+running recorders carry RECORDER_ROLL_MB=300, exactly as section 78 recorded after the live drop-in was
+changed to 400 - the running processes predate the change and will pick up 400 on the next restart, which
+is a deliberate, recorded trade. DA's reason (that the operator "changed from 400 to 300 on 2026-12-05") is
+backwards: the 2026-12-05 directive set 300 and the 2026-12-10 directive set 400, and section 60 recorded
+that contradiction and its resolution. So this is not a second discovery; it is section 78 confirmed with
+a cause DA inverted.
+
+AND TWO OF DA's "VERIFIED" ITEMS CARRY FALSE EVIDENCE, which matters more than either verdict: item 1's
+evidence says "no hydrogenbot-recorder-kalshi-depth-standby.service exists" - it is ACTIVE (systemctl --user
+is-active -> active), which is the state sections 69 and 81 recorded and verified. Item 4's evidence says
+one scheduler runs from /opt/superbot-releases/current while "ZERO run from the operative tree" - what it
+saw was the duplicate's orphaned final pass, which the Orchestrator watched exit, and between passes a
+timer-driven oneshot correctly shows no process at all. So four of DA's eight items are unreliable in their
+evidence while two are reliable in their verdict, and the lesson is the same one again: a verdict is not
+evidence, and evidence quoted from a stale window is not evidence.
+
+WHAT SURVIVES THE RE-MEASUREMENT: the takeover guard is shipped and its tests pass; the manifest exists and
+the chain completes; the gates are green; and the tree was one commit behind remote at the moment DA
+measured, which has since been pushed. The disk arc stands as recorded, with one added precision - the
+plane is a sawtooth, and any future "the plane is growing" claim must state the recording-to-export ratio
+over a window that spans at least one export pass, or it is measuring half a period.
