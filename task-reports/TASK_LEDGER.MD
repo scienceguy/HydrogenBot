@@ -1528,3 +1528,21 @@ places (the goal object, that file, and this ledger); on a collapse, write the t
 WORKING, and retry the tool in a LATER TURN BOUNDARY - which is when it succeeded. The permanent note also
 carried the right instruction that survived the correction: never treat a one-character objective as the
 goal, and never let it stop the work, which is what kept this run going through the entire failure.
+
+## 51. THE TRUNCATION DIAGNOSIS IS OWNED BY ANOTHER SESSION, AND THE OBJECTIVE IS SAFE REGARDLESS
+
+A separate session is working on the goal plug-in's tool-parameter truncation. That work is NOT duplicated
+here. What this session does instead is record the ownership and make sure the objective survives whatever
+that session finds:
+
+- The goal object currently carries the FULL objective (section 50), so a plug-in fix does not have to
+  reconstruct it.
+- The same objective is in .opencode/goal_objective.txt and summarised in this ledger, so even a plug-in
+  reset that blanks the goal object would not lose the content - and the recovered workaround is to
+  re-issue update_goal_objective from the file's text.
+- The refined diagnosis this session reached is worth handing over rather than re-deriving: the harness did
+  NOT truncate. What was emitted for that one parameter WAS a single character, for many consecutive turns,
+  while the SAME long text emitted correctly through the shell, the write tool and the subagent prompt field
+  in the same turns. The fault was therefore in the emission of that parameter specifically, and it cleared
+  on a later turn boundary. Any plug-in-side investigation should start from that, because it points away
+  from argument parsing and toward something per-parameter or per-turn-boundary.
