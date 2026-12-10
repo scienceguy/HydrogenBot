@@ -1916,3 +1916,37 @@ we can iterate away.
 LANDING: the T17-08 study must report a two-sided band (front versus back cancellation) rather than a
 point estimate, and the maker-path rule gains the FIFO-sensitivity requirement. This is recorded as a
 named signal in the ledger rather than silently changing the study's method.
+
+## 62. RESEARCH ROUND SEARCH 2: LOOK-AHEAD-FREEDOM IS DECIDABLE ON A FRAGMENT, AND OUR PIPELINE SITS ON IT
+
+Search 2: arXiv 2607.04958, "Look-Ahead-Freedom as Temporal Non-Interference" (Fonseca, Academy for AI;
+submitted TOSEM). The paper defines look-ahead-freedom as temporal non-interference over a time-indexed
+information lattice, via a pipeline calculus that separates a datum's AVAILABILITY (when it can be read)
+from its REFERENCE TIME (which instant it describes) - the two differ by an ingest lag, and look-ahead is
+precisely when a datum whose availability follows a decision epoch influences the decision at that epoch.
+The boundary it settles is the operative fact: where availability may depend on data VALUES,
+look-ahead-freedom is undecidable (Pi-0-1-hard; leakage is recursively enumerable, freedom is not). On the
+VALUE-INDEPENDENT fragment - covering windowing, resampling, joins, point-in-time and vintage reads, and
+agentic retrieval - the paper gives a sound type-and-effect system decidable in LINEAR time, and the
+artifact confirms it: the check scales linearly, an independent oracle witnesses no leak in any accepted
+pipeline, and the checker catches every planted leak that the differential and tiling detectors miss.
+
+WHAT THIS MEANS FOR T17-07, and it is the difference between a gate we can claim and one we cannot. The
+current T17-07 position is that the synthetic-segment removal cannot be proven clean; this paper supplies
+the reason that is too strong a statement. The honest gate is not "provable clean" nor "cannot prove" - it
+is: our pipeline's availability is determined by schema and schedule, not by the numeric values flowing
+through it, so it sits ON the decidable fragment, and a linear-time static check can certify
+look-ahead-freedom for it. The two corollaries we can act on immediately: (1) detectors are sound only
+channel by channel and certify nothing by their silence, so "no planted leak was found" is not evidence of
+cleanliness - which is the standing rule restated in a theorem; and (2) the value-DEPENDENT parts of the
+pipeline are the ones that escape the checker entirely, so if any part of our signal path reads data whose
+availability depends on a value (a fast-cancel gate, an adaptive window), that part is outside the
+certifiable fragment and must be reported as such rather than folded into a clean verdict. Our
+l2/orderbook-delta retry and the sub-second guard are the two places to check for value-dependent
+availability.
+
+LANDING: T17-07's gate is reframed from "remove synthetic segments and hope" to "certify
+look-ahead-freedom on the value-independent fragment with a linear-time check, and enumerate the
+value-dependent parts that cannot be certified". Both are recorded. Combined with search 1, this round's
+landing is that the maker-fill question needs a two-sided band rather than a point estimate, and the
+cleanliness question needs a certificate on a named fragment rather than a detector's silence.
