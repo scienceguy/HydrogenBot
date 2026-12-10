@@ -2533,3 +2533,32 @@ MANIFEST_ABSENT alarm uses), and a manifest row that has sat 'uploading' longer 
 should be reported as debris rather than silently ignored. That is a lane, not an assumption, because the
 exporter's output contract (exactly one JSON object on stdout, alarms on stderr) is already load-bearing and
 a second alarm must follow the same rule or it breaks the runner.
+
+## 92. THE RECORDER'S RETENTION SHAPE IS THE RIGHT ONE FOR THE STATED PURPOSE, AND THE LITERATURE SAYS WHY IN THE SAME BREATH AS ITS COST
+
+The market-data literature answers the question the recorder's drop-in comment has been asserting since
+2026-12-05 without a citation: keep the full-ladder orderbook_delta path rather than a sampled snapshot.
+ADR-027 of the k2 market-data platform is the published version of that trade and it chose the OPPOSITE
+point for a serving product - a top-20 L2 snapshot sampled at 1 Hz as the canonical queryable book, with
+every delta kept verbatim only as an archive - and its own "honest cost" section names exactly what that
+choice destroys: "everything that happens between samples is invisible in this product. Quote flickering,
+sub-second queue dynamics, the precise book state at a trade's timestamp, and any microstructure signal
+whose horizon is shorter than a second are all not answerable from the snapshot topic." That is a precise
+description of what the queue-model calibration in this project exists to measure, and it is why our
+recorder keeps the full ladder in real time: the queue-reactive calibration literature (arXiv 2405.18594,
+2610.38442) is built on order FLOW - insertions, cancellations and executions attributed per level with the
+feed ordering preserved, which is why 2405.18594 had to construct order flow from message semantics rather
+than reading it off a book. A 1 Hz snapshot cannot supply that at any storage saving.
+
+AND THE COST IS NOT THE ONE THE COMMENT CLAIMED, which is worth correcting while recording the
+justification. The 2026-12-05 measurement says the full-ladder path compresses BETTER than L1 (BTC 89.33x
+versus 43-49x), so the two-tier shape is not paying a volume penalty for its granularity - repetition is
+what compresses, and a full ladder carries more of it. The real cost of the choice is downstream and it is
+the one the literature names: the product is a MESSAGE STREAM, not a queryable book, so every question about
+book state at a time requires a replay rather than a read. That is a research cost, not a storage cost, and
+it is the cost this project has already accepted by choosing calibration over serving.
+
+SO THE FLIP CONDITION IS NOW RECORDED: if the recorder's purpose ever changes from feeding queue-model
+calibration to serving as-of book queries, the top-N-at-1-Hz product is cheaper and the full-ladder
+retention becomes unjustified - and the two are not mutually exclusive, because ADR-027's shape (verbatim
+deltas as the archive, sampled snapshots as the product) is exactly how you would have both.
