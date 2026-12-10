@@ -2042,3 +2042,28 @@ WHAT WAS NOT DONE THIS WAKE, and why: no lane was swept (none finished), no read
 (none had a recorded command this wake), and the 12-search round was not run from this prompt because
 the standing cadence is owned by the hourly research-and-state-monitor and this wake's four searches
 were aimed at the re-derived top signal rather than substituting for it. NO RESUME WARRANTED.
+
+## 66. THE DISK'S REAL DRIVER IS MEASURED AND IT IS NOT THE ROLL CADENCE: 336,094 WRITE FAILS
+
+Lane CH's report settled the threshold question with the same conclusion the deploy change already
+implemented (f7d998c, the operator's 400 MB per-file trigger), and in doing so identified what actually
+filled this disk. At the measured l2 write rate - about 173 bytes/sec BTC and 110 bytes/sec ETH, three
+du samples over 60 seconds - the roll cadence's contribution to disk debt is MINIMAL: at 300 MB a
+segment rolls every ~535 hours, at 400 MB every ~714 hours, and at 800 MB every ~1,428 hours. Changing
+300 to 400 buys about 179 hours of headroom, which is real but small.
+
+THE MEASURED DRIVER: the recorder's own log reports write_fails=336,094, and CH names the mechanism -
+ENOSPC-driven zero-byte segment accumulation from retention failures. The Orchestrator confirmed both
+against the live log this wake: write_fails reaches 336,094 and the log carries the ENOSPC path. So the
+disk filled because retention failed to reclaim shipped segments, which meant every roll left a new
+segment while nothing was deleted - the retention-versus-export fight that CF's two tests now pin and
+that the manifest-skip addresses.
+
+AND THAT REFRAMES THE REMAINING DISK WORK: the roll threshold is settled (400, deployed, the operator's
+directive honoured), and the residual is the reclaim chain completing. The two dirty files still in the
+tree are exactly that - recorder_retention.py (+52) and scripts/l2_terabox_export.py (+53) - which is
+Lane CD's in-flight work on the 400 MB roll-compress-ship-delete chain. They stay unconsolidated until
+that lane reports, per the rule that a running lane's in-flight files are never swept.
+
+CG's 800 MB recommendation is REFUSED on the measurement, and the refusal is recorded: the marginal
+benefit does not justify deviating from the operator's directive, and cadence is not the constraint.
