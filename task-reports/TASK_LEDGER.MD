@@ -2356,3 +2356,30 @@ with the repo protection), and the log volume (rotation bound plus the flood's c
 is 1.1G and bounded, the disk is 15G/86%, and the remaining open signals are S-47 (needs host-level
 attribution), S-48's webhook credential (operator), the b14 counter ownership (a one-line comment fix
 awaiting its own review), and the credential-presence boxes (recorded, correctly unticked).
+
+## 86. THE PLANE IS ONE SCHEDULER, ONE EXPORT JOB, AND A MANIFEST THAT SAYS WHAT IT DID
+
+The final state, measured rather than inferred: exactly ONE scheduler process, PID 1537304, from the
+operative tree, with the export job as its child (PID 1537306). The system-scope timer file remains at
+/etc/systemd/system/hydrogenbot-jobs.timer but is disabled and removed from timers.target.wants, and the
+system unit file is renamed to *.disabled-20261210 - so a boot or a redeploy re-arms nothing without a
+deliberate act.
+
+AND THE MANIFEST NOW TELLS THE TRUTH ABOUT THE WHOLE ARC: 25 'verified' rows, 22 'local_deleted' rows, 3
+'local_delete_skipped', and 26 'uploading'. Each status means something specific and the distribution is
+the record of today. The 22 deletions are byte-verified transfers completing the operator's chain. The 3
+skips are the guard working: a local file whose hash no longer matches what was shipped is kept and
+reported rather than deleted - the same guard that refused the trade_kxbtc15m.jsonl.1.zst deletion earlier
+this session. And the 26 'uploading' rows are debris from the duplicate scheduler's interrupted passes:
+archived_names() ignores an 'uploading' row BY DESIGN (a body without its verify is not committed), so
+those generations re-ship on the next pass rather than being skipped forever - which is why some
+generations now carry both an 'uploading' and a later 'verified' row, and why that is correct rather than
+a duplicate.
+
+The plane is 1.2G and bounded by the per-file roll plus retention, the disk is 15G/86%, and every cause in
+the disk arc is closed by a measured change: the duplicate writer (guard + restored standby), the missing
+manifest (alarm + the manifest now existing), the export job that never ran (the scheduler repointed), the
+duplicate scheduler (neutralized with the repo protection), and the log volume (rotation bound + the
+flood's cause removed). What remains open is named and none of it is a disk risk: S-47 (needs host-level
+attribution), S-48's webhook credential (operator), the b14 counter comment (a one-line docs fix awaiting
+its own review), and the credential-presence boxes (recorded, correctly unticked).
