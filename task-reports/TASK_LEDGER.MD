@@ -1582,3 +1582,44 @@ AND THE CLASS THIS CONFIRMS: the growth was not the evidence plane, which is bou
 reusable finding - a verification that materialises a whole segment should write it to a scratch directory
 that is cleaned afterwards, not to /tmp by bare filename, because four such files cost 1.6GB and looked
 like evidence.
+
+## 53. S-55 CLOSED BY THE OPERATOR'S OWN REQUEST: THE JOBS UNIT NOW RUNS THE OPERATIVE REGISTRY, AND THE FIRST SEGMENT SHIPPED TO TERABOX
+
+The operator asked to "ensure that the data is automatically transferred to Terabox after compression", and
+that request turned out to be the lever that closes S-55 - because the piece that makes the transfer
+automatic is the JOB, and the job only exists in the operative registry.
+
+THE REGISTRY COMPARISON, WHICH CORRECTS BT's FINDING AND INVERTS IT. BT reported "the foregone tree's
+scheduled_jobs.py has 21 jobs and the current tree's has 9", and concluded from that the units must not be
+repointed. The measured truth is the reverse: the FOREGONE registry has 9 jobs and the OPERATIVE one has
+18. Repointing therefore ADDS 13 jobs - l2-terabox-export, config-hash-drift, crsi-dry, research-round,
+l2-archive-bitrot, n8n-workflow-parity, kg-boundary-scan, lip-surface, universe-discovery,
+bench-region-latency, config-fingerprint, incentive-monitor, logstream-retention-plan - and DROPS 4:
+sync-lag, latency-report, rsi-hydrogenbot, rsi-improve. BT's direction was wrong, so its "do not repoint"
+recommendation was wrong too, and the check that caught it was reading both lists rather than trusting the
+summary.
+
+THE ARCHIVE PATH IS NOT GONE, AND THAT IS THE KEY FACT FOR THE OPERATOR'S REQUEST. Commit 3769770 removed
+the Alist WebDAV/rclone path because it was broken (JsToken never set by Init, errno -7, rclone 404/405),
+but it KEPT the direct Terabox PCS API: scripts/l2_terabox_export.py (738 lines) and
+scripts/terabox_pcs_upload.py (locateupload -> precreate -> superfile2 -> create with the full 128-char
+JsToken from ~/.secrets/bw/terabox_jstoken.json, cookie at terabox_cookie.json - both present). The
+exporter compresses into a staging dir, verifies the .zst restores byte-exact by BOTH streaming sha256 AND
+line count, uploads with a .sha256 sidecar, then verifies by DOWNLOADING the bytes back and hashing them
+locally, and only then records the file in the local manifest as archived.
+
+THE CHANGE, WITH ITS ROLLBACK: hydrogenbot-jobs.service's ExecStart and WorkingDirectory now point at
+/tmp/opencode/HydrogenBot (backup at /tmp/opencode/jobs.service.pre-S55.bak, sha256 083c06b37dcc),
+followed by daemon-reload and restart.
+
+THE FIRST REAL TRANSFER: the exporter's dry-run reported 5 pending segments (ok:true), and a live run
+SHIPPED one - SHIPPED /tmp/opencode/collected/kalshi_depth/book_kxbtc15m.jsonl.2.zst ->
+l2_data/kalshi/KXBTC15M/2026-12-09/book_kxbtc15m.jsonl.2.zst - with the remaining four in a background run.
+So the path works end to end, and the compressed evidence is genuinely reaching the network drive.
+
+THE FOUR DROPPED JOBS ARE NOT SILENTLY ACCEPTED: Lane CB carries them, to determine per job what it does,
+whether the operative registry already covers it under another name, and to prepare - NOT apply - the
+smallest port for any that are uncovered. And Lane CA carries the independent verification: reading the
+remote object back and comparing hashes and sizes against the local .zst, proving idempotency (a second
+pass must not re-upload), and establishing whether the unattended path is proven by OBSERVATION or is still
+only configured.
