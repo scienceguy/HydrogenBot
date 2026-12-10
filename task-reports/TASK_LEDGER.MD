@@ -1092,3 +1092,34 @@ docs/LATENCY_BASELINE.md is updated in the same commit to name that source. The 
 realistic one, and it carries its own condition: a re-derived baseline must state its own window, its own
 row counts, and the fact that it supersedes the November figures, so the document never again names a
 source it does not have.
+
+## 38. BN's B22 ROUTING FIX IS CONSOLIDATED (6403c28), AND THE TEST-FIXTURE EDIT IS RECORDED SO IT CANNOT BE READ AS WEAKENING A GUARD
+
+WHAT WAS VERIFIED BEFORE COMMITTING, in order: the diff was exactly the in-scope routing change (8 call
+sites plus the import, no cap or bound touched); tests/test_maker_core.py went from 40 ERRORS at HEAD to 40
+PASSED in 27.58s; all four source gates clean; zero non-ASCII in the changed lines.
+
+THE ONE EDIT THE ORCHESTRATOR MADE ITSELF, and why it is written down in the commit rather than buried: the
+single remaining failure was test_snapshot_publish_failure_blocks_sizing, whose mock returned the STRING
+"failed" while the guard reads "result is not False and result is not None" and
+local_db.upsert_venue_snapshot returns False on its failure paths. So the mock was written against a contract
+the code does not have, and the property under test - a snapshot publish failure blocks sizing - is PRESERVED
+by returning the real sentinel rather than weakened. This is the edit class most likely to be misread later as
+making a test pass by changing the test, so the reasoning travels with the commit.
+
+WHAT WAS DELIBERATELY NOT SWEPT: model.py is in the working tree and was NOT committed with BN's change. At
+the time of BN's consolidation Lane BO was still running and its brief explicitly covered
+test_final_minute_pricer_wiring.py, so the model.py change was its in-flight work - and committing a running
+lane's files is how work gets lost. The commit message names that exclusion. Lane BO has since reported
+complete, so model.py is now its delivered fix and is consolidated separately once its own verification lands.
+
+BO's DELIVERY IS RECORDED WITH ITS CLAIM UNVERIFIED PENDING MEASUREMENT: it reports that the model.py change
+resolves the 7 test_final_minute_pricer_wiring.py failures (all of which were "unexpected keyword argument
+'ws'"), that its lane went from 26 failures to 19, and that the remaining 19 failures and 4 errors are
+pre-existing and out of its scope. The Orchestrator has NOT yet reproduced those numbers; a focused run is in
+flight, and the ledger records the claim as delivered-but-unmeasured rather than adopting it, because four
+lanes this session reported numbers that direct reads refuted.
+
+THE CENSUS AT THIS WAKE: BN delivered, BO delivered, BP delivered. All three finished, so the floor is EMPTY
+and three lanes must be re-tasked this turn per the floor rule - which is what makes this an integration entry
+rather than a stopping point.
