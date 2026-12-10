@@ -35,6 +35,17 @@ import time
 LOCAL_ROOT = "/tmp/opencode/collected"
 STAGE_ROOT = os.path.join(LOCAL_ROOT, "terabox_stage")
 MANIFEST = os.path.join(STAGE_ROOT, "manifest.jsonl")
+
+
+def _delete_local_after_ship() -> bool:
+    """Whether a verified-ship segment's LOCAL copy is removed after the
+    transfer is proven. Operator-directed 2026-12-09 ("the local files should
+    be deleted after they've been moved to Terabox"), so it is ON by default;
+    set SHIP_DELETE_LOCAL=0 to keep local copies. The deletion itself is
+    gated on the remote bytes having been downloaded back and hashed, and on
+    the local file still hashing to what was shipped."""
+    return os.environ.get("SHIP_DELETE_LOCAL", "1").strip().lower() not in (
+        "0", "false", "no", "off")
 # The mutating objects the last discover() refused to archive (S-8, 2026-12-06).
 # main() reads it so a tree whose ONLY .zst objects are mutating is reported as
 # "nothing immutable to archive" rather than the NO_SEGMENTS_MATCHED wiring
@@ -505,6 +516,48 @@ def ship(local_path, dry=False, runner=_run, stage=STAGE_ROOT,
             "lines": raw_lines,
             "ts": int(time.time()),
         })
+        # The local copy is deleted ONLY here - after the drive's bytes have
+        # been downloaded back and hashed, which is the one check that cannot
+        # pass on a stored-hash lie. Operator-directed 2026-12-09: the local
+        # file goes once it has been moved to Terabox.
+        #
+        # The local file is re-hashed FIRST and must still equal what was
+        # uploaded: a segment that was re-compressed or rewritten between the
+        # upload and now is not the segment the drive holds, so deleting it
+        # would discard bytes nobody has verified anywhere. A mismatch leaves
+        # the local copy in place and says so.
+        if _delete_local_after_ship():
+            try:
+                with open(local_path, "rb") as fh:
+                    live_sha = hashlib.sha256(fh.read()).hexdigest()
+            except OSError as e:
+                _append_row(manifest, {
+                    "status": "local_delete_failed", "local": local_path,
+                    "remote": rel, "err": repr(e)[:200], "ts": int(time.time()),
+                })
+            else:
+                if live_sha == drive_sha:
+                    try:
+                        os.unlink(local_path)
+                        _append_row(manifest, {
+                            "status": "local_deleted", "local": local_path,
+                            "remote": rel, "bytes": drive_bytes,
+                            "sha256": live_sha, "ts": int(time.time()),
+                        })
+                    except OSError as e:
+                        _append_row(manifest, {
+                            "status": "local_delete_failed", "local": local_path,
+                            "remote": rel, "err": repr(e)[:200],
+                            "ts": int(time.time()),
+                        })
+                else:
+                    # The local bytes moved under us: keep them and say so.
+                    _append_row(manifest, {
+                        "status": "local_delete_skipped", "local": local_path,
+                        "remote": rel, "local_sha256": live_sha,
+                        "shipped_sha256": drive_sha, "reason": "local changed since upload",
+                        "ts": int(time.time()),
+                    })
     return rel
 
 

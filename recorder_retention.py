@@ -430,6 +430,42 @@ def retain(path, log=None, zstd_bin="zstd"):
             log("RETENTION_ERROR path=%s err=%r" % (path, e))
 
 
+def _manifest_path_for(path):
+    """Derive the exporter's manifest path from the recorder's output path.
+
+    The exporter's manifest lives at <LOCAL_ROOT>/terabox_stage/manifest.jsonl
+    where LOCAL_ROOT is two directory levels above the active recorder file.
+    e.g. /tmp/opencode/collected/kalshi_depth/book_kxbtc15m.jsonl
+    -> manifest at /tmp/opencode/collected/terabox_stage/manifest.jsonl"""
+    parent_dir = os.path.dirname(path)  # e.g. /tmp/opencode/collected/kalshi_depth
+    grandparent_dir = os.path.dirname(parent_dir)  # e.g. /tmp/opencode/collected
+    return os.path.join(grandparent_dir, "terabox_stage", "manifest.jsonl")
+
+
+def _segment_verified_by_exporter(raw_path, manifest_path=None):
+    """Check whether raw_path already has a 'verified' row in the exporter's
+    manifest. If so, the segment has already been shipped and verified; retention
+    should not re-compress it."""
+    if manifest_path is None:
+        manifest_path = _manifest_path_for(raw_path)
+    if not os.path.exists(manifest_path):
+        return False
+    try:
+        with open(manifest_path) as f:
+            for line in f:
+                try:
+                    row = json.loads(line)
+                except Exception:
+                    continue
+                if row.get("status") != "verified":
+                    continue
+                if row.get("local") == os.path.abspath(raw_path):
+                    return True
+    except (OSError, ValueError):
+        pass
+    return False
+
+
 def _retain(path, log, zstd_bin):
     adopt_orphan_zst(path)
     if not compressor_ok(zstd_bin):
@@ -444,6 +480,7 @@ def _retain(path, log, zstd_bin):
     # active absent (mid-rotation): age gate against wall clock, not mtime
     now = os.path.getmtime(path) if os.path.exists(path) else time.time()
     age_hours = compress_age_hours()
+    manifest_path = _manifest_path_for(path)
     for idx, entry in sorted(family_segments(path).items()):
         raw_name = entry.get("raw")
         if not raw_name:
@@ -452,6 +489,21 @@ def _retain(path, log, zstd_bin):
         if os.path.abspath(raw_path) in pinned:
             if log:
                 log("RETENTION_PINNED path=%s" % raw_path)
+            continue
+        # GAP 2026-12-: if this segment already has a 'verified' row in the
+        # exporter's manifest, it has already been shipped and verified; skip
+        # re-compression and delete the raw file instead of rewriting it.
+        if _segment_verified_by_exporter(raw_path, manifest_path=manifest_path):
+            if log:
+                log("RETENTION_SKIP verified path=%s (already shipped and verified by exporter)"
+                    % raw_path)
+            try:
+                os.unlink(raw_path)
+                if log:
+                    log("RETENTION_DELETED verified path=%s" % raw_path)
+            except OSError as e:
+                if log:
+                    log("RETENTION_DELETE_FAIL verified path=%s err=%r" % (raw_path, e))
             continue
         try:
             age_h = (now - os.path.getmtime(raw_path)) / 3600.0
