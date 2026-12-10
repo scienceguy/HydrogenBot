@@ -2480,3 +2480,28 @@ the chain completes; the gates are green; and the tree was one commit behind rem
 measured, which has since been pushed. The disk arc stands as recorded, with one added precision - the
 plane is a sawtooth, and any future "the plane is growing" claim must state the recording-to-export ratio
 over a window that spans at least one export pass, or it is measuring half a period.
+
+## 90. THE SAWTOOTH IS NOW MEASURED FROM BOTH SIDES, AND ITS SHAPE IS THE DISK'S REAL DYNAMIC
+
+The plane's size is not a trend and never was. Two measurements this session, taken in different phases of
+the same cycle: one 40-second window in which an export pass was running showed /tmp/opencode/collected
+SHRINK by 192 MB (about -288 MB/min) as byte-verified local copies were deleted, and this wake's 120-second
+window, with no pass running, showed it GROW by 164 MB (about +1.4 MB/min) as raws accumulate toward their
+roll caps. Same directory, opposite signs, both correct - because the recording rate and the export rate are
+different mechanisms on different cadences, and any single du sample measures whichever one happens to be
+dominant at that instant.
+
+WHICH IS EXACTLY THE MISTAKE THE VERIFICATION LANE MADE, and why the precision is worth the space: Lane DA's
+"the plane is not bounded, growing at 10 MB/min, ~1.4 days to failure" was measured during a recording
+phase and reported as a trend. The plane has been between roughly 600 MB and 1.9 GB all session, the disk
+has never fallen below 14 GB free, and the manifest's counters have climbed monotonically throughout
+(verified 31 -> 34, local_deleted 28 -> 31, local_delete_skipped holding at 3 - the three hash-mismatch
+guard refusals, which is the guard holding rather than the chain stalling).
+
+AND THAT NAMES THE DISK'S ONLY REAL TAIL RISK, which is not the sawtooth but what happens if one side of it
+stops: the plane is bounded only while the exporter keeps reaping. If the export job fails for a sustained
+period, the recording phase continues at ~1.4 MB/min with no offsetting deletion, and at 14 GB free that is
+a slow but real drain with nothing that would alarm. The manifest's 'uploading' rows are the tell - a row
+that stays 'uploading' and never becomes 'verified' is a stalled pass, and nothing currently alarms on that.
+That is the next thing to close, and it is a lane rather than an assumption: measure the stall's
+signature, and decide whether the exporter should alarm on a pass that produces no verified row.
