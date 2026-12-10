@@ -224,6 +224,12 @@ class Recorder:
         # the tape can never contain a duplicate row from two writers.
         self.standby = False
         self.promoted_ms = None
+        self._lock_checked_at = 0.0  # monotonic ts of the last takeover check
+        # The takeover guard belongs to the primary/standby LOCK REGIME that
+        # main() establishes. A Recorder built outside it (a test, a one-off
+        # probe) has no lock to lose and must never yield to an unrelated
+        # process that happens to own the path's lock file.
+        self._lock_regime = False
         self.snapshot_resyncs = 0   # in-place book repairs on this connection
         self.tick_count = 0
         self._size_checked = {}  # (series, kind) -> ms of the last getsize
@@ -300,6 +306,37 @@ class Recorder:
         (GAP 2026-12-04)."""
         if self.standby:
             return False  # discard: the primary owns the file
+        # Defense in depth (GAP 2026-12-10, the standby-twin incident): if another
+        # LIVE process now holds the lock, this one adopts standby permanently and
+        # stops writing. This is what stops a process that started as primary
+        # (before the lock's owner was visible) from appending to a ROLLED inode:
+        # the roll renames the path and never reopens for other holders of the old
+        # descriptor, so without this guard a stale fd writes to the renamed file
+        # with no size check and no roll - which is how one segment reached 1772 MB
+        # against a 300 MB cap.
+        # THROTTLED to one lock read per second: _write runs per record
+        # (~1500/s measured), so an unthrottled read here is hot-path syscall I/O
+        # for a check that only needs to notice a takeover within a second.
+        now = time.monotonic()
+        if (self._lock_regime
+                and now - self._lock_checked_at >= _LOCK_RECHECK_SECONDS):
+            self._lock_checked_at = now
+            # Resolved from OUT_DIR at CALL time, never from the import-time
+            # LOCK_PATH: that constant is frozen from the module's own OUT_DIR,
+            # so a recorder started against a different directory would read the
+            # wrong lock and silently yield to a process it has nothing to do
+            # with (four pre-existing tests broke exactly that way).
+            lock_path = os.path.join(OUT_DIR, ".recorder.lock")
+            try:
+                with open(lock_path, "r") as lf:
+                    saved = lf.read().strip()
+                if saved:
+                    lock_pid = int(saved)
+                    if lock_pid != os.getpid() and _pid_alive(lock_pid):
+                        self.standby = True   # the top guard handles the rest
+                        return False
+            except (ValueError, OSError):
+                pass  # malformed/absent lock file: proceed without the PID guard
         path = os.path.join(OUT_DIR, "%s_%s.jsonl" % (kind, series.lower()))
         fh = self._fh(series, kind)
         if fh is None:
@@ -515,6 +552,10 @@ def refresh_diff(current, fresh):
 
 
 LOCK_PATH = os.path.join(OUT_DIR, ".recorder.lock")
+# How often a writer re-reads the lock to notice a takeover. One second bounds
+# the damage of a duplicate writer to one second of rows while keeping the
+# per-record write path free of a syscall on every call.
+_LOCK_RECHECK_SECONDS = 1.0
 
 
 def _pid_alive(pid):
@@ -788,6 +829,7 @@ async def main():
     with open(PID_PATH, "w") as f:
         f.write(str(os.getpid()))
     rec = Recorder()
+    rec._lock_regime = True   # the takeover guard is armed from here on
     lock_fd = try_primary()
     if lock_fd is None:
         rec.standby = True

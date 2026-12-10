@@ -130,3 +130,68 @@ def test_disk_rate_shape_is_what_the_estimate_assumed(tmp_path, monkeypatch):
     rec2.log_book(SNAP["market_ticker"], 1764840001000)
     l1 = (tmp_path / "book_kxbtc15m.jsonl").read_text()
     assert 1.5 < len(l2) / len(l1) < 8.0   # measured ~3x on a realistic ladder
+
+# ------------- the standby-twin guard (GAP 2026-12-10) -------------
+def _lock(tmp_path, monkeypatch, pid_text):
+    """Point the recorder's lock at a tmp file containing pid_text."""
+    monkeypatch.setattr(MOD, "OUT_DIR", str(tmp_path))
+    monkeypatch.setattr(MOD, "LOCK_PATH", str(tmp_path / ".recorder.lock"))
+    (tmp_path / ".recorder.lock").write_text(pid_text + "\n")
+
+
+def test_foreign_live_lock_makes_a_writer_yield(tmp_path, monkeypatch):
+    """A takeover is noticed: a foreign live PID in the lock file adopts
+    standby, so a process that started as primary cannot keep appending to a
+    rolled inode (the 1772 MB segment against a 300 MB cap)."""
+    _lock(tmp_path, monkeypatch, "12345")
+    monkeypatch.setattr(MOD, "_pid_alive", lambda pid: True)
+    rec = MOD.Recorder()
+    rec._lock_regime = True   # what main() establishes before the loop starts
+    assert rec.standby is False
+    assert rec._write("KXBTC15M", "l2", {"market_ticker": "T"}) is False
+    assert rec.standby is True, "the yield must be permanent, not per-call"
+
+
+def test_own_pid_in_the_lock_does_not_yield(tmp_path, monkeypatch):
+    _lock(tmp_path, monkeypatch, str(os.getpid()))
+    monkeypatch.setattr(MOD, "_pid_alive", lambda pid: True)
+    rec = MOD.Recorder()
+    assert rec._write("KXBTC15M", "l2", {"market_ticker": "T"}) is not False
+
+
+def test_dead_foreign_pid_does_not_yield(tmp_path, monkeypatch):
+    """A stale lock must not stop the surviving standby from taking over."""
+    _lock(tmp_path, monkeypatch, "12345")
+    monkeypatch.setattr(MOD, "_pid_alive", lambda pid: False)
+    rec = MOD.Recorder()
+    assert rec._write("KXBTC15M", "l2", {"market_ticker": "T"}) is not False
+    assert rec.standby is False
+
+
+def test_the_takeover_check_is_throttled(tmp_path, monkeypatch):
+    """_write runs per record (~1500/s), so the lock read is throttled: a
+    writer that just checked keeps writing for up to a second even if a foreign
+    lock appears in between. Bounding duplicate-writer damage to one second of
+    rows is the trade; a syscall on every record is not."""
+    import time
+    _lock(tmp_path, monkeypatch, "12345")
+    monkeypatch.setattr(MOD, "_pid_alive", lambda pid: True)
+    rec = MOD.Recorder()
+    rec._lock_regime = True
+    rec._lock_checked_at = time.monotonic()      # "just checked"
+    assert rec._write("KXBTC15M", "l2", {"market_ticker": "T"}) is not False, \
+        "within the throttle window the write must proceed"
+    rec._lock_checked_at = 0.0                   # window elapsed
+    assert rec._write("KXBTC15M", "l2", {"market_ticker": "T"}) is False, \
+        "once the window elapses the takeover is noticed"
+
+
+def test_the_guard_is_not_armed_outside_the_lock_regime(tmp_path, monkeypatch):
+    """A Recorder built outside main()'s lock regime has no lock to lose, so it
+    must not yield to an unrelated process that owns the path's lock file. This
+    is the isolation a test run (or a one-off probe) depends on."""
+    _lock(tmp_path, monkeypatch, "12345")
+    monkeypatch.setattr(MOD, "_pid_alive", lambda pid: True)
+    rec = MOD.Recorder()
+    assert rec._lock_regime is False
+    assert rec._write("KXBTC15M", "l2", {"market_ticker": "T"}) is not False
