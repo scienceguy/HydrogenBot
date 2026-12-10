@@ -2383,3 +2383,29 @@ duplicate scheduler (neutralized with the repo protection), and the log volume (
 flood's cause removed). What remains open is named and none of it is a disk risk: S-47 (needs host-level
 attribution), S-48's webhook credential (operator), the b14 counter comment (a one-line docs fix awaiting
 its own review), and the credential-presence boxes (recorded, correctly unticked).
+
+## 87. S-47's BLOCKER IS NOW PRECISE: POLLING CANNOT SEE THE BURST, AND THE CAPABILITY THAT CAN IS ONE PRIVILEGE AWAY
+
+The literature names three mechanisms for per-process socket attribution and the comparison settles why
+S-47 stayed unattributable. (1) POLLING /proc/net/tcp or ss with a /proc walk, at any interval: it sees
+sockets that are open AT THE POLL. A 239 req/s burst means connections lasting ~4 ms, so a 1-second
+poll observes a small fraction of them and attributes none of the rest - this is why Lane BD's
+"1s-resolution capture" could not name a process, and it is not a flaw in their method. The same
+literature is explicit about the two fixes: key per-socket deltas on the kernel socket COOKIE, never the
+inode (which gets reused across a poll interval and silently corrupts rates), and accept that TCP-only,
+UDP invisible, and short flows invisible are architectural, not configurable. (2) AUDITD's socket_events
+(osquery's table): records connect() with pid, path and remote address, at the cost of "considerable
+load" and the audit netlink socket. (3) eBPF at fexit/tcp_connect: one hook, global to the kernel
+(containers included), that captures the four-tuple AND the calling process's pid/comm at the instant the
+SYN is queued, because tcp_connect runs in the dialing process's own context - every connect, including
+failed ones, attributed with no join and no race.
+
+SO THE S-47 ASK IS EXACTLY ONE PRIVILEGE, and it is an operator action rather than a search: either load
+eBPF (CAP_BPF/CAP_SYS_ADMIN, i.e. root or the capability, which this container does not have and which I
+will not attempt to acquire), or run auditd with socket_events (which needs root to install the rules).
+Neither is available from inside the agent's own privileges, and neither should be. What the agent CAN do
+without them, and what remains true, is the negative result already measured: 0 req/s over 60 seconds at
+1s resolution, port 41790 idle, and no unbounded call site in the tree. So S-47's acceptance criterion
+("attribution with the process, PID and call site, or a documented 24h capture with zero recurrence") is
+unreachable on the current capability set by any means I have, and the honest record is the precise
+requirement rather than another capture attempt that structurally cannot see the thing it is looking for.
