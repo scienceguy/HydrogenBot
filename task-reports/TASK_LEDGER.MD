@@ -2965,3 +2965,38 @@ by construction (Environment B catches a scale rule that trades a volatility sta
 index; D catches factor exposure read as alpha; E stresses HAC inference under clustering). DJ is building
 the five generative environments above with these calibrations and the Bonferroni comparison, and the
 ledger now carries them so the lane does not have to reconstruct them from a summary.
+
+## 105. "MARKET-CLUSTERED NET-OF-FEE LOWER BOUND ABOVE ZERO" NOW HAS AN ESTIMATOR AND A WARNING, AND THE NAIVE METHOD IS THE BROKEN ONE
+
+The runbook's acceptance phrase for T17-08 has always been exact about the conclusion and silent about the
+estimator, which is the kind of silence that gets filled by whatever the implementer knows. Two of this
+wake's sources fill it, and the first thing they say is that the obvious method does not work.
+
+THE WARNING: a controlled coverage study across five return-generating processes, fourteen interval methods
+and 6,000 experiments shows the per-bar iid bootstrap is broken under autocorrelation and not as a
+small-sample effect - at AR(1) phi = 0.3 it covers 0.841 at 95% nominal (a 5% miss rate that is really 16%),
+converges with sample size to a non-nominal limit (0.812 to 0.854), and is NOT rescued by the BCa
+construction, "because the failure is the resampling scheme, not the interval formula". Resampling whole
+multi-day TRADES turns out to be an accidental non-overlapping block bootstrap and IS calibrated whenever the
+trade unit exceeds the dependence length. And for maximum drawdown every bootstrap tested is optimistic on
+every process, with the nominal 5% worst case realising with probability 0.07-0.23 - so bootstrap drawdown
+quantiles are lower bounds, not quantiles. Practical recipe from the same source: resample blocks, not bars.
+
+THE ESTIMATOR, from two independent sources that agree on the resampling unit. An event study with
+dependence-robust inference resamples EVENT IDs with replacement, keeping all assets within an event together
+so within-event cross-sectional correlation survives, 5,000 replications with a fixed seed for percentile
+intervals, and adds an Ibragimov-Muller few-cluster t-test as the cross-check for when clusters are few. And a
+pre-registered backtest protocol states the decision rule in exactly the shape T17-08 needs: CONFIRMED if the
+mean exceeds the threshold AND the wild bootstrap 95% CI lower bound is above zero, with the cluster unit
+named as the event and N=10,000; and for the Sharpe, CONFIRMED if it clears its threshold AND a
+permutation null p-value is below 0.05, with the permutation portfolios matched on capital and holding
+period. So the market-clustered lower bound is: cluster by MARKET, resample market IDs with replacement
+(never per-bar, never per-market-independent), take the lower percentile of the bootstrapped NET-OF-FEE P&L,
+and require it above zero - with the fee model applied per contract before aggregation, because a lower bound
+computed on gross P&L is not the quantity the runbook names.
+
+WHY THIS MATTERS NOW: DJ and DK are building the Stage-1 nulls and the FIFO band, and neither is the lower
+bound - the lower bound is the third leg, and it is the one the whole gate turns on. It has never been
+specified here, and the naive implementation (resample daily or per-trade returns iid, read a percentile)
+would produce a lower bound that does not cover, which is precisely the failure mode that lets a negative or
+zero-edge strategy through a gate designed to catch it.
