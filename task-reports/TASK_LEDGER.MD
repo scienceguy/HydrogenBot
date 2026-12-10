@@ -2281,3 +2281,37 @@ file's CURRENT STATE line has been re-derived from live measurement (HEAD, remot
 clean, the three-lane census, the disk reading, and the now-live ship-delete chain), the rest of the
 24-line prompt is untouched, and it is ASCII-clean. The automation's own prompt is the one place a stale
 number does the most damage, because every wake inherits it.
+
+## 84. TWO SEARCHES, BOTH LANDING ON LIVE DEFECTS: USER AND SYSTEM UNITS ARE SEPARATE SCOPES, AND A LOCK UPGRADE IGNORES busy_timeout
+
+SEARCH 1 (systemd unit scopes): user units in ~/.config/systemd/user and system units in /etc/systemd/system are NOT two copies of one unit with a precedence order - they are two INDEPENDENT service managers, and a name existing in both scopes means TWO UNITS THAT CAN BOTH RUN
+simultaneously. That reframes today's root cause and adds a live hazard: the system unit
+hydrogenbot-jobs.service is INACTIVE today, which is why only one scheduler ran, but nothing keeps it
+inactive. If it is ever started - by a deploy, a reboot-time enable, or an operator following the repo's
+deploy/ copy which is the SYSTEM-shaped file - two schedulers run at once: double heartbeats, double CRSI
+rounds, double export passes over the same segments, and duplicate outbox events. The last of those is
+the exact shape of the UNIQUE-constraint flood measured earlier today. SO THE REPOINT IS ONLY HALF THE
+FIX: the system unit must be explicitly stopped-and-masked (or removed) so the duplicate can never start,
+and the repo's deploy copy must record which scope owns the live unit. That is an operator-visible ops
+action and it is recorded here rather than assumed.
+
+SEARCH 2 (SQLite concurrency), and it explains the error class that survived every earlier fix. The
+measured "database is locked" flood (27 rows, plus a n8n outbox sender stuck in a ~2s retry loop) has TWO
+distinct causes and only one is cured by waiting. A transaction that begins DEFERRED, reads, and then
+writes must UPGRADE its lock, and SQLite skips the busy handler entirely on that upgrade - measured in
+the literature as failing in about half a millisecond with a 5000 ms timeout set, and the recommended
+remedy is BEGIN IMMEDIATE for any transaction that will write. WAL with no busy_timeout produced 253,030
+to 265,602 errors in ten seconds in one measurement, which is the same order as our flood. Our code has
+PRAGMA busy_timeout (per CQ's reading of _execute_outbox_write), so if any lock errors persist they are
+the upgrade path, not the absence of a timeout. AND the readonly question has a precise published answer
+too: a WAL-mode database on read-only media can still be READ when the -shm and -wal files exist and are
+readable, or when the containing directory is writable, or when the connection is opened with the
+immutable parameter - so "attempt to WRITE a readonly database" means the file or its DIRECTORY lost write
+permission (or the volume filled), and our measurement (files ubuntu:superbot 0640, directory writable)
+points at the disk-full window as the cause, which the zero-occurrences-in-40-minutes reading already
+supports.
+
+WHAT THIS CHANGES IN THE WORK: three lanes, one per question - neutralize the duplicate-unit hazard so the
+repoint cannot be undone by accident; test the lock-upgrade hypothesis against the actual
+insert_outbox_event path; and keep watching the now-live export chain, because a second scheduler would
+double-ship and that is the failure this arc has not yet seen.
