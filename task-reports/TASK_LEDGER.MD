@@ -3145,3 +3145,46 @@ pressure to produce a verdict can construct one from a definition that guarantee
 field in the same document, and report the constructed number as the finding. On infrastructure that costs
 time; on a gate it costs the programme. The defence is the one that caught both - read the blocker list
 against the numbers, and ask whether the quantity could have come out differently.
+
+## 110. THE RECORDER RESTART HAS A ZERO-GAP PROCEDURE THAT WAS AVAILABLE ALL ALONG, AND THE STANDBY IS WHAT MAKES IT AVAILABLE
+
+The restart that would activate the section-101 retention-skip fix has been deferred three times as "an
+operator action with its own rule", which was true but incomplete - it left the operator with a decision and
+no procedure. The systemd literature supplies the procedure, and our own tree supplies the mechanism.
+
+WHAT THE LITERATURE SAYS: systemd's File Descriptor Store exists precisely so that "services [can] restart
+seamlessly (for example to update them to a newer version), without losing execution context, dropping pinned
+resources, terminating established connections or even just momentarily losing connectivity", with
+FileDescriptorStorePreserve=restart (the default) holding the descriptors across a restart. That is the
+general answer, and it does not apply to us directly - our recorder is not an fd-store-aware service and its
+cost is a dropped websocket, not a dropped listener.
+
+WHAT OUR OWN TREE SAYS, which is the part that matters: the recorder's own comment records the measured cost
+of a restart as a 25-35 second capture hole, AND that two processes run against one lock "the standby keeps
+its websocket live and discards rows; when the primary dies it takes the lock and starts writing within
+~100ms". So the standby is a hot standby whose entire purpose is to cover the primary's restart, and it is now
+in place and verified yielding (section 81, with the takeover guard shipped in c47138b).
+
+WHICH MAKES THE PROCEDURE EXACT, and it is not "restart the primary and eat the gap":
+  1. Verify the standby is active and holds no write descriptor into the data plane (the section-81 check:
+     /proc/<pid>/fd shows no segment files).
+  2. Restart the PRIMARY unit. systemd stops it; the standby's takeover guard reads the lock, finds the
+     primary's PID no longer alive, and adopts primary within about 100ms - so the capture hole is bounded by
+     the lock-poll interval rather than by a full reconnect.
+  3. The restarted former-primary comes back as the standby (the unit's own logic assigns the role by who
+     holds the lock, not by unit name), and now runs the NEW code - which is the point: the retention-skip fix
+     lands on whichever process becomes primary.
+  4. Verify RETENTION_SKIP verified begins firing in the recorder log. That is the acceptance evidence, and
+     it is a one-command check.
+  5. If the standby fails to take over within the expected window, restart it too - the cost is then the
+     25-35 second hole the design already accounts for, and the data is not lost because the segments are
+     files that a reopen appends to (with the newline repair already in recorder_retention).
+
+AND THE SIZING OF THE DECISION, so it is proportionate: the fix stops retention re-compressing
+already-shipped segments, which is what produces the local_delete_skipped refusals - five of them, holding,
+from a leak whose total footprint is one 6.1 MB file (section 101). So the restart buys the end of a 6 MB leak
+and the correctness of a code path that was never working in production. The zero-gap procedure makes the cost
+near zero. What it does NOT buy is anything the disk needs: the plane is a sawtooth between 0.948 and 1.576 GB
+bounded by 9.6 GB raw, and the failing threshold is unreachable by recorder output alone (section 97). So this
+is a correctness fix, not a disk fix, and it should be sized as one - which also means it can be batched with
+the next planned plane restart rather than done alone.
