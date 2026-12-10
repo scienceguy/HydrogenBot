@@ -1,5 +1,18 @@
 [Unit]
 Description=HydrogenBot scheduled jobs (digest, heartbeats, position-watchdog, db-prune, CRSI dry round, l2-archive-bitrot, research-round)
+# SCOPE OWNERSHIP (2026-12-10, the third duplicate-unit incident on this host):
+# the LIVE scheduler is the USER-scope unit at
+# ~/.config/systemd/user/hydrogenbot-jobs.service. A system-scope copy of this
+# name is NOT a shadowed duplicate - user and system units are separate service
+# managers, so a name in both scopes means TWO SCHEDULERS THAT CAN BOTH RUN.
+# That happened today: the system copy (which pointed at a third tree,
+# /opt/superbot-releases/current) started alongside the live one and produced
+# double export passes and duplicate outbox events. The system copy has been
+# renamed to *.disabled-20261210 and its timer disabled.
+# DO NOT deploy this file into the system scope without first removing or
+# masking the user-scope unit: `systemctl mask` fails while a real file occupies
+# /etc/systemd/system/<name>, so the neutralization is the rename, and a
+# redeploy that recreates the file silently re-arms the duplicate.
 # No rate limiting here, unlike the recorder units. Measured 2026-12-05: with
 # StartLimitBurst=3/600s, a pass that outlives its 60s window (l2-terabox-export
 # takes ~5 min) makes the queued OnCalendar ticks fire back-to-back when the

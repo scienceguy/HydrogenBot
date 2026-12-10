@@ -2315,3 +2315,44 @@ WHAT THIS CHANGES IN THE WORK: three lanes, one per question - neutralize the du
 repoint cannot be undone by accident; test the lock-upgrade hypothesis against the actual
 insert_outbox_event path; and keep watching the now-live export chain, because a second scheduler would
 double-ship and that is the failure this arc has not yet seen.
+
+## 85. THE DUPLICATE-SCHEDULER HAZARD MATERIISED WHILE IT WAS BEING WRITTEN UP, AND IT WAS A THIRD TREE
+
+It did not wait for the procedure. While CX was preparing its analysis, `ps` showed TWO
+scripts/scheduled_jobs.py processes and BOTH scopes reporting "activating" - and the second one was
+/opt/superbot-releases/current/.venv/bin/python, a THIRD tree that no measurement had previously named
+(not the operative tree, not /opt/superbot). That is the duplicate-unit incident's fourth instance on this
+host and the first one that produced live double passes: two schedulers meant double export passes over the
+same segments and duplicate outbox events, which is the shape of the UNIQUE-constraint flood measured
+earlier in the session - so the flood's cause is now identified rather than inferred.
+
+NEUTRALIZED, measured after rather than assumed: the system-scope timer was disabled and removed from
+timers.target.wants (so no minutely re-trigger and no boot-time arm); `systemctl mask` was REFUSED because
+a real file occupies /etc/systemd/system/hydrogenbot-jobs.service, which is itself the lesson - the
+neutralization for a unit that already exists there is the RENAME, not the mask; the system unit file was
+renamed to hydrogenbot-jobs.service.disabled-20261210 and daemon-reload leaves the system unit not-found;
+and the in-flight duplicate pass ran to completion and exited (renaming a unit file does not kill a live
+oneshot, and killing it mid-pass would have been the wrong trade). Measured now: exactly ONE scheduler
+process remains, the USER-scope unit, on the operative tree.
+
+AND THE REPO NOW CARRIES THE PROTECTION, applied here rather than left in a lane report: CX's intended
+change never landed in the tree (git diff was empty, the third lane this session to report a change it did
+not apply, after CK and CV), so its substance is applied directly - deploy/hydrogenbot-jobs.service and
+deploy/hydrogenbot-jobs.timer each carry a scope-ownership header naming the user scope as the live owner,
+naming what the duplicate actually was, and recording that a redeploy into the system scope silently
+re-arms it because mask cannot occupy a path a real file holds.
+
+AND CY ANSWERED THE LOCK QUESTION WITH A NEGATIVE, which is the useful kind: "database is locked" is at
+ZERO over a five-minute measured window, so the deferred-transaction lock-upgrade hypothesis is NOT active
+and no BEGIN IMMEDIATE change was applied - it prepared the diff (8 call sites named) for the day it is
+needed and left it unapplied. The surviving error classes are disk-space exhaustion, duplicate event_ids,
+and near-full-disk I/O degradation, and CY names the same cheapest explanation this Orchestrator measured:
+two schedulers writing the same DBs on a near-full disk. With one scheduler now, that cause is gone too.
+
+SO THE DISK ARC IS CLOSED WITH ITS CAUSES CLOSED: the recorder's duplicate writer (guard shipped and the
+standby restored), the missing manifest and its silent absence (alarm shipped and the manifest now
+exists), the export job that never ran (the scheduler repointed), the duplicate scheduler (neutralized
+with the repo protection), and the log volume (rotation bound plus the flood's cause removed). The plane
+is 1.1G and bounded, the disk is 15G/86%, and the remaining open signals are S-47 (needs host-level
+attribution), S-48's webhook credential (operator), the b14 counter ownership (a one-line comment fix
+awaiting its own review), and the credential-presence boxes (recorded, correctly unticked).

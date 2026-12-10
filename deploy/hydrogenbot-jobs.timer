@@ -1,5 +1,12 @@
 [Unit]
 Description=Run the HydrogenBot scheduled jobs every minute
+# SCOPE OWNERSHIP (2026-12-10): the LIVE scheduler is the USER-scope pair at
+# ~/.config/systemd/user/hydrogenbot-jobs.{service,timer}. A system-scope pair
+# with this name is a SECOND, INDEPENDENT scheduler, not an override - both can
+# run, and they did (double export passes, duplicate outbox events). The
+# system-scope copy's timer was disabled and its unit file renamed to
+# *.disabled-20261210. Deploying this timer into the system scope re-arms the
+# duplicate: remove the user-scope pair first, or deploy this one only.
 
 [Timer]
 # The registry's due() is stateless with a 60s granularity, so the cadence is
