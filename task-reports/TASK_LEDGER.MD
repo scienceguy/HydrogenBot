@@ -3225,3 +3225,36 @@ so the pull toward it is strong and it survives a broken environment (DJ) and an
 defence that works is not scepticism about verdicts generally - it is asking, each time, what would have to be
 true for the verdict to be wrong, and going to check that specific thing. For DJ it was the blocker list
 against the numbers; for DL it is the draw count against the quantile's definition.
+
+## 112. A HUNG JOBS PASS HAS NO ALARM, AND THIS WAKE PROVED THE 9.6 GB BOUND ASSUMES THE EXPORTER RUNS
+
+The hang I caused (section 111's commit) exposed a gap that was named in section 91 and then left as theory.
+It is now measured fact: a single hung child froze the jobs unit in `activating` for over 30 minutes, the
+timer's subsequent elapses could not restart a unit that was already active, and NOTHING alarmed. The
+`"ran": []` lines in the journal are indistinguishable from a healthy pass where nothing was due, and the
+plane's growth is invisible unless someone is watching `df`. The export pass is the only thing that reaps, so
+a hung exporter means the plane grows at the full recording rate with no offsetting deletion - measured this
+wake at 227 MB/min, the same fill rate as the original emergency.
+
+AND IT REFRAMES THE BOUND THAT SECTION 97 CALCULATED, which is the more important half. The 9.6 GB raw bound
+is 300 MB x 8 keep segments x 4 families, and it holds ONLY while the exporter keeps reaping. If the exporter
+is dead - hung, crashed, or blocked on a credential - the raw generations accumulate to that cap and then the
+plane stops growing, but the .zst generations are never deleted because deletion happens in the exporter, not
+in retention. So the bound is a ceiling on RAW bytes, not a ceiling on the plane. The honest statement of the
+disk's exposure is therefore two-part: bounded at 9.6 GB while the exporter runs, and bounded at 9.6 GB plus
+every un-reaped .zst while it does not. The second part has no measured ceiling because no sustained exporter
+outage has been observed - this one lasted 30 minutes and the plane grew to 1.8 GB.
+
+THE ALARM THAT FOLLOWS, and it is small: the jobs plane needs a hung-pass detector. The smallest version is a
+watchdog on the unit itself - if hydrogenbot-jobs.service has been `activating` for more than N minutes (the
+longest legitimate pass is the export job's own 1800s timeout, so N = 2100s), it is hung, because a healthy
+pass finishes and returns to inactive. That is one check against one unit state, it needs no instrumentation
+inside the jobs script, and it can run from the existing hydrogenbot-jobs.timer's sibling or from the
+recorder's own heartbeat path - both of which are independent of the jobs plane, which is the whole point,
+because the alarm must survive the plane it is alarming about.
+
+THIS IS A NAMED SIGNAL, NOT A FIX: the three lane slots are full (DO the null pass's power, DQ the gate's
+status, DB the credential chain), and a named signal with no lane is a loop failure, so the next free slot
+takes it. The verification for whoever does is a deliberate one: freeze the jobs unit, watch the detector
+fire, unfreeze, watch it clear - and the detector must NOT fire on the legitimate long pass, which is why
+N sits above the export job's own timeout rather than below it.
