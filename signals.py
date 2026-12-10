@@ -1410,11 +1410,20 @@ def evaluate(market: MarketInfo, cash: float = 10.0,
 
 
 def rank_signals(signals: list):
-    """Rank signals by strength * confidence * boost, ties broken by ticker."""
+    """Rank signals by strength * confidence * boost, ties broken by ticker.
+
+    When win_prob is available on the signal, ROI ranking is used instead:
+      ROI = (win_prob * 100) / entry_price, so higher win probability per
+      unit invested ranks higher, independent of absolute strength.
+    """
     tradeable = [s for s in signals if s.is_trade]
 
     def key(s):
         boost = 1.2 if s.market.bracket_role == "HEDGE_NO" else 1.0
+        if hasattr(s, "win_prob") and s.win_prob is not None:
+            # ROI = (win_prob * 100) / entry_price; higher is better
+            roi = (s.win_prob * 100.0) / max(s.entry_price, 1e-9)
+            return roi, s.market.ticker
         return s.strength * s.confidence * boost, s.market.ticker
     return sorted(tradeable, key=key, reverse=True)
 

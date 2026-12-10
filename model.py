@@ -216,6 +216,8 @@ def model_probability_from_market(market, model_type: str = "gbm",
     # attribute access). The flag-off path returns the locked-share-pinned
     # probability, bit-identical to HEAD.
     if not final_minute_enabled:
+        if model_type == "raw_mid":
+            return base_prob
         if seconds_into_final_minute > 0 and model_type not in ("gbm", "raw_mid"):
             return locked_share_probability(base_prob * 100.0, seconds_into_final_minute)
         if model_type == "gbm":
@@ -236,6 +238,10 @@ def model_probability_from_market(market, model_type: str = "gbm",
             return locked_share_probability(independent * 100.0, seconds_into_final_minute)
         # momentum/locked_share/raw_mid under flag-off: fall through to normal
         # path without ws interference.
+
+    # Unknown model types are rejected early.
+    if model_type not in ("gbm", "raw_mid", "locked_share"):
+        raise ValueError(f"unknown model_type: {model_type!r}")
 
     # Flag is ON: ws may be provided by the pricer pipeline.
     if ws is None:

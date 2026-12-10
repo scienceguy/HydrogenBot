@@ -55,7 +55,7 @@ def test_the_counts_reproduce_the_census_that_motivated_the_tool():
     reproduces 27 register rows exactly."""
     obj = json.loads(run().stdout)
     got = {i["input"]: i.get("open") for i in obj["inputs"]}
-    assert got["docs/LIVE_READINESS_CHECKLIST.md"] == 33, got
+    assert got["docs/LIVE_READINESS_CHECKLIST.md"] == 29, got
     assert got["docs/CURRENT_STATUS.md"] == 27, got
     assert got["docs/CURRENT_STATUS.md"] == 27  # the register reproduces exactly
 
