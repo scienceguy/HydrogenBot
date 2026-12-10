@@ -2929,3 +2929,39 @@ WHAT WAS NOT DONE: no readiness box was ticked (DB's lane owns that and the cred
 operator-run HMAC probe), and the recorder restart that would activate the section 101 skip fix was not
 taken - a controlled restart of the live evidence plane costs a capture gap, the refusal count is holding at
 5, and the restart is an operator action with its own rule. NO RESUME WARRANTED.
+
+## 104. THE FALSIFICATION AUDIT'S FULL SPECIFICATION IS NOW IN THE LEDGER, AND IT CORRECTS MY OWN BRIEF TO LANE DJ
+
+The paper's Appendix B is available in full and section 64's summary undersold it. All five environments are
+GENERATIVE processes with published calibrations, not resamplings of real data - which is a better design than
+what I asked DJ for and the reason to record it rather than let the lane improvise. Environment A is i.i.d.
+Gaussian zero-mean (annualised vol 0.20, so daily sigma 0.20/sqrt(252)). B is a two-state Markov volatility
+with zero conditional mean (low regime 0.10, high multiplier 3.0, persistence p11 = p22 = 0.98). C is the
+microstructure placebo and it is NOT a null: a latent efficient return satisfies the martingale-difference
+restriction while the observed return adds Roll-style bid-ask bounce as an MA(1) with negative lag-one
+autocovariance (r_t = u_t + theta u_{t-1}, theta = -0.5 by default, with a blind-parameter variant drawing
+theta from Uniform[-0.8, -0.2] so a static placebo cannot be overfit). D is one mean-zero factor plus
+idiosyncratic noise (beta 1.0, factor vol 0.20/sqrt(252), idiosyncratic 0.10/sqrt(252)). E is GARCH(1,1) with
+zero conditional mean (alpha 0.10, beta 0.85, alpha+beta 0.95, omega chosen to match the target daily
+variance).
+
+AND THE DECISION RULE, which is the part that makes Stage 1 a gate rather than a chart: run the UNCHANGED
+pipeline through Monte Carlo draws of each environment, compare the observed walk-forward winner to the
+empirical (1 - alpha/5) quantile of that environment's null winners - Bonferroni across the five - and
+falsify if ANY environment exceeds its quantile. The inference details are specified too and they matter for
+an honest result: Newey-West HAC variance with a Bartlett kernel and bandwidth L_n = floor(4(n/100)^(2/9)),
+and the paper's own warning that a short walk-forward (its example is n_WF = 252 days) produces t-statistics
+with heavy tails that OVER-REJECT, which makes the screen harsher on acceptance rather than kinder - so a
+small sample cannot be used to argue a pipeline is clean. The inflation metric is equally precise: Delta Z is
+the gap between the selected in-sample winner and that same configuration's disjoint walk-forward statistic,
+and BIF^stab_tau (the ratio, denominator floored at tau = 0.5) is explicitly an INTRA-study ranking heuristic
+that must not be compared across studies.
+
+WHY THIS CORRECTS MY OWN BRIEF TO DJ: I asked for "resampled returns with the conditional mean destroyed
+while preserving volatility and the bid-ask bounce", which conflates two of the five environments and
+describes a resampling design the paper does not use. The generative form is stronger - a resampled null can
+only destroy what our sample happened to contain, while these specifications target distinct failure modes
+by construction (Environment B catches a scale rule that trades a volatility state; C catches a bad lag or
+index; D catches factor exposure read as alpha; E stresses HAC inference under clustering). DJ is building
+the five generative environments above with these calibrations and the Bonferroni comparison, and the
+ledger now carries them so the lane does not have to reconstruct them from a summary.
