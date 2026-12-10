@@ -1400,3 +1400,34 @@ AND THE LOOSE END RECORDED: PID 2063 remains running /opt/superbot/.venv/bin/pyt
 Dec 9 - a stray poly trader not owned by any unit, alongside the newly-cut-over PID 673263. Two poly traders
 on the same store is the double-writer class this session has already been bitten by twice, so it is named
 rather than ignored.
+
+## 47. THE WAKE: FLOOR REFILLED, TWO SEARCHES THAT NAME S-57's SURVIVAL MECHANISM
+
+THE CENSUS at this wake: BX (the S-57 double-writer) and BQ (the full-gate measurement) running, with this
+session excluded - 2 of 3, so one slot was idle with S-57 and the money-path review both unfixed. BX now covers
+S-57, and a third lane was spawned on the per-file money-path diff review that BU explicitly flagged as the gap
+in its own report, so the floor is 3 of 3 again.
+
+THE TWO SEARCHES THIS WAKE both landed on the same mechanism and it explains why the stray survived the S-56
+repoint at all. systemd's default KillMode=control-group kills "all remaining processes in the control group of
+this unit" on stop - which is the right behaviour and is NOT what produced our stray. The published failure mode
+is the adjacent one: a SHELL WRAPPER as the unit's MainPID, where the wrapper does not wait for its children, so
+the wrapper exits, MainPID disappears, and systemd considers the unit stopped while the inner worker is still
+running and no longer tracked. Our stray is exactly that shape - PID 2059 is a bash wrapper
+(`env KALSHI_CONFIRM_LIVE=false POLY_CONFIRM_LIVE=false DRY_RUN=true ...`) with PID 2063, the foregone
+poly_us_trader, as its child, both started Dec 9 and both still alive after the unit was repointed and
+restarted.
+
+WHY THAT MATTERS FOR MORE THAN THIS ONE PROCESS: if the stray's parent is a wrapper that systemd already
+forgot, then killing PID 2063 alone may or may not be sufficient - the wrapper may respawn it, and the wrapper
+itself is the thing that has to go. BX's brief therefore requires it to establish ownership before terminating
+anything, to kill the wrapper if it would respawn, and to check whether the same class produces other
+double-writers on this host. That last part is the one this session's pattern predicts: the standby twin and the
+zstd-27 were both one defect wearing two costumes, and a forgotten-wrapper stray is a third costume of the same
+"looks stopped, is still writing" class.
+
+AND THE CONNECTION TO THE EVIDENCE PLANE, which is why this is not housekeeping: the stray is the foregone
+tree's poly trader, writing to the same env-pinned store the new unit-managed one writes. So the dry-run
+record's provenance is currently mixed between two code versions at the row level, which is precisely what the
+S-56 cutover was done to stop - and if it is not cleaned up, the cutover's benefit is silently undone while
+both processes still report healthy heartbeats.
