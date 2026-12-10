@@ -33,6 +33,28 @@ import config
 
 log = logging.getLogger(__name__)
 
+# Rate-limit repeated identical insert_outbox_event error messages:
+# suppress duplicates within WINDOW_S seconds so a persistent DB issue
+# does not flood the log, while the first occurrence is always recorded.
+_log_last_err_ts: dict[str, float] = {}
+_LOG_WINDOW_S = 60
+
+
+def _rate_limit_log(err_str: str) -> bool:
+    """Return True if this error string should be logged now.
+
+    Tracks the last timestamp per unique error string; if the same error
+    was logged within _LOG_WINDOW_S seconds, the duplicate is suppressed
+    (the first occurrence is always emitted).
+    """
+    global _log_last_err_ts
+    now = time.time()
+    last = _log_last_err_ts.get(err_str, 0.0)
+    if now - last < _LOG_WINDOW_S:
+        return False  # suppressed duplicate
+    _log_last_err_ts[err_str] = now
+    return True
+
 
 class ControlStateError(RuntimeError):
     """control_state read/write failed loudly.
@@ -1072,7 +1094,9 @@ class LocalDB:
                     # Still an IntegrityError after the SELECT — re-raise.
                     raise
             except Exception as e:
-                log.warning("insert_outbox_event(%s) error: %s", event_type, e)
+                err_str = str(e)
+                if _rate_limit_log(err_str):
+                    log.warning("insert_outbox_event(%s) error: %s", event_type, e)
                 return None
 
     def get_pending_outbox_events(self, limit: int = 100,

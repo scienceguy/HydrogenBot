@@ -2173,3 +2173,35 @@ CO's final report concludes that the standby-twin guard tests are "the remaining
 WHAT THIS SETTLES: S-52's class (a) - tests referencing symbols absent at HEAD - is EMPTY. Its three\ninstances were recorder_retention._manifest_path_for (fixed in 22b26c5), the four exporter tests\n(22b26c5), and the standby-twin guard tests (c47138b). The one failure the sweep leaves is\ntest_b14_small_items.py::test_cycle_resets_no_trade_counter_on_placement, which is class (e) - a design\nquestion about which function owns a counter reset - and it is with Lane CT, which is preparing a\nreviewable diff rather than applying one to a money-path file. SO THE TOP OPEN SIGNAL IS NOW: the\nb14 counter-reset ownership, with S-47 (unowned 239 req/s burst, needs host-level attribution), S-48's\nwebhook credential (operator decision) and the standby restoration (Lane CR) behind it.
 
 AND THE STANDING COST OF THAT STALENESS, which is why it is recorded rather than waved off: a sweep whose\nbaseline moves under it produces a conclusion that is confidently wrong, and the same sweep is what the\nrunbook relies on to find exactly this class of gap. The fix is one line of discipline - read the HEAD\nsha in the same command that runs the tests, and record both together - and it is now in the ledger so\nthe next sweep inherits it.
+
+## 81. THE STANDBY IS RESTORED WITH FAILOVER VERIFIED, ONE LANE DESTROYED A FAIL-CLOSED CLASS AND WAS CAUGHT BY READING THE DIFF, AND THE COUNTER-OWNERSHIP QUESTION HAS A ONE-LINE ANSWER
+
+THE STANDBY IS BACK. CR's analysis established the fact that made it safe: Recorder._lock_checked_at\nstarts at 0.0, so a newly started standby's FIRST write always reads the lock and yields - the\none-second throttle window only applies to a writer that is already running. Measured after\n`systemctl --user start hydrogenbot-recorder-kalshi-depth-standby.service`: the standby is active, the\nlog carries exactly one "STANDBY another recorder holds the lock" line, /proc/<standby>/fd has ZERO\ndescriptors into the data plane (it never opened a recorder file, because a discarding writer returns\nbefore _open), the primary is untouched and still holds the lock, and the disk is unchanged. The\nevidence plane has its failover back, and the duplicate-writer failure mode that filled the disk is\nclosed twice over - by the standby's own lock check at startup and by the shipped guard. CR also named\nthe residual honestly: inside the throttle window an already-running duplicate can still land ~1500\nrows, and no cheaper point closes that (the stale fd still points at the renamed inode, and a\nper-record check is hot-path I/O).
+
+LANE CS DESTROYED A FAIL-CLOSED CLASS, AND READING THE DIFF IS WHAT CAUGHT IT. Its volume finding was\nsound - 74% of /var/log/syslog was ours, and the readonly-database errors were 52% of the channel, with\nthe n8n outbox sender thread stuck in a ~2s retry loop - and its fix is a per-error-string rate limiter\nthat always emits the first occurrence. But it inserted that code INTO the middle of\n`class ControlStateError(RuntimeError):`, leaving `return True  # log this occurrence(RuntimeError):`\nfollowed by an orphaned docstring. The file still PARSES (a bare string expression is legal), so\nverify_compiles and verify_source both pass on a file in which the class that makes control_state reads\nfail loudly NO LONGER EXISTS - and local_db raises it in at least four places. Restored from HEAD and\nverified by import. This is the strongest argument yet for reading a money-adjacent diff line by line\nrather than trusting a green gate: an AST-level check cannot see a deleted class, and the class was the\nfail-closed contract itself. The rate limiter itself is legitimate and now sits above the restored class.
+
+AND THE ROOT CAUSE UNDERNEATH THE FLOOD IS ALREADY GONE, which changes its priority: journalctl over the\nlast 40 minutes contains ZERO "readonly database" errors. The flood was a symptom of the disk-full\nwindow (ENOSPC presents as a readonly database), not of a live misconfiguration - the DB files are\nubuntu:superbot 0640 and correctly writable. So the rate limiter is a durability improvement against a\nrecurrence, not a fix for a current fault, and the question that matters is whether any outbox row was\nPERMANENTLY lost during the flood. That is now a named lane, not an assumption.
+
+LANE CT SETTLED THE COUNTER QUESTION, and its answer is the boring correct one: the reset belongs in the\nMAIN LOOP (trader.py:5163-5167), which is the only place that has the before/after trade count the\ndecision needs, and cycle() cannot own it without gaining trade-placement tracking it does not have -\nso the "B14: cycle() owns consecutive_no_trade_cycles" comment at trader.py:5085 describes an intent the\nimplementation does not match, and THAT COMMENT is now the defect to fix rather than the code. CT's\nrecommendation is a test-side change (drive the main loop, not cycle() directly), which is not\nmoney-path and is being applied by a lane with before/after evidence. CT also cleared the second\nquestion with code: SUPERBOT_WEBHOOK_SECRET missing in tests is the correct fail-closed behaviour -\nconftest.py deliberately clears it for hermeticity and the sender refuses to sign unsigned traffic.\nEOF
+git add local_db.py task-reports/TASK_LEDGER.MD && D=$(git diff --cached | sha256sum | cut -d' ' -f1) && git -c user.name=Orchestrator -c user.email=orchestrator@hydrogenbot.local commit -q -m "guard: the standby's failover is restored and verified, and a lane's deleted fail-closed class is restored from HEAD
+
+The standby unit is back on CR's evidence that a newly started writer's FIRST write always reads the
+lock and yields (_lock_checked_at starts at 0.0), so the one-second throttle window only applies to an
+already-running duplicate. Verified after the start: one STANDBY line in the log, zero fds from the
+standby into the data plane, the primary untouched and still holding the lock.
+
+Lane CS's volume finding was sound (74% of the syslog channel was ours, and the readonly-database
+flood was 52% of it, from the outbox sender's 2s retry loop), but it inserted its rate limiter INTO the
+middle of `class ControlStateError(RuntimeError):` - the file still parses, verify_compiles and
+verify_source pass, and the class that makes control_state reads fail loudly did not exist. Restored
+from HEAD and verified by import; local_db raises it in four places. The rate limiter is legitimate and
+now sits above the restored class.
+
+The readonly-database root cause is already gone: zero occurrences in the last 40 minutes. It was the
+disk-full window presenting as readonly, not a live misconfiguration - the DB files are correctly
+writable. Whether any outbox row was permanently lost during the flood is a named lane, not an
+assumption.
+
+Lane CT settled the counter question: the reset belongs in the main loop (trader.py:5163-5167), the
+only holder of the before/after trade count, so the 'cycle() owns' comment at trader.py:5085 is the
+defect to fix rather than the code. Test-side change being applied by a lane.
