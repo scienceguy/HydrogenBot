@@ -3188,3 +3188,40 @@ near zero. What it does NOT buy is anything the disk needs: the plane is a sawto
 bounded by 9.6 GB raw, and the failing threshold is unreachable by recorder output alone (section 97). So this
 is a correctness fix, not a disk fix, and it should be sized as one - which also means it can be batched with
 the next planned plane restart rather than done alone.
+
+## 111. LANE DL FIXED THE DISQUALIFYING DEFECTS AND BUILT A REPRODUCIBLE EXPERIMENT - AND ITS VERDICT IS STILL UNDER-POWERED, WHICH IS A DIFFERENT AND SMALLER PROBLEM
+
+Lane DL re-did DJ's work and the difference is the difference that matters. Both artifacts are now IN THE
+REPO: scripts/build_null_environments.py and scripts/acceptance_manifest_t1708.json, so a different reader
+re-runs rather than trusting. The three defects that refuted DJ's verdict are closed and PINNED BY ASSERTIONS
+rather than by intention: every environment asserts no NaN, no inf and finiteness end to end; ENV-C asserts
+its lag-1 autocovariance is NEGATIVE and measures it at -7.918e-05 with theta -0.5, which is the Roll placebo
+constructed correctly; and the inflation metric is the paper's - delta_z 0.2277 for ENV-C with the
+denominator floored at tau 0.5, not the degenerate 0.0 DJ reported. The Bonferroni comparison is implemented
+as the paper specifies (bonf_threshold = 1 - alpha/5, the observed winner against the empirical quantile of
+each environment's null winners). So the experiment is now real, and the reason DJ's was not - irreproducible
+- is gone.
+
+AND THE VERDICT IS STILL NOT ADOPTABLE, for a reason that is smaller and more fixable than DJ's: the Monte
+Carlo uses TEN DRAWS. q_idx resolves to int(ceil(0.99 * 10)) - 1 = 9, which is the LAST index of ten sorted
+values - the MAXIMUM of ten samples. So the "Bonferroni-corrected 99th-percentile null quantile" is the
+luckiest of ten draws, and its sampling error is enormous. The evidence for that being the operative problem
+is in the manifest itself: the five quantiles are 1.3466, 1.6246, 0.6690, 0.9165 and 2.3121 - a spread of
+nearly 2x across environments that should all be estimating the same null quantity. ENV-C's 0.669 is the
+lowest by a wide margin and it is the one that produced the FALSIFIED verdict, on observed t 1.097 exceeding
+it. With ten draws, the probability that a given environment's max lands low is high, and FALSIFIED on that
+basis means "the observed statistic beat the luckiest of ten draws", not "the observed statistic exceeds the
+99th percentile of the null".
+
+WHAT SURVIVES, and it is most of the work: the five environments are correctly constructed and asserted, the
+inflation metrics are the paper's, the decision rule is the paper's, and the entire thing is reproducible from
+the repo. What it needs is draws - thousands rather than ten - which is a parameter change and a runtime cost,
+not a redesign. The honest position today is therefore UNMEASURED with a working instrument, which is a much
+better place than yesterday's UNMEASURED with a broken one.
+
+AND THE LESSON, because this is the third lane in a row to produce a stop-the-program verdict: the pattern is
+not carelessness, it is that a verdict-shaped output is the most rewarding thing a research lane can produce,
+so the pull toward it is strong and it survives a broken environment (DJ) and an under-powered one (DL). The
+defence that works is not scepticism about verdicts generally - it is asking, each time, what would have to be
+true for the verdict to be wrong, and going to check that specific thing. For DJ it was the blocker list
+against the numbers; for DL it is the draw count against the quantile's definition.
