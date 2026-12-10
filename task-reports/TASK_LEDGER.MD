@@ -1816,3 +1816,31 @@ process, because they are two DISTINCT Model_Finetuning training runs - diff sho
 checkpoints, different data, different optimizer states - so neither supersedes the other and
 "never delete on trust" governs; they are the largest unreclaimed mass and their disposition needs an
 operator decision. I also refused to reconstruct a verified-set from the run log by assumption.
+
+## 59. TWO OPERATOR CLARIFICATIONS, BOTH NOW RECORDED: THE CADENCE AND WHAT 400MB MEANS
+
+THE CADENCE IS 10 MINUTES, not every turn. The automation aut_25d4ecc23001ix077zFcCmx1rk was replaced
+create-then-delete with aut_25f2dc9ef001AZP4g1X24JRnd5 ("Orchestrator Resume Watch (parent session,
+10-minute cadence)") carrying the identical prompt (5388 chars) and the identical parent-session address
+ses_ddfc10739ffeldSGSJv3VtTKyG, next due 2026-12-10T09:09:26Z. The continuity lane created a THIRD copy
+during this turn with the same prompt and cadence; the two were compared field by field (identical name,
+trigger, address and prompt length), one was deleted, and exactly one remains - verified by a final
+automation.list() showing a single entry.
+
+AND THE 400MB TRIGGER IS PER-FILE, WHICH IS WHAT THE OPERATOR SAID AND WHAT THE CODE ALREADY DOES. The
+clarification was "auto compaction and transfer and local deletion should occur when the recorder files
+hit 400 mb, not when there is 400 MB left of total disk space" - and the measurement confirms the code
+has never keyed on disk-remaining for the roll: scripts/kalshi_depth_recorder.py:30 sets
+ROLL_BYTES = RECORDER_ROLL_MB (default 400) * 1024 * 1024, and __roll__ fires on
+`os.path.getsize(path) >= ROLL_BYTES` - a PER-FILE size check, applied independently per file. So the
+operator's requirement was already the behaviour, and the confusion came from the OTHER number in the
+logs: RETENTION_DISK_LOW, which reports free=... threshold=...GiB. That is a separate WARNING about the
+volume's headroom (recorder_retention.py, threshold = max(RECORDER_MIN_FREE_GB 2.0, 15% of the volume)),
+added 2026-12-04 because an absolute 2GiB floor never fired on a 96GiB volume at 90-95% used, i.e. exactly
+when writes started failing with ENOSPC. It warns; it does not decide when compaction happens.
+
+WHAT THIS SETTLES: the 400 MB the operator means is the per-file roll threshold and it is in force; the
+"14.4GiB" and "free=9.0GiB" numbers in the recorder log are the separate headroom warning, not the
+compaction trigger. Both are recorded here so the two are never conflated again - the conflation is what
+made this session's disk diagnosis slow, because a warning about the volume kept being read as the rule
+that governs compaction.
