@@ -1030,3 +1030,34 @@ unit legitimately needs none.
 
 CLOSED WITH ITS COMMAND, per the ruler: the measurement above, run this wake, with no value printed at any
 point - only SET/NOT SET status, path existence, and file modes.
+
+## 36. THE WAKE'S TWO SEARCHES, ONE LANDING AND ONE RECORDED AS A MISS
+
+SEARCH 1 LANDED AND SHARPENS S-54 INTO A DECISION WITH A DOCUMENTED RULE. The systemd semantics are
+unambiguous and put a name on what the unit is doing: `EnvironmentFile=` with a missing file is a HARD
+FAILURE, while `EnvironmentFile=-` is "the same, but a missing file is silently ignored". The debugging
+guidance is the operative part - "remove the `-` while debugging so a missing file is [loud]". So for
+hydrogenbot-jobs.service there are exactly two correct resolutions and one forbidden one: (a) create
+/etc/hydrogenbot/jobs.env from the documented jobs credential set, so the unit runs with what it was
+designed to run with; (b) if the jobs unit genuinely needs no credentials, REMOVE the directive rather
+than leaving a tolerate-missing reference to a file that was never written, so the intent is explicit;
+(c) FORBIDDEN is the status quo - a silent tolerate of a missing file, which is the same failure shape as
+the dead-PID lock and the standby recorder: a guard that fails quietly toward "looks fine, does nothing".
+Which of (a) or (b) is right needs the documented jobs credential set, so it is recorded as the decision
+S-54 turns on rather than guessed.
+
+SEARCH 2 WAS A MISS AND IS RECORDED AS ONE. The query about a unit stuck in "activating" returned a
+screen-rotation Reddit thread and a support TID with no extractable content - no evidence about our unit
+either way. The honest statement is that this wake ran two searches and one produced a usable rule while
+the other produced nothing, and a no-op search is recorded rather than quietly replaced by a third query
+until something useful appears. The unit's own state is measurable without literature: it is "activating"
+with Main PID 463636 at 8 minutes, which per the runbook is the backoff rather than a fault, and the
+missing jobs.env is therefore invisible in the unit's status - which is precisely why the literature was
+not needed to act on it.
+
+THE WAKE'S OTHER OUTCOMES: the census is 3/3 mine (BN on the B22 exposure routing, BO on the remaining gate
+failures, BP on the consolidation backlog) with this session excluded; disk is 17G free at 84%, improved
+from 16G, which is the bounded plane working rather than a reclaim; and S-41 (a) is CLOSED this wake with
+its command recorded - the credential box group resolves in the supervised units' EnvironmentFiles
+(kalshi.env, poly-us.env and job-bridge.env all exist; the agent shell holds none of them, which is the
+correct posture and is recorded as such rather than as a gap).
