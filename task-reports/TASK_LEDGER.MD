@@ -1253,3 +1253,49 @@ THE GUARD ON THE NEXT CONSOLIDATION UNIT, written into BU's brief because the te
 this: the brief requires BU to state explicitly, path by path, that its proposal sweeps no file it has
 itself classified WANTED. That is the check whose absence produced the defect in section 41, and it is now
 a required line in the deliverable rather than an assumption about the lane.
+
+## 43. S-56: THE DRY-RUN P&L IS BEING MEASURED BY A TRADER.PY THAT IS 712 LINES BEHIND THE OPERATIVE TREE
+
+THE MEASUREMENT, and it outranks every other open signal because it bears directly on the goal's first
+completion condition. The operator ruled /opt/superbot FOREGONE on 2026-12-04 and named
+/tmp/opencode/HydrogenBot the single operative codebase. But the two dry-trader units execute the foregone
+copies:
+
+  hydrogenbot-kalshi-dry.service   ExecStart=/opt/superbot/.venv/bin/python /opt/superbot/trader.py --dry --interval 15
+  hydrogenbot-poly-us-dry.service  ExecStart=/opt/superbot/.venv/bin/python /opt/superbot/poly_us_trader.py --interval 15
+
+and both units are ACTIVE with those processes live: MainPID 1004 (trader.py --dry) and MainPID 1007
+(poly_us_trader.py), both started Dec 9 and still running. They survived the host wipes precisely because
+/opt/superbot was not wiped.
+
+THE SIZE OF THE GAP, measured rather than asserted:
+  /opt/superbot/trader.py            sha256 287762210d81, 4636 lines
+  /tmp/opencode/HydrogenBot/trader.py sha256 80c243c9d07d, 5348 lines  (712 lines AHEAD)
+  /opt/superbot/poly_us_trader.py     sha256 a1ad96c56334, 4289 lines
+  /tmp/opencode/HydrogenBot/poly_us_trader.py sha256 db63725ef4c5, 4906 lines (617 lines AHEAD)
+
+So every dry-run cycle the P&L record has accumulated since Dec 9 was produced by a trader.py lacking 712
+lines of the operative tree's work - including this session's landed changes: the B22 shared-exposure routing
+(6403c28), the poly guesswork-slug harvest routing with its fail-open amendment (3c66bec), and the recorder's
+inverted-ESRCH fix that restored the evidence plane (d9bc1d8). The $3.25M dry-run net P&L is the goal's first
+condition, and the instrument measuring it is not the code the goal says is operative.
+
+WHY THIS IS NOT SIMPLY "RESTART THE UNITS": a cutover changes the provenance of the P&L record mid-stream. The
+Dec 9-onward numbers were produced by the foregone code; after a cutover they would be produced by the
+operative code, and the two are not comparable. That is an operator decision about whether to discard the
+foregone-code record, keep both with their provenance labelled, or continue the foregone run deliberately -
+and it is recorded as such rather than resolved by a keystroke. The dry traders are DRY (the units pin
+DRY_RUN=true), so no live order is at risk either way; what is at risk is the honesty of the number.
+
+BT's CONTRIBUTION, AND THE PART OF ITS REPORT THAT DID NOT SURVIVE CHECKING: its central finding - that the
+jobs unit's foregone and current scheduled_jobs.py differ materially (sha256 ca4a5af375d2 vs df4e991983d8,
+confirmed here), so DO NOT repoint it - is adopted. Its secondary claim that three other units point at the
+foregone tree (hydrogenbot-kalshi-dry-trader, hydrogenbot-poly-us-dry-trader,
+hydrogenbot-isolated-loopbridge) is REFUTED: none of those three unit files exists anywhere on this host or in
+the repo's deploy/ directory. The units that DO point at the foregone tree are four - job-bridge, jobs,
+kalshi-dry and poly-us-dry - and BT named none of them. So the decision it reached was right and the scope it
+reported was wrong, which is the sixth lane this session to be half-right.
+
+S-56's ACCEPTANCE: the two dry-trader units execute /tmp/opencode/HydrogenBot's traders with the current
+venv, verified by the journal and by a process listing showing the new paths, OR an operator-recorded decision
+that the foregone run continues deliberately with its provenance labelled in the ledger.
