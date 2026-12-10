@@ -2409,3 +2409,32 @@ without them, and what remains true, is the negative result already measured: 0 
 ("attribution with the process, PID and call site, or a documented 24h capture with zero recurrence") is
 unreachable on the current capability set by any means I have, and the honest record is the precise
 requirement rather than another capture attempt that structurally cannot see the thing it is looking for.
+
+## 88. THE CREDENTIAL-MATCH LEG IS A PROBE, NOT A DISCLOSURE - AND OUR OWN AUTH CODE ALREADY MEETS THE PUBLISHED SHAPE
+
+The readiness box group's "match UNVERIFIED" leg has a precise answer now. The literature is unanimous that
+a shared secret's match is established by an HMAC CHALLENGE-RESPONSE, never by comparing or revealing the
+secret: each side computes HMAC-SHA256 over the same signed inputs and compares digests, so a successful
+verification proves the other party holds the same secret while disclosing nothing. OWASP's cheat sheet and
+every implementation guide in the search agree on the three details that make it safe: a CONSTANT-TIME
+comparison (hmac.compare_digest, never ==), a LENGTH GUARD before it where the language's timing-safe
+primitive throws on mismatch, and the TIMESTAMP CHECKED BEFORE the hash so a flood of garbage costs no
+computation and a captured request has a bounded replay window. The same sources name the rotation pattern
+that our unresolved *_N8N variant smells like: sign with both secrets during an overlap, accept either, and
+log WHICH secret's index matched - never the secret itself.
+
+AND OUR OWN CODE ALREADY HAS ALL OF IT, which closes the code half of the box rather than leaving it
+ambiguous. n8n_webhook_auth.py:269 verifies with hmac.compare_digest; it signs over
+"{timestamp_ms}.{nonce}.{body}" with the timestamp INSIDE the signed payload (so it cannot be forged
+without breaking the signature); it validates the nonce as hex with a length bound; it keeps a seen-nonce
+cache with a maximum (the replay window); and line 145 resolves against a LIST of secrets with
+compare_digest per candidate, which is exactly the multi-secret overlap pattern the rotation literature
+prescribes. Python's compare_digest does not throw on a length mismatch, so the Node-specific length-guard
+caveat does not apply here.
+
+SO THE BOX'S REMAINING WORK IS ONE PROBE, and it is now exactly specifiable rather than open-ended: have
+the n8n side sign a known nonce and timestamp with its configured secret, verify it locally with the
+existing code, and record only success or failure. No secret is disclosed to anyone at any point, which is
+why the box can legitimately be closed by an operator running that probe and cannot be closed by any
+amount of presence-checking from here. Lane DB is on the reference chain and the annotation; this section
+records the code half so the probe is the only thing left.
