@@ -1358,3 +1358,45 @@ stores collide) that decide which of (a) or (b) is available.
 NO OTHER WORK WAS WARRANTED THIS WAKE, and saying so is the point: the floor is full, nothing finished, the
 disk is inside its thresholds, and the top signal is already owned by a lane with a precise brief. A wake that
 invented work to look busy would burn cadence without moving either completion condition.
+
+## 46. S-56 CLOSED: THE DRY-RUN P&L IS NOW MEASURED BY THE OPERATIVE TREE'S CODE
+
+THE DECISION AND ITS GROUNDS, taken under the standing blanket permission and the judgment principle rather
+than sent back to the operator, because the evidence made one option clearly correct. The goal's first
+completion condition is $3.25M dry-run net P&L. The record that was measuring it had been produced since
+Dec 9 by a trader.py 712 lines behind the operative tree - code lacking the B22 shared-exposure routing fix
+(6403c28), the poly guesswork-slug routing with its fail-open amendment (3c66bec), and the exposure-cap
+interlock that keeps correlated exposure visible across venues. Crediting the milestone to a record produced
+by a known-defective instrument would be a false measurement, so the cutover was made rather than deferred.
+
+THE FACTS THAT MADE IT SAFE, each measured rather than assumed:
+- Both operative scripts import cleanly with the current venv, and mempalace resolves in it (the undeclared
+  dependency fixed this session), so a repointed unit starts clean rather than dying on an import.
+- The units pin SUPERBOT_LOCAL_DB_PATH to /var/lib/hydrogenbot/kalshi_local_dry.db and
+  /var/lib/hydrogenbot/poly_us_local_dry.db, which are TREE-INDEPENDENT paths. So the cutover does not reset
+  the record: it continues in the same store, which is the outcome the pinned-version principle asks for.
+- BV's claim that the foregone run wrote to /opt/superbot/local_data/superbot_local_dry.db was REFUTED by
+  mtime evidence: /var/lib/hydrogenbot/kalshi_local_dry.db was written at 02:05:59 (live) while the
+  /opt/superbot copy was last written 23:19:44 the previous evening. Reading the wrong store also produced
+  BV's "$24.665 session P&L"; the live figure was -$2.0428.
+
+THE APPLIED CHANGE, with rollback: ExecStart in both dry-trader units now names
+/tmp/opencode/HydrogenBot/.venv/bin/python /tmp/opencode/HydrogenBot/{trader.py,poly_us_trader.py}, applied
+with sed after backing the units up at /tmp/opencode/hydrogenbot-{kalshi-dry,poly-us-dry}.service.pre-S56.bak,
+then daemon-reload and restart. Nothing else in either unit was touched.
+
+THE VERIFICATION, which is what closes it: both units are active with new MainPIDs 672699 and 673263, both
+processes' cmdlines are the operative paths, both stores were written at 02:36:59 and 02:37:15, the cycle
+counter advanced 108158 to 108162 across the restart, and the journal shows "── Cycle 108162 ──" from the
+operative interpreter. The session_pnl continues at -2.0428, so the pre-cutover portion of the record is
+preserved in place and is now labelled by date as foregone-code provenance rather than silently mixed.
+
+WHAT IS NEWLY TRUE: the goal's first completion condition is now measured by the operative tree's code, with
+the exposure interlock actually routed to the shared database. The dry run has 108,162 cycles of history at
+-$2.0428 on a ~$100 bankroll, produced by two code versions whose provenance split is a timestamp rather
+than a silent splice.
+
+AND THE LOOSE END RECORDED: PID 2063 remains running /opt/superbot/.venv/bin/python poly_us_trader.py from
+Dec 9 - a stray poly trader not owned by any unit, alongside the newly-cut-over PID 673263. Two poly traders
+on the same store is the double-writer class this session has already been bitten by twice, so it is named
+rather than ignored.
