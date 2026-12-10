@@ -3014,3 +3014,24 @@ queries=10 served=10 failures=12
 !! ALARM: arctic-shift consecutive_failures=7
 !! ALARM: duckduckgo consecutive_failures=7
 !! ALARM: tavily-extract consecutive_failures=7
+
+### RESEARCH ROUND (research_round.py, 2026-12-10T17:05:03Z)
+queries=10 served=10 failures=12
+- [tavily] maker fill realism limit order book queue model prediction market :: https://marketmaker.cc/blog/fill-simulation-partial-fills-backtest
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: https://www.ingame.com/prediction-market-fees
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: https://polymarket-kalshi.com/kalshi-fees-explained
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: https://vultax.com/research/polymarket-kalshi-liquidity-rewards
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: https://predictionmarketsbest.com/platforms/polymarket-us
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: https://github.com/aio-libs/aiohttp/issues/664
+- [tavily] chrony NTP offset low latency trading host tuning :: https://agent.senhub.io/docs/dev/probes/chrony
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: https://johal.in/python-web-performance-asyncio-and-uvloop-for-high-throughput-servers-2026
+- [tavily] queue position depth short term alpha crypto prediction market :: https://www.navnoorbawaresearch.com/p/the-mathematical-execution-behind
+- [tavily] funding rate carry basis perpetual futures strategy :: https://traderai.cloud/blog/funding-rates-explained-how-to-trade-the-perpetual-futures-basis
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED arctic-shift: degraded to tavily
+- FAILED duckduckgo: duckduckgo_web_search: Error: DDG detected an anomaly in the request, you are likely making requests too quickly.
+- FAILED duckduckgo: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED arctic-shift: degraded to tavily
+- FAILED duckduckgo: duckduckgo_web_search: Error: DDG detected an anomaly in the request, you are likely making requests too quickly.
+- FAILED duckduckgo: degraded to tavily
