@@ -998,3 +998,35 @@ S-50's REMAINING UNPROVEN CLAIM IS NOW PROVEN: the recreated automation fired fo
 this turn and delivered the 9-step prompt to the parent session. That is the demonstration its
 acceptance required and which the previous automation could never provide, because it was addressed to a
 subagent session that had gone idle.
+
+## 35. S-41 (a) CLOSED: WHERE THE CREDENTIALS ACTUALLY RESOLVE, AND A REAL DEFECT FOUND WHILE ANSWERING IT
+
+THE BOX ASKED WHICH *_FILE-REFERENCED CREDENTIALS ARE SET AND WHERE THE REFERENCE RESOLVES FROM, WITHOUT
+PRINTING A VALUE. The measurement is done and the answer is not the one a reader would assume:
+
+IN THE ORCHESTRATOR'S OWN SHELL: none of them are set. KALSHI_KEY_ID, KALSHI_KEY_FILE, KALSHI_PRIVATE_KEY,
+N8N_API_KEY, N8N_API_KEY_FILE, N8N_ENCRYPTION_KEY, SUPERBOT_WEBHOOK_SECRET, SUPERVISOR_WEBHOOK_SECRET,
+SUPERBOT_WEBHOOK_SECRET_FILE, SUPERBOT_NONCE_STORE_FILE, BW_SECRET_STORE, SUPABASE_KEY_FILE, SUPABASE_URL
+and SUPABASE_SERVICE_KEY all report NOT SET. So the agent environment is credential-free by design, which
+is the correct posture and worth recording as such rather than as a gap.
+
+IN THE SUPERVISED UNITS, which is where they actually resolve: each unit names its own EnvironmentFile -
+hydrogenbot-kalshi-dry.service -> /etc/hydrogenbot/kalshi.env (EXISTS),
+hydrogenbot-poly-us-dry.service -> /etc/hydrogenbot/poly-us.env (EXISTS),
+hydrogenbot-job-bridge.service -> /etc/hydrogenbot/job-bridge.env (EXISTS). Those three files exist on
+disk with root/superbot ownership and 0640/0600 modes. This is the *_FILE reference path the operator
+chose in preference to environment variables precisely because env vars are readable via
+/proc/<pid>/environ, and the measurement confirms the units, not the agent, are the resolution point.
+
+THE REAL DEFECT THIS EXPOSED, which is why the box was worth walking: hydrogenbot-jobs.service declares
+`EnvironmentFile=-/etc/hydrogenbot/jobs.env` and that file DOES NOT EXIST. The leading `-` is what systemd
+calls the tolerate-missing prefix, so the unit does not fail to start - but it starts with NONE of the
+credentials jobs.env was supposed to supply, and nothing says so. The unit is currently "activating" with
+Main PID 463636, which per the runbook is the backoff rather than a fault, so the missing file is invisible
+in the unit's state. That is the same failure shape as the dead-PID lock file and the standby recorder: a
+guard that fails silently in the direction of "looks fine, does nothing". S-54 is named for it: create
+/etc/hydrogenbot/jobs.env from the documented jobs credential set, or record the exact reason the jobs
+unit legitimately needs none.
+
+CLOSED WITH ITS COMMAND, per the ruler: the measurement above, run this wake, with no value printed at any
+point - only SET/NOT SET status, path existence, and file modes.
