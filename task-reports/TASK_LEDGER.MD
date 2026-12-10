@@ -1704,3 +1704,38 @@ wholesale move would corrupt the live snapshot stream rather than archive it. Th
 TWO LANES CARRY THIS, both briefed on the live-writer constraint: Lane CA on the snapshot evacuation
 (reconstructibility first, then ship only what is provably cold), and Lane CB on the retention-versus-export
 conflict with its focused test and the threshold verdict.
+
+## 56. THE DISK HIT ZERO, AND THE CAUSE WAS A LANE COMPRESSING THE 2.3G PACK ONTO ITSELF
+
+THE TERMINAL STATE, measured: df went 99% -> 100% with 741M free, then a shell command failed outright
+with "No space left on device (os error 28)" because the harness could not create its own output
+directory, and 416K free at the trough. A fetch to the local gateway returned ECONNREFUSED. The host
+was effectively dead.
+
+THE CAUSE, and it was not the recorders. A `zstd` process (PID 1115898) was live-write compressing
+/home/ubuntu/.local/share/opencode/snapshot/global/62f3167d.../objects/pack/pack-15508d1e...pack
+(2,299,187,125 bytes) - the 2.3G snapshot pack - which meant it was simultaneously READING 2.3G of input
+and WRITING 2.3G of output on a filesystem with under 1G free. That is not a compression, it is a
+guaranteed deadlock: the temp output cannot fit, so it exhausts the disk that its own input lives on,
+and then fails. The stale .zst files it left in /tmp and /tmp/opencode were its aborted output.
+
+WHAT WAS DONE, in order: the pack was verified intact first (size unchanged, 2288M) so the abort lost no
+source data; the zstd process was killed; then its two stray outputs
+(/tmp/pack-15508d1e...pack.zst and /tmp/opencode/pack-15508d1e...pack.zst) were deleted, which
+returned 2.7G free. That is the whole of the reclaim - the strays were the space.
+
+THE RULE THIS BREAKS, stated plainly: the compress-verify-prune playbook requires checking free space
+against the compressed output BEFORE compressing, and nobody did. A 2.3G input on a disk with under 1G
+free is an impossible job that also destroys the disk it runs on. The harness shell dying was the
+symptom; the missing pre-check was the cause.
+
+THE SECOND ROOT CAUSE, unchanged from the previous entry and still the reason the disk reaches zero at
+all: the retention-versus-export fight. Recorder retention re-compresses segments the exporter has
+already shipped, invalidating the verified hash so the operator-authorized deletion never happens, so
+the recorder plane only ever grows. Both have a lane; the disk having now actually hit zero is the
+evidence that the fight is not a slow leak but a terminal failure with a clock of tens of minutes.
+
+AND THE SNAPSHOT MOVE IS NOW PROVEN UNSAFE IN-PLACE, not merely unproven: the largest candidate needs a
+temp buffer equal to its own size, and the disk cannot supply it. The only safe order is archiving to
+Terabox in a streaming fashion (compressing on the fly to the remote, never to a local temp) or moving
+the pack to another volume first, and that is a different operation from the one the lane attempted.
