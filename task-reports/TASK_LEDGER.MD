@@ -1665,3 +1665,42 @@ the exporter ships and verifies it, and only then may the local copy go - but th
 per rotation against a multi-gigabyte shortfall, and the retention machinery currently RE-COMPRESSES segments the
 exporter has already shipped, which both breaks the hash match that deletion requires and wastes work. That fight
 between retention and export is the named defect this wake exposes.
+
+## 55. THE DISK EMERGENCY: THE RETAINED-VERSUS-SHIPPED CONFLICT IS THE ROOT CAUSE, AND THE SNAPSHOT MOVE IS LIVE-BLOCKED
+
+THE MEASUREMENTS, and they settle what the disk's work is. df at this wake: 94G used, 1.9G free, 99%. The
+evidence plane alone consumes 77 MB per 20 seconds, measured twice 20 seconds apart (1,631,599,768 then
+1,708,752,860 bytes) - so the recorder plane alone empties the remaining free space in under an hour. The
+top-level split: /home 39G, /opt 22G, /usr 13G, /var 7.8G, /tmp 5.9G. The growth files in the last 25
+minutes are the harness's own opencode.db and one snapshot pack, and five recorder jsonl files.
+
+WHAT I RECLAIMED THIS WAKE, and it is the only thing the rules permitted: a WAL consolidation across three
+live SQLite databases. logstream.sqlite3 (the shared MemPalace) shed a 329 MB -wal, the local palace's
+logstream a 4 MB -wal, and the harness's opencode.db a 132 MB -wal - 466 MB total, with the main databases
+absorbing only their page headers (each grew by a few KB), so zero data moved. This is not deletion; it is
+SQLite's own checkpointing, and it took the disk from 1.9G to 2.7G free.
+
+WHY THE ARCHIVE CHAIN STILL CANNOT FREE THE RECORDER PLANE, which is the actual root cause. The operator
+authorized deleting live-recorder output after compression plus a verified Terabox ship, and the exporter
+does verify - but the recorder's retention machinery then RE-COMPRESSES the segment the exporter already
+shipped, so the local file's sha256 stops matching the manifest's verified row. The hash-match guard then
+correctly refuses the deletion, and no verified-shipped segment can ever be pruned. The evidence is in both
+logs at once: recorder.log carries `RETENTION_DISK_LOW free=9.0GiB threshold=14.4GiB path=.../trade_kxbtc15m.jsonl`,
+and the exporter reports `MUTATING_OBJECT 1 .zst path(s) regenerated since their last verified ship - shipped
+content-addressed (S-8)`. One segment, two owners, and the loser is the disk.
+
+AND A SECOND DEFECT IN THE SAME FAMILY: that RETENTION_DISK_LOW line names a threshold of 14.4 GiB. Whether
+that is configured or derived, it is far above the failing threshold the disk role uses (free under 2.0 GiB),
+so the recorder's own low-disk guard trips long before the emergency and its behaviour at the real emergency
+is unmeasured.
+
+THE SNAPSHOT MOVE IS BLOCKED BY A LIVE WRITER, not by permission. The operator authorized moving the
+snapshots to Terabox; the store is /home/ubuntu/.local/share/opencode/snapshot at about 15G across exactly
+two snapshot repos, and the harness is writing into it right now - a live process holds repo 62f3167d open
+(cmdline `git --git-dir .../snapshot/global/62f3167d...`) and its newer pack was written at 07:23. So a
+wholesale move would corrupt the live snapshot stream rather than archive it. The 2.30G older pack
+(pack-15508d1e, mtime 05:12) is the candidate that may be cold; nothing has yet proven it is.
+
+TWO LANES CARRY THIS, both briefed on the live-writer constraint: Lane CA on the snapshot evacuation
+(reconstructibility first, then ship only what is provably cold), and Lane CB on the retention-versus-export
+conflict with its focused test and the threshold verdict.
