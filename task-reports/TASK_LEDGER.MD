@@ -1546,3 +1546,39 @@ that session finds:
   in the same turns. The fault was therefore in the emission of that parameter specifically, and it cleared
   on a later turn boundary. Any plug-in-side investigation should start from that, because it points away
   from argument parsing and toward something per-parameter or per-turn-boundary.
+
+## 52. THE DISK PASSED ITS FAILING THRESHOLD AND WAS BROUGHT BACK UNDER IT BY COMPRESS-VERIFY-PRUNE
+
+THE TRIGGER: a wake's df reading came back 8.6G free at 92% used, against the standing failing threshold
+of free under 2.0 GiB or usage over 90%. That is above the threshold, and the disk role says that wake's
+work is the disk, not the queue - so the queue was deliberately left alone.
+
+WHAT HAD GROWN, measured rather than guessed: five files in /tmp totalling about 1.9GB -
+verify_final.jsonl, verify_decompress.jsonl, test_decompress.jsonl, test_kalshi_decompress.jsonl (each
+420,272,584 bytes) and test_poly_decompress.jsonl (314,572,916 bytes), all dated 22:53-22:55 and none held
+open by any process (lsof empty for each). Their provenance was established before anything was touched:
+the first four contain SYNTHETIC rows - their first line is {"i":2} - so they are verification outputs,
+not evidence; the fifth contains real poly rows with a first timestamp of 1796850961, and the retained
+poly_us/book_deltas.jsonl.1.zst decompresses to 314,573,307 bytes with a first timestamp of 1796861651 -
+LATER. So the /tmp poly copy is an OLDER generation we no longer retain anywhere, which means it is NOT
+superseded and must not be deleted on trust.
+
+THE ACTION, WHICH IS THE PLAYBOOK'S: compress-verify-prune, on all five. Each was compressed with zstd -3,
+integrity-tested with zstd -t, and its decompressed line count compared against the raw's before the raw
+was removed - 2,268,993 lines on each of the four, 277,202 on the poly one. The compressed copies REMAIN on
+disk, so every byte is still recoverable and the older poly generation is preserved rather than lost.
+This is the difference between reclaiming space and discarding evidence.
+
+THE RESULT, with df before and after: 8.6G free / 92% used became 11G free / 89% used - back under the
+failing threshold, with 2.4GB reclaimed. 89% is still tight, so the honest status is "under the threshold,
+not comfortable", and the remaining reclaimable mass was deliberately NOT touched: /tmp/opencode/kgv3 and
+kgv4 hold 2.6GB of another project's Model_Finetuning workspace (with its own AGENTS.md and a
+steward-lora-v2 training log), no process has cwd in either, but they are a live workspace belonging to
+something else and they are not VERIFIED-SUPERSEDED, so the disk role's rule - reclaim only verified
+superseded data, never delete on trust - says they stay.
+
+AND THE CLASS THIS CONFIRMS: the growth was not the evidence plane, which is bounded and holding at about
+1.1GB, but verification RUNS that decompressed 420MB segments to /tmp and left them there. That is a
+reusable finding - a verification that materialises a whole segment should write it to a scratch directory
+that is cleaned afterwards, not to /tmp by bare filename, because four such files cost 1.6GB and looked
+like evidence.
