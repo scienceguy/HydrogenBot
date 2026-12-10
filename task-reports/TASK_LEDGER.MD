@@ -893,3 +893,39 @@ it is diagnosed, and the retry must be RECORDED as a retry rather than silently 
 rule already says a recorded retry is a detector and a silent one is a forgery, and this is the case that
 rule was written for. Six deaths were treated as one defect; some unknown number of them may have been
 six instances of the same transient outage wearing six costumes.
+
+## 32. S-50 CLOSED: THE CONTINUITY AUTOMATION IS IN THE PARENT SESSION WITH CORRECT STATE, AND THE LIST RECONCILES
+
+THE DEFECT, restated so the closure is checkable: the previous automation aut_25c941f39001sVJ73Dbeoqb9h1
+was addressed to ses_da36dfe4affe4p60xAJVNU9VOv - the LANE's own session - so its five-minute wake went
+to a subagent context that had since gone idle, and it carried a stale embedded state (HEAD 2a4a27c, a
+"top signal S-47" this repo never measured, a 20/s rate ceiling the venue has since published as 25 req/s
+per source IP AND Cloudflare location, and a December 1 event id). A continuity prompt that wakes the
+wrong session with the wrong target does not fail loudly; it just keeps re-deriving the wrong thing.
+
+WHAT WAS DONE, and the sequence matters: the Orchestrator listed the automation namespace first and found
+it EMPTY - and because Lane BJ had already proven the list works by creating and deleting a probe, an
+empty list now means genuinely absent rather than hidden. That reconciles the two contradictory readings
+from earlier in the session (the Orchestrator's empty list, then BJ's populated one): both were correct
+at their moments, and the earlier accusation of fabrication against the lane was wrong for a reason that
+is now understood. A new automation was then created with the CORRECT address and state - id
+aut_25d4ecc23001ix077zFcCmx1rk, every 5 minutes, addressed to the parent session
+ses_ddfc10739ffeldSGSJv3VtTKyG, next due 2026-12-10T00:21:14.882Z - and verified by re-listing: exactly
+one automation, active, with that address.
+
+THE EMBEDDED STATE IS RE-DERIVED RATHER THAN COPIED: HEAD 9d3bdd1; the ranked signals with S-49 and S-53
+closed and S-48 half-closed pending an operator credential decision; disk 16G free at 84%; the
+evidence-plane operating rules including "never compress a file that is still growing" and "do not kill
+recorders"; the goal-objective placeholder caveat so no future wake mistakes Z for the objective; the
+one-recorded-retry rule for transient lane deaths; and a closing instruction to read the system before
+adopting a lane's claim, because four lanes this session reported measurements that direct reads refuted.
+
+A DIAGNOSTIC WORTH RECORDING, because it will otherwise be re-learned the hard way: the long prompt
+emitted correctly through the automation namespace. The one-character collapse is therefore specific to
+the GOAL tools' parameters, not a general limit on long parameter text - which confines the fault rather
+than generalising it, and means the workaround need only cover goal management.
+
+WHAT S-50 STILL DOES NOT CLAIM: the automation has been created and verified, but it has not yet FIRED.
+Its acceptance was an automation in the parent namespace verified by re-reading, which is met; whether
+the wake actually reaches this session is only demonstrated by the first firing, and that is recorded as
+unproven until it happens.
