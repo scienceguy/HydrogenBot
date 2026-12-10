@@ -2739,3 +2739,30 @@ log are the historical ones from the six-hour window before the scheduler was re
 stale-log reading DA did for the compression failures. And its "worst case if the exporter stops: the plane
 stays at its current oscillating size" is wrong in the safe direction - the plane saturates at the 9.6 GB
 raw bound, which DE itself computed the ingredients of two paragraphs earlier.
+
+## 98. MY OWN RECORDED CAUSE FOR THE FIVE REFUSALS IS REFUTED BY THE ZSTD GUARANTEE - THE CAUSE IS UNKNOWN AND MUST BE MEASURED
+
+Section 95 named the mechanism behind the local_delete_skipped refusals: "the known mechanism is retention
+re-compressing an already-shipped segment, which the manifest-skip in 22b26c5 was supposed to prevent." That
+is WRONG, and the zstd manual is what refutes it. Zstd's compressor is deterministic: "compressing the same
+input with the same zstd version and the same parameters produces the same compressed bytes", regardless of
+CPU, SIMD, OS, thread count or context reuse, with the documented limits being the VERSION, the level, the
+parameters and the thread mode. Retention compresses with a fixed `zstd -q -f -3`, so if the raw is
+unchanged and the binary and level are unchanged, a re-compression produces byte-identical output and the
+SAME sha256 - which means the deletion guard would have PROCEEDED, not refused.
+
+So the local bytes genuinely CHANGED, and the cause is not re-compression of the same data. The candidates
+that survive, each of which is measurable rather than speculative: (a) the .zst on disk was produced by a
+DIFFERENT zstd than the one that computed the shipped hash - which is a live possibility on this host, given
+that /opt/superbot's venv and the operative tree's venv are separate installs and the recorder units have
+been repointed between them; (b) the shipped object and the local file are DIFFERENT GENERATIONS of the same
+path whose sizes coincide, so the (local, snap_bytes) key collides; (c) something other than retention or the
+exporter appended to or truncated the file. What is NOT in doubt is that the guard's BEHAVIOUR is right - it
+refused to delete a file whose bytes no longer match what the drive holds, kept it, and reported it - so this
+is a wrong diagnosis recorded against a correct action, which is the kind of error that matters most to
+correct because a confidently-wrong cause sends the next investigator down the wrong path.
+
+AND THE REFUSALS ARE ACCUMULATING, which is what makes it worth the measurement rather than a footnote: the
+count has gone 3 -> 4 -> 5 across this session's passes, and each refused .zst stays on disk (correctly, since
+the drive's copy is the one that was verified) until a later pass re-ships it under a new key and deletes it.
+Five is small; the trend is the thing to watch.
