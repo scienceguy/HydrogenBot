@@ -1156,3 +1156,36 @@ THE STANDING LESSON, restated because it keeps being re-learned: a lane's "no re
 the tests it did not run. The only version of that claim that counts is a before/after tally over the files
 the change could plausibly touch, which for a model.py signature change includes every caller's test file -
 and test_b20_final_minute_none_guard.py is exactly that.
+
+## 40. S-54 CLOSED, AND CLOSING IT EXPOSED S-55: THE JOBS UNIT RUNS THE FOREGONE TREE
+
+THE DECISION, resolved from evidence rather than sent to the operator: BS's determination was option (b) -
+the EnvironmentFile=- line was a reference to a file that never existed - and the Orchestrator verified the
+load-bearing parts independently before acting. The unit's own Environment= lines supply DRY_RUN=true,
+KALSHI_CONFIRM_LIVE=false, POLY_CONFIRM_LIVE=false and TMPDIR, and scripts/scheduled_jobs.py reads only two
+vars, both with safe defaults (SUPERBOT_JOB_TIMEOUT_SECONDS at 300, SUPERBOT_ALERT_DEDUP_WINDOW_S at 3600).
+No credential is read from jobs.env and no sibling env file carries a jobs-specific key.
+
+THE APPLIED CHANGE, with its rollback: the line EnvironmentFile=-/etc/hydrogenbot/jobs.env was removed from
+/etc/systemd/system/hydrogenbot-jobs.service after backing the original up at
+/tmp/opencode/jobs.service.pre-S54.bak (sha256 459741a8f8397da4), then systemctl daemon-reload. The four
+Environment= lines are untouched.
+
+THE VERIFICATION, which is what closes it rather than the edit itself: the unit was started twice after the
+reload and both times ran to completion - Main PID 546536 and then 548464, both "code=exited,
+status=0/SUCCESS", with the journal showing {"ran": []} and "Deactivated successfully". So the unit is
+healthy without the missing file, which is the empirical answer to whether (a) or (b) was right.
+
+S-55, NAMED BY THE SAME JOURNAL LINE: the ExecStart is /opt/superbot/.venv/bin/python
+/opt/superbot/scripts/scheduled_jobs.py. The operator ruled /opt/superbot FOREGONE as the operative
+environment on 2026-12-04 and named /tmp/opencode/HydrogenBot the single operative codebase. So the unit
+that runs the digest, the watchdogs, the prune and the CRSI dry round is executing the foregone tree's
+script with the foregone tree's interpreter. That is not a credential problem and not a missing-file problem;
+it is the jobs plane running code that is not supposed to be running. Its acceptance is an ExecStart that
+points at /tmp/opencode/HydrogenBot with the current tree's interpreter, verified by the journal, or a
+recorded reason the foregone tree is deliberately the jobs path.
+
+AND A NOTE ON THE EVIDENCE THAT CLOSED THIS, because it is the second time a tolerated-absence defect has
+hidden behind a healthy status: the unit read "activating" for eight minutes while the missing file was
+invisible, and only after removing the reference did its real behaviour - a clean oneshot exit - become
+visible. The status was never lying; it was reporting a backoff for a unit whose actual defect was elsewhere.
