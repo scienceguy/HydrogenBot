@@ -1061,3 +1061,34 @@ from 16G, which is the bounded plane working rather than a reclaim; and S-41 (a)
 its command recorded - the credential box group resolves in the supervised units' EnvironmentFiles
 (kalshi.env, poly-us.env and job-bridge.env all exist; the agent shell holds none of them, which is the
 correct posture and is recorded as such rather than as a gap).
+
+## 37. S-41 (b) REFUSED AGAIN, WITH A SHARPER REASON AND AN EXACT FLIP CONDITION
+
+THE RULER ALLOWS A REFUSAL ONLY WITH ITS FLIP CONDITION, so the refusal was re-derived rather than
+inherited from the earlier one. The check, with its commands and outputs:
+
+docs/LATENCY_BASELINE.md names its source as local_data/superbot_local_dry.db -> the latency_measurements
+table, with a window of 2026-11-18 06:32 UTC to 2026-11-19 19:21 UTC and two stages (market_find n=6365,
+order_place n=17). That file DOES NOT EXIST on this host - a find across /tmp/opencode and
+/var/lib/hydrogenbot returns nothing matching *local_dry* except the poly variant. Two latency DBs DO
+exist (/var/lib/hydrogenbot/latency.db and local_data/latency.db), both carrying a latency_measurements
+table with columns id, ts_ms, key, dt_ms - note ts_ms, not the `ts` the first query assumed, which is
+why a naive window query errors rather than returning zero. Querying the documented window against the
+larger of them (13,849 rows, range 2026-12-05 21:22:28 to 2026-12-08 00:13:34) returns ZERO rows: every
+row present post-dates the window by more than two weeks.
+
+SO THE EARLIER REFUSAL'S CONCLUSION STANDS AND ITS REASONING WAS INCOMPLETE. The conclusion is right - the
+window has no rows - but the earlier note framed it as "the DB checked has 0 rows", which invites the
+reader to think a different database would fix it. It would not: the database the documentation names as
+the source is absent entirely, and the databases that exist hold only December data. Enabling the gate
+against this baseline would compare today's latency against a table that no longer has the rows the
+documented percentiles were computed from, which is the same class of false-green risk as every other
+stale-reference defect this session has found.
+
+THE FLIP CONDITION, stated exactly so a future wake can test it in one command: enable
+LATENCY_REGRESSION_GATE when a latency_measurements table carries rows inside the 2026-11-18 06:32 UTC to
+2026-11-19 19:21 UTC window, OR when the baseline is re-derived from data that exists and
+docs/LATENCY_BASELINE.md is updated in the same commit to name that source. The second branch is the
+realistic one, and it carries its own condition: a re-derived baseline must state its own window, its own
+row counts, and the fact that it supersedes the November figures, so the document never again names a
+source it does not have.
