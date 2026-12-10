@@ -70,7 +70,17 @@ ALL AGENT_TASKSv15 pillars (T15-60 through T15-71) **COMPLETE**
      reads the realized PnL from the local SQLite DB (paper_mode.pnl() in
      dry-run). There is no SUPABASE_URL / SUPABASE_SERVICE_KEY to set. -->
 - [x] `SUPERBOT_LOCAL_DB_PATH` set, and that DB is the reconciliation reference (verified 2026-12-07: unit env pins /var/lib/hydrogenbot/kalshi_local_dry.db, sqlite_master reports 21 tables, pnl_ledger holds 77 rows)
-<!-- reworded 2026-12-07T20:52Z: the direct names below never existed at HEAD; the reference form is what is set. Reference presence measured by grep, no values read: .env:16 N8N_API_KEY_FILE=${HOME}/.secrets/n8n_api_key, and both dry-unit dropins (control.conf:8-11) pin SUPERBOT_WEBHOOK_SECRET_FILE, _N8N_FILE, _OPERATOR_FILE, _CODING_AGENT_FILE. All five resolve to present, non-empty targets. The boxes stay UNTICKED because presence is not function: a tick still needs the resolution command AND the n8n-side match recorded beside it, and SUPERBOT_ALERT_WEBHOOK_URL is set nowhere at all, so its deliverability leg is unwired (T17-60 drill open). -->
+<!-- RE-MEASURED 2026-12-10T19:15Z, presence only, no values read. The 2026-12-07 annotation recorded all five
+     targets present; that is now WRONG for three of them and the correction is load-bearing. The direct names
+     (N8N_API_KEY, SUPERBOT_WEBHOOK_SECRET) are still set nowhere. What resolves: ~/.secrets/n8n_api_key is
+     present and non-empty (28 bytes) and ~/.secrets/superbot_webhook_secret is present and non-empty (65
+     bytes). What does NOT resolve: the three per-identity variants named in the boxes below
+     (superbot_webhook_secret_n8n, _operator, _coding_agent) are ABSENT, and a grep of .env and every
+     deploy drop-in finds no *_FILE= pin at all - so the 2026-12-07 record of drop-ins pinning four names
+     describes files that no longer carry those lines. The boxes stay UNTICKED: presence is not function, and
+     the match leg needs an HMAC challenge-response probe (sign a known nonce+timestamp with the n8n-side
+     secret, verify locally with the existing hmac.compare_digest path, record only pass/fail - no secret
+     disclosed to anyone, which is why this is an operator action and not an agent one). -->
 - [ ] `N8N_API_KEY_FILE` resolves (repo `.env:16` -> `~/.secrets/n8n_api_key`; target present, non-empty 2026-12-07T20:52Z) and the key it resolves to matches n8n's API key (match UNVERIFIED)
 - [ ] `SUPERBOT_WEBHOOK_SECRET_{,N8N,OPERATOR,CODING_AGENT}_FILE` resolve in both dry-unit drop-ins to present, non-empty targets, and each secret matches the workflow it signs (match UNVERIFIED)
 - [ ] `SUPERBOT_ALERT_WEBHOOK_URL` set, OR its removal recorded once a replacement operator-channel destination exists: absent from .env and every unit env (grep 2026-12-07T20:52Z), so this deliverability leg has no destination and cannot be ticked from a grep
