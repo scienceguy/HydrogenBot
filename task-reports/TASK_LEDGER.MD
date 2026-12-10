@@ -2505,3 +2505,31 @@ a slow but real drain with nothing that would alarm. The manifest's 'uploading' 
 that stays 'uploading' and never becomes 'verified' is a stalled pass, and nothing currently alarms on that.
 That is the next thing to close, and it is a lane rather than an assumption: measure the stall's
 signature, and decide whether the exporter should alarm on a pass that produces no verified row.
+
+## 91. THE TIMER ALREADY HAS THE TWO PROPERTIES THAT MATTER; WHAT IT LACKS IS AN ALARM ON A STALLED PASS
+
+The scheduler literature answers three questions the export chain's cadence depends on, and two of the
+answers are "already done" - which is worth recording precisely so nobody re-litigates them. (1)
+AccuracySec defaults to ONE MINUTE, and systemd fires at a host-specific stable point inside that window
+rather than randomly, so a minutely timer can consistently be up to 60s late: ours sets AccuracySec=5s, so
+the tick lands within five seconds of :00 and the 60-second due() window is sampled honestly. (2) A run
+missed while the timer is down is NOT made up unless Persistent=true, and ours HAS Persistent=true, so a
+missed export slot after a reboot or a user-manager restart fires once on return rather than being lost -
+which matters because the recording side of the sawtooth never stops. (3) The one that is NOT handled, and
+it is the disk's real tail risk: a Type=oneshot that is still active when the timer elapses "is not
+restarted, but simply left running" - so a hung export pass blocks every later pass until it exits, and our
+export job's own timeout is 1800s under TimeoutStartSec=3600, i.e. up to an hour with nothing reaping while
+the recorder keeps recording at ~1.4 MB/min.
+
+AND THE SAME QUESTION HAS A SECOND, CHEAPER FACE, which section 90 already named: a pass that starts and
+produces no 'verified' row leaves an 'uploading' row behind, and archived_names() ignores an 'uploading' row
+BY DESIGN (a body without its verify is not committed) - so a stalled pass looks exactly like a slow one to
+every reader, and nothing alarms. The manifest's own counts are the tell: 'uploading' has climbed 26 -> 34
+across the session alongside 'verified' 25 -> 34, which is consistent with interrupted passes re-shipping
+rather than with a stall, but nothing on this host would distinguish the two automatically. THE FIX THAT
+FOLLOWS is small and belongs to the exporter, not the scheduler: a pass that begins and writes no 'verified'
+row should say so loudly once (in the same one-JSON-object stdout and the same stderr discipline the
+MANIFEST_ABSENT alarm uses), and a manifest row that has sat 'uploading' longer than one pass interval
+should be reported as debris rather than silently ignored. That is a lane, not an assumption, because the
+exporter's output contract (exactly one JSON object on stdout, alarms on stderr) is already load-bearing and
+a second alarm must follow the same rule or it breaks the runner.
