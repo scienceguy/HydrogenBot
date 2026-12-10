@@ -2901,3 +2901,31 @@ oversight for the same reason the 400 MB restart was declined: a controlled rest
 costs a capture gap, the refusal count is holding at 5, and the leak it causes is one 6.1 MB file that will
 roll and be reaped. The restart is an operator action with its own rule; the value on disk now agrees with
 the fix, so the next restart - planned or otherwise - lands it correctly.
+
+## 103. WAKE RECORD: THE FLOOR TURNS FROM INFRASTRUCTURE TO THE OBJECTIVE'S OWN GATE
+
+CENSUS: three lanes live on disjoint named signals - DJ the T17-08 Stage-1 null environments over our own
+recorded data, DK the two-sided FIFO sensitivity band for the maker fill model, DB the credential chain.
+
+DISK: 13G free / 87% used - inside both thresholds.
+
+HEAD: a1c976e, local and remote main equal, tree clean but for the untracked continuity prompt.
+
+THE ROUND'S LANDING, which is why this wake matters more than its predecessors: the floor turned from
+infrastructure to the objective. Every lane this session before this one fixed something that was BROKEN -
+the disk, the duplicate writer, the duplicate scheduler, the dead manifest, the dead skip, the loudness of a
+fail-open path. All of that was necessary and none of it was the objective, which is a measured NO-only edge
+whose hard gate is T17-08. Section 64 recorded, from the falsification-audit paper, that a band measured on
+real data is not an edge until the same pipeline survives a martingale-difference null - so the null
+environments are a PREREQUISITE, and they had never been built here. DJ builds them over our own recorded
+segments and runs the identical feature-and-bracket pipeline through them; the deliverable is either "the
+pipeline is falsified" or "it survives Stage 1", and neither is a pass by construction. DK computes the
+two-sided FIFO band the same paper's companion requires, because our L2-only data cannot observe queue
+position: front versus back cancellation, the fill|LOSER against fill|WINNER asymmetry under both, and the
+completion-before-terminal-crossing difference front minus back. Together with the look-ahead certificate on
+a named fragment (section 62), those are the three things a T17-08 report needs that it has never had.
+
+WHAT WAS NOT DONE: no readiness box was ticked (DB's lane owns that and the credential boxes need an
+operator-run HMAC probe), and the recorder restart that would activate the section 101 skip fix was not
+taken - a controlled restart of the live evidence plane costs a capture gap, the refusal count is holding at
+5, and the restart is an operator action with its own rule. NO RESUME WARRANTED.
