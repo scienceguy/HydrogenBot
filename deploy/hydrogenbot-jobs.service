@@ -12,6 +12,14 @@ StartLimitIntervalSec=0
 Type=oneshot
 WorkingDirectory=/tmp/opencode/HydrogenBot
 Environment=PYTHONPATH=/tmp/opencode/HydrogenBot
+# Dry-run pins: config.py defaults DRY_RUN True, and these make the posture
+# explicit rather than inherited. Added 2026-12-10 when the LIVE user unit was
+# repointed onto this file - it had been running /opt/superbot's script with no
+# DRY_RUN at all, so the operative registry (which includes the export job)
+# could not silently flip live on the next deploy.
+Environment=DRY_RUN=true
+Environment=KALSHI_CONFIRM_LIVE=false
+Environment=POLY_CONFIRM_LIVE=false
 # scripts/scheduled_jobs.py decides what is due: due() is stateless
 # ((now - offset_s) % every_s < 60), so a once-a-minute caller is the whole
 # schedule. With no unit on this host the whole jobs plane was silent -- no
