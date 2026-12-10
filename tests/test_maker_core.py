@@ -413,7 +413,7 @@ def test_snapshot_publish_failure_blocks_sizing(monkeypatch):
     state = trader.BotState()
     state.window["budget"] = 100.0
     db = MagicMock()
-    db.upsert_venue_snapshot.return_value = "failed"
+    db.upsert_venue_snapshot.return_value = False  # the real contract: False on failure
     monkeypatch.setattr(trader, "get_local_db", lambda: db)
     monkeypatch.setattr(trader, "get_shared_exposure_db", lambda: db)
     allowed = state._pre_trade_check(sig, market, 100.0, 0.0, 100.0, MagicMock())

@@ -87,7 +87,7 @@ class _LazyModule:
         return getattr(self._mod, attr)
 
 ml_model = _LazyModule("ml_model")  # noqa: E402
-from local_db import get_local_db  # noqa: E402
+from local_db import get_local_db, get_shared_exposure_db  # noqa: E402
 from n8n_client import get_client as get_n8n_client, n8n_health_check  # noqa: E402
 from kalshi_client import KalshiClient, CRYPTO_EXCHANGE_INDEX  # noqa: E402
 from market_finder import find_active_markets, _parse_api_time, _dollars_to_cents, _parse_market_prices, _settle_yes_cents  # noqa: E402
@@ -245,8 +245,8 @@ def _canonical_asset(ticker: str) -> str | None:
 
 
 def _publish_kalshi_snapshot(cash: float, exposure: float, ticker: str) -> bool:
-    """Publish the local Kalshi snapshot before correlated sizing."""
-    db = get_local_db()
+    """Publish the shared Kalshi snapshot before correlated sizing."""
+    db = get_shared_exposure_db()
     publish = getattr(db, "upsert_venue_snapshot", None)
     if not callable(publish):
         return True
@@ -291,7 +291,7 @@ def _record_entry_intent(coid: str, sig) -> bool:
     asset = _canonical_asset(sig.market.ticker)
     if asset is None:
         return False
-    db = get_local_db()
+    db = get_shared_exposure_db()
     kwargs = {
         "asset": asset,
         "correlated_cap_pct": getattr(config, "CORRELATED_EXPOSURE_PCT", 0.20),
@@ -312,7 +312,7 @@ def _record_entry_intent(coid: str, sig) -> bool:
 
 def _release_reservation(coid: str, reason: str) -> None:
     try:
-        release = getattr(get_local_db(), "release_correlated_reservation", None)
+        release = getattr(get_shared_exposure_db(), "release_correlated_reservation", None)
         if callable(release):
             release(coid, venue_status=reason)
     except Exception as e:
@@ -561,7 +561,7 @@ class BotState:
         After adopting a venue order that was placed under a deterministic client_order_id,
         confirm its correlated reservation so the shared exposure cap is correctly released.
         """
-        db = get_local_db()
+        db = get_shared_exposure_db()
         try:
             # Look up the pending reservation by order_id
             reservation = db._get_conn().execute(
@@ -704,7 +704,7 @@ class BotState:
         # H9: confirm the order intent as filled (resolves by ticker+side;
         # only one resting entry per ticker is allowed, so it is unambiguous)
         try:
-            get_local_db().confirm_order_intent_by_ticker(
+            get_shared_exposure_db().confirm_order_intent_by_ticker(
                 ticker, sig.side, venue_order_id=oid, venue_status=status,
                 venue="kalshi", mode="dry" if config.DRY_RUN else "live")
         except Exception as e:
@@ -4678,7 +4678,7 @@ def _retain_startup_reservations() -> bool:
       or conflicting data) are left as pending — entries remain blocked — never invent fills/balances.
     """
     try:
-        lookup = getattr(get_local_db(), "reconcile_correlated_reservations", None)
+        lookup = getattr(get_shared_exposure_db(), "reconcile_correlated_reservations", None)
         if not callable(lookup):
             return True
         pending = lookup()
@@ -4702,7 +4702,7 @@ def _retain_startup_reservations() -> bool:
                 entry = entries[0]
                 oid = entry.get("order_id", "")
                 try:
-                    get_local_db().confirm_order_intent_by_ticker(
+                    get_shared_exposure_db().confirm_order_intent_by_ticker(
                         ticker, side, venue_order_id=oid, venue_status="filled",
                         venue="kalshi", mode="dry" if config.DRY_RUN else "live")
                     log.info("Confirmed startup reservation order_id=%s for %s/%s", oid, ticker, side)
