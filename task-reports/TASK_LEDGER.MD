@@ -2014,3 +2014,31 @@ how to write incorrectly.
 
 LANDING: Stage-1 null environments over our recorded data become a named gate on T17-08, recorded here
 rather than silently assumed.
+
+## 65. WAKE RECORD: NO RESUME WARRANTED - THE FLOOR IS FULL, THE DISK RECOVERED, AND THE ROUND'S FINDINGS LANDED
+
+CENSUS: three lanes of mine live (CH the threshold clash, CI the palace reclaim, CJ the gate residual),
+plus sessions that are not mine. The floor is 3 of 3, so no slot was idle and no re-task was due.
+
+DISK: 18G free / 82% at this entry, recovered from the 1.5G/99% trough earlier this session by the
+lanes' reclaims plus the recorder plane's own roll. Well inside both thresholds, so the disk did not
+govern this wake.
+
+HEAD: ace7292, remote and local equal, tree clean.
+
+THE ROUND'S LANDINGS, all four recorded as ledger commits: search 1 (arXiv 2609.13597) established that
+our L2-only recorder cannot produce a single-point maker fill probability - queue position is
+unobserved and the publisher's own recommendation is FIFO sensitivity analysis, not a point estimate;
+search 2 (arXiv 2607.04958) reframed T17-07 from "cannot prove clean" to "certifiable on the
+value-independent fragment, with the value-dependent parts enumerated as outside the checker";
+search 3 returned a duplicate of search 1's result set and was recorded as a duplicate rather than
+counted, with the failover rule applied; and search 4 (arXiv 2604.15531) supplied T17-08's missing
+first stage - a falsification audit against martingale-difference nulls and microstructure placebos,
+without which a band measured on real data cannot be distinguished from selection. The combination is
+the method: any reported edge needs a null pass, any fill number needs a two-sided band, and any
+cleanliness claim needs a fragment name.
+
+WHAT WAS NOT DONE THIS WAKE, and why: no lane was swept (none finished), no readiness box was ticked
+(none had a recorded command this wake), and the 12-search round was not run from this prompt because
+the standing cadence is owned by the hourly research-and-state-monitor and this wake's four searches
+were aimed at the re-derived top signal rather than substituting for it. NO RESUME WARRANTED.
