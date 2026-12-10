@@ -418,24 +418,23 @@ def _ticker_from_segment(local_path):
     Returns the ticker string, or None if not found.
     """
     if local_path.endswith(".zst"):
-        # Read ONE line and stop: capture_output=True decompresses the ENTIRE
-        # segment to get it (measured: 2.1s and 302 MB of buffered stdout for a
-        # 3.4 MB .zst, versus 0.00s and 5.5 MB peak RSS for a piped first line),
-        # and on a full-size l2 segment the 30s timeout would fire and return
-        # None - silently dropping the ticker exactly where it matters.
+        # One line, bounded by a hard timeout. The path is passed as a positional
+        # argument to `sh -c` rather than interpolated, so no shell metacharacter
+        # in it can escape. `head -1` exits after the first line and the pipe
+        # close gives zstd SIGPIPE, so the decompressor cannot outlive the read.
+        #
+        # MEASURED, and the reason this is not a bare Popen: a Popen-plus-readline
+        # hung for 30 minutes on a poly_us segment (the exporter sat in do_wait on
+        # a zstd child that never exited), which blocked the whole jobs plane and
+        # let the plane grow to 1.8 GB at 227 MB/min. A hard timeout plus a
+        # self-terminating reader is the version that cannot do that.
         try:
-            proc = subprocess.Popen(
-                ["zstd", "-dc", local_path],
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            try:
-                first = proc.stdout.readline()
-            finally:
-                proc.stdout.close()
-                proc.terminate()
-                proc.wait(timeout=5)
-            if first:
+            result = subprocess.run(
+                ["sh", "-c", 'exec zstd -dc "$1" | head -1', "sh", local_path],
+                capture_output=True, text=True, timeout=15)
+            if result.stdout:
                 import json as _json
-                row = _json.loads(first)
+                row = _json.loads(result.stdout)
                 return row.get("ticker")
         except Exception:
             return None
