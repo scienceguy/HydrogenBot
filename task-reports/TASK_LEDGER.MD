@@ -807,3 +807,28 @@ probe (/tmp/opencode/retain-probe: an active file plus two cold rotations of kno
 through recorder_retention.retain() directly, producing exact line counts with both raws deleted) which
 proved the MACHINERY; and the live roll just observed, which proved the INVOCATION. Neither alone was
 sufficient - the first showed the function works, the second showed the process calls it.
+
+## 29. S-49's UNDECLARED DEPENDENCY IS FIXED, AND ITS ROOT WAS AN INSTALL-FROM-LOCAL-PATH
+
+THE DIAGNOSIS IS NOW EXACT: mempalace is version 3.12.0, installed by pip from a LOCAL PATH -
+its dist-info records direct_url.json as file:///home/ubuntu/mempalace - and its project URLs point at
+github.com/MemPalace/mempalace. That is why it was never in requirements.txt and why it cannot be a
+PyPI pin: a version pin would fail on every fresh clone, because there is no index entry to resolve.
+
+THE FIX, in two parts so that neither half can silently regress: (a) the library is now installed into
+the project venv from the local source (.venv/bin/pip install -e /home/ubuntu/mempalace), which makes
+it importable where the tests run; (b) requirements.txt now DOCLARES it with the exact reason a pin is
+wrong and the exact install command, so the next person to rebuild the venv does not rediscover this
+by watching an import warning.
+
+THE MEASURED EFFECT: tests/test_b16_import_side_effects.py::test_import_prints_nothing_creates_nothing_
+ignores_argv and the recorder-retention suite now pass together - 16 passed in 6.63s. That test asserts
+stderr is empty on import, and it failed on every host where mempalace was absent from the venv, because
+mempalace_bridge.py:71 logs a WARNING at module scope when the import fails.
+
+WHAT THIS DOES NOT CLAIM: it closes ONE of the full gate's three failure classes, not the gate. The
+remaining classes are S-52 (tests referencing trader functions that do not exist at HEAD - a code or
+test decision, not an environment one) and whatever remains of the environment class. The full tally is
+3231 passed / 36 failed / 44 errors as measured from the correct tree by Lane BJ, and this change moves
+some unknown subset of those; the honest statement is that the class is fixed and the suite-wide
+re-tally is still owed.

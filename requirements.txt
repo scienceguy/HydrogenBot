@@ -26,3 +26,13 @@ python-dateutil>=2.9        # backtest_real.py
 pytest>=7.4
 pyflakes>=3.1
 mutmut==3.8.1               # CI money-path mutation score gate (guards.yml)
+
+# MemPalace is NOT on PyPI: it is installed from its local source
+# (/home/ubuntu/mempalace, or github.com/MemPalace/mempalace) rather than from an
+# index, so a version pin here would fail on a fresh clone. It was an UNDECLARED
+# dependency until 2026-12-09: mempalace_bridge.py imports it at module scope and
+# logs a WARNING on every import when it is absent, which made the suite's
+# "import prints nothing" assertion fail on any host where the library happened
+# not to be installed. Do not add "mempalace==x.y.z" - install it with
+#   .venv/bin/pip install -e /home/ubuntu/mempalace
+# (S-49; recorded in task-reports/TASK_LEDGER.MD section 24).
