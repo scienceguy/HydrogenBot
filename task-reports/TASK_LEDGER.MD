@@ -1225,3 +1225,31 @@ THE NEXT UNIT IS UNCHANGED AND NOW BETTER DEFINED: the money-path block, 12 inst
 untracked), each requiring its approval record, and any risk-cap, sizing-bound or LLM-consensus change
 requiring a different-identity review. BR's own report says so, and the Orchestrator has not yet reviewed
 that block's contents.
+
+## 42. THE WAKE: FLOOR REFILLED, TWO SEARCHES THAT PRODUCED NO NEW RULE, AND S-55 DELEGATED WITH A GUARD
+
+THE CENSUS at this wake: one lane of mine running (BQ, the full-gate measurement), plus this session, so
+the floor stood at 1 of 3. Two lanes were spawned to refill it - BT on S-55 (the jobs unit's ExecStart
+pointing at the foregone tree) and BU on the money-path consolidation block - making it 3 of 3 again.
+
+THE TWO SEARCHES THIS WAKE, and the honest outcome is that neither produced a new rule. The first, on units
+still pointing at an old codebase after a migration, returned generic systemd material - the one operative
+fact being the well-known one that systemd caches unit files in memory so a change needs daemon-reload,
+which BT's brief already contains as a step. The second found an adjacent-but-not-ours bug: an upgrade tool
+writing a literal " (deleted)" token into a refreshed ExecStart, breaking the unit. That is a DIFFERENT
+failure mode from ours - our ExecStart names a path that exists, in the tree the operator ruled foregone,
+so nothing fails and nothing is corrupt; the unit simply runs the wrong code. Recording both as searches
+that did not change the work, rather than padding the round with re-queries until something useful appears.
+
+WHAT S-55 NEEDS, which is why it was delegated rather than answered from literature: the question is
+empirical, not documentary. Repointing ExecStart at /tmp/opencode/HydrogenBot is only correct if the current
+tree's copy of scripts/scheduled_jobs.py is equivalent or better than the foregone copy AND the current
+venv can import what it needs - and the venv question is real, because this session proved that venv was
+missing mempalace and had to be built and the dependency declared. BT's brief therefore forbids applying the
+change until both are measured, because promoting a unit into a broken path is worse than the recorded
+defect.
+
+THE GUARD ON THE NEXT CONSOLIDATION UNIT, written into BU's brief because the tests unit fell into exactly
+this: the brief requires BU to state explicitly, path by path, that its proposal sweeps no file it has
+itself classified WANTED. That is the check whose absence produced the defect in section 41, and it is now
+a required line in the deliverable rather than an assumption about the lane.
