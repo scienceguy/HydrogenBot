@@ -1950,3 +1950,26 @@ look-ahead-freedom on the value-independent fragment with a linear-time check, a
 value-dependent parts that cannot be certified". Both are recorded. Combined with search 1, this round's
 landing is that the maker-fill question needs a two-sided band rather than a point estimate, and the
 cleanliness question needs a certificate on a named fragment rather than a detector's silence.
+
+## 63. RESEARCH ROUND SEARCH 3: THE SAME QUERY REPEATED ITSELF ON THE BUILT-IN TOOL, AND THE FAILOVER RULE IS WHAT APPLIES
+
+The wake's second search was issued with the same phrasing as this round's first (a phrasing this session
+has used before), and the built-in websearch returned the identical result set - arXiv 2609.13597 first
+again, then 2611.08701 and 2403.02572. Under the non-repeat rule the failure mode is not "the tool
+returned nothing"; it is "the tool returned what it already returned", and the correct handling is to
+change the query rather than count the duplicate as a new finding. Recorded here so the round's count
+stays honest: search 3 contributed no new source, and refusing to count a duplicate is the same
+discipline as refusing to count a blocked call.
+
+AND what the duplicate re-confirms is worth stating once, because it is the load-bearing claim of the
+round: arXiv 2611.08701's virtual-twin experiment - a virtual order inserted at a real order's queue
+position first-fills on the real order's first execution in 98.7% of 118,993 cases (397 stock-days),
+and a twin placed one place behind first-fills before it in 0.0% of cases - is the empirical proof that
+QUEUE POSITION determines the fill, not book state. The corollary for us is structural: our L2-only
+recorder captures aggregate depth, so it cannot observe queue position, so no maker fill probability
+computed from our data can be a point estimate. The publisher's own recommendation is that such
+policies "should be accompanied by FIFO sensitivity analysis rather than reported as single-point
+estimates based on an unobservable queue assumption", which is now the shape T17-08 must take.
+
+FAILOVER: the next search is issued on a different tool with a different phrasing rather than a retry,
+per the rule that a blocked or duplicate call moves to a different tool for a different query.
