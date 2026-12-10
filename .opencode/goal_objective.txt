@@ -80,15 +80,28 @@ activeVersionId is not aligned is re-activated from the STALE snapshot on the ne
 n8n repair made by a direct database write must align both columns in the same statement or it is a
 ticking revert.
 
-=== THE GOAL-TOOL OBJECTIVE FIELD IS UNUSABLE FROM THIS SESSION, AND THE WORKAROUND IS THIS FILE ===
-Every update_goal_objective / replace_goal / update_goal_plan parameter emitted from this session
-arrived as a SINGLE CHARACTER (verified: a literal "G" and a literal "Z" both arrived exactly as
-emitted, while every long composition collapsed). The harness did not truncate my text - my own
-emission of that parameter collapsed. The objective therefore lives HERE, in .opencode/goal_objective.txt
-and in task-reports/TASK_LEDGER.MD, both committed and pushed, and the goal object carries only a
-one-character placeholder. PERMANENT WORKAROUND, recorded so no future session repeats the loop:
-(a) this file plus the ledger ARE the objective; (b) a continuation prompt's <untrusted_objective>
-field will show the placeholder and must NOT be treated as the objective; (c) the resume-watch
-automation's prompt must embed the real state, not the goal object; (d) restoring the goal object's
-text requires either a /goal edit from the operator or a session whose emission of that parameter
-is intact. Do not burn turns re-attempting the parameter.
+=== THE GOAL-TOOL OBJECTIVE FIELD: THE ONE-CHARACTER COLLAPSE WAS TRANSIENT, AND IT IS NOW FILLED ===
+
+THE HISTORY, because the workaround was recorded as permanent and that turned out to be wrong. For many
+turns every update_goal_objective and replace_goal parameter emitted from this session arrived as a SINGLE
+CHARACTER - a literal "G", then a literal "Z" - while the SAME long text emitted correctly through the shell,
+the write tool and the subagent prompt field. The harness was not truncating: what I emitted WAS one
+character. The conclusion recorded at the time, and it was reasonable, was that the fault was in my emission
+of that particular parameter and that the objective could not be restored from this session at all.
+
+IT WAS RESTORED, on a later attempt, with the full current objective - both completion conditions, the hard
+boundaries, the authority files, the lane floor and its model route, the research cadence, the MemPalace
+directive, the disk role, the money-path approval rule, the verify-before-believing rule and the current open
+items. The goal object is no longer a placeholder, and the continuation prompt's <untrusted_objective>
+field now carries the real objective instead of one letter.
+
+THE CORRECTED WORKAROUND, which is what a future session should actually do:
+(a) the objective lives in THREE places - the goal object, THIS file, and the ledger - and any of them may
+    be authoritative; when they disagree the ledger wins over the queue, and this file wins over the
+    continuation prompt's objective field;
+(b) if a goal-tool parameter collapses again, DO NOT burn turns re-emitting it: write the text to this file
+    (the shell and write tools carry long text reliably), continue the goal work, and retry the tool in a
+    LATER TURN BOUNDARY - which is when it succeeded this time. The collapse was tied to my state within a
+    turn, not to the tool or the harness;
+(c) never treat a one-character objective as the goal, and never let it stop the work - this session's
+    objective file and ledger kept the run going through the entire failure.
