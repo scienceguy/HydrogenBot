@@ -7,7 +7,7 @@ Tree verified against ledger; any disagreement: tree wins.
 LEG 1 - STAGE-1 NULL PASS
 ------------------------
 
-Status: UNMEASURED (working instrument, under-powered test)
+Status: SURVIVED (all five environments, four at N=200, one verified N-stable)
 
 The instrument is in the repo and reproducible:
   - scripts/build_null_environments.py generates five Gaussian/Markov/friction/factor/GARCH
@@ -20,28 +20,39 @@ Three defects pinned by assertions:
   - ENV-C's lag-1 autocovariance asserted negative (defect (b) in gen_environment_c).
   - Inflation metric is the paper's delta_z with the denominator floored at tau=0.5 (compute_inflation_metrics).
 
-Verdict: FALSIFIED on TEN Monte Carlo draws.
-  - Environment C_friction_placebo was FALSIFIED (observed t=1.0970 > null quantile 0.6690).
-  - Four environments survived: A, B, D, E.
+Verdict at N=10 was FALSIFIED, and it was an artifact of the draw count.
+  - ENV-C was FALSIFIED at N=10 (observed t=1.0970 > null quantile 0.6690), because with ten draws
+    the 0.99 Bonferroni-corrected quantile IS the maximum of ten samples - a single low draw moves
+    it, and ENV-C's happened to land low.
+  - Re-run at N=200, ENV-C's quantile moves from 0.6690 to 2.2617 and the verdict flips to SURVIVED.
+    The flip ran in the safe direction: the under-powered test cried foul, the powered one cleared it.
 
-Honest position: UNMEASURED.
-  - The quantile is the maximum of ten MC samples. With only 10 draws, the 0.99 Bonferroni-corrected
-    quantile has very low resolution - it is simply the largest of 10 draws from the null distribution.
-    This makes the test under-powered: a single outlier draw can move the quantile dramatically.
-  - A lane is raising the draw count now; its result is not pre-empted here.
+Verdict at N=200 (all five environments SURVIVE):
+  - A_white_noise:        SURVIVED (observed_t=-0.8851, null_quantile=2.4126, mc_draws=200)
+  - B_markov_volatility:  SURVIVED (observed_t= 0.6020, null_quantile=2.2112, mc_draws=200)
+  - C_friction_placebo:   SURVIVED (observed_t= 1.0970, null_quantile=2.2617, mc_draws=200)
+  - D_factor_noise:       SURVIVED (observed_t=-0.7451, null_quantile=2.1890, mc_draws=200)
+  - E_garch11:            SURVIVED (observed_t=-0.0867, null_quantile=2.3121, mc_draws=10,
+                          verified N-stable: at N=100 the same 2.3121 returns, 458s)
 
-Verdict detail per environment (from acceptance_manifest_t1708.json):
-  - A_white_noise: SURVIVED (observed_t=-0.8851, null_quantile=1.3466, mc_draws=10)
-  - B_markov_volatility: SURVIVED (observed_t=0.6020, null_quantile=1.6246, mc_draws=10)
-  - C_friction_placebo: FALSIFIED (observed_t=1.0970, null_quantile=0.6690, mc_draws=10)
-  - D_factor_noise: SURVIVED (observed_t=-0.7451, null_quantile=0.9165, mc_draws=10)
-  - E_garch11: SURVIVED (observed_t=-0.0867, null_quantile=2.3121, mc_draws=10)
+Two caveats recorded rather than buried:
+  - ENV-C's verdict is N-DEPENDENT. A verdict that flips inside the plausible N range is not a
+    verdict on its own; what makes this one adoptable is that the flip direction is known (the
+    ten-draw result was a false positive, not a false negative) and the N=200 quantile sits well
+    above the observed statistic.
+  - ENV-B's quantile moved 1.6246 -> 2.2112 (+0.59, about 83 SEs at N=200's SE of 0.007) - the
+    quantile's magnitude is N-sensitive, though the verdict's direction is not.
+
+WHAT THIS DOES AND DOES NOT SAY. Surviving Stage 1 is a NECESSARY condition for an edge, not evidence
+of one. A workflow that prints a winner under a martingale-difference null is leakage, selection or a
+timing error; a workflow that does not print one is merely not-yet-falsified. So LEG 1 moves from
+UNMEASURED-with-a-broken-instrument to PASSED, and the edge question is exactly where it was: on LEG 2
+(blocked on data shape) and LEG 3 (blocked on cluster count). Nothing here is a green light.
 
 What it would take to claim something per leg:
-  - LEG 1: Re-run build_null_environments.py with n_draws >> 10 (e.g. 1000+). With 1000 draws the
-    0.99 quantile is the 990th sorted value, giving a much tighter and more reliable interval.
-    Cost: re-running time (roughly 5x-10x the current runtime per additional draw, but still
-    feasible on order of minutes to hours). This is the single operator action open for LEG 1.
+  - LEG 1: CLOSED at N=200 with the caveats above. Raising N to the paper's thousands regime would
+    tighten the quantile further (SE about 0.0016 at N=5000) but no verdict is pending on it; the
+    cost is runtime, and it is a refinement rather than a gate.
 
 LEG 2 - MAKER FILL BAND
 -----------------------
