@@ -1623,3 +1623,45 @@ smallest port for any that are uncovered. And Lane CA carries the independent ve
 remote object back and comparing hashes and sizes against the local .zst, proving idempotency (a second
 pass must not re-upload), and establishing whether the unattended path is proven by OBSERVATION or is still
 only configured.
+
+## 54. THE DISK IS A FAILING SIGNAL AND THE RULES PERMIT ONLY A FRACTION OF THE RECLAIM (2026-12-10)
+
+THE MEASUREMENT, and it moved fast: 16G free / 84% at this wake's start, 6.0G / 95% mid-wake, 3.9G / 96%, then
+3.3G / 97%. That is roughly 12.7G consumed inside one wake, which is far beyond the evidence plane's measured
+144 MB/min - so the growth is NOT only the recorders, and naming the real contributor matters more than the
+usual suspect.
+
+THE LARGEST CONTRIBUTORS, MEASURED THIS WAKE (du -sh by directory, and find for recently-written large files):
+  /home/ubuntu/.local/share/opencode/snapshot   14G   harness git-snapshot packs
+  /home/ubuntu/.local/share/opencode/opencode.db 1.8G + 127M WAL   the session/harness database
+  /opt/superbot                               22G   the foregone tree - OPERATOR-PROTECTED explicitly
+  /tmp/opencode/collected                     ~1.6G the evidence plane (active, growing)
+  /tmp/opencode/kgv3 + kgv4                   2.6G   another project's Model_Finetuning workspace
+  mempalace logstream/chroma sqlite           ~3.5G the shared MemPalace - FORBIDDEN to delete
+The files written in the last 25 minutes above 100M are opencode.db(+wal), one snapshot pack, and five recorder
+jsonl files - so the harness's own database and snapshots, not the recorders, dominate the current growth.
+
+WHAT I DID WITHIN THE RULES, per the operator's new instruction that live output may be deleted after it has been
+compressed AND sent to Terabox: I deleted exactly one segment - book_kxbtc15m.jsonl.2.zst (8,808,683 bytes) -
+because it was the only local file whose sha256 MATCHED a manifest "verified" row, meaning the drive holds
+bytes the exporter proved identical by downloading them back and hashing locally. That is the whole of the
+authorized reclaim available: about 8.8 MB.
+
+WHAT I REFUSED TO DELETE, AND THE EVIDENCE FOR THE REFUSAL:
+  trade_kxbtc15m.jsonl.1.zst (26,331,320 B) - its local sha256 does NOT match the verified row recorded when it
+  shipped. The recorder's retention re-compressed that segment after the ship ("MUTATING_OBJECT ... regenerated
+  since their last verified ship", which the exporter itself reports), so the drive bytes and the local bytes are
+  different generations. Deleting the local file would destroy the only copy of that generation. This is precisely
+  the hash-match guard the operator's instruction implies, and it held.
+  kgv3/kgv4 (2.6G) - no process holds them open, no unit reads them, and they carry no git history, so their
+  provenance is unverified. The disk role says never delete on trust, so they stay until their provenance is
+  established (or the operator confirms they are scratch).
+  /opt/superbot (22G) - the 2026-12-04 operator decision says nothing in the foregone trees may be edited,
+  restarted or retired without a separate explicit operator action. That decision is not mine to widen.
+
+THE CONSEQUENCE, stated plainly rather than dressed up: the failing signal cannot be cleared from inside the
+rules alone. The largest safe lever is the archive chain completing - each recorder rotation produces a cold .zst,
+the exporter ships and verifies it, and only then may the local copy go - but that chain frees tens of megabytes
+per rotation against a multi-gigabyte shortfall, and the retention machinery currently RE-COMPRESSES segments the
+exporter has already shipped, which both breaks the hash match that deletion requires and wastes work. That fight
+between retention and export is the named defect this wake exposes.
