@@ -832,3 +832,34 @@ test decision, not an environment one) and whatever remains of the environment c
 3231 passed / 36 failed / 44 errors as measured from the correct tree by Lane BJ, and this change moves
 some unknown subset of those; the honest statement is that the class is fixed and the suite-wide
 re-tally is still owed.
+
+## 30. S-52's SCOPE CANNOT BE MEASURED STATICALLY, AND THE ATTEMPT IS RECORDED SO NOBODY REPEATS IT
+
+THE ORCHESTRATOR TRIED TO MEASURE S-52 WITHOUT WAITING FOR THE GATE AND PRODUCED TWO WRONG NUMBERS,
+both of which are recorded rather than quietly discarded, because the second is the more dangerous kind.
+
+FIRST ATTEMPT: a regex over the tests for `trader.<attr>` compared against trader.py's defined names
+reported 515 dangling references across 55 files. That is an artefact: the pattern matches the FILENAME
+`trader.py` inside import lines and path strings, so `py`, `state`, `se`, `time` and `config` all
+registered as missing attributes. 515 is noise.
+
+SECOND ATTEMPT, tightened to call sites only (`trader.<name>(`), reported 12 distinct dangling targets
+across 6 files - and that number is ALSO wrong, in the more dangerous direction because it looks
+plausible. test_poly_us_trader.py and test_resting_guard.py contain no `import trader` at all; their
+`trader.execute_paper_trade(`-style matches come from module aliasing and substring overlap with
+`poly_us_trader.`, and grep confirms those four functions are DEFINED in poly_us_trader.py (4 matches)
+and absent from trader.py (0). So a scan that resolves names by substring instead of by binding will
+report real, working code as broken.
+
+THE ONLY TWO CASES PROVEN BY GIT CONTENT, and therefore the only ones S-52 can currently claim: at
+HEAD, trader.py defines get_shared_exposure_db ZERO times while tests/test_maker_core.py references it
+NINE times, and tests/test_final_minute_pricer_wiring.py references locked_share_wrap ONCE while
+trader.py never does. Those are real because they were verified by reading both sides of the reference
+at a fixed commit, not by a name pattern.
+
+THE CONSEQUENCE FOR THE METHOD, which is the useful part: the scope of a "tests reference things that
+do not exist" signal cannot be established by static scanning in a suite that aliases modules. It has
+to come from the gate's actual failure list, where each name is bound to the module the test really
+imported. The full re-tally now running (with the mempalace dependency fixed) is therefore the
+instrument for S-52 as well as for S-49, and its failure list is the input that turns this signal from
+a suspicion into an enumerated, fixable set.
