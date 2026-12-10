@@ -342,6 +342,31 @@ def archived_names(manifest=MANIFEST):
     return done
 
 
+def local_delete_refusals(manifest=MANIFEST):
+    """'local_delete_skipped' rows: a verified ship whose local copy was REFUSED.
+
+    The deletion re-hashes the local file and requires it to still equal what was
+    uploaded, so a segment that retention re-compressed (or anything else
+    rewrote) between the upload and the reap is KEPT and reported rather than
+    deleted - which is the published prescription: an automatic rebuild "hides
+    the evidence: whatever changed the file is still there". What the literature
+    also says is that a refusal must turn the run RED for an operator, not merely
+    be recorded, and these rows were recorded and silent.
+    """
+    skipped = []
+    if not os.path.exists(manifest):
+        return []
+    with open(manifest) as f:
+        for line in f:
+            try:
+                row = json.loads(line)
+            except Exception:
+                continue
+            if row.get("status") == "local_delete_skipped":
+                skipped.append(row.get("local"))
+    return skipped
+
+
 def stale_uploading_rows(manifest=MANIFEST):
     """'uploading' rows that no later 'verified' row confirms: pass debris.
 
@@ -828,6 +853,20 @@ def main(argv=None):
             % len(debris))
         for key in debris[:5]:
             sys.stderr.write("  debris: local=%s snap_bytes=%s\n" % key)
+        sys.stderr.flush()
+    # A refused local deletion is the other recorded-but-silent case: the bytes were
+    # verified on the drive, but the local copy no longer matches what was shipped
+    # (retention re-compressed it), so the deletion guard refused and the copy was
+    # kept. Correct - and invisible, until the operator reads the manifest.
+    refusals = local_delete_refusals(MANIFEST)
+    if refusals:
+        sys.stderr.write(
+            "ALARM: %d local_delete_skipped refusal(s) - verified on the drive but "
+            "the local copy changed after the upload (retention re-compressed "
+            "it?), so the deletion was refused and the copy kept\n"
+            % len(refusals))
+        for p in refusals[:5]:
+            sys.stderr.write("  refused: local=%s\n" % p)
         sys.stderr.flush()
     if pending and not shipped and not args.dry_run:
         # roll generations exist, were pending, and nothing shipped: the loop

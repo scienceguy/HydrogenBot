@@ -809,3 +809,38 @@ def test_debris_is_reported_on_stderr_and_stdout_stays_one_object(
     assert "/b/2.zst" in err, "the debris path must be named"
     out = capsys.readouterr().out
     assert out == "", "the alarm must not pollute stdout: %r" % (out,)
+
+
+def test_local_delete_refusals_are_identified(tmp_path):
+    """A verified ship whose local copy changed after the upload is REFUSED, not
+    deleted: the guard re-hashes and requires the local bytes to still equal what
+    was shipped. That is the published prescription (an automatic rebuild hides
+    the evidence), and these rows must be nameable so the refusal can be alarmed
+    rather than only recorded."""
+    import l2_terabox_export as ex
+    m = tmp_path / "manifest.jsonl"
+    m.write_text("\n".join([
+        json.dumps({"status": "verified", "local": "/a/1.zst",
+                    "snap_bytes": 10, "ts": 100}),
+        # deletion refused: the local file changed after the upload
+        json.dumps({"status": "local_delete_skipped", "local": "/a/1.zst",
+                    "ts": 200}),
+        json.dumps({"status": "local_deleted", "local": "/b/2.zst",
+                    "ts": 300}),
+    ]) + "\n")
+    assert ex.local_delete_refusals(str(m)) == ["/a/1.zst"]
+    assert ex.local_delete_refusals(str(tmp_path / "none.jsonl")) == []
+
+
+def test_local_delete_refusal_is_alarmed_on_stderr(tmp_path, monkeypatch,
+                                                    capsys):
+    """The refusal alarm goes to STDERR and stdout stays one JSON object."""
+    import l2_terabox_export as ex
+    monkeypatch.setattr(ex, "MANIFEST", str(tmp_path / "manifest.jsonl"))
+    monkeypatch.setattr(ex, "local_delete_refusals",
+                        lambda manifest=None: ["/a/1.zst", "/b/2.zst"])
+    ex.main(["--dry-run"])
+    err = capsys.readouterr().err
+    assert "ALARM: 2 local_delete_skipped refusal(s)" in err, err
+    assert "/a/1.zst" in err, "the refused path must be named"
+    assert capsys.readouterr().out == "", "stdout must stay one JSON object"

@@ -2635,3 +2635,36 @@ MEASURED ON THE LIVE MANIFEST, which is what the alarm is for: 40 'uploading' ro
 with every uploading row confirmed by a later verified row - so there is ZERO debris today. The alarm is
 therefore not firing now and its first firing will be the real signal, which is the correct state for an
 alarm to be in.
+
+## 95. A REFUSED DELETION MUST TURN THE RUN RED, NOT MERELY BE RECORDED - AND FOUR OF THEM HAVE ALREADY HAPPENED
+
+The literature on verify-before-delete answers the question the four local_delete_skipped rows raised, and
+its answer is a correction to our own posture. The published ADR (kiln_cms 0043) is emphatic about the
+REFUSAL being right: an automatic rebuild "hides the evidence: whatever changed the file is still there",
+and a same-size in-place rewrite defeats the size-and-mtime shortcut, so the re-hash-immediately-before-the-
+copy is the only check that closes the window. We do that - the deletion re-hashes and requires the local
+bytes to still equal what was uploaded, so retention re-compressing a shipped segment leaves the copy kept
+and reported. But the same ADR's consequence section names what we were missing: "a refusal turns a backup
+RED, and an operator has to look before the next run produces a clean off-site copy." Ours were turning
+nothing red - they were a manifest status nobody read, and I had measured four of them (3 at section 94's
+count, 4 by the next pass) without a single one having surfaced anywhere an operator would see.
+
+SO THE ALARM BLOCK NOW CARRIES BOTH RECORDED-BUT-SILENT CASES: the stale 'uploading' debris (implemented in
+6e4e4e7) and the local_delete_skipped refusals, each once per process on STDERR naming the paths, with
+stdout untouched at one JSON object. local_delete_refusals() and stale_uploading_rows() are the two
+helpers, both tested, and four tests pin the pair. 42 passed in the file.
+
+AND ONE FLAKE, RECORDED RATHER THAN CHASED: immediately after appending the two new tests, the same pytest
+command reported "2 failed, 40 passed" with ModuleNotFoundError: No module named 'l2_terabox_export' - the
+module itself unresolvable, which is not a defect a code change can produce. Three consecutive re-runs of
+the identical command then gave 42 passed each. So it is observed-once and not-reproduced, and the honest
+handling is to record it and name the likely mechanism (a stale bytecode/import state at the moment the
+file was appended and executed in the same shell command) rather than to "fix" a test that is green, or to
+claim it was flaky and move on without saying so.
+
+WHAT THIS LEAVES OPEN, precisely: the refusals' ROOT CAUSE is still unexamined - four refusals means four
+segments whose local bytes changed between the byte-verified ship and the reap, and the known mechanism is
+retention re-compressing an already-shipped segment, which the manifest-skip in 22b26c5 was supposed to
+prevent. Four occurrences therefore means the skip is not catching every case, and that is a named item
+rather than a mystery: it is the same retention-versus-export fight the disk emergency was made of, still
+leaking in a narrow case.
