@@ -1883,3 +1883,36 @@ large, structurally-identified reclaim that Lane CI correctly did NOT execute, b
 the shared memory and deleting rows from it is a different class of action from checkpointing a WAL. It
 needs the operator's decision, and the vacuum SQL was prepared but not run. The same applies to KG facts
 that may be superseded by later ones - the audit-trail question is the operator's, not a lane's.
+
+## 61. RESEARCH ROUND: FIFO PARTIAL IDENTIFICATION IS THE PUBLISHED SHAPE OF OUR MAKER-FILL PROBLEM
+
+Search 1: arXiv 2609.13597, "Same Book, Different Fills: Partial Identification of FIFO Execution
+from Aggregate Order Books" (Danait, Zamora, Boier - note Zamora and Boier are NVIDIA). L2 aggregate
+data do not contain the ordered queue that price-time-priority matching requires, so a
+passive-execution backtest built on L2 depends on an unobserved cancellation-allocation rule even when
+observed prices, quantities and trades are held fixed. The authors hold the aggregate path fixed and vary
+only cancellation allocation among front, quantity-weighted-random and back rules, and establish
+front-to-back fill ORDERING for a tagged order within a single touch-price spell. On seven months of
+synchronized 2025 TYO data: front rather than back cancellation raises completion before terminal crossing
+by 8.01 percentage points for 1301.T and 7.39 for 7911.T, and reduces implementation shortfall by 1.010
+and 0.384 bps respectively. Their conclusion is the operative one for us: policies evaluated from
+aggregate data must carry a FIFO SENSITIVITY ANALYSIS, not a single point estimate resting on an
+unobservable queue assumption.
+
+WHAT THIS CHANGES IN OUR WORK, and it is not a small change: T17-08's NO-only edge study and the maker
+path both run on L2 snapshots, so the honest report is not "the maker fill model produces X" but "the
+maker fill model produces X under front cancellation, Y under back, and the ORDERING between them is
+identifiable". Our recorded constraint already says a fill model must reproduce the loser/winner
+asymmetry (fill|LOSER 0.96-1.00 vs fill|WINNER 0.84); this paper supplies the second required axis -
+sensitivity to the unobserved within-queue cancellation rule - and the two together are what makes a
+single-point maker P&L non-reportable. Search 2 (arXiv 2611.08701) corroborates from the other side with
+a virtual-twin construction: an order inserted at a real order's queue position first-fills on the real
+order's first execution in 98.7% of 118,993 cases, and a twin placed one place behind first-fills before
+it in 0.0% of cases - which is the empirical proof that queue position, not book state, determines the
+fill, i.e. exactly the identification gap the first paper describes. Our L2-only recorder therefore
+cannot produce a defensible maker fill probability, and the gap is structural, not a modelling defect
+we can iterate away.
+
+LANDING: the T17-08 study must report a two-sided band (front versus back cancellation) rather than a
+point estimate, and the maker-path rule gains the FIFO-sensitivity requirement. This is recorded as a
+named signal in the ledger rather than silently changing the study's method.
