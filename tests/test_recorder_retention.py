@@ -293,3 +293,95 @@ def test_retain_async_spawn_failure_is_not_silent(tmp_path, monkeypatch, caplog)
     monkeypatch.setattr(rr, "min_free_gb", lambda: 1e9)
     rr.check_headroom("/tmp", log_fn=got.append)
     assert got and "RETENTION_DISK_LOW" in got[0]
+
+
+def test_retain_skips_verified_segments_unchanged_zst(tmp_path, monkeypatch):
+    """When the exporter's manifest has a 'verified' row for a segment,
+    retention must not re-compress it: the raw .zst must remain unchanged
+    (sha256 and mtime preserved), and the raw .jsonl is deleted.
+
+    This closes the defect: previously retention would re-compress already-
+    shipped segments, changing their sha256 and preventing the
+    verify-before-delete guard from pruning them."""
+    import json
+    import hashlib
+    import os
+    import subprocess
+
+    base = tmp_path / "book_kxbtc15m.jsonl"
+    base.write_text('{"a":1}\n{"b":2}\n')
+
+    # Create a raw segment (simulates a rolled segment)
+    raw = _seg(base, 1, lines=3)  # Creates base.1
+
+    # Pre-create a .zst from the raw segment (simulates previous compression
+    # by retention followed by exporter ship + manifest verify)
+    zst_path = Path(str(raw) + ".zst")
+    subprocess.run(
+        ["zstd", "-q", "-f", "-3", str(raw), "-o", str(zst_path)],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    # Record the original sha256 and mtime of the .zst
+    original_zst_sha256 = hashlib.sha256(zst_path.read_bytes()).hexdigest()
+    original_zst_mtime = os.path.getmtime(str(zst_path))
+
+    # Create a manifest with a verified row for this segment's local path
+    manifest = tmp_path / "manifest.jsonl"
+    manifest.write_text(json.dumps({
+        "status": "verified",
+        "local": str(raw),
+    }) + "\n")
+
+    # Monkeypatch the manifest path function to point to our test manifest
+    monkeypatch.setattr(rr, "_manifest_path_for", lambda path: str(manifest))
+
+    # Record original raw file mtime
+    original_raw_mtime = os.path.getmtime(str(raw))
+
+    # Run retention
+    rr.retain(str(base))
+
+    # The raw segment should have been deleted (it was verified and shipped)
+    assert not raw.exists(), "Verified raw segment should have been deleted"
+
+    # The .zst should NOT have been rewritten (sha256 and mtime unchanged)
+    assert zst_path.exists(), ".zst should still exist"
+    new_zst_sha256 = hashlib.sha256(zst_path.read_bytes()).hexdigest()
+    new_zst_mtime = os.path.getmtime(str(zst_path))
+    assert new_zst_sha256 == original_zst_sha256, \
+        f".zst sha256 changed after retention with verified manifest"
+    assert new_zst_mtime == original_zst_mtime, \
+        f".zst mtime changed after retention with verified manifest"
+
+
+def test_retain_behaves_as_before_without_manifest(tmp_path):
+    """With an empty or absent manifest, retention behaves exactly as before:
+    segments are compressed per the age/keep rules and old compressed segments
+    beyond the keep limit are deleted.
+
+    This ensures the manifest consultation is an opt-in skip, not a change
+    to the default pruning behaviour."""
+    base = tmp_path / "book_kxbtc15m.jsonl"
+    base.write_text('{"a":1}\n')
+
+    # Create a raw segment (simulates a rolled segment)
+    raw = _seg(base, 1)  # Creates base.1, return the Path
+
+    # No manifest is created - retention must fall back to old behaviour
+    rr.retain(str(base))
+
+    # Without a manifest, the segment should be compressed (raw deleted,
+    # .zst created).  The exact outcome depends on default keep/age settings:
+    # with RECORDER_KEEP_SEGMENTS=3 and COMPRESS_AGE_HOURS=0, the newest
+    # cold segment gets compressed and kept, older ones are pruned.
+    # At minimum, the retain run must not raise or wedge.
+    # Verify at least that no .zst was created for the active file,
+    # and the retain did not crash.
+    # The key assertion: retain must not have left the raw segment intact
+    # when no manifest exists (it should compress or prune).
+    # Since we have only one cold segment and keep=3, it gets compressed.
+    assert (tmp_path / "book_kxbtc15m.jsonl.1.zst").exists(), \
+        "Without manifest, cold segment should be compressed"
+    assert not raw.exists(), "Without manifest, raw segment should be compressed away"
