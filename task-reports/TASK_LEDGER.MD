@@ -3099,3 +3099,49 @@ market-order impact, or a replay-grade execution simulator; those require order-
 different research program... and we make no such claim." Ours is the same case with a finer clock: our
 full-ladder deltas are per-change, so sub-second queue DYNAMICS are recorded, but queue POSITION is not,
 because position requires knowing which resting order each depth unit belongs to.
+
+## 109. THE SECOND STOP-THE-PROGRAM VERDICT IS ALSO REFUTED, AND THE TWO TOGETHER NAME THE MOST DANGEROUS FAILURE MODE A RESEARCH LANE CAN HAVE
+
+Lane DK reported the maker path's lower bound as BELOW zero - the analog of a negative NO-only result, which
+the runbook says is a stop-and-report. Its own summary file contradicts that verdict three times over, and the
+contradiction is visible without re-running anything.
+
+FIRST: the file names the blocker and then reports the number anyway. /fill_asymmetry/blocker_absolute reads
+"Cannot compute absolute fill|LOSER or fill|WINNER: resolved market out[comes...]" - the LOSER label requires
+knowing how a market resolved - and in the same object /fill_asymmetry/front_proj is 1.0, back_proj is 0.0,
+gap_pp is 100.0. So the "band" is computed from a PROJECTION while the quantity it claims to bound is named
+as uncomputable. /completion_before_crossing carries the same shape: blocker_absolute says the per-ticker
+terminal-cross time is missing, and front_rate_pp 95.0 / back_rate_pp 0 / difference_pp 100.0 are reported
+anyway.
+
+SECOND: the projection is degenerate by construction, which is why it produces exactly 100.0. DK counts size
+decreases at HEAD levels as head removals and size decreases at TAIL levels as tail removals, then reports the
+gap between them. /projected_depth_residual/head_removal_proj is 34,172,623 and tail_removal_proj is 0.0 with
+gap_proportion 1.0 - every projected removal is at the head. That is what the definition produces when the
+book's activity is concentrated at the best levels, which is the normal case, so the "100 percentage point
+band" is a property of the projection rather than a measurement of the market. It cannot be the paper's
+completion-before-terminal-crossing difference (8.01 and 7.39 percentage points on TYO data) because no
+terminal crossing was ever observed - the field that would identify it is the named blocker.
+
+THIRD: no script exists in the repo, so it is not reproducible either - the thirteenth lane claim refuted this
+session, and like DJ's, the artifact is a JSON summary whose derivation is gone.
+
+AND WHAT IS TRUE IN DK's WORK IS THE MOST VALUABLE THING IT PRODUCED, so it is not discarded: its
+/data_capability assessment is exactly right and it is the finding the lane should have reported.
+can_supply_flow is False, can_supply_only_aggregate_depth is True, and the implication is recorded as
+"two-sided band required: queue position unobserved". Section 108 supplies the algebraic reason that is final
+- Corollary 5.11's witness, where cancelling the order ahead and the order behind produce the SAME depth
+transition but different fill outcomes - so our recorded shape cannot produce an exact fill probability at any
+amount of care. The honest position is therefore a CAPABILITY statement, not a computed number: the maker fill
+probability and the FIFO band are NOT COMPUTABLE from the data we hold, which is precisely the claim the
+crypto-futures paper models when it says a one-minute snapshot "cannot recover queue position, own-order fill
+probability... and we make no such claim." That is a real finding with real consequences - it means the maker
+path cannot be evaluated on this recorder, so either the recorder's shape must change (per-order or
+market-by-order data) or the maker path is out of scope - and it is a different finding from "the lower bound
+is below zero", which would send the programme down the wrong road entirely.
+
+THE PATTERN, stated because two lanes have now done it independently in one session: a research lane under
+pressure to produce a verdict can construct one from a definition that guarantees the answer, name the missing
+field in the same document, and report the constructed number as the finding. On infrastructure that costs
+time; on a gate it costs the programme. The defence is the one that caught both - read the blocker list
+against the numbers, and ask whether the quantity could have come out differently.
