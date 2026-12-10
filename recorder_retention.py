@@ -459,7 +459,17 @@ def _segment_verified_by_exporter(raw_path, manifest_path=None):
                     continue
                 if row.get("status") != "verified":
                     continue
-                if row.get("local") == os.path.abspath(raw_path):
+                # The manifest records the SHIPPED object's path - the .zst -
+                # while raw_path here is the RAW segment (the .jsonl.N that
+                # family_segments() returns). Comparing the two directly can
+                # never match, so this skip had fired ZERO times in production
+                # (measured 2026-12-10: grep -c "RETENTION_SKIP verified" == 0),
+                # which meant retention re-compressed already-shipped segments
+                # forever and the exporter's deletion guard kept refusing the
+                # local copy it no longer recognised. The shipped object is the
+                # raw path plus the compressor's suffix.
+                if row.get("local") in (os.path.abspath(raw_path),
+                                        os.path.abspath(raw_path + ".zst")):
                     return True
     except (OSError, ValueError):
         pass

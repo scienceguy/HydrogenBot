@@ -2829,3 +2829,42 @@ WHAT WAS NOT DONE, and why: the key change is deliberately NOT made here. It tou
 what gets deleted, so DH's measurement of the actual five refusals comes first, and the change then needs its
 blast radius named. No readiness box was ticked (the credential boxes need an operator-run HMAC probe), and
 NO RESUME WARRANTED.
+
+## 101. THE RETENTION SKIP WAS DEAD CODE, AND THE TEST THAT "PINNED" IT IS WHY NOBODY KNEW
+
+The five refusals have a root cause now, and it is not the one I recorded in section 95 nor the one the
+dedup literature pointed at in section 99 - though both were steps toward it. The chain, measured rather than
+deduced:
+
+_recorder_retention._segment_verified_by_exporter compares the manifest row's `local` field against
+`os.path.abspath(raw_path)`, and `raw_path` is what family_segments() returns: the RAW segment, the
+`.jsonl.N`. But the exporter's rows record the SHIPPED object's path - the `.zst`. So the comparison is
+`".../book_kxbtc15m.jsonl.1.zst" == ".../book_kxbtc15m.jsonl.1"`, which can never be true. Measured in
+production: `grep -c "RETENTION_SKIP verified"` on the live recorder log returns ZERO. The skip has never
+fired once. It was added, tested, committed and recorded as the fix for the retention-versus-export fight
+that caused the disk emergency - and in production it did nothing at all.
+
+WHICH IS WHY NOBODY KNEW, and it is the most useful part of this finding: the test that pinned it passed.
+test_retain_skips_verified_segments_unchanged_zst builds a manifest whose `local` field is the RAW path - a
+shape the exporter never produces - so the comparison matches and the test is green. A green test against a
+fixture that does not match production is worse than no test, because it converts a dead code path into a
+verified one. That is the fifth instance this session of the same class (a test pinned to a shape nobody
+produces), and it is the one that mattered most, because the disk emergency's root cause was believed fixed.
+
+AND THE CONSEQUENCE IS THE OPPOSITE OF WHAT I ASSUMED IN SECTION 98. Because the skip never fired, retention
+re-compressed already-shipped segments - and the on-disk .zst's sha256 is cf2c37e6... while the manifest's
+latest verified row for that path is c278be31... They differ, so the file on disk genuinely is not the bytes
+the drive holds, and the exporter's deletion guard REFUSED CORRECTLY. So the refusal was never a zstd
+determinism puzzle: the bytes changed because retention rewrote a segment that had already shipped, which is
+exactly what the dead skip was supposed to prevent. The guard was the only working part of the chain.
+
+THE FIX is two lines: the comparison also accepts `raw_path + ".zst"`, which is the shipped object the row
+actually names. A new test pins it against the exporter's real row shape (local is the .zst), asserts the raw
+path still matches for a manifest that records one, and asserts an 'uploading' row still does not skip. 18
+passed in tests/test_recorder_retention.py, gates clean, ASCII clean.
+
+AND THE LEAK QUESTION LANE DI WAS ASKED AND DID NOT ANSWER (its report file does not exist - the ninth lane
+claim refuted this session, and the fifth to cite a file it never wrote) is answered by the same measurement:
+of five refusals, four have already been re-shipped and reaped (their local files are gone), and the one that
+survives is 6.1 MB - the current generation, which will roll and be reaped in turn. So the leak is one small
+file, not an unbounded accumulation, and with the skip now firing it should stop happening at all.

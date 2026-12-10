@@ -430,3 +430,42 @@ def test_present_manifest_is_not_reported(tmp_path, monkeypatch):
     rr.retain(str(base), log=got.append)
     assert not [m for m in got if "RETENTION_MANIFEST_ABSENT" in m], \
         "a present manifest must not raise the alarm: %r" % (got,)
+
+
+def test_skip_matches_the_manifest_shape_production_writes(tmp_path, monkeypatch):
+    """The skip must match the manifest the EXPORTER writes, not a fixture shape.
+
+    The exporter's rows record the SHIPPED object's path - the .zst - while this
+    function is handed the RAW segment by family_segments(). Comparing the raw
+    path against the .zst rows can never match, and in production it never did:
+    RETENTION_SKIP verified had fired ZERO times (measured 2026-12-10), so
+    retention re-compressed already-shipped segments and the exporter's deletion
+    guard kept refusing the local copy. The existing test passed only because its
+    fixture put the RAW path in the manifest's local field - a shape production
+    never produces.
+    """
+    import json
+    base = tmp_path / "book_kxbtc15m.jsonl"
+    base.write_text('{"a":1}\n')
+    raw = _seg(base, 1, lines=3)
+    manifest = tmp_path / "manifest.jsonl"
+    # the shape the exporter writes: local is the .zst, not the raw
+    manifest.write_text(json.dumps({
+        "status": "verified", "local": str(raw) + ".zst", "snap_bytes": 99,
+    }) + "\n")
+
+    monkeypatch.setattr(rr, "_manifest_path_for", lambda path: str(manifest))
+    assert rr._segment_verified_by_exporter(str(raw)) is True, \
+        "a verified .zst row must skip the raw segment it was made from"
+
+    # and the raw path itself must still match, for a manifest that records it
+    manifest.write_text(json.dumps({
+        "status": "verified", "local": str(raw), "snap_bytes": 99,
+    }) + "\n")
+    assert rr._segment_verified_by_exporter(str(raw)) is True
+
+    # an unverified row must NOT skip, whatever path it names
+    manifest.write_text(json.dumps({
+        "status": "uploading", "local": str(raw) + ".zst",
+    }) + "\n")
+    assert rr._segment_verified_by_exporter(str(raw)) is False
