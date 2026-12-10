@@ -2702,3 +2702,40 @@ and it is checked by reading the failing assertion against the change that prece
 Two non-ASCII em dashes DG introduced were removed, and the state file is gitignored rather than committed -
 it is runtime state that changes every round, and committing it would put a moving file in history for no
 reason.
+
+## 97. THE SAWTOOTH IS QUANTIFIED, AND ITS EXPOSURE IS BOUNDED AT 9.6 GB EVEN WITH THE EXPORTER DEAD
+
+Lane DE took the fifty-sample series the question needed: /tmp/opencode/collected every 30 seconds for
+24.5 minutes, spanning two export passes. The plane's range is 0.948 GB to 1.576 GB, mean 1.260 GB, range
+0.628 GB, with kalshi_depth contributing 0.596-1.250 GB of it, poly_us 0.195-0.335 GB and settlement
+0.089-0.104 GB. That is the first honest characterisation of the thing DA mistook for a trend, and it
+confirms section 90's claim from both sides rather than asserting it.
+
+AND THE RECORDING RATE IS TWO ORDERS HIGHER THAN MY OWN NET MEASUREMENT, WHICH IS THE PART WORTH
+UNDERSTANDING. I measured "+164 MB in 120s" and then "-137 MB in 60s" and "-415 MB in 60s"; DE recorded
+~124 MB/min. All three are correct measurements of different things, and the recorder's own numbers say
+which: the heartbeat reports ~2000 l2 rows/second and one l2 row is 1406 bytes, so l2_kxbtc ALONE writes
+about 169 MB/min - which is also why an active file rolls every ~1.8 minutes rather than every 2.4, and why
+a 60-second window over the active set shows a 415 MB DROP (that is a roll renaming a 300 MB file, not the
+recorder slowing down). So the gross recording rate is on the order of 200-300 MB/min across families -
+which is the same magnitude as the 231 MB/min that filled the disk during the emergency, meaning the
+emergency's fill rate was mostly the ORDINARY recorder output plus a duplicate writer, not an anomaly.
+
+AND THE ANSWER TO THE ONLY QUESTION THAT MATTERS: the plane is bounded by roll-plus-retain, so its size if
+the exporter dies is the RAW UPPER BOUND, not "unbounded". With the running values (ROLL_MB=300,
+KEEP_SEGMENTS=8, four kalshi families) that is 300 MB x 8 x 4 = 9.6 GB, plus poly_us and settlement. At the
+current 1.2 GB that leaves roughly 5 GB free on a 96 GB volume even with the ship-delete chain completely
+dead - so the disk's failing threshold (14.4 GB free) is NOT reachable by recorder output alone. DE computed
+this as 7.2 GB by assuming six keep segments; the running environment carries eight (read from
+/proc/<pid>/environ), so the honest figure is 9.6 GB. What the exporter's death actually costs is the
+ARCHIVE, not the disk: without it, nothing ships and the drive stops growing, which is a data-availability
+failure rather than a disk failure. That is a much better problem to have, and it is now measured rather
+than feared.
+
+TWO OF DE's OWN CLAIMS ARE REFUTED, and both are the familiar shape. It reported "manifest currently absent
+(RETENTION_MANIFEST_ABSENT in recorder.log)" - the manifest exists, 55,617 bytes, written at 16:33, and
+carries the byte-verified rows this session has been counting; the RETENTION_MANIFEST_ABSENT lines in the
+log are the historical ones from the six-hour window before the scheduler was repointed, which is the same
+stale-log reading DA did for the compression failures. And its "worst case if the exporter stops: the plane
+stays at its current oscillating size" is wrong in the safe direction - the plane saturates at the 9.6 GB
+raw bound, which DE itself computed the ingredients of two paragraphs earlier.
