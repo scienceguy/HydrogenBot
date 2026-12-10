@@ -1471,3 +1471,38 @@ LANE BY's PER-FILE MONEY-PATH REVIEW LANDED as task-reports/MONEY_PATH_DIFF_REVI
 the gap BU flagged in its own report - the per-file diff content that determines which specific sizing-bound
 or LLM-consensus changes each of the 7 money-path paths carries. It is recorded as delivered and not yet
 reviewed by the Orchestrator.
+
+## 49. TWO LANES, ONE FILE: BQ's signals.py CHANGE SILENTLY UNDID BW's FIX, AND THE UNDOING WAS CAUGHT BY RE-RUNNING THE TESTS
+
+THE SEQUENCE, because it is the lesson and not just an incident. Lane BW fixed BO's model.py regressions, including
+two None guards in signals.py, and reported the relevant tests passing (13 + 4 + 40). Lane BQ then worked the
+remaining gate failures and ALSO edited signals.py, adding _signals_guard_state and
+_reference_divergence_block. Neither lane knew the other had been in the same file, and the second edit
+overwrote the first's guards in place.
+
+THE PROOF THAT IT HAPPENED, and the proof came from re-running rather than from reading: after both lanes had
+delivered, the Orchestrator ran the six affected test files together and got "2 failed, 80 passed, 3 skipped" -
+the two test_aggressive_fill_ev_ranking_none_model_is_a_pass cases, which BW had explicitly fixed. A grep for
+BW's guard string in signals.py returned NOTHING, while BQ's new symbols were present. So BW's fix was not
+merely shadowed; its lines were gone.
+
+WHY THIS IS THE MOST DANGEROUS FAILURE MODE THIS SESSION PRODUCED: every other refuted lane claim was wrong
+about a fact (a removed connection, a rate reduction, a store path). This one was wrong about a SUCCESSFUL
+outcome - the tests really had passed when BW ran them - and the regression was introduced by a subsequent
+change that was itself correct. A lane reporting green tests is telling the truth about the moment it measured;
+it cannot know what a later edit will do to the same file, and neither could the Orchestrator until the tests
+were re-run over the combined tree.
+
+THE REPAIR: the two guards were re-added programmatically at the two call sites that had lost them, using the
+same three-line form and the same PASS reason string as the surviving third site, so all three
+model_probability_from_market call sites in signals.py are now guarded consistently - one with
+"return results" (the non-loop path) and two with "continue" (the loop paths). The insertion was done by a
+script that located each call and walked to its closing paren rather than by line number, because BQ's edit
+had shifted the line numbers BW's report cited, which is itself what made a line-numbered re-application
+impossible.
+
+WHAT IS NOW TRUE AND WHAT IS NOT: signals.py has three consistent None guards and the affected suites pass.
+What is NOT yet verified is that BQ's other changes and BW's model.py change still both work against the
+combined file - the full focused run is in flight, and only after it passes can this consolidation unit be
+committed. Committing on the strength of two separately-green lane reports would have been exactly the false
+green this session has been catching all along.
