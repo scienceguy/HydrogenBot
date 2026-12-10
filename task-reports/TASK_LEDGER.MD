@@ -863,3 +863,33 @@ to come from the gate's actual failure list, where each name is bound to the mod
 imported. The full re-tally now running (with the mempalace dependency fixed) is therefore the
 instrument for S-52 as well as for S-49, and its failure list is the input that turns this signal from
 a suspicion into an enumerated, fixable set.
+
+## 31. THE LANE-DEATH CAUSE IS CONFOUNDED, AND MY EARLIER CONCLUSION WAS OVERCONFIDENT
+
+THE TRIGGER: a background lane died with "Can't reach integrate.api.nvidia.com. Check the network
+connection. (getaddrinfo EAI_AGAIN)". The Orchestrator measured immediately: getent hosts
+integrate.api.nvidia.com returns two addresses (75.2.113.119, 99.83.136.103), and curl against
+https://integrate.api.nvidia.com/v1/models returns HTTP 200. So the failure was TRANSIENT - a momentary
+DNS outage through systemd-resolved, not a persistent block and not a routing problem.
+
+WHY THIS REOPENS A PUBLISHED CONCLUSION: earlier this session six lanes spawned WITHOUT an explicit
+model parameter died with ECONNRESET, and one probe lane spawned WITH the explicit NVIDIA route
+completed. On that n=6-versus-n=1 the Orchestrator concluded the bare model id in opencode.json was the
+cause, rewrote seven config entries to nvidia/nvidia/nemotron-3.5-lightning-30b-a3b, and recorded the
+palace contradiction as settled. The correlation was real but the MECHANISM was never isolated: a
+transient DNS failure to the model provider produces exactly the same ECONNRESET signature, and nothing
+in the experiment controlled for it. The probe succeeded because the network happened to be up, not
+necessarily because the prefix changed.
+
+THE HONEST RESTATEMENT, which supersedes the earlier one: the model-parameter correlation is MEASURED
+and the mechanism is UNPROVEN. The config rewrite still stands, but on a different footing - it is what
+the operator explicitly directed ("I would like to specifically use nemotron lightning from the Nvidia
+provider for all future sub agents"), so it is justified by the directive itself and does not need the
+lane-death story to support it. What is withdrawn is the claim that the bare id CAUSED the deaths.
+
+THE PRACTICAL CONSEQUENCE, and it is the useful part: the standing floor's fragility is now understood
+as NETWORK, not configuration. A lane that dies mid-run must be retried once on a TRANSIENT cause before
+it is diagnosed, and the retry must be RECORDED as a retry rather than silently reissued - the standing
+rule already says a recorded retry is a detector and a silent one is a forgery, and this is the case that
+rule was written for. Six deaths were treated as one defect; some unknown number of them may have been
+six instances of the same transient outage wearing six costumes.
