@@ -3064,3 +3064,38 @@ specifies, implement the inflation metric as the paper defines it rather than a 
 seeded builder IN THE REPO with its acceptance manifest beside it so the next reader re-runs rather than
 trusts. Until that lands, T17-08's honest position is UNMEASURED, not falsified - and the difference between
 those two words is the entire gate.
+
+## 108. THE PROOF THAT OUR L2-ONLY RECORDER CANNOT PRODUCE AN EXACT FILL PROBABILITY IS ALGEBRAIC, NOT A MODELLING SHORTCUT
+
+Section 61 recorded the FIFO paper's conclusion - queue position is unobserved, so a fill probability must be a
+two-sided band - and section 92 recorded why our recorder keeps the full-ladder delta path anyway. This wake's
+search supplies the specific witness that turns that conclusion from an empirical finding into a theorem, and
+it is the thing DK's band should be justified by.
+
+Corollary 5.11 from the Event-Semantic LOB work is exact: suppose a FIFO level has queue word u-i-v with unit
+orders, where u is AHEAD of the target order i and v is BEHIND it. A cancellation of u and a cancellation of v
+both produce the same aggregate depth transition, from 3 to 2 - the depth projection is identical - but they
+imply different post-event quantity AHEAD of i: zero in the first case and one in the second. "Therefore a
+depth-only event stream cannot exactly update queue-ahead state for a named passive order unless extra
+assumptions identify whether cancellations occur ahead or behind." That is our situation precisely: our
+recorder captures aggregate depth per side-price, so the two histories u-cancelled and v-cancelled are
+indistinguishable in our data, and they produce different fill outcomes for any order we place. The band is
+therefore the mathematically correct answer, not a laziness - a single-number fill probability computed from
+our data would be asserting a cancellation-allocation rule the data cannot identify.
+
+AND THE PRACTICAL MIDDLE ASSUMPTION IS PUBLISHED, which is what DK needs between front and back: an L2
+execution backtesting lab computes cancellations as "aggregate depth decreases not explained by trade prints"
+and attributes them PRO-RATA across the market blocks - "the unbiased queue-model assumption (we cannot observe
+who cancelled; 'all cancels ahead' is optimistic, 'all behind' is pessimistic)". So front, back and
+quantity-weighted-random are not three arbitrary choices: they are the two identifiable extremes plus the
+unbiased middle, which is exactly the compiler class the FIFO paper varies over and exactly the ordering
+Proposition 3.1 establishes (F_back <= F_r <= F_front for every t before the best price changes). Our band
+should report all three, and the gap between the extremes is the paper's completion-before-terminal-crossing
+difference (8.01 and 7.39 percentage points on TYO data).
+
+AND THE HONEST SCOPE STATEMENT TO COPY, because our data has the same limit: a one-minute-snapshot liquidity
+study states plainly that it "cannot recover queue position, own-order fill probability, sub-second
+market-order impact, or a replay-grade execution simulator; those require order-by-order data that is a
+different research program... and we make no such claim." Ours is the same case with a finer clock: our
+full-ladder deltas are per-change, so sub-second queue DYNAMICS are recorded, but queue POSITION is not,
+because position requires knowing which resting order each depth unit belongs to.
