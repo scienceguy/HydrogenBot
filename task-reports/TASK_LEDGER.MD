@@ -962,3 +962,39 @@ review and Orchestrator approval record, and because it moves which database ris
 is treated as a risk-path change for review purposes even though the direction of travel TIGHTENS the
 cap (a shared DB sees more exposure, so it can only refuse more, never less). It is delegated with that
 brief rather than applied inline.
+
+## 34. THE WAKE RAN: THE FLOOR IS FULL, A PUBLISHING MISTAKE WAS FOUND AND FIXED, AND TWO SEARCHES CONFIRMED THE TOP SIGNAL
+
+THE CENSUS, counted by the rule: two sessions were live, of which one is Lane BN (the Orchestrator's own)
+and one is this session itself, so the Orchestrator held ONE lane. Two were spawned this turn - Lane BO
+on the remaining gate failures (everything except the maker_core cluster BN owns) and Lane BP on the
+consolidation backlog - so the floor is 3/3 again.
+
+A PUBLISHING MISTAKE FOUND AND CORRECTED, recorded because the wrong version of it has bitten before: a
+status check reported local HEAD 7ab0572 against origin/main b18fd4b and the Orchestrator called it a
+divergence and reached for a rebase. Checking `git log --graph` before acting showed 7ab0572's parent IS
+b18fd4b and `git log HEAD..origin/main` is EMPTY - local was simply one commit AHEAD, unpushed, not
+diverged at all. The push then fast-forwarded cleanly (b18fd4b..7ab0572). The discipline that caught it:
+never rebase on the strength of two rev-parse outputs; read the graph. A rebase here would have been a
+no-op at best and history damage at worst, on a branch that had never been published.
+
+DISK at this wake: 17G free at 84% - improved from 16G, which is the bounded evidence plane working rather
+than a reclaim.
+
+TWO SEARCHES THIS WAKE, both aimed at the top open signal, both landing corroboration rather than new
+work:
+1. On correlated exposure across venues, the named failure mode is exactly ours - "trading across
+   multiple venues without a single view of total exposure" - and the recommended architecture is a
+   SHARED state store that each venue adapter writes on every fill and heartbeat mark, with effective
+   correlated exposure recomputed with the candidate added and a breach rejected. That is the property
+   the B22 routing fix restores, stated independently of our repo.
+2. On unit-template drift, the published failure mode is the one our test_hydrogenbot_units.py failures
+   are pinning: deploy/*.service files drifting from their installed copies unnoticed because nothing
+   compares them. The upstream issue's method - `cmp` each repo file against its installed copy and
+   table the differences - is the shape of the test we already have and which is failing, so those
+   failures are guarding a real property rather than being noise.
+
+S-50's REMAINING UNPROVEN CLAIM IS NOW PROVEN: the recreated automation fired for the first time during
+this turn and delivered the 9-step prompt to the parent session. That is the demonstration its
+acceptance required and which the previous automation could never provide, because it was addressed to a
+subagent session that had gone idle.
