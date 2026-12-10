@@ -410,6 +410,48 @@ def is_archived(local_path, done):
     return (local_path, size) in done or (local_path, None) in done
 
 
+def _ticker_from_segment(local_path):
+    """Read the ticker from a segment's first row.
+
+    Kalshi l2/book .jsonl files carry a ``ticker`` field on every row.
+    Roll .zst generations carry the same field when decompressed.
+    Returns the ticker string, or None if not found.
+    """
+    if local_path.endswith(".zst"):
+        # Read ONE line and stop: capture_output=True decompresses the ENTIRE
+        # segment to get it (measured: 2.1s and 302 MB of buffered stdout for a
+        # 3.4 MB .zst, versus 0.00s and 5.5 MB peak RSS for a piped first line),
+        # and on a full-size l2 segment the 30s timeout would fire and return
+        # None - silently dropping the ticker exactly where it matters.
+        try:
+            proc = subprocess.Popen(
+                ["zstd", "-dc", local_path],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            try:
+                first = proc.stdout.readline()
+            finally:
+                proc.stdout.close()
+                proc.terminate()
+                proc.wait(timeout=5)
+            if first:
+                import json as _json
+                row = _json.loads(first)
+                return row.get("ticker")
+        except Exception:
+            return None
+    elif local_path.endswith(".jsonl"):
+        try:
+            with open(local_path, "rb") as f:
+                first_line = f.readline()
+            if first_line:
+                import json as _json
+                row = _json.loads(first_line)
+                return row.get("ticker")
+        except Exception:
+            return None
+    return None
+
+
 def _append_row(manifest, row):
     """Append one manifest row (the append-only record of a ship)."""
     os.makedirs(os.path.dirname(manifest), exist_ok=True)
@@ -578,6 +620,7 @@ def ship(local_path, dry=False, runner=_run, stage=STAGE_ROOT,
         drive_bytes = got.get("bytes") or os.path.getsize(zst)
         drive_sha = got.get("remote_sha256") or zst_sha
         # DEFECT A: the completion. Only this row marks the object done.
+        ticker = _ticker_from_segment(local_path)
         _append_row(manifest, {
             "status": "verified",
             "local": local_path,
@@ -588,6 +631,7 @@ def ship(local_path, dry=False, runner=_run, stage=STAGE_ROOT,
             "zst_sha256": drive_sha,
             "lines": raw_lines,
             "ts": int(time.time()),
+            "ticker": ticker,
         })
         # The local copy is deleted ONLY here - after the drive's bytes have
         # been downloaded back and hashed, which is the one check that cannot
