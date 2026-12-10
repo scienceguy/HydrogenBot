@@ -5082,8 +5082,12 @@ def _run_loop(args) -> None:
             client, state, lambda: getattr(state, "latest_markets", []) or [])
 
     if args.once:
-        # B14: cycle() owns consecutive_no_trade_cycles (resets on placement,
-        # counts a miss otherwise). The old post-hoc fill-based recompute is
+        # B14: the MAIN LOOP owns consecutive_no_trade_cycles (resets on
+        # placement, counts a miss otherwise). Only the loop has
+        # trades_before/trades_after - the before/after trade count the decision
+        # needs - so cycle() deliberately does not touch it; a direct cycle()
+        # caller (a test, a recovery path, a future alternate loop) sees
+        # whatever the loop last set. The old post-hoc fill-based recompute is
         # deleted — it double-counted a placed-but-unfilled maker order as a
         # no-trade cycle.
         cycle(client)

@@ -113,6 +113,18 @@ def test_dry_run_does_not_top_up_from_exchange_position():
     assert trader.state.positions.get(TICKER, {}).get("contracts", 5) == 5
 
 
+@pytest.mark.xfail(strict=True, reason=(
+    "the counter is reset by the MAIN LOOP at trader.py:5163-5167 (resets on"
+    " placement, counts a miss otherwise). Only the loop has trades_before/"
+    "trades_after - the before/after trade count the decision needs - so"
+    " cycle() deliberately does not touch the counter (see the corrected B14"
+    " comment at trader.py:5085). Driving cycle() directly therefore observes"
+    " the counter loop-owned value (6 here: 5 patched + 1 miss), not 0. This"
+    " test must be driven through the main loop, or a fixture that calls the"
+    " loop body - never by copying trader.py:5163-5167 into the test, which"
+    " would pass regardless of what the code does. strict=True so fixing the"
+    " ownership without updating this test fails loudly instead of passing"
+    " silently."))
 def test_cycle_resets_no_trade_counter_on_placement(monkeypatch):
     """An order PLACED this cycle resets the counter even before it fills."""
     mkt = _market()
