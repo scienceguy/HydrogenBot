@@ -1328,3 +1328,33 @@ is a different lane's work rather than a commitment to make now.
 AND THE ANSWER TO "PULL EVERYTHING" IN ONE LINE, because it is worth having in the ledger where a future
 session will look: the repo is already fully pulled; the work that is not in it is the worktree's local commit,
 and the branch that looks unpulled is 353 commits stale.
+
+## 45. THE WAKE: FLOOR FULL, TWO SEARCHES THAT NAMED S-56'S HAZARD PRECISELY, AND A NO-OP OTHERWISE
+
+THE CENSUS at this wake: three of my lanes running (BQ the full-gate measurement, BV the S-56 cutover facts,
+BW the model.py repair) plus this session, and one session that is not mine - so the floor is 3 of 3 and no
+slot is idle. Nothing has finished since the last recorded event, so step 1 has nothing to integrate, and disk
+is 16G at 84%, which is under both failing thresholds. Steps 1 through 8 therefore do not apply and the honest
+outcome is step 9: a recorded no-op with its evidence.
+
+THE TWO SEARCHES THIS WAKE both landed on the same principle and it names S-56's hazard exactly. The published
+argument is that a bot should run a PINNED version, and the two failure modes it names are ours verbatim:
+first, "with rules changing mid-stream you cannot tell" whether a difference was the market or the edit; second,
+and the sharper one, "the forward record is contaminated - a paper or live track is valuable because it cannot
+have been fitted; if the rules change during the track, the early part was produced by [one version]". That is
+precisely the situation S-56 describes: the dry-run P&L record has been accumulating since Dec 9 from a
+trader.py 712 lines behind the operative tree, so the early part of the track was produced by different rules
+from the operative ones, and a cutover would splice two incompatible halves into one number.
+
+WHAT THAT CHANGES ABOUT S-56, and it is a real change rather than a restatement: the decision is not simply
+"repoint to the operative tree", because doing so mid-track produces exactly the contaminated forward record the
+principle warns about. The options that survive are (a) cut over AND explicitly label the cutover date, so the
+two halves are never summed as if one version produced them, or (b) keep the foregone run to a natural boundary
+and start the operative run fresh with its own labelled record. What does NOT survive is a silent repoint, which
+would leave the P&L number looking like one continuous measurement of one strategy when it is two. Lane BV is
+gathering the facts (whether the operative tree can run the traders at all, and whether the two trees' state
+stores collide) that decide which of (a) or (b) is available.
+
+NO OTHER WORK WAS WARRANTED THIS WAKE, and saying so is the point: the floor is full, nothing finished, the
+disk is inside its thresholds, and the top signal is already owned by a lane with a precise brief. A wake that
+invented work to look busy would burn cadence without moving either completion condition.
