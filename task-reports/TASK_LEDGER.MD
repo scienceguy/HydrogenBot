@@ -2766,3 +2766,37 @@ AND THE REFUSALS ARE ACCUMULATING, which is what makes it worth the measurement 
 count has gone 3 -> 4 -> 5 across this session's passes, and each refused .zst stays on disk (correctly, since
 the drive's copy is the one that was verified) until a later pass re-ships it under a new key and deletes it.
 Five is small; the trend is the thing to watch.
+
+## 99. THE PUBLISHED PATTERN SAYS OUR MANIFEST KEY IS THE WEAK LINK, AND THE REFUSALS ARE WHAT A SIZE-BASED KEY LOOKS LIKE
+
+The dedup literature answers the question Lane DH is now measuring, and it points at our design rather than
+at retention. Every published content-addressed upload design keys on the CONTENT DIGEST - GitLab's ADR 008
+uses the sha256 of the blob as the storage key and treats it as collision-free with no secondary comparison;
+the NeoHaskell ADR keys dedup on (OwnerHash, ContentHash); the Files SDK leaves a pointer at the logical key
+and stores the body once at .dedup/<sha256>. And the designs that DO key on size are the ones that document
+its failure mode: CargoShip's incremental mode keys on "new or its size differs" and then has to fall back to
+reading the file and comparing the previous manifest's digest, because a same-size edit is exactly what a
+size key misses; its own doc names the hole ("an edit that keeps both size and modification time is caught"
+- by the fallback, not by the key).
+
+OUR KEY IS (local, snap_bytes) - a path plus a SIZE - and our roll mechanism makes a same-path same-size
+collision structurally possible: the recorder rolls a family, reopens the SAME path, and the next generation
+writes until IT hits the cap, so two generations of l2_kxbtc15m.jsonl can land on byte counts that coincide
+(or coincide after compression). That is precisely the shape of the five refusals: a 'verified' row for one
+generation and a local file that is the NEXT generation, whose bytes differ while the key does not. The
+exporter's own docstring even explains why size is in the key ("a recorder ROLLS a segment at ROLL_BYTES and
+reopens the SAME path: a path-only key marks the new generation done and skips it forever") - so size was
+added to make the key distinguish generations, and it distinguishes them only when the sizes differ.
+
+WHAT FOLLOWS, and it is now a specific change rather than a principle: key the manifest's done-set on the
+.zst's own digest (which the exporter already computes for every ship - it is the zst_sha256 field) instead of
+on (local, snap_bytes). That makes the key content-addressed, which is what every published design does, and
+it removes the collision class entirely rather than narrowing it. The cost is one hash per segment per pass,
+which the exporter already pays. Lane DH is measuring the five refusals to confirm this is their cause before
+the change is proposed, and the change is NOT made here: a key change to the idempotence set touches what
+gets shipped and what gets deleted, so it needs its cause established and its blast radius named first.
+
+AND THE SAME LITERATURE VALIDATES THE ALARM I ADDED IN 6e4e4e7 from the other direction: the two-phase
+lifecycle with the invariant "no row is READY until the object has been written and verified" is the published
+pattern, and its stated recovery for a crash after the PUT is "a sweeper" over the UPLOADING rows - which is
+what stale_uploading_rows() is.
