@@ -1973,3 +1973,44 @@ estimates based on an unobservable queue assumption", which is now the shape T17
 
 FAILOVER: the next search is issued on a different tool with a different phrasing rather than a retry,
 per the rule that a blocked or duplicate call moves to a different tool for a different query.
+
+## 64. RESEARCH ROUND SEARCH 4: THE FALSIFICATION AUDIT IS THE MISSING FIRST STAGE OF T17-08
+
+Search 4: arXiv 2604.15531, "Spurious Predictability in Financial Machine Learning" (Nikolopoulos,
+U. Peloponnese). The paper's premise is the one this repo has been losing money to: adaptive
+specification search generates statistically significant backtests even under martingale-difference
+nulls, so a walk-forward winner is not evidence of signal until the PIPELINE has been put on trial.
+The audit has two stages and the ordering is the point. Stage 1 runs the complete workflow - feature
+construction through portfolio mapping - against synthetic induced-null environments engineered to
+remove all mean structure while preserving the pipeline's mechanics: A white noise, B regime-switching
+volatility, C a microstructure placebo (Roll-style bid-ask bounce, deliberately NOT a martingale
+difference in observed returns), D one mean-zero factor plus noise, E GARCH(1,1) with zero conditional
+mean. A workflow that still prints a significant walk-forward winner there is falsified - the
+significance is leakage, selection or a timing error, not the market. Only survivors reach Stage 2.
+The scaling law is the part that should worry anyone who has tuned a strategy this session: at K=100
+noise predictors the mean optimized in-sample Z rises from 0.82 walk-forward to 2.79 in-sample
+(delta-Z 1.97), at K=1000 to 3.48 versus 0.80 - evidence inflated roughly fivefold purely by
+multiplicity, and false-walk-positive rates reaching 100% at K >= 200. Discretizing highly correlated
+predictions into trades multiplies the effective multiplicity by up to 2.68, which is precisely the
+move our signal-to-order path makes.
+
+WHAT THIS CHANGES IN T17-08, and it is a prerequisite rather than a refinement: our NO-only edge study
+measures a band on real data, but until the same workflow has been run against a martingale-difference
+null we cannot distinguish an edge from selection. The audit's Stage 1 is therefore a GATE on the study,
+not a follow-up: construct the null environments over our own recorded kalshi_depth data (resampled
+returns with the conditional mean destroyed, preserving vol and the bid-ask bounce), run the identical
+feature-and-bracket pipeline, and require it to produce no significant walk-forward winner before any
+claimed band is reported. The paper's own empirical case studies are the cautionary shape: of three
+workflows audited, one was a threshold artifact, one survived with a mild inflation factor of 1.16, and
+a volatility model landed within a rounding error of its strict walk-forward (ratio 1.006) - so the
+audit clears genuine findings too. It is not a device that only ever cries foul.
+
+AND IT COMBINES WITH THE ROUND'S FIRST TWO SEARCHES into a single method for the study: the FIFO paper
+says any maker fill number must be a two-sided band because queue position is unobserved; the
+look-ahead paper says cleanliness is certifiable only on a value-independent fragment; and this paper
+says the band itself is meaningless until the pipeline survives a null. A T17-08 report that carries a
+single fill number, or a point edge, or a clean verdict without the null pass, is now a report we know
+how to write incorrectly.
+
+LANDING: Stage-1 null environments over our recorded data become a named gate on T17-08, recorded here
+rather than silently assumed.
