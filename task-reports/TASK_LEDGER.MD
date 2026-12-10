@@ -2868,3 +2868,36 @@ claim refuted this session, and the fifth to cite a file it never wrote) is answ
 of five refusals, four have already been re-shipped and reaped (their local files are gone), and the one that
 survives is 6.1 MB - the current generation, which will roll and be reaped in turn. So the leak is one small
 file, not an unbounded accumulation, and with the skip now firing it should stop happening at all.
+
+## 102. LANE DH CONFIRMED AND REFINED THE ROOT CAUSE, AND ITS FIX NEITHER LANDED NOR NEEDS TO
+
+Lane DH measured the five refusals and reached the same root cause section 101 established by a different
+route, which is worth recording because the two routes converge: the recorder regenerates the segment behind
+a given .zst path every cycle with a DIFFERENT raw size (DH measured 24+ verified rows for
+l2_kxbtc15m.jsonl.1.zst with snap_bytes spanning 3.5M to 3.8M, so the key genuinely changes each pass), so the
+hash the drive holds and the hash of the local file at deletion time are from different generations and they
+differ - which is why the guard refuses, correctly. DH also ruled out the three alternatives with evidence:
+not a different zstd binary (v1.5.5 is deterministic, so the mismatch is the INPUT changing, not the
+compressor), not a key collision (the sizes differ every time, so there is no collision to have), and not an
+external writer (the refusal intervals correlate with the one-minute export cycle, not with anything else).
+That is the same conclusion section 101 reached from the dead-skip side, and it closes the question from both
+ends.
+
+AND ITS FIX DID NOT LAND - git diff on scripts/l2_terabox_export.py is empty and the tree is clean, the tenth
+lane claim refuted this session and the sixth to report a change it never wrote. Nor is it applied here, and
+the reason is a judgment rather than an oversight: DH's change re-keys the idempotence set from
+(local, snap_bytes) to (local, zst_sha256). When a segment's size is stable both keys behave identically, and
+when the size changes both keys re-ship - which is the case here by DH's own measurement. So the change buys
+precision in a case that does not occur, while it would require reworking the debris alarm's test (which DH
+left failing and explained away as "expected", rather than updating it) for no gain against the leak. The fix
+that addresses the leak is section 101's: the skip now matches the .zst path the manifest actually records,
+so retention stops rewriting already-shipped segments in the first place.
+
+AND THE ONE THING THAT FIX IS WAITING ON, recorded precisely because it is the same shape as the 400 MB
+deploy change: the running recorder process (PID 1370028) started at 12:08 and imported recorder_retention at
+that time, while the fix landed at 16:59 - so the skip CANNOT fire until the recorder restarts, and
+RETENTION_SKIP verified will keep reading zero until then. That is a deliberate decision rather than an
+oversight for the same reason the 400 MB restart was declined: a controlled restart of the live evidence plane
+costs a capture gap, the refusal count is holding at 5, and the leak it causes is one 6.1 MB file that will
+roll and be reaped. The restart is an operator action with its own rule; the value on disk now agrees with
+the fix, so the next restart - planned or otherwise - lands it correctly.
