@@ -1,0 +1,156 @@
+{
+  "seed": 42,
+  "n_environments": 5,
+  "total_samples": {
+    "BTC": 726507,
+    "ETH": 156869
+  },
+  "environments": {
+    "A_white_noise": {
+      "name": "white_noise",
+      "n": 726507,
+      "daily_sigma": 0.01259881576697424,
+      "t_statistic": -0.8851196919528685,
+      "hac_variance": 2.164841177235727e-10,
+      "newey_west_bandwidth": 28,
+      "mean_return": -1.302311941876812e-05,
+      "monte_carlo_null_quantile": 1.346596375304103,
+      "mc_draws": 10,
+      "verdict": "SURVIVED",
+      "inflation_metrics": {
+        "delta_z": 1.1418427367529635,
+        "z_is": -0.051813498613859504,
+        "z_wf": -1.193656235366823,
+        "bif": 0.9565926126143541,
+        "bif_stabilized": 0.9565926126143541
+      },
+      "lag1_autocovariance": 1.1768910887869995e-07
+    },
+    "B_markov_volatility": {
+      "name": "markov_volatility",
+      "n": 726507,
+      "low_regime_vol": 0.1,
+      "high_regime_vol": 0.30000000000000004,
+      "p11": 0.98,
+      "p22": 0.98,
+      "t_statistic": 0.6020398698772796,
+      "hac_variance": 6.906659613110892e-08,
+      "newey_west_bandwidth": 28,
+      "mean_return": 0.0001582192347372728,
+      "monte_carlo_null_quantile": 1.6245940675577106,
+      "mc_draws": 10,
+      "verdict": "SURVIVED",
+      "inflation_metrics": {
+        "delta_z": -0.6445625584479757,
+        "z_is": 0.10414542561454404,
+        "z_wf": 0.7487079840625198,
+        "bif": -0.8608998062910365,
+        "bif_stabilized": -0.8608998062910365
+      },
+      "lag1_autocovariance": 1.2837444992575932e-05
+    },
+    "C_friction_placebo": {
+      "name": "friction_placebo",
+      "n": 726507,
+      "theta": -0.5,
+      "sigma_eps": 0.01259881576697424,
+      "t_statistic": 1.0970109250356224,
+      "hac_variance": 6.184650624747914e-11,
+      "newey_west_bandwidth": 28,
+      "mean_return": 8.627173620353726e-06,
+      "monte_carlo_null_quantile": 0.6689653295634562,
+      "mc_draws": 10,
+      "verdict": "FALSIFIED",
+      "inflation_metrics": {
+        "delta_z": 0.22765311916312286,
+        "z_is": 0.48329731366254114,
+        "z_wf": 0.2556441944994183,
+        "bif": 0.4553062383262457,
+        "bif_stabilized": 0.4553062383262457
+      },
+      "lag1_autocovariance": -7.918418792759061e-05
+    },
+    "D_factor_noise": {
+      "name": "factor_noise",
+      "n": 726507,
+      "beta": 1.0,
+      "factor_vol": 0.01259881576697424,
+      "idio_vol": 0.00629940788348712,
+      "t_statistic": -0.745050572633122,
+      "hac_variance": 2.7196080418188077e-10,
+      "newey_west_bandwidth": 28,
+      "mean_return": -1.2286803455733855e-05,
+      "monte_carlo_null_quantile": 0.9164890374183204,
+      "mc_draws": 10,
+      "verdict": "SURVIVED",
+      "inflation_metrics": {
+        "delta_z": 3.2261061826838513,
+        "z_is": 1.0896716826421504,
+        "z_wf": -2.136434500041701,
+        "bif": 1.5100421672749065,
+        "bif_stabilized": 1.5100421672749065
+      },
+      "lag1_autocovariance": -9.562860173688669e-08
+    },
+    "E_garch11": {
+      "name": "garch11",
+      "n": 726507,
+      "alpha": 0.1,
+      "beta": 0.85,
+      "alpha_beta": 0.95,
+      "omega": 7.936507936507943e-06,
+      "t_statistic": -0.08667234206349086,
+      "hac_variance": 2.1880746422510834e-10,
+      "newey_west_bandwidth": 28,
+      "mean_return": -1.2820695891574116e-06,
+      "monte_carlo_null_quantile": 2.31214526759148,
+      "mc_draws": 10,
+      "verdict": "SURVIVED",
+      "inflation_metrics": {
+        "delta_z": -0.0010193716627750204,
+        "z_is": -0.061719450994818265,
+        "z_wf": -0.060700079332043244,
+        "bif": -0.002038743325550041,
+        "bif_stabilized": -0.002038743325550041
+      },
+      "lag1_autocovariance": 5.6071895951303686e-08
+    }
+  },
+  "verdicts": {
+    "A_white_noise": {
+      "observed_t": -0.8851196919528685,
+      "null_quantile": 1.346596375304103,
+      "bonferroni_threshold": 0.99,
+      "mc_draws": 10,
+      "verdict": "SURVIVED"
+    },
+    "B_markov_volatility": {
+      "observed_t": 0.6020398698772796,
+      "null_quantile": 1.6245940675577106,
+      "bonferroni_threshold": 0.99,
+      "mc_draws": 10,
+      "verdict": "SURVIVED"
+    },
+    "C_friction_placebo": {
+      "observed_t": 1.0970109250356224,
+      "null_quantile": 0.6689653295634562,
+      "bonferroni_threshold": 0.99,
+      "mc_draws": 10,
+      "verdict": "FALSIFIED"
+    },
+    "D_factor_noise": {
+      "observed_t": -0.745050572633122,
+      "null_quantile": 0.9164890374183204,
+      "bonferroni_threshold": 0.99,
+      "mc_draws": 10,
+      "verdict": "SURVIVED"
+    },
+    "E_garch11": {
+      "observed_t": -0.08667234206349086,
+      "null_quantile": 2.31214526759148,
+      "bonferroni_threshold": 0.99,
+      "mc_draws": 10,
+      "verdict": "SURVIVED"
+    }
+  }
+}
