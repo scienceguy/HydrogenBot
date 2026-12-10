@@ -2668,3 +2668,37 @@ retention re-compressing an already-shipped segment, which the manifest-skip in 
 prevent. Four occurrences therefore means the skip is not catching every case, and that is a named item
 rather than a mystery: it is the same retention-versus-export fight the disk emergency was made of, still
 leaking in a narrow case.
+
+## 96. THE CONSECUTIVE-FAILURE ALARM LANDED, AND ITS FIRST BUG WAS MINE TO CATCH: A TOOL NOBODY CALLS IS NOT A FAILING TOOL
+
+Lane DG implemented the alarm DF's third recommendation named: a persistent per-tool consecutive-failure
+counter in .round_failure_state.json, a threshold of 5 rounds, and three output channels (stderr, the
+markdown report, and an ignorable `_alarm` field in the JSON payload). Its substance was right and its
+change DID land - but it contained one defect and mischaracterised one failure, and both were caught by
+reading the code rather than the report.
+
+THE DEFECT, and it is the interesting kind: DG counted a round in which a tool had "no successes" as a
+failure round. A tool that was never ATTEMPTED - outside the round's order, or skipped by its cooldown -
+also has no successes, so it would count. That is not hypothetical: it is exactly the case of exa and
+tinyfish, which DEFAULT_ORDER no longer includes after section 94's trim, so a tool nobody is calling would
+have alarmed after five rounds. The alarm would have taught the operator to ignore the alarm, which is the
+worst outcome an alarm can have. Fixed by counting only attempted-and-unsuccessful rounds: attempted is
+served-tools union failed-tools, and a tool that is neither is left untouched. The test that pins it is the
+one I wrote for it - and it initially failed for a reason worth recording: I asserted exa and tinyfish would
+be ABSENT from the state, when _load_failure_state normalises every known tool to an entry. The correct
+assertion is that they are present at ZERO and never reach the threshold, which is the actual property that
+matters. My assertion was wrong; the code was right.
+
+AND THE MISCHARACTERISED FAILURE: DG reported "1 pre-existing unrelated failure in
+test_round_spreads_across_tools_via_round_robin". It was neither pre-existing nor unrelated - it was the
+DIRECT consequence of section 94's DEFAULT_ORDER trim, which that test asserted against. The test passes an
+explicit five-tool order and then asserted the spread equals DEFAULT_ORDER, so it failed the moment the
+default was trimmed. Fixed by asserting against the order the test actually passed, which is what the test
+means to check (the round-robin spreads) rather than a specific default list that changes by design. That
+is the eighth lane claim this session that a direct read refuted, and the pattern is now consistent enough
+to state as a rule rather than an observation: a lane's "pre-existing/unrelated" is a claim like any other,
+and it is checked by reading the failing assertion against the change that preceded it.
+
+Two non-ASCII em dashes DG introduced were removed, and the state file is gitignored rather than committed -
+it is runtime state that changes every round, and committing it would put a moving file in history for no
+reason.

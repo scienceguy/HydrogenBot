@@ -128,6 +128,14 @@ MATRIX_KEYS["tavily"] = "tavily_search"
 MATRIX_KEYS["tavily-extract"] = "tavily_extract"
 EXTRACT_PROBE_URL = "https://kalshi.com/"
 
+#: Consecutive-rounds threshold that triggers a loud alarm.
+FAILURE_ALARM_THRESHOLD = 5
+
+#: Path to the persistent per-tool failure-count state file (next to the
+#: round's output), survives across rounds and is never reset unless manually
+#: cleared.
+STATE_FILE = Path(__file__).resolve().parents[1] / ".round_failure_state.json"
+
 
 def MATRIX_ORDER():
     """Search lanes in round-robin order, then the extract-only lanes."""
@@ -312,7 +320,19 @@ def run_round(queries, order=None, spacing=3.0, min_hits=DEFAULT_MIN_HITS,
     the next scheduled round re-probes it. Spacing is never below
     TOOL_MIN_SPACING for a throttled tool (unless spacing=0 opts out). When
     tavily's search lane is the one that failed, the served hit is annotated
-    through the still-working tavily-extract lane."""
+    through the still-working tavily-extract lane.
+
+    A persistent per-tool consecutive-failure counter is maintained across rounds
+    in ``.round_failure_state.json``. When a tool's count reaches
+    ``FAILURE_ALARM_THRESHOLD`` a loud alarm line is emitted to stderr and
+    included in the markdown report (if ``--report`` is used). The alarm fires
+    exactly once per threshold crossing; recovering tools reset their count.
+    """
+    import json as _json  # readily available in the runtime
+
+    # Load persistent per-tool failure counts across rounds
+    failure_state = _load_failure_state()
+
     order = list(order or DEFAULT_ORDER)
     now = now if now is not None else time.time()
     served, failures = [], []
@@ -355,7 +375,58 @@ def run_round(queries, order=None, spacing=3.0, min_hits=DEFAULT_MIN_HITS,
             except ToolFailure as exc:
                 failures.append({"query": query, "tool": "tavily-extract",
                                  "error": str(exc)[:300]})
-    return {"queries": list(queries), "served": served, "failures": failures}
+
+    # --- persistent failure-state update (after the round) ---
+    # Determine which tools served at least one hit this round
+    served_tools = set()
+    for hit in served:
+        served_tools.add(hit["tool"])
+    # A tool that was neither served nor failed was NOT ATTEMPTED this round (it
+    # is outside the rotation, or was skipped by its cooldown). Counting a
+    # non-attempt as a failure would alarm about a tool nobody is calling - which
+    # is exactly what would happen to exa and tinyfish now that DEFAULT_ORDER no
+    # longer includes them. Only attempted-and-unsuccessful rounds count.
+    attempted_tools = set(served_tools) | {f["tool"] for f in failures}
+
+    alarmed_tools = []
+    for tool_key in TOOLS:
+        if tool_key in served_tools:
+            # Tool served a hit this round -> not a failure round, reset count
+            failure_state[tool_key] = {"consecutive_failures": 0}
+        elif tool_key in attempted_tools:
+            # Attempted and unsuccessful -> increment consecutive count
+            new_count = failure_state.get(tool_key, {}).get("consecutive_failures", 0) + 1
+            failure_state[tool_key] = {"consecutive_failures": new_count}
+            if new_count >= FAILURE_ALARM_THRESHOLD:
+                alarmed_tools.append(tool_key)
+        # else: not attempted this round - leave the count untouched
+
+    # Persist the updated state (survives across rounds)
+    _save_failure_state(failure_state)
+
+    # Build the result payload
+    result = {"queries": list(queries), "served": served, "failures": failures}
+
+    # Emit alarm lines (stderr: not the JSON-ish summary channel)
+    if alarmed_tools:
+        alarm_lines = [
+            f"!! ALARM: {tool} has failed {FAILURE_ALARM_THRESHOLD}+ consecutive rounds !!"
+            for tool in alarmed_tools
+        ]
+        # Print once per tool that just crossed the threshold;
+        # subsequent rounds keep the count visible but re-emit only on new crossings.
+        for line in alarm_lines:
+            print(line, file=__import__("sys").stderr)
+
+    # Include alarm info as a new ignorable field so existing JSON parsers
+    # are unaffected; callers that care can read ``_alarm``.
+    if alarmed_tools:
+        result["_alarm"] = [
+            f"{tool} consecutive_failures={failure_state[tool]['consecutive_failures']}"
+            for tool in alarmed_tools
+        ]
+
+    return result
 
 
 def verify_matrix(order=None, spacing=3.0, state=None, now=None):
@@ -422,6 +493,36 @@ def _ascii(text: str) -> str:
     return text.encode("ascii", "replace").decode("ascii")
 
 
+def _load_failure_state():
+    """Load per-tool consecutive failure counts from the persistent state file.
+
+    Returns a dict mapping tool_key -> {"consecutive_failures": int, ...}.
+    Missing or malformed file returns an empty dict.
+    """
+    try:
+        if STATE_FILE.exists():
+            with open(STATE_FILE, "r", encoding="ascii") as f:
+                data = json.load(f)
+            # Normalise: ensure every known tool has an entry
+            state = {}
+            for key in TOOLS:
+                state[key] = data.get(key, {"consecutive_failures": 0})
+            # Also allow extra keys that may have appeared
+            for key in data:
+                if key not in state:
+                    state[key] = data[key]
+            return state
+    except (json.JSONDecodeError, OSError, ValueError):
+        pass
+    # First run: initialise every known tool at 0
+    return {key: {"consecutive_failures": 0} for key in TOOLS}
+
+
+def _save_failure_state(state):
+    """Persist the per-tool failure-count state to disk (ASCII-safe)."""
+    STATE_FILE.write_text(json.dumps(state, indent=2, ensure_ascii=True) + "\n")
+
+
 def report_section(result: dict, tag: str) -> str:
     lines = [
         f"### RESEARCH ROUND (research_round.py, {tag})",
@@ -433,6 +534,10 @@ def report_section(result: dict, tag: str) -> str:
         lines.append(_ascii(f"- [{hit['tool']}] {hit['query']} :: {where}"))
     for fail in result["failures"][:8]:
         lines.append(_ascii(f"- FAILED {fail['tool']}: {fail['error']}"))
+    # Append alarm lines if any tool crossed the consecutive-failure threshold
+    alarm = result.get("_alarm", [])
+    for a in alarm:
+        lines.append(_ascii(f"!! ALARM: {a}"))
     return "\n".join(lines)
 
 

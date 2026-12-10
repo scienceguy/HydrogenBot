@@ -185,3 +185,4 @@ wt_probe*.txt
 sweep_alpha_results.json
 artifacts/
 .mempalace_memory/
+.round_failure_state.json

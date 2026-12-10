@@ -66,15 +66,19 @@ def test_round_spreads_across_tools_via_round_robin():
 
     orig = rr.search_hits
     rr.search_hits = fake_hits
+    # The order is passed explicitly, so the assertion is against the order
+    # GIVEN, not against DEFAULT_ORDER: the default was trimmed on 2026-12-10
+    # (exa and tinyfish are unavailable-in-this-environment and were wasting a
+    # round slot), and a test that asserts the default list would fail on every
+    # deliberate change to it while proving nothing about the round-robin.
+    order = ["exa", "tavily", "tinyfish", "arctic-shift", "duckduckgo"]
     try:
-        rr.run_round([f"q{i}" for i in range(10)],
-                     order=["exa", "tavily", "tinyfish", "arctic-shift", "duckduckgo"],
-                     spacing=0)
+        rr.run_round([f"q{i}" for i in range(10)], order=order, spacing=0)
     finally:
         rr.search_hits = orig
 
     # each of the 5 tools served 2 of the 10 queries
-    assert sorted(set(seen)) == sorted(rr.DEFAULT_ORDER)
+    assert sorted(set(seen)) == sorted(order)
     assert all(seen.count(t) == 2 for t in set(seen))
 
 
@@ -227,3 +231,38 @@ def test_verify_matrix_carries_measured_health(monkeypatch):
     assert entries["tavily"]["measured"]["status"] == "QUOTA-DEAD"
     assert entries["tavily-extract"]["measured"]["fallback_for"] == "tavily_search"
     assert matrix["failed"] == 0
+
+def test_a_tool_that_is_not_attempted_does_not_alarm(tmp_path, monkeypatch):
+    """A tool outside the round's order is not ATTEMPTED, so it must not
+    accumulate consecutive failures: otherwise a tool nobody calls alarms after
+    N rounds, which is exactly what would happen to exa/tinyfish now that
+    DEFAULT_ORDER no longer includes them."""
+    state = tmp_path / "state.json"
+    monkeypatch.setattr(rr, "STATE_FILE", state)
+
+    def fake_hits(tool, query, timeout=60, state=None, now=None):
+        # only tavily serves; the others fail the way the code signals it, so a
+        # tool that was never ATTEMPTED is distinguishable from one attempted
+        # and failed
+        if tool == "tavily":
+            return [{"query": query, "tool": tool, "title": "t",
+                     "url": "u", "snippet": "s"}]
+        raise rr.ToolFailure("%s unavailable in this environment" % tool)
+
+    monkeypatch.setattr(rr, "search_hits", fake_hits)
+    # 6 rounds x 3 queries: the round-robin advances per query, so all three
+    # tools in the order are attempted every round; only tavily serves.
+    for _ in range(6):
+        rr.run_round(["q1", "q2", "q3"],
+                     order=["tavily", "arctic-shift", "duckduckgo"], spacing=0)
+    saved = json.loads(state.read_text())
+    # tavily served every round -> reset; the others were attempted and failed
+    assert saved["tavily"]["consecutive_failures"] == 0
+    assert saved["arctic-shift"]["consecutive_failures"] >= 5
+    assert saved["duckduckgo"]["consecutive_failures"] >= 5
+    # exa/tinyfish were never in the order: _load_failure_state normalises every
+    # known tool to an entry, so they ARE present - but at zero, never
+    # incremented, because a tool nobody attempts is not a failing tool. A tool
+    # nobody calls must never reach the alarm threshold.
+    assert saved["exa"]["consecutive_failures"] == 0, saved
+    assert saved["tinyfish"]["consecutive_failures"] == 0, saved
