@@ -203,8 +203,16 @@ def test_event_id_is_unique_so_replay_cannot_double_insert(tmp_path):
                                    "kalshi", "dry", "evt-dup")
     second = db.insert_outbox_event("settlement", '{"pnl": 1}', "normal",
                                     "kalshi", "dry", "evt-dup")
+    # UNIQUE(event_id) no longer silently drops the replay — instead the
+    # existing rowid is returned so the event stays durably recorded.
+    # The event IS durable: both inserts succeed (the second returns the
+    # existing rowid), and only one row exists in the DB.
     assert first is not None
-    assert second is None  # UNIQUE(event_id) rejects the replay
+    assert second is not None  # duplicate event_id: returns existing rowid
+    # Verify only one row exists with this event_id (no duplicate rows)
+    rows = db.get_pending_outbox_events(limit=100)
+    dup_rows = [r for r in rows if r["event_id"] == "evt-dup"]
+    assert len(dup_rows) == 1  # single durable row, not doubled
 
 
 # ── backoff with jitter ──────────────────────────────────────────────────

@@ -1043,6 +1043,34 @@ class LocalDB:
                       mode, webhook_path))
                 conn.commit()
                 return cur.lastrowid
+            except sqlite3.IntegrityError as e:
+                # UNIQUE constraint on event_id fired. This can happen on
+                # replay/reset when the same event_id is reused. Query for
+                # the existing row and return its rowid so the caller can
+                # continue (e.g. mark it sent). For genuine constraint
+                # violations that are not duplicate-key, re-raise.
+                #
+                # The event_outbox table has event_id TEXT NOT NULL UNIQUE
+                # (schema line 272). If this is a duplicate-key error, return
+                # the existing rowid so the event is still durably recorded.
+                try:
+                    row = conn.execute(
+                        "SELECT id FROM event_outbox WHERE event_id = ?",
+                        (event_id,),
+                    ).fetchone()
+                    if row:
+                        log.debug(
+                            "insert_outbox_event: duplicate event_id %s, "
+                            "returning existing rowid %s",
+                            event_id, row[0],
+                        )
+                        return row[0]
+                    # No existing row — this is a genuine constraint violation
+                    # that is not a duplicate key; re-raise.
+                    raise
+                except sqlite3.IntegrityError:
+                    # Still an IntegrityError after the SELECT — re-raise.
+                    raise
             except Exception as e:
                 log.warning("insert_outbox_event(%s) error: %s", event_type, e)
                 return None
@@ -2233,6 +2261,12 @@ class LocalDB:
                 except Exception as e:
                     log.warning("record_alert_sent(%s) update error: %s", job_name, e)
                     return False
+            except sqlite3.OperationalError as e:
+                # loud failure: DB is locked, readonly, or other operational
+                # problem. Do NOT silently return False (which the caller would
+                # interpret as a dedup hit and permanently suppress the alert).
+                # Re-raise so the caller can distinguish this from a dedup.
+                raise
             except Exception as e:
                 log.warning("record_alert_sent(%s) error: %s", job_name, e)
                 return False
@@ -2253,7 +2287,13 @@ class LocalDB:
                 return False
 
     def maybe_prune(self) -> None:
-        """Hourly retention prune; never raises into the caller."""
+        """Hourly retention prune.
+
+        prune_control_tables() may raise if the DB is unavailable or I/O
+        errors occur.  The error is logged at ERROR level (loud failure)
+        rather than silently returning zeros — the caller must be aware
+        that the prune did not run.
+        """
         now = time.time()
         if now - getattr(self, "_last_prune_at", 0.0) < _PRUNE_EVERY_S:
             return
@@ -2265,9 +2305,9 @@ class LocalDB:
                 inbox_keep_days=config.RETENTION_BUS_INBOX_DAYS,
                 outbox_keep_days=config.RETENTION_EVENT_OUTBOX_DAYS,
                 alert_keep_days=config.RETENTION_ALERT_HISTORY_DAYS,
-            )  # reviewed: explicit config defaults (was hardcoded 7/28)
+            )
         except Exception as e:
-            log.warning("prune_control_tables error: %s", e)
+            log.error("prune_control_tables error: %s - prune did NOT run", e)
 
     def prune_control_tables(self,
                              latency_keep_days: int = config.RETENTION_LATENCY_MEASUREMENTS_DAYS,
@@ -2355,11 +2395,8 @@ class LocalDB:
                         "quarantine_deleted": quarantine_deleted,
                         "tick_deleted": tick_deleted}
             except Exception as e:
-                log.warning("prune_control_tables error: %s", e)
-                return {"latency_deleted": 0, "pending_deleted": 0,
-                        "inbox_deleted": 0, "pending_abandoned": 0,
-                        "control_deleted": 0, "outbox_deleted": 0,
-                        "alert_deleted": 0, "quarantine_deleted": 0, "tick_deleted": 0}
+                log.error("prune_control_tables error: %s", e)
+                raise
 
     def get_latency_stats(self, stage: Optional[str] = None,
                           limit: int = 1000) -> List[Dict[str, Any]]:

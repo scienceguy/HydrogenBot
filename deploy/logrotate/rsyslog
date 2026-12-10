@@ -1,0 +1,48 @@
+# Rsyslog's own rotation, bounded by SIZE as well as time - deployed to
+# /etc/logrotate.d/rsyslog on 2026-12-10.
+#
+# WHY THIS FILE EXISTS: systemd services' stdout/stderr reach /var/log/syslog
+# through the journal, and our own Python processes are ~94% of that volume
+# (measured over a 50,000-line window on 2026-12-10: 47,191 lines tagged
+# "python:", 15,904 of them at error level). rsyslog's shipped default is
+# `weekly` + `rotate 4`, which let /var/log/syslog reach 433 MB with a 499 MB
+# .1 beside it - 933 MB on a volume that came within 1.5 GiB of full twice in
+# one session.
+#
+# `daily` + `maxsize 20M`: rotation fires on the daily tick OR at 20 MB,
+# whichever comes first, so the pair is bounded near ~20 MB live plus 4 rotated
+# generations regardless of how fast our own logging grows. rsyslog's own
+# postrotate HUP reload is kept - it is the correct reload for a daemon holding
+# the descriptor, and copytruncate would race a fast writer.
+#
+# DO NOT put copytruncate here: rsyslogd holds the file open and reopens on HUP,
+# so truncating under it silently loses whatever it buffers in between.
+#
+# The global `su root adm` comes from /etc/logrotate.conf; without it logrotate
+# refuses /var/log files on this host ("parent directory has insecure
+# permissions"). Do not drop it.
+#
+# This is the SYMPTOM bound. The cause is our own log volume, which is a
+# separate signal: 15,904 error lines per 50,000, dominated by SQLite write
+# failures (readonly database, database is locked, UNIQUE constraint failed)
+# in the outbox/alert path and prune_control_tables. Rotating faster hides that
+# volume; it does not fix it.
+/var/log/syslog
+/var/log/mail.log
+/var/log/kern.log
+/var/log/auth.log
+/var/log/user.log
+/var/log/cron.log
+{
+	daily
+	maxsize 20M
+	rotate 4
+	missingok
+	notifempty
+	compress
+	delaycompress
+	sharedscripts
+	postrotate
+		/usr/lib/rsyslog/rsyslog-rotate
+	endscript
+}

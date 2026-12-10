@@ -19,6 +19,7 @@ Per-job timeouts are configurable via SUPERBOT_JOB_TIMEOUT_SECONDS (default
 import hashlib
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import time
@@ -331,8 +332,23 @@ def run_due(now_s: float = 0.0, runner=run_job, outcomes=None) -> list:
         # Try to record - if already sent (returns False), skip
         # Use a small summary payload, not the full result
         summary_payload = _alert_summary(name, result, alert_type)
-        if not db.record_alert_sent(name, alert_key, alert_type, summary_payload):
-            # Already sent recently — skip
+        try:
+            sent = db.record_alert_sent(name, alert_key, alert_type, summary_payload)
+        except sqlite3.OperationalError as e:
+            # DB write failure (e.g. readonly database): this is NOT a dedup
+            # hit; the alert was not durably recorded. Record the failure as
+            # this job's outcome row - the module's own reporting convention is
+            # the outcomes list and the one JSON object main() prints, there is
+            # no logger here - and let the next cycle retry rather than
+            # permanently suppressing the alert.
+            if outcomes is not None:
+                outcomes.append({
+                    "job": name, "alert": True, "failed": 1,
+                    "error": "alert_not_durably_recorded: %r" % (str(e)[:120],),
+                })
+            continue
+        if not sent:
+            # Already sent recently - skip
             continue
 
         # Build event payload
