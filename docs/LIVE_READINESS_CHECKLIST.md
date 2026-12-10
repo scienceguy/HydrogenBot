@@ -101,11 +101,11 @@ ALL AGENT_TASKSv15 pillars (T15-60 through T15-71) **COMPLETE**
   - [x] `python -c "from n8n_client import n8n_health_check; print(n8n_health_check())"` → `True` (verified 2026-12-06: n8n_health_check() returned True via the monitor webhook, ack-only)
   <!-- stale: these lowercase names do not exist at HEAD; equivalents are active - HydrogenBot Control/Monitor/Trade/Backtest/Data Collect/Coordinate (n8n list, 31 active); D2 route defects still open -->
   - [ ] Workflows active: `superbot-trade`, `superbot-monitor`, `superbot-control`, `superbot-backtest`, `superbot-collect`, `superbot-coordinate`
-<!-- stale: the mempalace-mcp system unit is inactive; the bridge runs as the user unit mempalace-hub.service (active 2026-12-06); T17-62 open -->
-- [ ] **MemPalace bridge** running (systemd: `mempalace-mcp.service`)
+<!-- CORRECTED 2026-12-10: the mempalace-mcp SYSTEM unit is inactive; the bridge runs as the USER unit mempalace-hub.service. That box name was wrong, not the bridge. -->
+- [x] **MemPalace bridge** running (user unit: `mempalace-hub.service`) (verified 2026-12-10: `systemctl --user is-active mempalace-hub.service` -> `active`, MainPID 1192237; `curl http://127.0.0.1:8765/healthz` -> `ok`; `mempalace status` -> 149,836 drawers readable)
   - [x] Shared palace at `/var/lib/superbot/mempalace` (group `superbot`, mode 2775) (verified 2026-12-06: `stat` -> mode 2775, owner root:superbot)
-  <!-- stale: status() at HEAD publishes an event (mempalace_bridge.py:219), it is no longer a health read -->
-  - [ ] `python -c "from mempalace_bridge import get_default_bridge; from agent_identity import CODING_AGENT; b=get_default_bridge(CODING_AGENT); print(b.status())"`
+  <!-- the OLD command was mutating and was replaced: status() at HEAD publishes an event (mempalace_bridge.py:219), so it is a WRITE, not a health read - it cannot be a readiness check. The non-mutating equivalent is below. The "401 on /mcp" recorded on 2026-12-06 does not reproduce: a plain GET to /mcp returns 404 (the MCP endpoint takes POST), and the health read that does work is /healthz. -->
+  - [x] `curl -s http://127.0.0.1:8765/healthz` -> `ok` (verified 2026-12-10, non-mutating; replaces the mutating `b.status()` command above)
 - [x] **Local DB** at `$SUPERBOT_LOCAL_DB_PATH` (default `~/.superbot/superbot.db`) (verified 2026-12-06: the kalshi-dry unit env pins /var/lib/hydrogenbot/kalshi_local_dry.db; file present with 21 tables)
   <!-- stale: table count is now 21, not 18 -->
   - [x] 18 tables present, `maybe_prune()` runs hourly (verified 2026-12-06: maybe_prune() is called at local_db.py:2189 and defined at 2255 as the hourly prune)
