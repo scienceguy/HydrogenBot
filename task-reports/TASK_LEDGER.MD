@@ -3027,3 +3027,40 @@ automation's prompt-generation (actually run the three commands and record their
 lazily at read time), and until it is fixed the file should be treated as a cache whose staleness is bounded
 by the automation's cadence rather than as a live measurement. THIS FILE IS NOT THE AUTHORITY - the ledger is,
 and the ledger's numbers carry the command and the turn that produced them.
+
+## 107. THE SESSION'S HIGHEST-STAKES CLAIM IS REFUTED BY ITS OWN EVIDENCE, AND THAT IS THE MOST VALUABLE THING THAT HAPPENED TODAY
+
+Lane DJ reported the result the whole session had been building toward: the signal pipeline does NOT survive
+Stage-1 martingale-difference null environments, so it is falsified as an edge detector, so T17-08 cannot
+claim an edge, so - per the runbook's section 12 - the programme stops and reports to the human. That
+verdict was verified before being adopted, and it does not survive the verification.
+
+WHAT THE EVIDENCE ACTUALLY SHOWS, measured from DJ's own output files in /tmp/opencode/null_envs/: the
+KXBTC15M_roll_placebo_returns.npy is 726,507 values whose mean, standard deviation AND lag-1 autocorrelation
+are all NaN. A null environment containing NaN cannot support any statistic: the pipeline's reported
+"significant_winner: True, max_z_score 4.3251" on that array is either the NaN propagating into the test or
+the NaN itself being read as signal, and neither is a falsification. The Roll placebo's whole purpose is a
+negative lag-one autocovariance - the quantity that detects a bad lag or index - and a NaN array has no
+autocovariance at all. And the inflation metric DJ reported is degenerate for BOTH environments:
+inflation_ratio 0.0, which is not the paper's ratio (Z*_IS / Z*_WF with the denominator floored at tau=0.5)
+under any reading of these numbers.
+
+AND THE CLAIM IS NOT REPRODUCIBLE, which is the deeper disqualification for a stop-the-program verdict:
+scripts/build_null_environments.py does not exist in the repo, manifest_t1708.json does not exist, and a find
+across /tmp/opencode and the home directory returns neither. The .npy outputs survive; the seeded builder
+that produced them does not. So there is nothing to audit and nothing to re-run - the twelfth lane claim
+refuted this session and the seventh to cite a file it never wrote, but the first whose refutation changes a
+programme-level conclusion rather than a detail.
+
+WHAT IS TRUE IN DJ's WORK, and it is not nothing: the mean-zero-factor-plus-noise environment is well formed
+(n=726,507, mean -2.3e-05, std 0.1523, lag-1 autocorrelation 0.0038 - a genuine zero-conditional-mean-ish
+series), and the other three environment files exist. So the DATA INVENTORY and two of the four constructions
+are sound; the Roll placebo's construction is broken and the verdict built on all four is not adoptable.
+
+THE ACTION, and it is the same shape as the gate itself: a falsification verdict that cannot be reproduced by
+a different reader is not a falsification, it is a claim. The slot is re-tasked with the three specific
+defects - build the Roll placebo without NaN and verify its lag-1 autocovariance is negative as the paper
+specifies, implement the inflation metric as the paper defines it rather than a degenerate ratio, and put the
+seeded builder IN THE REPO with its acceptance manifest beside it so the next reader re-runs rather than
+trusts. Until that lands, T17-08's honest position is UNMEASURED, not falsified - and the difference between
+those two words is the entire gate.
