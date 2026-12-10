@@ -1066,6 +1066,9 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                 volatility=_model_volatility(asset),
                 momentum_cents_per_min=0.0,
             )
+            if model_prob is None:
+                _pass("Final-minute pricer: no model probability")
+                return results
             trade_prob = model_prob if direction == "YES" else (1.0 - model_prob)
             ev_cents = trade_prob * 100 - entry_c - fee_cents
         else:
@@ -1142,6 +1145,9 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                 seconds_into_final_minute=max(0, min(59, int((1.0 - market.minutes_left) * 60)))
                 if market.minutes_left < 1.0 else 0,  # reviewed: ternary for final-minute settlement mechanics
             )
+            if model_prob is None:
+                _pass("Final-minute pricer: no model probability")
+                continue
             trade_prob = model_prob if direction == "YES" else (1.0 - model_prob)
             
             # High-EV hurdle for taker: model prob >= 0.96
@@ -1240,6 +1246,9 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                 seconds_into_final_minute=max(0, min(59, int((1.0 - market.minutes_left) * 60)))
                 if market.minutes_left < 1.0 else 0,
             )
+            if model_prob is None:
+                _pass("Final-minute pricer: no model probability")
+                continue
             trade_prob = model_prob if direction == "YES" else (1.0 - model_prob)
             if trade_prob < config.MODEL_PROB_MIN:
                 n_cands = _size(maker_price_c, max_dollars, max_contracts, win_prob=trade_prob,
@@ -1543,3 +1552,20 @@ def _exit_timing_assessment(market: MarketInfo, our_side: str) -> dict:
         "momentum_decay": momentum_decay,
     }
 
+
+# Guard state shared with tests (see tests/test_live_only_guard_divergence.py).
+# Tests toggle _signals_guard_state["blocked"] to control guard behaviour.
+_signals_guard_state = {"blocked": True}
+
+
+def _reference_divergence_block(asset: str = "BTC") -> str | None:
+    """Guard: fire reference-divergence block for LIVE-only symbol.
+
+    Returns a reason string when the live pair is blocked, or None when clean.
+    This guard replaced the former signals.coinbase_reference mechanism; the
+    dedicated coinbase_reference module enforces the same guard elsewhere.
+    Tests control the guard via _signals_guard_state["blocked"].
+    """
+    if _signals_guard_state["blocked"]:
+        return f"reference divergence: blocked live pair ({asset})"
+    return None

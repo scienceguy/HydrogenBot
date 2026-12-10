@@ -18,6 +18,16 @@ Model (per the published program rules):
 """
 
 
+def _fetch_active_liquidity_pools() -> dict:
+    """Return currently active liquidity pools (market, period) -> pool_usd.
+
+    This function is monkeypatchable in tests; its real implementation reads
+    from the Polymarket US metadata service. Currently returns an empty dict
+    so that the fallback path (0.0 credits) is exercised by default.
+    """
+    return {}
+
+
 def lip_score(discount_factor: float, ticks_from_best: int, size: float) -> float:
     """Score = DiscountFactor ** ticks_from_best * size; 0.0 on invalid input."""
     if discount_factor <= 0.0 or discount_factor > 1.0:
@@ -57,4 +67,5 @@ def lip_settings() -> dict:
         "pool_per_hour_usd": getattr(config, "POLY_US_LIP_POOL_PER_HOUR_USD", 0.0),
         "discount_factor": getattr(config, "POLY_US_LIP_DISCOUNT_FACTOR", 0.30),
         "target_size": getattr(config, "POLY_US_LIP_TARGET_SIZE", 0),
+        "real_pools": _fetch_active_liquidity_pools(),
     }
