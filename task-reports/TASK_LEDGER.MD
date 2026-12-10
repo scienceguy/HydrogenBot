@@ -2800,3 +2800,32 @@ AND THE SAME LITERATURE VALIDATES THE ALARM I ADDED IN 6e4e4e7 from the other di
 lifecycle with the invariant "no row is READY until the object has been written and verified" is the published
 pattern, and its stated recovery for a crash after the PUT is "a sweeper" over the UPLOADING rows - which is
 what stale_uploading_rows() is.
+
+## 100. WAKE RECORD: NO RESUME WARRANTED - THE FLOOR IS FULL, THE DISK IS INSIDE THRESHOLDS, AND THIS WAKE'S TWO SEARCHES MOVED THE OPEN QUESTION FROM MYSTERY TO MECHANISM
+
+CENSUS: three lanes of mine live on disjoint named signals - DH the five refusals' root cause, DI the refusal
+leak's bound, DB the credential chain. No slot was idle, so no re-task was due and nothing finished
+unswept.
+
+DISK: 14G free / 87% used - inside both thresholds, so the disk did not govern this wake. The plane reads
+1.2G, which is inside DE's measured sawtooth band (0.948-1.576 GB), and the manifest's statuses have risen
+exactly as the working chain should show them: uploading 64, verified 64, local_deleted 59, and
+local_delete_skipped holding at 5 since the alarm was added.
+
+HEAD: e999646, local and remote main equal, tree clean but for the untracked continuity prompt.
+
+THE ROUND'S LANDINGS, both of which moved the open question from mystery to mechanism rather than adding a
+citation. The zstd determinism guarantee refuted MY OWN recorded cause for the five refusals: re-compressing
+the same input with the same version and level produces byte-identical output, so "retention re-compressed
+it" would have matched the shipped hash and the guard would have proceeded. The bytes genuinely changed, and
+the cause is now unknown and measurable rather than confidently wrong - which matters more than being right,
+because a wrong cause sends the next investigator down the wrong path. And the dedup literature named the
+likely mechanism: every published content-addressed design keys on the CONTENT DIGEST, while ours keys on
+(local, snap_bytes) - a path plus a SIZE - and our roll mechanism makes a same-path same-size collision
+structurally possible, which is exactly the shape of a 'verified' row for one generation sitting against a
+local file that is the next.
+
+WHAT WAS NOT DONE, and why: the key change is deliberately NOT made here. It touches what gets shipped and
+what gets deleted, so DH's measurement of the actual five refusals comes first, and the change then needs its
+blast radius named. No readiness box was ticked (the credential boxes need an operator-run HMAC probe), and
+NO RESUME WARRANTED.
