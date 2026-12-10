@@ -1844,3 +1844,42 @@ WHAT THIS SETTLES: the 400 MB the operator means is the per-file roll threshold 
 compaction trigger. Both are recorded here so the two are never conflated again - the conflation is what
 made this session's disk diagnosis slow, because a warning about the volume kept being read as the rule
 that governs compaction.
+
+## 60. THE 300-VS-400 CONTRADICTION IS RESOLVED IN FAVOUR OF THE NEWER DIRECTIVE, AND THE LANDS RECLAIM FOUND A DUPLICATE-EMBEDDING DEFECT
+
+THE CONTRADICTION, and why it is now recorded rather than just changed: the deploy drop-ins pinned
+RECORDER_ROLL_MB=300 with a comment saying that was "operator directive 2026-12-05", while the operator
+directed on 2026-12-10 that compaction and transfer trigger when a recorder FILE hits 400 MB. Two
+directives, two values. The judgment principle applies and the newer directive wins, so both copies (the
+repo's deploy/dropins/... and the live-mirror deploy/dropins-user/...) now read 400, with the 2026-12-05
+rationale preserved verbatim in the comment so the reason for 300 is not lost - the rationale was sound
+(a segment is cold and therefore compressible and exportable at the cap), and only the value changed.
+The 2026-12-05 measurement it cited is preserved: the full-ladder orderbook_delta path compresses better
+than L1 (BTC 89.33x vs L1 43-49x).
+
+THE CHANGE IS DEPLOY-CONFIG ONLY, NOT CODE, and it needs a recorder restart to take effect - the record
+that matters here is that the running processes still carry 300 until the units are restarted, so the
+effective ROLL_BYTES on this host is still 300*1024*1024 and NOT yet the operator's 400. That restart is
+not taken by me: restarting the live evidence plane is a controlled operation with its own rule, and the
+value on disk now agrees with the directive so a future restart lands it correctly.
+
+AND LANE CH SETTLED THE THRESHOLD QUESTION, which had been muddied by Lane CG's 0 bytes/second sample:
+l2 IS being written (about 173 B/s BTC, 110 B/s ETH, measured over three samples across 60 seconds), the
+recorders are PRIMARY and healthy, and the cap is NOT the disk's constraint - at 400 MB a segment rolls
+roughly every 30 days. The disk's constraint was and remains the retention-versus-export fight, which
+the manifest-skip and its two tests now pin. CG's 800 MB recommendation was refused on that basis, and
+the refusal is recorded with its measurement.
+
+LANE CI'S RECLAIM, and its largest finding: the WAL checkpoint on /var/lib/superbot/mempalace/logstream.sqlite3
+returned the 3 MB -wal to zero with row counts unchanged (zero loss, the shadow was already in the main
+DB); chroma runs in delete-journal mode so it has no WAL to reclaim; and /var/log/syslog (423M) plus
+syslog.1 (499M) are rsyslog files, NOT journald data, so journald's SystemMaxUse=300M does not bound them.
+THE 922 MB OF SYSLOG WAS NOT RECLAIMED, because Lane CI classified it as the live recorder's capture plane
+and truncating it would lose data - that classification is itself now a named item, since rsyslog's
+rate-limit and rotation config is what should bound those files and nothing appears to.
+THE DUPLICATE-EMBEDDING FINDING: chroma's embeddings table holds 150,747 rows with a UNIQUE(segment_id,
+embedding_id) constraint but only 2 distinct segment_ids, meaning roughly 150,745 duplicates. That is a
+large, structurally-identified reclaim that Lane CI correctly did NOT execute, because the MemPalace DB is
+the shared memory and deleting rows from it is a different class of action from checkpointing a WAL. It
+needs the operator's decision, and the vacuum SQL was prepared but not run. The same applies to KG facts
+that may be superseded by later ones - the audit-trail question is the operator's, not a lane's.
