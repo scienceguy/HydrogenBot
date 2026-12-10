@@ -2962,3 +2962,30 @@ Timestamp: 2026-12-07T14:05:09.058Z
 - FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
 Timestamp: 2026-12-07T14:05:15.155Z
 - FAILED arctic-shift: degraded to tavily
+
+### RESEARCH ROUND (research_round.py, 2026-12-10T15:05:00Z)
+queries=10 served=10 failures=22
+- [tavily] maker fill realism limit order book queue model prediction market :: https://marketmaker.cc/blog/fill-simulation-partial-fills-backtest
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: https://predictionscout.com/research/prediction-market-trading-costs
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: https://predictionmarketspicks.com/tools/kalshi-fee-calculator
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: https://vultax.com/research/polymarket-kalshi-liquidity-rewards
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: https://predictionmarketsbest.com/platforms/polymarket-us
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: https://johal.in/benchmarking-python-313-asyncio-vs-uvloop-019-websocket
+- [tavily] chrony NTP offset low latency trading host tuning :: https://agent.senhub.io/docs/dev/probes/chrony
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: https://johal.in/python-web-performance-asyncio-and-uvloop-for-high-throughput-servers-2026
+- [tavily] queue position depth short term alpha crypto prediction market :: https://benjamincup.substack.com/p/the-advantage-of-queue-position-in
+- [tavily] funding rate carry basis perpetual futures strategy :: https://www.ainvest.com/news/funding-rate-arbitrage-cash-carry-basis-trade-2610-75
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-10T15:05:01.005Z
+- FAILED exa: degraded to tavily
+- FAILED tinyfish: /usr/bin/tinyfish-mcp: exit 1 ib/node_modules/tinyfish-mcp/dist/index.mjs:252:24)
+    at main (file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:288:17)
+    at file:///usr/lib/node_modules/tinyfish-mcp/dist/index.mjs:292:1
+
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-10T15:05:13.424Z
+- FAILED tinyfish: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED exa: web_search_exa: web_search_exa error (401): API key must be provided as an argument or as an environment variable (EXA_API_KEY)
+Timestamp: 2026-12-10T15:05:20.498Z
+- FAILED arctic-shift: degraded to tavily
