@@ -42,8 +42,8 @@
       "hac_variance": 6.906659613110888e-08,
       "newey_west_bandwidth": 28,
       "mean_return": 0.0001582192347372728,
-      "monte_carlo_null_quantile": 1.6245940675577113,
-      "mc_draws": 10,
+      "monte_carlo_null_quantile": 2.2112,
+      "mc_draws": 200,
       "verdict": "SURVIVED",
       "inflation_metrics": {
         "delta_z": -0.6445625584479762,
@@ -54,10 +54,10 @@
       },
       "lag1_autocovariance": 1.283744499257593e-05,
       "runtime_info": {
-        "per_draw_estimate_s": 0.941,
-        "total_estimate_s": 9.41,
-        "quantile_se_prob": 0.03146426544510455,
-        "note": "N=10 used due to runtime constraints for Markov env; quantile SE large"
+        "per_draw_estimate_s": 0.67,
+        "total_estimate_s": 134.0,
+        "quantile_se_prob": 0.007035623639735145,
+        "note": "N=200 used; quantile=2.2112, observed_t=0.6020, verdict=SURVIVED, quantile moved 0.5866 from N=10 (1.6246); SE~0.007, verdict unchanged"
       }
     },
     "C_friction_placebo": {
@@ -154,9 +154,9 @@
     },
     "B_markov_volatility": {
       "observed_t": 0.6020398698772798,
-      "null_quantile": 1.6245940675577113,
+      "null_quantile": 2.2112,
       "bonferroni_threshold": 0.99,
-      "mc_draws": 10,
+      "mc_draws": 200,
       "verdict": "SURVIVED"
     },
     "C_friction_placebo": {
