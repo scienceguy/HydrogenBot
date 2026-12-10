@@ -385,3 +385,48 @@ def test_retain_behaves_as_before_without_manifest(tmp_path):
     assert (tmp_path / "book_kxbtc15m.jsonl.1.zst").exists(), \
         "Without manifest, cold segment should be compressed"
     assert not raw.exists(), "Without manifest, raw segment should be compressed away"
+
+
+def test_absent_manifest_is_reported_not_silent(tmp_path, monkeypatch, caplog):
+    """A lost exporter manifest must be REPORTED, not reverted-to silently.
+
+    The manifest is a single local file; when it vanished on 2026-12-10 the
+    verified-segment skip silently read False for every segment and retention
+    re-compressed with no explanation in the log. Absent manifest must now emit
+    RETENTION_MANIFEST_ABSENT naming the path, and behaviour must be unchanged
+    from the pre-skip code (the raw is compressed, nothing is deleted)."""
+    import logging
+
+    base = tmp_path / "book_kxbtc15m.jsonl"
+    base.write_text('{"a":1}\n')
+    raw = _seg(base, 1, lines=3)
+    manifest = tmp_path / "absent.jsonl"   # deliberately never created
+
+    monkeypatch.setattr(rr, "_manifest_path_for", lambda path: str(manifest))
+    got = []
+    with caplog.at_level(logging.DEBUG):
+        rr.retain(str(base), log=got.append)
+
+    loud = [m for m in got if "RETENTION_MANIFEST_ABSENT" in m]
+    assert loud, "absent manifest must be reported, not silent: %r" % (got,)
+    assert str(manifest) in loud[0], "the absent path must be named"
+    # Behaviour is EXACTLY the pre-skip behaviour: compressed, not deleted.
+    assert (tmp_path / "book_kxbtc15m.jsonl.1.zst").exists()
+    assert not raw.exists(), "the raw must be compressed away, not deleted raw"
+
+
+def test_present_manifest_is_not_reported(tmp_path, monkeypatch):
+    """With a manifest on disk, no absence alarm is emitted."""
+    import json
+
+    base = tmp_path / "book_kxbtc15m.jsonl"
+    base.write_text('{"a":1}\n')
+    _seg(base, 1, lines=3)
+    manifest = tmp_path / "present.jsonl"
+    manifest.write_text(json.dumps({"status": "verified", "local": "x"}) + "\n")
+
+    monkeypatch.setattr(rr, "_manifest_path_for", lambda path: str(manifest))
+    got = []
+    rr.retain(str(base), log=got.append)
+    assert not [m for m in got if "RETENTION_MANIFEST_ABSENT" in m], \
+        "a present manifest must not raise the alarm: %r" % (got,)

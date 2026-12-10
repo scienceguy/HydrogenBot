@@ -293,6 +293,13 @@ def content_addressed_path(local_path, rel, zst_sha):
     return "%s.%s%s" % (base, zst_sha[:16], ext)
 
 
+# Manifest paths this process has already reported as absent. The manifest is
+# a single local file and its loss used to be SILENT - both the retention skip
+# and this idempotence read reverted to safe defaults with no alarm - so the
+# absence is now reported once per process, loudly, naming the path.
+_WARNED_MANIFEST_ABSENT = set()
+
+
 def archived_names(manifest=MANIFEST):
     """(local, snap_bytes) pairs already archived. The local manifest is the
     idempotence source of truth (it works with the mount down). The size is
@@ -322,6 +329,16 @@ def archived_names(manifest=MANIFEST):
                     done.add((row["local"], row.get("snap_bytes")))
                 except Exception:
                     continue
+    elif manifest not in _WARNED_MANIFEST_ABSENT:
+        # Once per process, loudly. The run still proceeds and recreates the
+        # manifest: the alarm names the loss, it does not stop the repair.
+        # STDERR, never stdout: the scheduled job parses this process's stdout
+        # as exactly one JSON object, and a stray line there is a protocol
+        # break for every caller (test_main_success_stdout_is_one_json_object).
+        _WARNED_MANIFEST_ABSENT.add(manifest)
+        print("MANIFEST_ABSENT path=%s - the idempotence record is gone, so no "
+              "'verified' row can be cited and every segment re-ships until a "
+              "new manifest is written" % manifest, file=sys.stderr)
     return done
 
 

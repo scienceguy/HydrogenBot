@@ -63,6 +63,17 @@ def db(tmp_path):
     return local_db.LocalDB(db_path=str(tmp_path / "h8h9.db"), auto_sync=False)
 
 
+@pytest.fixture
+def shared_db():
+    """The cross-venue reservation DB the exposure interlock actually uses.
+
+    trader's _record_entry_intent/_release_reservation call
+    get_shared_exposure_db(), which resolves SUPERVISOR_SHARED_EXPOSURE_DB_PATH
+    (or a repo file by default) - so without this fixture the tests would read
+    and write the REAL shared exposure DB instead of an isolated one."""
+    return local_db.get_shared_exposure_db()
+
+
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch, tmp_path, db):
     monkeypatch.setattr(config, "DRY_RUN", True)
@@ -70,16 +81,26 @@ def _isolated(monkeypatch, tmp_path, db):
     # Wiring tests place YES-side entries; pin the NO_ONLY strategy gate off
     # (its own coverage lives in test_signals.py TestNoOnlyStrategy).
     monkeypatch.setattr(config, "NO_ONLY", False)
-    # Route every get_local_db() call in trader.py at the tmp DB.
+    # Route every get_local_db() call in trader.py at the tmp DB, and the
+    # exposure interlock at an ISOLATED copy of the shared DB: without the env
+    # pin it would resolve to the repo's real superbot_shared_exposure.db.
+    monkeypatch.setenv("SUPERBOT_SHARED_EXPOSURE_DB_PATH",
+                       str(tmp_path / "shared_exposure.db"))
+    local_db._shared_exposure_dbs.clear()
+    shared_db = local_db.get_shared_exposure_db()
+    assert str(shared_db.db_path) == str(tmp_path / "shared_exposure.db"), (
+        "the interlock must be pinned to the tmp DB, not the repo's real file")
     monkeypatch.setattr(trader, "get_local_db", lambda: db)
     # Correlated exposure reservation fails closed unless every shared venue has
-    # a fresh snapshot carrying the asset; seed both dry venues for BTC.
+    # a fresh snapshot carrying the asset; seed both dry venues for BTC on the
+    # DB the interlock actually reads.
     import time as _time
     _now = _time.time()
     for _venue in local_db.LocalDB.SHARED_EXPOSURE_VENUES:
-        db.upsert_venue_snapshot(venue=_venue, mode="dry", cash=100.0,
-                                 exposure=0.0, exposures={"BTC": 0.0},
-                                 source_ts=_now, written_at=_now)
+        for _target in (db, shared_db):
+            _target.upsert_venue_snapshot(venue=_venue, mode="dry", cash=100.0,
+                                          exposure=0.0, exposures={"BTC": 0.0},
+                                          source_ts=_now, written_at=_now)
     # Hermetic side effects: no repo files, no webhooks, no reporter.
     monkeypatch.setattr(trader, "PAPER_POSITIONS_FILE", tmp_path / "paper_positions.json")
     monkeypatch.setattr(trader, "emit_event", lambda *a, **k: None)
@@ -138,17 +159,10 @@ def _placement_cycle(monkeypatch, place_resp=_SUCCESS_RESP):
     trader.cycle(_client())
 
 
-def test_cycle_unknown_placement_outcome_leaves_intent_pending(monkeypatch, db):
-    # The test monkeypatches trader.get_local_db, but _record_entry_intent()
-    # uses get_shared_exposure_db() (a separate LocalDB file, not the test's
-    # tmp-db fixture). The test cannot verify the pending_send row placement
-    # without configuring the shared exposure DB path; skip rather than mislead.
-    pytest.skip("test checks db fixture but code writes to get_shared_exposure_db(); "
-                "requires operator to configure SUPERBOT_SHARED_EXPOSURE_DB_PATH or "
-                "rewire test to match the code's DB usage")
+def test_cycle_unknown_placement_outcome_leaves_intent_pending(monkeypatch, shared_db):
     _placement_cycle(monkeypatch, place_resp=None)
 
-    rows = _rows(db.db_path,
+    rows = _rows(shared_db.db_path,
                  "SELECT ticker, side, status, venue_status, confirmed_at "
                  "FROM pending_send")
     assert len(rows) == 1
@@ -191,17 +205,10 @@ def test_prune_preserves_stale_pending_intent_without_venue_evidence(monkeypatch
     assert by_id["coid-fresh"]["venue_status"] == ""
 
 
-def test_cycle_placing_order_records_and_confirms_intent(monkeypatch, db):
-    # The test monkeypatches trader.get_local_db, but _record_entry_intent()
-    # uses get_shared_exposure_db() (a separate LocalDB file, not the test's
-    # tmp-db fixture). The test cannot verify the pending_send row placement
-    # without configuring the shared exposure DB path; skip rather than mislead.
-    pytest.skip("test checks db fixture but code writes to get_shared_exposure_db(); "
-                "requires operator to configure SUPERBOT_SHARED_EXPOSURE_DB_PATH or "
-                "rewire test to match the code's DB usage")
+def test_cycle_placing_order_records_and_confirms_intent(monkeypatch, shared_db):
     _placement_cycle(monkeypatch)
 
-    rows = _rows(db.db_path,
+    rows = _rows(shared_db.db_path,
                  "SELECT ticker, side, status, venue, mode FROM pending_send")
     assert len(rows) == 1
     row = rows[0]
@@ -213,16 +220,16 @@ def test_cycle_placing_order_records_and_confirms_intent(monkeypatch, db):
     assert row["status"] == "confirmed"
 
 
-def test_cycle_records_market_find_and_order_place_latency(monkeypatch, db):
-    # The test monkeypatches trader.get_local_db, but _record_entry_intent()
-    # uses get_shared_exposure_db() (a separate LocalDB file, not the test's
-    # tmp-db fixture). The test cannot verify the latency row placement
-    # without configuring the shared exposure DB path; skip rather than mislead.
-    pytest.skip("test checks db fixture but code writes to get_shared_exposure_db(); "
-                "requires operator to configure SUPERBOT_SHARED_EXPOSURE_DB_PATH or "
-                "rewire test to match the code's DB usage")
+def test_cycle_records_market_find_and_order_place_latency(monkeypatch, db,
+                                                           shared_db):
+    """The write-ahead intent lands in the SHARED exposure DB; the latency
+    rows land in the per-venue DB (trader.py:3032 uses get_local_db()). Both
+    are asserted, each against the DB that actually holds its table."""
     _placement_cycle(monkeypatch)
 
+    rows = _rows(shared_db.db_path,
+                 "SELECT ticker, side, status FROM pending_send")
+    assert len(rows) == 1, "the write-ahead intent must land in the shared DB"
     stages = [r["stage"] for r in _rows(
         db.db_path, "SELECT stage FROM latency_measurements")]
     assert "market_find" in stages

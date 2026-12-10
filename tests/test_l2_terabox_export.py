@@ -350,11 +350,14 @@ def test_dry_run_reports_without_touching_the_remote(wired, monkeypatch, capsys)
 def test_ship_ships_a_sidecar_and_verifies_the_remote_bytes(wired):
     seg = make_roll(wired.root / "kalshi_depth" / "l2_kxbtc15m.jsonl.1.zst")
     runner = FakeRunner()
+    # The local copy is deleted once the drive's bytes are byte-verified
+    # (SHIP_DELETE_LOCAL, operator-directed 2026-12-09), so every value this
+    # test needs is captured BEFORE the ship, not read back from a deleted file.
+    want = l2.sha256_file(str(seg))
     l2.ship(str(seg), runner=runner)
     zst = seg                      # a roll generation ships AS-IS (no re-zst)
     sidecar = wired.stage / (seg.name + ".sha256")
     assert sidecar.exists()                                  # sidecar shipped
-    want = l2.sha256_file(str(zst))
     assert sidecar.read_text().split()[0] == want
     # the .zst is uploaded, its sidecar too, and the .zst is downloaded back
     # and byte-compared - the only check a stored-hash lie cannot pass
@@ -365,6 +368,8 @@ def test_ship_ships_a_sidecar_and_verifies_the_remote_bytes(wired):
     assert wired.pcs.verified[0][0].endswith("l2_kxbtc15m.jsonl.1.zst")
     row = verified_rows(wired.manifest)[0]
     assert row["zst_sha256"] == want and row["sha256"]
+    assert not seg.exists(), \
+        "the verified ship deletes the local copy: the drive holds the bytes"
 
 
 def test_same_size_remote_corruption_is_rejected(wired, monkeypatch):
@@ -398,12 +403,15 @@ def test_a_new_roll_generation_of_the_same_path_ships_again(wired, monkeypatch):
     snapshot proof is gone by design now (a rolled .zst is immutable), but the
     size must still be the object's own byte count."""
     gen1 = make_roll(wired.root / "kalshi_depth" / "trade_kxbtc15m.jsonl.1.zst")
+    gen1_size = gen1.stat().st_size
+    gen1_stream_sha = l2.sha256_and_lines_zst(str(gen1))[0]
+    gen1_zst = l2.sha256_file(str(gen1))
     runner1 = FakeRunner()
     l2.ship(str(gen1), runner=runner1)
     first = verified_rows(wired.manifest)[0]
-    assert first["snap_bytes"] == gen1.stat().st_size
-    assert first["sha256"] == l2.sha256_and_lines_zst(str(gen1))[0]
-    assert first["zst_sha256"] == l2.sha256_file(str(gen1))
+    assert first["snap_bytes"] == gen1_size
+    assert first["sha256"] == gen1_stream_sha
+    assert first["zst_sha256"] == gen1_zst
 
     gen2 = make_roll(wired.root / "kalshi_depth" / "trade_kxbtc15m.jsonl.2.zst",
                      rows=11)                       # smaller generation
@@ -425,16 +433,20 @@ def test_a_roll_generation_is_never_recompressed(wired):
     byte-exact read-back, and the local generation is not touched."""
     seg = make_roll(wired.root / "poly_us" / "book_continuous.jsonl.1.zst")
     before = seg.read_bytes()
+    before_sha = l2.sha256_file(str(seg))
+    before_stream = l2.sha256_and_lines_zst(str(seg))[0]
+    before_size = seg.stat().st_size
     runner = FakeRunner()
     l2.ship(str(seg), runner=runner)
     assert [c for c in runner.calls if c[0] == "zstd"] == [], \
         "ship() must never re-compress a roll generation"
-    assert seg.read_bytes() == before, "the roll generation is shipped as-is"
+    assert not seg.exists(), \
+        "the roll generation is shipped as-is and its verified local copy is deleted"
     row = verified_rows(wired.manifest)[0]
-    assert row["snap_bytes"] == seg.stat().st_size
-    assert row["bytes"] == seg.stat().st_size
-    assert row["zst_sha256"] == l2.sha256_file(str(seg))
-    assert row["sha256"] == l2.sha256_and_lines_zst(str(seg))[0]
+    assert row["snap_bytes"] == before_size
+    assert row["bytes"] == before_size
+    assert row["zst_sha256"] == before_sha
+    assert row["sha256"] == before_stream
     assert wired.pcs.uploads[0][0] == str(seg), "the object shipped is the roll"
 
 # (i) the manifest row records the bytes the byte-compare PROVED on the
@@ -543,6 +555,8 @@ def test_the_perps_family_is_discovered_and_shipped(wired):
     .json is NOT shipped (a partial segment is never an archive object)."""
     tape = make_roll(wired.root / "perps" / "forward" /
                      "perps_forward_20261203.jsonl.1.zst", rows=4)
+    tape_stream = l2.sha256_and_lines_zst(str(tape))[0]
+    tape_zst = l2.sha256_file(str(tape))
     make_perps_json(
         wired.root / "perps" / "KXBTCPERP_funding_20261202T112807Z.json")
     # a kalshi generation alongside, so this is not a perps-only vacuum
@@ -562,11 +576,11 @@ def test_the_perps_family_is_discovered_and_shipped(wired):
     # object's own bytes, exactly as the drive returned them
     r = perps_rows[0]
     assert r["lines"] == 4
-    assert r["sha256"] == l2.sha256_and_lines_zst(str(tape))[0]
-    assert r["zst_sha256"] == l2.sha256_file(str(tape))
+    assert r["sha256"] == tape_stream
+    assert r["zst_sha256"] == tape_zst
     assert r["bytes"] == len(wired.pcs.store[r["remote"]])
-    # the raws survive, and the archive holds the verified bytes
-    assert tape.exists()
+    # the archive holds the byte-verified object; the local copy is gone
+    assert not tape.exists(), "a verified ship deletes the local generation"
 
 def test_a_present_family_with_only_live_segments_is_not_a_defect(wired, capsys):
     """A venue directory with LIVE segments but nothing rolled yet is the
@@ -723,3 +737,33 @@ def test_a_roll_generation_is_always_shipped_by_default(wired, monkeypatch):
     make_roll(wired.root / "kalshi_depth" / "book_kxbtc15m.jsonl.1.zst")
     assert l2.main([]) == 0
     assert len(verified_rows(wired.manifest)) == 1
+
+
+def test_absent_manifest_alarm_goes_to_stderr_not_stdout(monkeypatch,
+                                                          capsys,
+                                                          tmp_path):
+    """A lost manifest must be reported, on STDERR.
+
+    stdout is a parsed contract - the scheduled job reads exactly one JSON
+    object from it - so the alarm must not go there. This pins both halves:
+    the alarm is emitted and named, and stdout stays parseable."""
+    import l2_terabox_export as ex
+
+    monkeypatch.setattr(ex, "_WARNED_MANIFEST_ABSENT", set())
+    gone = str(tmp_path / "gone.jsonl")
+    monkeypatch.setattr(ex, "MANIFEST", gone)
+    # Pass the path explicitly: archived_names binds its default at definition
+    # time, so patching the module attribute alone would not reach it.
+    ex.archived_names(gone)
+
+    err = capsys.readouterr().err
+    assert "MANIFEST_ABSENT" in err, "the loss must be reported"
+    assert gone in err, "the absent path must be named"
+    # stdout carries no stray line: it stays exactly one JSON object's stream.
+    out = capsys.readouterr().out
+    assert out == "", "the alarm must not pollute stdout: %r" % (out,)
+    # Once per process, not once per read.
+    ex.archived_names(gone)
+    again = capsys.readouterr().err
+    assert again.count("MANIFEST_ABSENT") == 0, \
+        "one alarm per process, not one per read: %r" % (again,)

@@ -481,6 +481,15 @@ def _retain(path, log, zstd_bin):
     now = os.path.getmtime(path) if os.path.exists(path) else time.time()
     age_hours = compress_age_hours()
     manifest_path = _manifest_path_for(path)
+    if not os.path.exists(manifest_path) and log:
+        # The manifest's loss is no longer silent: without it the
+        # verified-segment skip is disabled, so every rolled raw is
+        # re-compressed until the exporter writes a new one. That is the safe
+        # direction, and this says so instead of leaving it unexplained.
+        log("RETENTION_MANIFEST_ABSENT path=%s - the exporter's manifest is "
+            "gone, so the verified-segment skip is disabled and every rolled "
+            "raw is re-compressed until a new manifest is written"
+            % manifest_path)
     for idx, entry in sorted(family_segments(path).items()):
         raw_name = entry.get("raw")
         if not raw_name:
