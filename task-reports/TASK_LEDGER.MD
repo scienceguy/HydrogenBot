@@ -3258,3 +3258,147 @@ status, DB the credential chain), and a named signal with no lane is a loop fail
 takes it. The verification for whoever does is a deliberate one: freeze the jobs unit, watch the detector
 fire, unfreeze, watch it clear - and the detector must NOT fire on the legitimate long pass, which is why
 N sits above the export job's own timeout rather than below it.
+
+## 113. THE CONTINUITY LANE LANDED FRESH NUMBERS CARRYING STALE JUDGMENTS, AND THE DISK CROSSED 90%
+
+The finished lane (ses_da36, "recreate continuity automation") rewrote orchestrator_resume_watch_prompt.txt
+with live measurements. Verified against the system this wake:
+
+VERIFIED AND ADOPTED: HEAD 108baa95 equals local (git rev-parse 108baa9) and remote
+(git ls-remote origin main = 108baa9510b2d04cef4f64acb4e641ec14ce53d6) - the lane's HEAD claim is right
+and AGENTS.md's c38789c is the stale one. Disk 96G 88G 8.1G 92% matches the lane's number exactly.
+
+REFUTED IN THE FILE'S OWN TEXT, which is the part worth recording: the lane wrote fresh numbers and then
+judged them with the stale rule. Its CURRENT STATE calls 92% "inside thresholds, freeing space as
+recorder plane reaps" - while its own STEP 4 says "Free <2.0 GiB OR usage >90% is a FAILING signal".
+92% is over 90%, so this wake's work IS the disk (step 4 firing), and the plane is not "freeing space":
+it is writing (kalshi_depth 818M, mtime 02:04Z this wake, up from the 371M the old prompt claimed).
+The file also claims "tree clean" against 2 dirty entries (docs/RESEARCH_ROUNDS.md +521 lines of the
+hourly research rounds, and this new untracked prompt file), and claims a 3-of-3 lane floor naming DJ,
+DK and DB - none of which are running. subagent_status returns four sessions, none of them mine:
+"MemPalace Steward Orchestrator (fork #1)", "Bounty Hunter", "HydrogenBot Orchestrator" and one
+untitled, all with outcome=failed. Counting them as the lane floor would be the same defect as the
+disk number: a fresh measurement read through a stale belief.
+
+AND THE FILE CARRIES ITS OWN STALE PAST: a CONTINUITY-HEADER block (generated 2026-12-07, head=100b4f6,
+lanes 3/3 "BM autonomy files; BN reviewing the VETO patch", top_open_signal=S-47 at 239 req/s) marked
+"DO NOT HAND-EDIT" sits below the corrected CURRENT STATE and contradicts it. The header generator
+(tools/refresh_continuity_header.py) has not run since 12-07; its output is 5 days stale while the
+body above it is live. Two truths in one file is worse than one stale one, so the header is re-derived
+or removed before this file is committed (the lane did neither).
+
+THE DISK, measured this wake: 92% used, 8.1G free. The failing condition (>90%) fires; the deeper one
+(<2.0 GiB free) does not - 8.1G is 4x that floor. The evidence plane is 1.6G total (kalshi_depth 818M,
+poly_us 404M, settlement 47M, terabox_stage 200K), a sawtooth inside its 9.6G raw bound, and the growth
+that pushed 89% to 92% is NOT the plane: /home is 30.6G and /opt 22.5G of the 79.7G root used. No
+reclaim is taken on trust; only verified-superseded data with compress-verify-prune, and the worktree
+tidy report this wake shows safe_to_remove=0 (2 DIRTY, 1 UNKNOWN, all never-remove).
+
+RE-TASKED THIS TURN, the three-lane floor against one finished lane: DJ-hang (the hung jobs-pass
+detector named in section 112 - threshold 2100s above the export job's own 1800s timeout, must not
+fire on the legitimate long pass), DJ-fill (maker fill realism research-to-implementation per
+AGENTS.md 13.2, landing a loser/winner asymmetry or a documented rejection with its flip condition),
+DJ-parity (G10 dry/live config-hash parity - the three drifting commits, the per-env pin, and a
+drift-detection test). Disjoint scopes; none stages; the Orchestrator consolidates after review.
+
+## 114. THE THREE LANES LANDED, THE DISK CROSSED 90% AND CAME BACK, AND ONE SELF-INFLICTED CONFIG DEFECT
+
+THREE LANES ran this wake on the named signals and all three delivered; each was re-verified by the
+Orchestrator against the system before adoption (the lane's own test runs were treated as claims):
+
+DJ-hang (ledger 112's named signal): the hung jobs-pass detector. Four files, tests re-run by the
+Orchestrator in the worktree - 4 passed in 141.21s - and again inside the consolidation suite
+(17 passed / 4 skipped together with the parity tests). ONE DEFECT FOUND IN REVIEW AND FIXED BEFORE
+COMMIT: the lane's timestamp-unreadable branch wrote the suppression flag WITHOUT alarming, which
+arms a watchdog against itself - it silences exactly the freeze it exists to report. That branch now
+emits one UNKNOWN alarm before arming. Landed as 205ca5f with the swept set enumerated.
+
+DJ-parity (gate G10): config.py gains LIVE_REFERENCE_HASH as a separate per-environment reference,
+excluded from config_hash() so the pin cannot self-pollute; validate_config_parity now checks the
+dry reference in dry mode (warn + continue, unchanged behaviour) and the LIVE reference in live mode
+(refuse on mismatch). Tests: the lane claimed 13 passed / 4 skipped; the Orchestrator's re-run of
+the parity file inside the consolidation suite agrees. A PIN RECONCILIATION IS RECORDED, NOT HIDDEN:
+the lane reported a dry fingerprint of 885cc936b521533e, but the Orchestrator's own S-41(b) change
+(LATENCY_REGRESSION_GATE=true in the repo .env) MOVED THE FINGERPRINT - config_hash() now measures
+63a9ee565dfdc9b9 - because that key participates in the hash. Dry mode warns and continues with an
+unset DRY_REFERENCE_HASH, so nothing false-alarms, but the pin and the .env change must be recorded
+together or the next lane re-measures a third value. This is the drift mechanism working as designed
+and it is why the pin landing is a deployment record, not a code change.
+
+DJ-fill (research-to-implementation, AGENTS.md 13.2): a DOCUMENTED REJECTION, which is a complete
+deliverable. The honest fill simulator reproduces NO loser/winner asymmetry: on the only recorded
+dataset carrying both outcomes (5 ETH rows, band 70-85, tte 120) fill_rate_winner == fill_rate_loser
+== 1.0, asymmetry 0.0; on BTC the asymmetry is None because only one outcome side is present. The
+standing constraint (AGENTS.md 14) requires fill|LOSER > fill|WINNER at the same price touch. Flip
+condition, recorded: an adverse-selection term driven by real recorded book state that makes the
+winning side fill less readily, with a test on real rows showing the asymmetry reproduced - the
+current 5-row both-outcome window cannot decide it, so the honest verdict is "no change warranted
+yet", not a manufactured term.
+
+THE DISK crossed the failing line and came back inside it, with every step verified. At wake start
+df read 92% used (8.1G free); by wake end 90% (9.7G free). The reclaim was compress-verify-prune,
+not deletion on trust: /tmp/opencode/recovered_copy2.db (1,866,203,136 bytes, sha256
+64cffe574ea7c344c401646997836975a97f8ff10755b49f014a67a0503f1ab9) is an independent copy (nlink 1)
+of the harness session DB, classed OBSOLETE-WITH-SUPERSEDING-COPY because the live authority
+/home/ubuntu/.local/share/opencode/opencode.db is newer and in active use, and nothing in the repo
+references it (grep). It was zstd -3'd to /mnt/terabox/recovered_copy2.db.zst (346,484,646 bytes),
+verified by a full round-trip whose sha256 MATCHES the raw, and only then pruned. apt-get clean and
+journalctl --vacuum-size=150M (freed 136.4M) followed. THE NEAR-MISS WORTH REMEMBERING:
+/tmp/opencode/dbrestore2/opencode.db.verified.bak LOOKS like a 1.9G duplicate but is the SAME INODE
+as the live opencode.db (find -samefile; nlink 2), so deleting that path would have freed nothing -
+measured, not assumed. The root used fell 79.7G -> 87G... no: 89G at the start of the reclaim to 87G
+after; the plane itself (1.6G: kalshi_depth 818M, poly_us 404M, settlement 47M) was NOT the growth -
+/home is 30.6G and /opt 22.5G of the volume, and /var/lib/superbot's 3.5G is preserved foregone-tree
+evidence that may not be touched.
+
+A SELF-INFLICTED DEFECT, recorded because it is a class: appending LATENCY_REGRESSION_GATE=true to
+the repo .env with printf merged it onto the previous line (MODEL_MIN_EDGE_CENTS=1.5 with no
+trailing newline became 1.5LATENCY_REGRESSION_GATE=true) and broke config import with a ValueError.
+Both .env and /etc/hydrogenbot/kalshi.env were then checked and the repo one repaired
+(split back into two lines); the unit env was clean by measurement (grep for the merged string: 0,
+plus a line-by-line parse). The safe form is to verify the trailing newline or use a python
+append - a config append is a write to the money-path's inputs, not a text edit.
+
+READINESS, two S-41 items closed by config, not go-live: (a) the credential box group - a full
+enumeration of all ten *_FILE names (repo .env, .env.example, unit envs via
+sudo -n grep -o '^[A-Z0-9_]*_FILE' /etc/hydrogenbot/kalshi.env) with expanduser/expandvars
+resolution and NO value printed: 3 RESOLVE (N8N_API_KEY_FILE, SUPERBOT_NONCE_STORE_FILE,
+SUPERBOT_WEBHOOK_SECRET_FILE), 1 MISSING (KALSHI_KEY_FILE still points at the .env.example
+placeholder while the real key per AGENTS.md s11 IS present at ~/.secrets/kalshi_private.pem -
+a stale-ref finding, recorded, not fixed in that box), 6 UNSET optional paths. The MATCH legs stay
+open as the operator's HMAC probe. (b) the latency regression gate - ENABLED in the repo .env and
+the dry units' /etc/hydrogenbot/kalshi.env; verification check_latency_regression() -> all_ok True;
+baseline from /var/lib/hydrogenbot/latency.db n=13849 guard_tick rows over 4 days: p50 0.015ms,
+p95 0.018ms, p99 0.035ms, max 353.442ms against a 500ms trip line, so the line sits above the worst
+observed sample. Limits recorded in the box: the other three gated keys have no rows yet, the
+in-process check reports "insufficient samples" per cycle (memory window), and llm.env (the LIVE
+units' env) keeps the production default False.
+
+RESEARCH LANDED (step 7, two searches, sequential, with a failover): a single-run p95 gate
+false-alarms on ~25% of unchanged builds (measured A/A in the source experiment); pooling three
+runs cuts it to 15% and a bootstrap-CI rule to 0% while still catching a 25% slowdown 90% of the
+time; the threshold must sit ABOVE the measured noise floor (a 6.6% spread makes a 5% gate fire on
+nothing), the baseline must be PINNED to a known-good release rather than auto-promoted, and it
+must be paired with an absolute ceiling. That is what the S-41(b) enable was checked against
+before ticking, and the same rule is why the DJ-fill rejection names its flip condition instead of
+shipping a term the data cannot support. The second search (DDG lite) served a bot challenge and
+failed over to parallel-search per the resilience rule, which returned the same two principles
+independently.
+
+RE-TASKED THIS TURN at the operator's direction: three fresh lanes on a long disjoint list -
+DJ-infra (n8n D1/D2/D3/G2 sweep with versionId snapshots and a MemPalace entry per edit, jobs-plane
+state verification, the mempalace-bridge box, the backup/restore and 30-minute network-down drill
+plans), DJ-strategy (the maker-fill flip condition, the probability_of_net_profit measurement +
+drafted patch as an artifact because it is an LLM-consensus change, the fee-grid measurement +
+draft, and a verdict for each of the last research round's 10 queries), DJ-evidence (the rootless
+S-47 attribution script, the operator-run HMAC probe script, the tagged-order probe design with a
+MEASURED MB/min, the recorder restart procedure re-verified against the live unit state, and
+preserve_worktree_work evidence). None of them touches the files being consolidated here, and none
+may stage or commit.
+
+COORDINATION: the logstream inbox swept for kalshi_deepbot - the newest events are 2026-11-20
+broadcasts from ubuntu:service:kalshi_trader, nothing addressed to this identity, so there is
+nothing to ack; the lanes were dispatched through the subagent tool rather than logstream
+task.request events, so their integration record IS this ledger entry. A stale session
+("recreate continuity automation", ses_da36) has been re-firing completions all wake; its
+deliverable was adopted in section 113 and its re-fires carry no new measurement.
