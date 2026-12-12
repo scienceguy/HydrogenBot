@@ -5112,3 +5112,39 @@ AND THE STANDING FACT, re-measured this turn because it is the thing the goal de
 6.7G, which under 157's sawtooth reading is a build stroke, not a divergence - the plane measurably
 reaped 125MB in a 120s window earlier and free space rose. The failing signal still fires; the
 conclusion is still that there is no verified-superseded bulk to reclaim.
+
+## 167. THE SECOND GATE RUN FOUND 34 FAILURES WHERE THE FIRST FOUND 4, AND 30 OF THEM ARE UNANALYZED
+
+Integrating the quiet-host re-run, with its headline number checked against the timeline rather than
+accepted. The run: HEAD e67e560 (published 12:43:14, the run's own start), loadavg 6.00 at start,
+898.10s, 3341 passed / 34 failed / 23 skipped. The first run: HEAD ee91fcf, loadavg 13.09, 3352
+passed / 4 failed.
+
+THE COMPARISON IS NOT WHAT EITHER NUMBER ALONE SUGGESTS:
+- Run 2 was at a NEWER HEAD (12 commits later) and a LOWER loadavg (6.0 against 13.09), and found 30
+  MORE failures. Load-sensitivity predicts the opposite direction, so "more failures at lower load" is
+  not a load story.
+- I checked whether the difference was the untracked lane deliverables in the tree, because that was
+  the obvious explanation and it would have exonerated the code. IT DOES NOT: tests/
+  test_vendor_field_contract.py was written at 13:06:04 and run 2 ended at ~12:58 (12:43 + 898s), so
+  the vendor test's 15 reds were NOT in the tree during the run. The one untracked test that WAS
+  present (tests/test_process_identity.py, 11:46) passes 4/4. So the 30-failure increase is a real
+  difference between ee91fcf and e67e560, not an artifact of the tree.
+
+WHAT THE LANE ANSWERED, and it answered the question it was asked: the three load-sensitive tests DO
+still fail in the full suite at e67e560 and DO pass in isolation, each verified individually. The
+deploy-template failure stays fixed (no units-test failure among the 34). That is a valid answer to
+the question and is recorded as such.
+
+WHAT IS NOT ANSWERED, and it is the bigger half: 34 - 15 (vendor, not present) = 19 failures at
+e67e560 that the run actually saw; minus the 3 load-sensitive ones leaves 16 failures the report does
+not name or classify. The first run classified all four of its failures. So the honest state is: the
+run is LOADED-at-6.0, its headline count is not comparable to the first run's, and 16 failures are
+unexamined. Between ee91fcf and e67e560 the changes were five ledger entries, two doc edits, two
+deploy drop-ins, the S-50 tool + its tests, and b69cdb8 (the smoke refusal-capture plus the dead-code
+fixture revert). One of those introduced 30 test failures and it is not yet known which.
+
+A lane is re-tasked this turn to do the thing this run should have done: name all 34, classify each
+against isolation, and say which of those 12 commits moved the count. A gate run that reports a count
+without its per-failure classification is not the honest instrument AGENTS.md section 5 describes, and
+this one is the second half of that lesson.
