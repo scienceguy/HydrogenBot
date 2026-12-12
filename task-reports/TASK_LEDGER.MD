@@ -3724,3 +3724,33 @@ describe the same host, and only one of them was wrong.
 RECORDED FOR THE NEXT FIX LANE: the correct diff for those two failures is in tests/test_hydrogenbot_units.py's
 allow-list, with the reason in the commit message - and the two restored files' sha256 prefixes are
 f0a90030ceab9257 (hang-watch) and f4df7b6e7357c34b (creds-guard), so a third deletion is detectable.
+
+## 125. THE ONE VERIFIED FIX LANDED, THE SIX UNIT FAILURES ARE RED BY DESIGN, AND THE FIX LANE WAS RE-TASKED WITH THE CORRECT SCOPE
+
+Published 7b7149b: model.py accepts "momentum" as a known model_type, which is the root-cause fix for
+the gate's second failure - reviewed for the failure mode a careless fix would have had (pricing
+momentum as gbm; it does not, because momentum falls through to the same skip-the-market return as
+raw_mid and locked_share) and verified by test_final_minute_pricer_wiring.py passing. The lane's other
+three changes were reverted in this same cycle: the RECORDER_ROLL_MB 400->300 edit (wrong direction
+against the operator's newest directive, and contradicting the lane's own report) and the duplicated
+README install blocks. So the six test_hydrogenbot_units.py failures are RED, and that is the correct
+state, not a regression: the fix for the two unit-shipping failures is the test's allow-list (both
+units are legitimately shipped - one armed this wake, one the artifact for an open box), and the fix
+for the four correspondence failures is finishing the template work plus the README documentation. A
+red test that names a real disagreement is worth more than a green one bought by deleting the evidence.
+
+THE DISK at this cycle's reading: 91% used, 9.2G free - the failing line held for the third time, with
+the 1.7G plane rolling and reaping (a .zst sits beside its already-pruned raw) and nothing new
+verified-superseded, so nothing was deleted on trust.
+
+THE GATE RE-RUN lane is still waiting for a quiet host (loadavg ~9.9 against its ~5 threshold) and
+correctly refuses to call its high-load run the re-run. That patience is the right instinct: the whole
+point of the re-run is to separate real defects from host noise, and a run taken at loadavg 10 cannot
+do that.
+
+AND THE RE-TASK: a fresh lane now holds the six unit failures with the constraint written into its
+brief - never delete a deploy template or a unit file, fix the test's allow-list with the reason
+recorded, mirror the templates to their live counterparts EXCEPT do not blindly mirror
+StartLimitIntervalSec=0 (the known-bad crash-loop disabler the settlement unit's own comments name),
+and document every kept template in the README without duplicating a block. The deleted templates'
+sha256 prefixes are already recorded in ledger 124 so a third deletion is detectable.
