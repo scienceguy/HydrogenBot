@@ -6516,3 +6516,26 @@ WHAT WOULD MAKE THIS ENTRY WRONG, recorded in advance: a systemd man-page readin
 suffix is not supported (in which case the 2770 answer has to come from the code guard alone and the
 guard test should assert the code path rather than the template), or evidence that the parent's 2770
 is itself incidental rather than conventional.
+
+## 207. THE FIRST GATE ATTEMPT'S FINAL REPORT IS SUPERSEDED - ITS ONE REAL DEFECT WAS FIXED THREE COMMITS BEFORE IT REPORTED - THE FOURTH STALE-TREE FINDING OF THE WAKE
+
+The first gate lane refused to run at its stale HEAD, correctly, and then delivered a final summary
+anyway: worktree at 61098c2f, and "the only defect that persists in isolation is
+test_condition2_census::test_the_counts_reproduce_the_census_that_motivated_the_tool - a doc count
+mismatch (24 vs 26)". That defect was FIXED by the four-defect lane and consolidated at 67ad1d0e,
+three commits before this summary arrived: the expectation is now 24, the checklist's real count is
+24, and the file passes at the current HEAD (verified again this turn, 1 passed). Its isolation
+methodology was sound and its refusal to run at a stale HEAD was correct - but a summary that names
+a fixed defect as the surviving one is the recycled-state failure in its reporting form, and this is
+the fourth instance this wake after 177's classifier, 183's worktree, and the continuity automation's
+own block.
+
+WHAT SURVIVES from its report, and it is not nothing: its per-test-isolation verdicts are the
+evidence that the load-sensitive flake class is real at scale, and its session is now complete, so
+the stale exp-gate4 pytest it left running is the fresh lane's to kill (briefed to do exactly that,
+and to re-take the run from the live commit).
+
+NO-OP EVIDENCE for the rest of this turn: HEAD 0a85eb7d, local == remote; all three productive slots
+held (the b16 lane, the fresh gate re-run, the mode-reconciliation lane); the watch item at zero
+critical pending and zero claim failures; disk in the sawtooth band with free space rising; no
+readiness box ticked and no live-only box touched. No resume warranted.
