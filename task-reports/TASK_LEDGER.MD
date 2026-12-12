@@ -6793,3 +6793,34 @@ item at zero critical pending and zero claim failures; both dry units active wit
 place; disk in the sawtooth band with free space rising. The two searches this session landed in-repo
 (the httpHeaderAuth scope at 197, the n8n 404 semantics that closed the settlement box at 212). No
 resume warranted.
+
+## 216. THE POSITION-LIMITS BOX IS A DOCUMENTED REJECTION, NOT A TICK: THE VENUE HAS NO UNIVERSAL LIMIT TO VERIFY, AND THE REPO'S OWN CAP IS THE ARTIFACT THE BOX CLAIMED DID NOT EXIST
+
+THE REJECTION, with the search that produced it. The box asks to verify "10,000 contracts / $100,000
+per 15M series; aggregate 25,000 / $250,000" and its own comment says "no artifact at HEAD states these
+venue limits". Both halves are wrong. Kalshi's position limits are PER-CONTRACT DOLLAR terms set by the
+exchange rulebook and the CFTC filings - each contract's terms specify its own Position Accountability
+Limit, and the 2024 CFTC amendment moved them from being measured in contracts to dollars - so there is
+no universal per-15M-series figure to verify against, and a box asking to verify a number that does not
+exist cannot be closed by finding it. The box stays open, annotated with the rejection and its flip
+condition: an artifact naming KXBTC15M's own dollar limit (the venue's series metadata or the CFTC
+Appendix A entry) plus a check that our cap sits at or under it.
+
+THE ARTIFACT THE COMMENT DENIED, found in the repo the same turn: config.py:798 carries
+MAX_CONTRACTS_CAP=10000 - which matches the box's per-series contract figure exactly - and
+MAX_OPEN_POSITIONS is surfaced in the trader's status path, with sizing.py deriving size from depth and
+the cap. So "no artifact at HEAD states these venue limits" was true only of the VENUE's limits; our
+own limits have been stated in code all along, and the checklist's comment was the stale half.
+
+WHY THIS IS THE RIGHT OUTCOME RATHER THAN A NEAR-MISS: the temptation was to tick the box on the
+strength of MAX_CONTRACTS_CAP matching one of the two figures. That would have claimed the venue's
+limits are verified when only our own cap was read - the same shape as the false evidence this repo has
+spent the wake refusing. A documented rejection with a named flip condition is the honest deliverable,
+and it leaves the box countable as open (23 open boxes, unchanged by this turn).
+
+NO-OP EVIDENCE for the rest of this turn: HEAD 5224027f, local == remote; no productive lane running
+and no named signal lane-worthy (the two operator decisions stand, and the live-only boxes are
+forbidden); disk 96% 4.1G, another sawtooth bottom with free space rising across the wake; the outbox
+watch item at zero critical pending and zero claim failures over 30 minutes with the critical lane
+showing 9513 sent and nothing pending or sending; both dry units active with the 2770 TMPDIR in place.
+No resume warranted.
