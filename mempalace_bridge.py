@@ -40,10 +40,56 @@ try:
     _MEMPALACE_AVAILABLE = True
 except ImportError:
     _MEMPALACE_AVAILABLE = False
-    # Type stubs for when mempalace is not available
-    Logstream = None
+    # Stub classes for when mempalace is not available (H3).
+    # These accept the same constructor args as the real classes and are
+    # no-ops: methods return None and never raise, so import trader etc.
+    # never blocks even when the library is absent.
     LOGSTREAM_DB_FILENAME = "logstream.sqlite3"
-    KnowledgeGraph = None
+    class Logstream:
+        """No-op stand-in for the real mempalace Logstream."""
+
+        def __init__(self, db_path: str = "logstream.sqlite3"):
+            self.db_path = db_path
+
+        def append_event(self, **kwargs) -> None:
+            return None
+
+        def list_events(self, **kwargs) -> list:
+            return []
+
+        def wait_events(self, **kwargs):
+            class _Result:
+                timed_out = True
+                events = []
+            return _Result()
+
+        def put_artifact(self, **kwargs):
+            class _ArtifactResult:
+                id = None
+                size = None
+            return _ArtifactResult()
+
+        def ack_event(self, **kwargs) -> None:
+            return None
+
+    class KnowledgeGraph:
+        """No-op stand-in for the real mempalace KnowledgeGraph."""
+
+        def __init__(self, db_path: str = "knowledge_graph.sqlite3"):
+            self.db_path = db_path
+
+        def add_triple(self, subject: str, predicate: str, obj: str,
+                       source_drawer_id: str = "") -> None:
+            return None
+
+        def supersede(self, subject: str, predicate: str,
+                      old_obj: str, new_obj: str,
+                      source_drawer_id: str = "") -> None:
+            return None
+
+        def invalidate(self, subject: str, predicate: str, obj: str,
+                       ended: str = "") -> None:
+            return None
 
 log = logging.getLogger(__name__)
 
