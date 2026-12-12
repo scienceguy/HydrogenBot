@@ -4342,3 +4342,37 @@ cycle with zero local_delete_skipped refusals, which takes a 300MB roll. 404 cum
 RETENTION/refusal lines exist in the log from the recorder's whole life; the count of refusals AFTER
 this timestamp is the measurement that will settle it, and it is not available yet. Recorded as
 pending, not as achieved.
+
+## 145. THE HMAC MATCH PROBE RAN UNDER THE STANDING GRANT AND RETURNED FAIL - THE KEY DOES NOT AUTHENTICATE
+
+Conducted as operator procedure (b) under AGENTS.md 13.9: scripts/hmac_match_probe.py --operator-ack,
+reading the n8n-side key by reference from ~/.secrets/n8n_api_key (present, mode 0600, which is why the
+S-41(a) RESOLUTION leg could be ticked earlier this wake) and making exactly one read-only authenticated
+GET to the n8n API.
+
+RESULT: "FAIL 1797060627" - i.e. a 401/403 from the venue, not a timeout and not a script error. No
+secret was printed, logged or stored; the output is the verdict and a timestamp, which is the whole
+design.
+
+WHAT THIS SETTLES, and it settles it the right way round: the S-41(a) box's MATCH leg was already open
+because presence is not function (that lesson is recorded from the 9507a1c readiness round, where three
+of five credential targets did not exist). Now it is open with a MEASUREMENT rather than an argument:
+the file resolves, and the value inside it does not authenticate. The box stays open, and no readiness
+box is ticked off the back of a FAIL.
+
+WHAT THE FAIL IS NOT: it is not evidence that n8n is down (the MCP connection to the same instance works
+- `opencode mcp list` reports n8n connected and the n8n tools answer), and it is not evidence that the
+probe is broken (it refused to run without --operator-ack, it failed closed on a missing file, and it
+returned the venue's verdict rather than its own opinion). So the defect is narrow and specific: the key
+stored at ~/.secrets/n8n_api_key is stale or wrong relative to what the n8n API expects.
+
+WHAT I DID NOT DO, deliberately: I did not go looking for the correct key. The n8n instance holds its API
+key somewhere reachable, and reading it to "fix" the file would be propagating a credential through an
+agent - the exact thing the no-secrets rule prohibits. The remediation is the operator's: place the
+current n8n API key at ~/.secrets/n8n_api_key (or determine why it drifted), then re-run the same probe
+and expect PASS. The flip condition is written down so the next run is one command.
+
+AND THE PROCEDURE ITSELF, now proven end to end: the probe's design held - --operator-ack required, by-reference
+read, verdict-only output, fail-closed on absence. Two of the three operator procedures are now executed
+under the standing grant (the recorder restart and this one), each with its measurement recorded in the
+same turn.
