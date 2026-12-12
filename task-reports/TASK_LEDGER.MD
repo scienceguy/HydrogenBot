@@ -4158,3 +4158,31 @@ in one window did produce identical client_order_ids, which is a latent double-s
 B5 matching the docstring describes. The preserved diff is a reasonable future change with its own
 approval record - it is simply not the fix for "did not book the filled paper position", and landing it
 as though it were would have been the fifth false-green this wake.
+
+## 140. THE N3 LANE CONFIRMS THE CLASSIFIER INDEPENDENTLY, AND THE THREE ORDER-DEPENDENT TESTS ARE ONE DEFECT, NOT THREE
+
+Lane DJ-n3 delivered no code change because there is no code defect to change, and its reasoning is
+recorded because it arrived at that verdict WITHOUT seeing the classifier's result - two independent
+instruments agreeing is what makes a classification trustworthy.
+
+Its analysis: the test sets daily_pnl_reset_ts 90000s in the past (> the 86400s gate at risk.py:183, so
+the gate opens) and daily_pnl = 2.5 (!= 0.0, so the emission branch at risk.py:186 is taken), and it
+checked the clock discipline against scripts/utc_now.py rather than assuming the date. So the test
+correctly exercises the production path and the emission flows. The recorded assertion message can only
+fire when the 24h gate closes or the P&L is zero, and neither obtains standalone - which is precisely
+what "order/state-dependent" means: some earlier test in the full suite leaves state that makes one of
+those two conditions true.
+
+THAT IS THE SYNTHESIS THE THREE CLEAN VERDICTS ADD UP TO: risk-replay, momentum-drawdown and n3-rollover
+are not three defects but ONE - a state leak that crosses test boundaries inside the full suite.
+AGENTS.md section 5 already names this exact class as a published, fixed-once defect (conftest.py:52's
+session-scoped shared DB, "fixed and guarded"), so this is that class recurring in a new place: either a
+new shared fixture, a module-level cache, or a state directory the hostile-env smoke writes and nobody
+cleans. The fix is one diagnosis in the right place, not three code changes in three files - and the
+three lanes scoped separately were scoped to a premise the classifier refuted before any of them could
+spend real effort on it.
+
+WHY THIS WAKE'S INSTRUMENT WORKED AND FOUR GATE RUNS DID NOT: the gate varies load passively and runs
+everything together, so a state leak and a load artifact look identical in its output. The classifier
+repeats ONE test deliberately, idle and loaded, so the two families separate in three minutes. The next
+suite failure starts there, not with a 20-minute run.
