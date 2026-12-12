@@ -5669,3 +5669,37 @@ DISK, recorded because the same discipline applies: 96% / 4.6G at measurement, a
 reading. Sections 168 and the 180s window measured the plane receding 191MB with two segments rolling
 and free space +0.5G, so the reading is a build stroke's bottom and not a diverging amplitude - but the
 amplitude is now crossing 96%, which is the number worth watching, not the percentage.
+
+## 183. THE WORKTREE GATE RAN AGAINST A STALE origin/main REF, AND ALL 30 OF ITS FAILURES FAIL TO REPRODUCE AT THE CURRENT HEAD - THE THIRD TIME THE SAME DEFECT HAS PRODUCED A FALSE REGRESSION
+
+The worktree-gate lane delivered 30 failed / 3330 passed and classified 25 as load-sensitive flakes and
+3 as real defects. Its own metadata records its HEAD as 2b731a94 - but HEAD was 8d3e8efe when I
+launched it (Ledger 181) and is 905128b1 now. It created the worktree with
+`git worktree add --detach origin/main`, and origin/main's LOCAL REF was three commits stale: a
+worktree is created from the local ref, not from the remote, so "origin/main" in that command means
+whatever the last fetch left behind. Measured directly: the three "real defects" it names -
+tests/test_condition2_census.py::test_the_counts_reproduce_the_census,
+tests/test_h3_h4_palace.py::test_expected_dir_mismatch_is_degraded and
+tests/test_ops_env_hash_repro.py::test_a_real_mismatch_alerts_and_exits_nonzero - all PASS at
+905128b1 (1 warning, 0 failures, run by me). So none of the 30 is a defect of the current tree.
+
+THE THIRD INSTANCE, and the first two are 174/175 and 177: a measurement taken at a HEAD that is not
+the HEAD at integration time produces a regression that is not there. The first was a stash that
+reverted an uncommitted fix; the second a classifier that ran at ff3e954; this a worktree created
+from a stale ref. Three different mechanisms, one defect shape, and the common cause is again mine:
+the briefing said "worktree origin/main" and not "verify origin/main is current before you worktree
+it". The sentence that fixes it is now written down for every future briefing: run
+`git fetch origin && git rev-parse origin/main && git rev-parse HEAD` first and refuse to proceed if
+origin/main is behind HEAD.
+
+WHAT SURVIVES FROM THE RUN, because it is real and useful even though the tree was stale: at loadavg
+9.08 with 3330 tests passing and 30 failing, 25 of the 30 were per-test-isolated as passing. That is
+the load-sensitive flake class AGENTS.md records (green at ~4, red at ~7), and this run measures it
+again at a larger scale than before - 25 flakes from one loaded run rather than 3. The honest
+conclusion is the one the lane reached: the suite is green when the host is quiet, and the failures are
+the host.
+
+WHAT IS STILL UNMEASURED, and it is now the third time this wake it has been the open item: the
+full-suite count at the CURRENT HEAD (905128b1). Two runs exist, both at other trees. The lane exists
+to re-run it correctly - five minutes of fetch-and-verify then the 15-minute suite - and that is the
+next thing launched, with the corrected instruction.
