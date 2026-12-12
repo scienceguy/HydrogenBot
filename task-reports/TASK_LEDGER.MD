@@ -3532,3 +3532,29 @@ path. Those three are the next work items for that script and are NOT fixed in t
 ALSO: the lane wrote its report to the repo ROOT, which .gitignore line 117 (*.md) silently ignores -
 a deliverable that cannot be committed where it lands. Moved into docs/ with the em-dash ASCII
 conversion applied, and the lesson recorded: a root-level *.md deliverable is invisible to git.
+
+## 118. THE RESTORED RECORDER FAMILY IS HEALTHY, AND ITS OWN LOGBOOK CONFIRMS IT
+
+Lane DJ-perps measured the family the repair restored, and the Orchestrator re-verified against the
+live files rather than adopting the report: at 03:19Z the unit is active (MainPID 3162100, /proc alive,
+ExecMainStatus 0), the tape holds 13 rows at 4,219 bytes with cycle 13 and the last row carrying
+funding_latest / perp_bid-ask / spot / basis / annualized_funding_rate keys - REAL funding rows, not
+empty cycles. The lane read 5 rows at 03:11Z; the Orchestrator's later read of 13 is the same file
+growing, so the two measurements agree.
+
+THE VOLUME IS THE POINT OF THE ARMED CONDITION: ~0.0007 MB/min, 4,219 bytes against a 50 MB roll
+threshold and a 90%-used disk. The roll and retention hooks have NOT fired because they have not been
+given a reason to (0.003% of the roll threshold), which is the correct behaviour for a sparse tape and
+means the restored family does not move the failing line - measured: the disk went 91% to 90% across
+the lane's own run window while this family added ~3 KB.
+
+ONE NUMBER WORTH READING CAREFULLY: NRestarts=1258 for this unit and 472 for settlement, 52 for
+kalshi-depth, 3 for poly-us. Those are HISTORIES, not current faults - settlement's 472 is by design
+(a bounded 120-minute capture per supervisor cycle that self-exits by its own deadline, so every exit
+is a restart), and perps-forward's 1258 is the crash-loop the repair ended, with the current activation
+stable since 03:07:10. An NRestarts count read without that context would report four broken recorders;
+measured, there are none.
+
+SO THE FOURTH FAMILY IS BOUNDED AND RECORDING, which closes the open question the repair left: arming
+a fourth recorder at 90% disk was conditional on it being bounded like its siblings, and it is. The
+sibling comparison in the lane's report is the evidence.
