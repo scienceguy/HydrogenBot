@@ -5311,3 +5311,43 @@ place left the failure can live.
 AND THE OPERATIONAL FACT, re-measured with the fourth point: critical pending 3,353 against 3,346
 (+7), so §171's near-flat shape holds. The claim defect is unchanged (~44 failures a minute) and the
 sender is still not what clears the rows.
+
+## 173. THE SUPERVISION GAP IS REAL AND BIGGER THAN REPORTED: THE WATCHER THE RUNBOOK NAMES IS A DIFFERENT WATCHER
+
+Integrating the supervision lane's report, with each claim re-verified and the recommendation NOT
+adopted. What held, what didn't, and what it means.
+
+CONFIRMED, and one of these is bigger than the lane said:
+1. Both dry traders are ORPHANED: PPid=1 for PIDs 3379138 and 3379151, up 7h52m (`ps -o etime`).
+   The units are inactive (MainPID=0), so these processes are not the units' children and a unit
+   restart would not restore them. That part of the lane's finding is exactly right.
+2. THE RUNBOOK ITSELF IS WRONG ABOUT WHICH WATCHER RUNS, and this is the bigger finding. AGENTS.md
+   section 11 says "hydrogenbot-watcher.service supervises the two dry units and the three recorder
+   units". Measured: (a) there is NO deploy/hydrogenbot-watcher.service in the repo - the only watch
+   units in deploy/ are hydrogenbot-jobs-hang-watch.{service,timer}; (b) the process actually running
+   as the watcher (PID 1494) is `/bin/bash /home/ubuntu/.opencode/watcher/watcher.sh`, whose own
+   header reads "keeps OpenCode serve + the MemPalace logstream watcher alive on the OCI VPS". So the
+   unit the runbook describes as supervising the HydrogenBot fleet is the OpenCode serve watcher, and
+   it watches serve + MemPalace + the steward + the mp-watch - none of the traders.
+
+REFUTED OR WRONG IN THE LANE'S REPORT:
+3. "started ~59 hours ago" is wrong: etime is 7h52m. The processes are 7.9 hours old, not 59.
+4. "certain data corruption" is refuted by measurement: PRAGMA quick_check AND PRAGMA integrity_check
+   both return 'ok' against the live DB. A full integrity check passing is the opposite of certain
+   corruption, and the claim had no evidence behind it.
+
+AND THE RECOMMENDATION IS NOT ADOPTED, with the reasons recorded rather than implied. The lane
+recommends stopping the two orphaned processes and restarting the systemd units. I am not doing that
+on this evidence, for four measured reasons: (i) the defect's cause is now localized to the critical
+sender's own accumulated state (172) and a lane is measuring it RIGHT NOW - a restart destroys the
+only instance of the failing state; (ii) the DB passes a full integrity check, so there is no
+corruption creating urgency; (iii) the measured cost of leaving them is a near-flat backlog (171: +5
+per interval) and ~44 claim failures a minute, not a growing crisis; (iv) the lane's own alternative
+- starting the units alongside - is correctly identified as the dual-writer hazard the runbook warns
+about, so it is not an option either.
+
+WHAT IS TRUE AND ACTIONABLE, and it is the part worth landing: nothing supervises the traders, the
+runbook believes something does, and the fix for THAT is a deploy/watcher change that does not require
+touching the running processes. A lane is re-tasked to land it - the trader units in a watcher's
+supervised set, or a documented statement in the runbook of who actually watches what - so that when a
+restart is eventually warranted, supervision exists instead of being assumed.
