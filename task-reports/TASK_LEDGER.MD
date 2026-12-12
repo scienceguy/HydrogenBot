@@ -3861,3 +3861,34 @@ SO THE LEDGER NOW RECORDS BOTH ERRORS, mine and the lane's, because the pattern 
 wake keeps producing: the first reading of a diff is not the measurement. The lane's direction claim was
 wrong; my revert of its correct edit was wrong too. The measurement (the live unit's Environment) is
 what settles it, and it says 300.
+
+## 130. THE DELETE-AFTER-TRANSFER LEG IS PROVEN, SEGMENT BY SEGMENT: 137 VERIFIED, 137 DELETED, ZERO RETAINED
+
+Operator question this cycle: is the recorded compressed data actually deleted after its Terabox
+transfer? The answer is measured from the manifest and the disk together, and it is yes.
+
+MANIFEST (708 rows at /tmp/opencode/collected/terabox_stage/manifest.jsonl): status counts are
+uploading 434, verified 137, local_deleted 137. THE LEG IS EXACT: every segment that reached
+`verified` also reached `local_deleted` - 137 of 137, with zero verified rows still holding a local
+file (checked by path existence, not by trusting the status word). The last row is a local_deleted for
+kalshi_depth/l2_kxbtc15m.jsonl.1.zst with its sha256 and remote path recorded, so the deletion is
+attributable to a specific verified transfer.
+
+THE DISK CORROBORATES IT: only 3 .zst files remain on the whole plane, all in the settlement family
+(2026-12-10.jsonl.0/.1.zst, 2026-12-12.jsonl.1.zst, ~64MB), and `grep -c settlement manifest.jsonl`
+returns ZERO - the settlement family is never shipped, so those are local-only by design rather than a
+stalled delete leg. Nothing is stranded mid-upload either: 0 of the 434 uploading rows' local files
+still exist, so no segment is sitting half-transferred.
+
+WHY THIS WAS WORTH ASKING RATHER THAN ASSUMING: the bound the disk's 90% reading leans on is the claim
+that the plane reaps. A verified-but-undeleted segment would make that claim false and the plane
+unbounded no matter what the raw cap says - and the earlier arc found exactly that class (a retention
+skip comparing the wrong path, which re-compressed shipped segments forever). Today's measurement says
+that class is closed for this chain: verified and deleted are 1:1.
+
+ONE HONEST GAP NAMED, not resolved: 434 uploading rows cover only ~138 distinct targets, so roughly
+296 rows are repeat attempts for segments that eventually verified once. That is consistent with the
+retry behaviour, but it means the manifest cannot by itself distinguish "one segment, three upload
+attempts" from "three segments, one attempt each" - the identity of a segment is its sha256, and a
+future audit should key on that rather than on row counts. Recorded so the next wake does not read the
+434 as 434 lost segments.
