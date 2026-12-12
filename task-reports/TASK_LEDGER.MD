@@ -4570,3 +4570,39 @@ THE WRITE RACE IS NOW A NAMED DEFECT, NOT AN INCIDENT: this wake lost one ledger
 lane deliverable to a second writer restoring an older copy of a file it had read before the other's
 append landed. Until the ledger has single-writer discipline (or an exclusive append lock), every
 append must be verified by grep AFTER it lands - the write's return value is not evidence.
+
+## 151. THE UNTRACKED DROP-IN CLASSIFIED: THE TEMPLATE WAS MISSING THE FILE THAT RUNS, AND THE UNAPPLIED ONE'S BYTES ARE PRESERVED HERE
+
+The working tree carried one untracked deploy file all wake:
+deploy/dropins/hydrogenbot-poly-us-dry.service/zz-backoff.conf. Classified before deciding, per
+the house rules:
+
+WHAT RUNS (measured): the live unit's drop-in directory holds ONE file, ~/.config/systemd/user/
+hydrogenbot-poly-us-dry.service.d/zz-startlimit.conf, 31 bytes, "[Unit] StartLimitIntervalSec=0"
+(sha256 a3c4534628872807). The repo's deploy tree tracked only coinbase-llm.conf and control.conf
+for this unit - so the template tree was MISSING the file that actually runs, and the deploy/template
+parity rule ("templates must mirror what runs") was broken by an omission rather than by a stale value.
+
+WHAT DOES NOT RUN: zz-backoff.conf (untracked, sha256 4458170ac45c27b4, 7 lines) sets
+StartLimitIntervalSec=0 plus RestartSec=5 / RestartSteps=6 / RestartMaxDelaySec=96. Measured
+against the live unit: ActiveState=inactive, MainPID=0, NRestarts=0, Restart=no,
+StartLimitBurst=5. A restart-backoff drop-in on a unit whose Restart=no is INERT - it cannot change
+any behaviour until the unit file's Restart policy changes with it, and no such change is pending.
+So it is classified UNKNOWN-with-incomplete-sibling, NOT WANTED: it is not installed, not landed,
+and its bytes are preserved here so the classification is reconstructible without the file:
+
+  [Unit]
+  StartLimitIntervalSec=0
+
+  [Service]
+  RestartSec=5
+  RestartSteps=6
+  RestartMaxDelaySec=96
+
+WHAT WOULD MAKE IT WANTED: the unit file gaining Restart=always (or on-failure) with a stated
+reason, at which point this backoff is its companion and the pair lands together. Until then it
+stays uninstalled - an install decision this host's dry units make possible is still not a reason
+to install an inert directive.
+
+ACTION TAKEN: the live zz-startlimit.conf is copied into the deploy tree so the template mirrors
+what runs, with sha256 equality verified. That is the whole change.
