@@ -6121,3 +6121,35 @@ to integrate and no idle slot to fill; disk /dev/sda1 95% 5.3G, free space risin
 holding at zero critical pending and zero claim failures since 17:45; both dry units active; the two
 searches this session landed in-repo (the SQLite extended-code table in 191, sqlite.org/tempfiles.html's
 temp-path order in 193, and the systemd directory directives here). No resume warranted.
+
+## 196. NO-OP WITH EVIDENCE, AND THE MECHANISM CLAIM IS NOW PROVEN RATHER THAN INFERRED
+
+THE PROOF. The web search for a doc page confirming that UPDATE...RETURNING with ORDER BY needs a
+temp b-tree was inconclusive, so the direct measurement was taken instead: EXPLAIN QUERY PLAN on the
+exact claim statement against a copy of the live DB. Its plan ends with the decisive line:
+
+  USE TEMP B-TREE FOR ORDER BY
+
+and the per-cycle INSERT - the write that never failed in three days of failures - has no such step
+at all. So the causal chain is complete with evidence at every link: the claim's ORDER BY forces a
+temp b-tree (the plan says so), that temp b-tree needs a temp file, the temp file needs a writable
+temp directory, and under ProtectSystem=strict the only writable one is the TMPDIR the unit names -
+which did not exist. Every other write in the process, and the empty normal lane, skipped the temp
+b-tree entirely, which is why the failure was critical-only. 191 stated this as inference from the
+strace; 193 added the sandboxing; this entry converts the middle link to proof.
+
+ALSO RECORDED: the gate finding from 195 - the four-defect lane's Nonexistent casing bug at
+tests/test_hydrogenbot_units.py:414 - has CLEARED in the shared tree (verify_undefined on that file
+is all clean), so the lane fixed its own work while running. The lane has not reported yet; its
+commit remains unverified until it does, and 195's handoff note stands for the case where it reports
+without the fix.
+
+NO-OP EVIDENCE for this turn: HEAD f3a80ba0, local == remote; three of three Orchestrator lanes
+running (their edits visible in the tree - local_db.py from the guard lane; mempalace_bridge.py and
+tests/test_condition2_census.py and tests/test_hydrogenbot_units.py from the four-defect lane) with
+no results to integrate and no idle slot to fill; disk /dev/sda1 95% 5.1G, free space holding at the
+sawtooth's top; the outbox watch item at zero critical pending and zero claim failures across the
+whole window; both dry units active; the two searches landed in-repo (the extended-code table in 191,
+tempfiles.html's order in 193, the systemd directory directives in 195) and this turn's search was
+refuted by measurement and replaced by it. No readiness box was ticked - the settlement box stays
+half-proven behind S-48's operator-owned credential. No resume warranted.
