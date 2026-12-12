@@ -749,6 +749,7 @@ def check_pillar_7_poly_e2e(db) -> tuple:
     credited); cycle 3 proves no double-settle. Same event->outbox->mock path
     as the Kalshi pillar."""
     name = "7 poly dry-run e2e (order→fill→settle→PnL)"
+    saved = {}
 
     # Patch the exact module object poly_us_trader consults — another object
     # with the same file may exist in this process (cf. conftest's
@@ -785,6 +786,16 @@ def check_pillar_7_poly_e2e(db) -> tuple:
             for mod, attr, value in reversed(patched):
                 setattr(mod, attr, value)
         finally:
+            # Restore env vars rescued at pillar start so nothing leaks into later pillars.
+            if saved["SUPERBOT_LOCAL_DB_PATH"] is not None:
+                os.environ["SUPERBOT_LOCAL_DB_PATH"] = saved["SUPERBOT_LOCAL_DB_PATH"]
+            else:
+                os.environ.pop("SUPERBOT_LOCAL_DB_PATH", None)
+            if saved["SUPERBOT_SHARED_EXPOSURE_DB_PATH"] is not None:
+                os.environ["SUPERBOT_SHARED_EXPOSURE_DB_PATH"] = saved[
+                    "SUPERBOT_SHARED_EXPOSURE_DB_PATH"]
+            else:
+                os.environ.pop("SUPERBOT_SHARED_EXPOSURE_DB_PATH", None)
             shutil.rmtree(tmp, ignore_errors=True)
 
     try:
@@ -861,12 +872,25 @@ def check_pillar_7_poly_e2e(db) -> tuple:
         # Correlated reservation fails closed without fresh snapshots for every
         # shared venue carrying the asset; seed both dry venues for BTC on the
         # cross-venue reservation DB (separate from the trader state DB).
+        # Mirror pillar 6: pin env vars to this pillar's isolated temp DB so
+        # the reservation interlock reads/writes the same file the assertions
+        # read, never overwriting the live units' shared-exposure DB. Seed
+        # cash=35.0 to match the paper trader's initial_cash.
+        saved["SUPERBOT_SHARED_EXPOSURE_DB_PATH"] = os.environ.get(
+            "SUPERBOT_SHARED_EXPOSURE_DB_PATH")
+        saved["SUPERBOT_LOCAL_DB_PATH"] = os.environ.get("SUPERBOT_LOCAL_DB_PATH")
+        os.environ["SUPERBOT_SHARED_EXPOSURE_DB_PATH"] = str(db.db_path)
+        from local_db import _shared_exposure_dbs as _cached_shared_dbs
+        _cached_shared_dbs.clear()
+        os.environ["SUPERBOT_LOCAL_DB_PATH"] = str(db.db_path)
+        from local_db import _local_dbs as _cached_local_dbs
+        _cached_local_dbs.clear()
+        now = time.time()
         from local_db import get_shared_exposure_db
         reservation_db = get_shared_exposure_db()
-        now = time.time()
         for venue in ("kalshi", "polymarket_us"):
             reservation_db.upsert_venue_snapshot(
-                venue=venue, mode="dry", cash=100.0, exposure=0.0,
+                venue=venue, mode="dry", cash=35.0, exposure=0.0,
                 exposures={"BTC": 0.0}, source_ts=now, written_at=now)
 
         with _MockN8n() as mock:
