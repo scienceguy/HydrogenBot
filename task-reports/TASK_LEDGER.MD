@@ -6539,3 +6539,35 @@ NO-OP EVIDENCE for the rest of this turn: HEAD 0a85eb7d, local == remote; all th
 held (the b16 lane, the fresh gate re-run, the mode-reconciliation lane); the watch item at zero
 critical pending and zero claim failures; disk in the sawtooth band with free space rising; no
 readiness box ticked and no live-only box touched. No resume warranted.
+
+## 208. THE FRESH GATE LANE IS THE FIFTH STUCK SESSION - NO WORKTREE, NO PROCESSES, FIFTEEN MINUTES - AND THE RUN IS TAKEN DIRECTLY IN THE QUIETEST WINDOW OF THE WAKE
+
+MEASURED, not assumed: /tmp/opencode/exp-gate5 does not exist, zero exp-gate* pytest processes run on
+the host, and git worktree list registers only exp-gate2, exp-gate3, exp-gate4 and exp-tmpguard - so
+the fresh gate lane has produced NOTHING on the host in the fifteen minutes since it was spawned,
+while its session still reports running. That is the fifth stuck session this wake (the classifier,
+the first gate attempt's zombie, the continuity automation's inert fires counted separately, and now
+this one), and the second gate lane in a row that could not get past its own first step.
+
+THE DECISION, and why it is not duplication: the resume-watch rule gives a DEAD lane one recorded
+retry on a transient cause before diagnosing, and the retry has now been spent - the first gate lane
+reported and was consolidated, and the re-task produced a lane that cannot work. A sixth spawn into
+the same failure mode would be a seventh concurrent subagent by another name and would make the load
+worse, which is the one thing a gate run cannot tolerate. So the measurement is taken DIRECTLY: a
+worktree at the live HEAD (9b12dc97, verified current after git fetch origin - both the local HEAD and
+origin/main are that commit), the shared venv symlinked, and the full suite launched in the background
+from it with the loadavg recorded first.
+
+WHY NOW IS THE RIGHT WINDOW: loadavg is 5.20, the quietest reading of the wake - the earlier loaded
+runs sat at 9-20 and produced 30 failures of which 25 were per-test-isolated as passing. AGENTS.md
+records this suite green at ~4 and red at ~7, so a run at 5.20 is still classified LOADED, but it is
+the first run this wake taken below 6, and its failures will be per-test-isolated before any is called
+a defect. The stale exp-gate4 pytest that was burning a core stopped on its own, which is what opened
+this window.
+
+WHAT THE OTHER LANES ARE DOING, observed rather than evaluated while they run: the b16 lane's
+config.py edit is real and correctly shaped - it strips inline comments before the boolean parse, so
+"true    # comment" is recognised - and its own report with test tails is still pending; the
+mode-reconciliation lane has not yet changed the drop-ins (both still read StateDirectory=hydrogenbot/
+tmp/kalshi with no mode suffix), so it is still in its read-and-decide phase. Neither is swept, and
+neither is judged, until it reports.
