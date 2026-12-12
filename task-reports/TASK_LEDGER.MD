@@ -5769,3 +5769,37 @@ THE DEFECT THIS CORRECTS IS THE BRIEFING'S, AGAIN: the run that worked was the o
 began with `git fetch origin && git rev-parse origin/main && git rev-parse HEAD` and refused to
 proceed unless the sha was current. Three runs cost this wake measuring old trees, and the sentence
 that fixed it is now the first line of every gate-run briefing rather than an afterthought.
+
+## 186. THE ELEVENTH OUTBOX READING IS A THIRD CONSECUTIVE NEW HIGH, WHICH PROMOTES 184's DIRECTION FROM PROVISIONAL TO MEASURED
+
+The series, eleven separated measurements:
+
+  3502 -> 3278 -> 3341 -> 3346 -> 3429 -> 3462 -> 3479 -> 3501 -> 3553 -> 3570 -> 3596
+
+with the claim failing at 103 errors per 2-minute window (~51/minute) on the last sample, up from 170's
+48. Both the backlog and the failure rate are rising together, which is the first time in the series
+that has been true - through the band the failures stayed near 44-50 while the backlog oscillated, and
+now both are climbing.
+
+WHAT THIS PROMOTES: 184 recorded the rise on two points and wrote the falsifier explicitly - if the
+eleventh point comes back to ~3,500 the last two were an excursion and the band reading returns. It
+did not: it came back higher. So the direction is no longer provisional, and the shape that survives all
+eleven points is a BAND FOR SEVEN POINTS (3,278-3,501) FOLLOWED BY A RISE OF THREE (3,553 / 3,570 /
+3,596), at roughly +43 per interval against a claim that fails ~51 times a minute.
+
+THE LIMIT, stated so the twelfth reading can falsify it: three points is a direction and not a slope.
+The slope is roughly +43 per measurement interval, which is smaller than the failure rate would imply
+if every failure stranded an event - so whatever is clearing rows is still working, just losing ground.
+Whether that is the reap strokes failing, the intake rising, or both is not distinguished by this
+series and must not be guessed at.
+
+WHAT HAS NOT CHANGED, and is the part that matters: the cause is measured, the fix is landed (5fe7df2),
+both traders are alive (PID 3379138 and 3379151 confirmed this reading), and the sender is still not
+what clears the rows. A backlog of 3,596 undelivered critical events with two rising quantities behind
+it is the strongest version of the restart case this wake has produced, and the lane launched this turn
+exists to build the evidence that case needs - what a restart costs, what it fixes, and the safe
+ordered steps given the traders are unsupervised.
+
+WHAT WOULD MAKE THIS ENTRY WRONG, recorded in advance: a twelfth point below 3,550, or a claim failure
+rate that drops back toward 44/min while the backlog holds. Either would return the series to the band
+reading and this entry becomes an excursion note.
