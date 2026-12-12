@@ -32,6 +32,11 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts" / "l2_terabox_export.py"
 
+# Mirror the repo convention: add scripts/ to sys.path so plain
+# "import l2_terabox_export" works (as other test modules do:
+# test_paper_trades.py, test_verify_source.py, test_job_bridge_security.py).
+sys.path.insert(0, str(REPO / "scripts"))
+
 SPEC = importlib.util.spec_from_file_location("l2_terabox_export_ut", SCRIPT)
 l2 = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(l2)

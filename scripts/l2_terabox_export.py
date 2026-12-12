@@ -794,6 +794,42 @@ def main(argv=None):
     # failure fails per-file inside ship() (loud, exit 1) rather than being
     # pre-guessed here.
 
+    # A pass that leaves 'uploading' debris is the one failure mode with no
+    # signal at all: archived_names() ignores an unverified row by design, so
+    # nothing downstream notices, and the recorder keeps recording with no
+    # offsetting deletion. Report it once per process, on STDERR - stdout stays
+    # the one JSON object the scheduled_jobs runner parses.
+    # ORCHESTRATOR MOVE 2026-12-12 (money-path, self-review per AGENTS.md 5a):
+    # this block used to sit AFTER the export loop, so a pass that exported
+    # nothing (or returned 1 on ExportError before reaching it) never reported
+    # its debris - which is exactly the stalled-ship case the alarm exists for.
+    # It now runs before any export work, so every pass reports.
+    debris = stale_uploading_rows(MANIFEST)
+    if debris:
+        sys.stderr.write(
+            "ALARM: %d stale 'uploading' row(s) with no confirming 'verified' "
+            "row - pass debris from an interrupted or stalled ship; those "
+            "generations re-ship but nothing would alarm on the stall\n"
+            % len(debris))
+        for key in debris[:5]:
+            sys.stderr.write("  debris: local=%s snap_bytes=%s\n" % key)
+        sys.stderr.flush()
+
+    # The other recorded-but-silent case, moved up with the debris alarm for the
+    # same reason: a pass that exported nothing (or returned 1 early) must still
+    # report a refused deletion, or the kept copies are invisible until someone
+    # reads the manifest by hand.
+    refusals = local_delete_refusals(MANIFEST)
+    if refusals:
+        sys.stderr.write(
+            "ALARM: %d local_delete_skipped refusal(s) - verified on the drive but "
+            "the local copy changed after the upload (retention re-compressed "
+            "it?), so the deletion was refused and the copy kept\n"
+            % len(refusals))
+        for p in refusals[:5]:
+            sys.stderr.write("  refused: local=%s\n" % p)
+        sys.stderr.flush()
+
     done = archived_names()
     all_segments = discover()
     families = {}
@@ -882,35 +918,10 @@ def main(argv=None):
             print(json.dumps({"alert": True, "job": "l2-terabox-export",
                               "error": "EXPORT_FAIL %s" % e}))
             return 1
-    # A pass that leaves 'uploading' debris is the one failure mode with no
-    # signal at all: archived_names() ignores an unverified row by design, so
-    # nothing downstream notices, and the recorder keeps recording with no
-    # offsetting deletion. Report it once per process, on STDERR - stdout stays
-    # the one JSON object the scheduled_jobs runner parses.
-    debris = stale_uploading_rows(MANIFEST)
-    if debris:
-        sys.stderr.write(
-            "ALARM: %d stale 'uploading' row(s) with no confirming 'verified' "
-            "row - pass debris from an interrupted or stalled ship; those "
-            "generations re-ship but nothing would alarm on the stall\n"
-            % len(debris))
-        for key in debris[:5]:
-            sys.stderr.write("  debris: local=%s snap_bytes=%s\n" % key)
-        sys.stderr.flush()
     # A refused local deletion is the other recorded-but-silent case: the bytes were
     # verified on the drive, but the local copy no longer matches what was shipped
     # (retention re-compressed it), so the deletion guard refused and the copy was
     # kept. Correct - and invisible, until the operator reads the manifest.
-    refusals = local_delete_refusals(MANIFEST)
-    if refusals:
-        sys.stderr.write(
-            "ALARM: %d local_delete_skipped refusal(s) - verified on the drive but "
-            "the local copy changed after the upload (retention re-compressed "
-            "it?), so the deletion was refused and the copy kept\n"
-            % len(refusals))
-        for p in refusals[:5]:
-            sys.stderr.write("  refused: local=%s\n" % p)
-        sys.stderr.flush()
     if pending and not shipped and not args.dry_run:
         # roll generations exist, were pending, and nothing shipped: the loop
         # cannot reach here on a success path, so it is a defect, not a quiet

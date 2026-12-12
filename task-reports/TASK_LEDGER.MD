@@ -3953,3 +3953,34 @@ AND THE RUN'S OWN CAVEAT, recorded for the third time: pre-run loadavg 9.62, abo
 threshold, duration 24:13. So "all 7 REAL, none order/load/environment-dependent" is a classification
 taken on a busy host - the numbers are measured, the label is provisional, and one genuinely quiet run
 is still owed.
+
+## 133. THE L2 IMPORT FIX WAS NECESSARY BUT NOT SUFFICIENT, AND THE TWO SILENT ALARMS WERE MISPLACED ALL ALONG
+
+The l2 lane's root cause was right and its fix was real: five tests used a plain `import
+l2_terabox_export` while scripts/ was not on sys.path, and the repo's own convention (six other test
+modules) is `sys.path.insert(0, str(REPO / "scripts"))`. It landed that, mirroring the convention.
+
+ITS REPORT WAS WRONG ANYWAY, which is the fifth lane count refuted by direct re-run this wake: it
+claimed "42 passed" for the file, and the Orchestrator's re-run at the same HEAD gave 2 failed / 40
+passed - the two failures being test_debris_is_reported_on_stderr_and_stdout_stays_one_object and
+test_local_delete_refusal_is_alarmed_on_stderr. Those two appear in NEITHER original failure report,
+so they were newly RUNNABLE rather than newly broken: the import fix let them execute for the first
+time, and executing them exposed the real defect.
+
+THE REAL DEFECT, and it is a placement bug with a nasty shape: both alarms - the stale-'uploading'
+debris alarm and the local_delete-refusal alarm - sat AFTER the export loop in main(), and the loop's
+ExportError path `return 1`s before reaching them. So a pass that exported NOTHING (or failed) never
+reported its debris or its refusals - which is precisely the stalled-ship and kept-copy cases those
+alarms exist to name, in the module whose own comment says these are "the one failure mode with no
+signal at all". The code was right about the risk and wrong about the placement.
+
+THE FIX, as an Orchestrator money-path edit under the 5a/5-alt self-review bar: both blocks moved to
+the top of main(), before any export work, so every pass reports. Line-by-line review: both blocks
+write to stderr only (stdout stays the single JSON object the scheduled_jobs runner parses - the
+MANIFEST_ABSENT protocol lesson), neither touches sizing, gates, risk caps or the fee path, and the
+export behaviour is otherwise identical. Approval record filed via scripts/money_approval.py (kind
+money-path, self-review per the operator directive, tests and staged-diff sha256 bound). 42 passed
+after the move - the lane's number, reached only after its fix plus this one.
+
+SO THE LEDGER RECORDS BOTH: the lane's root cause was correct, its verification was not, and the
+defect it surfaced is now closed with a recorded approval.
