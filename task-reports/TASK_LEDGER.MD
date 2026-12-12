@@ -3644,3 +3644,22 @@ during the original 19-minute run. That re-run is the next full-gate action and 
 detector and census fixes are being published NOW rather than after it: they are two failures that
 are closed and explained, and a fix that lands before the re-run makes the re-run's count mean
 something.
+
+## 122. THE N8N RESTART CLEARED THE STALE REGISTRATIONS, AND ONE WORKFLOW'S ACTIVATION FAILURE IS NOW VISIBLE
+
+The G2 item the infra lane recorded (two stale in-memory registrations needing an n8n.service restart)
+was executed as an Orchestrator install decision: healthz verified 200 before, the service restarted,
+healthz 200 again after (it took ~10s to serve; the first check in that window returned 000, which is
+boot time and not an outage - recorded so a later wake does not read the 000 as a fault).
+
+WHAT THE RESTART MADE VISIBLE: the journal now shows wf-02-opire-bounties (TkJYL4Z6PrahGXWd) failing
+activation in a retry loop with "Cannot read properties of undefined (reading 'endsWith')". That is a
+configuration defect inside that workflow, not a plane failure - every other workflow in the list is
+active or inactive cleanly, and the instance serves. It belongs to another session's scope (the bounty
+lane), so it is recorded here rather than edited: an action-plane workflow with a broken activation is
+a named defect whose owner is not this project.
+
+THE LESSON ABOUT WHAT A RESTART IS FOR: the stale registrations were invisible until the process
+restarted and re-read the registry - which is the same process-identity lesson as S-50 (a running
+process holds the image it started with, so "the fix is deployed" and "the fix is live" are different
+claims). The restart is the only thing that made either the fix or this defect observable.
