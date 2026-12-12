@@ -6571,3 +6571,29 @@ config.py edit is real and correctly shaped - it strips inline comments before t
 mode-reconciliation lane has not yet changed the drop-ins (both still read StateDirectory=hydrogenbot/
 tmp/kalshi with no mode suffix), so it is still in its read-and-decide phase. Neither is swept, and
 neither is judged, until it reports.
+
+## 209. THE b16 LANE WENT INERT AFTER LANDING - ITS WORK IS VERIFIED AND HARVESTED ANYWAY, AND THE STUCK-LANE CENSUS IS NOW THE MAJORITY
+
+MEASURED INERTNESS, not assumed: config.py's last modification was 18:49:28 and the harvest check ran
+at 19:30 - forty-one minutes with no further change, no pytest attributable to the lane, and no
+report. Its session still reads running, which is the same state the classifier and the first gate
+lane presented. So the lane is treated as inert, and its in-tree work is harvested rather than left
+to a session that is not producing.
+
+WHAT WAS HARVESTED AND HOW IT WAS VERIFIED, all of it by direct measurement rather than by the
+lane's (missing) report: the edit is three lines in config.py's boolean parser - it strips an inline
+comment before the value is interpreted, so "true    # comment" is read as true rather than being
+rejected or mis-parsed. Its own test file passes (tests/test_b16_import_side_effects.py, 3 passed),
+config.py is the only file in the repo carrying that parser (so no second implementation needs the
+same fix), and all eight test files that import config pass together (36 passed, 1 xfailed). ASCII
+clean, verify_undefined clean, and the four source gates clean on the staged diff.
+
+THE STUCK-LANE CENSUS, because it is now the dominant failure mode of this wake and the pattern
+matters more than any single instance: of the six lanes spawned, the guard lane reported honestly and
+was consolidated; the four-defect and deploy lanes reported with claims the tree partly refuted and
+were completed by hand; and THREE lanes - the classifier, the fresh gate re-run, and now b16 - went
+inert with sessions still reporting running. The two that produced nothing on the host were re-tasked
+or taken over (the gate measurement is running now from exp-gate6 at the live HEAD, in the wake's
+quietest window at loadavg 5.20). What the census says for the next wake: a lane's first checkpoint
+should be a host-visible artifact (a worktree, a file mtime, a process) rather than a session state,
+because "running" has been wrong more often than right.

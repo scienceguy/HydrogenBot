@@ -77,6 +77,10 @@ def _env_int(name, default):
 
 def _env_bool(name, default):
     val = os.environ.get(name, "").strip().lower()
+    # Strip inline comments (e.g. "true    # comment") so .env values with
+    # trailing comments are still recognised as valid booleans.
+    if "#" in val:
+        val = val.split("#", 1)[0].strip()
     if not val:
         return default
     true_vals = ("1", "true", "yes", "on", "y", "t", "enabled")
