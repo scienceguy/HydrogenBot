@@ -4000,3 +4000,33 @@ A 0600 TOTP seed in a shared scratch directory is one overly-broad directory rea
 that mechanical fact does not depend on the queue. If the operator later wants it gone, the action is
 the same one it always was - move it under ~/.secrets or delete it once its enrolment is done - and this
 entry is the pointer.
+
+## 135. THE QUIET RUN LANDED, AND ITS ONE NEW FAILURE WAS OUR OWN PIN'S SECOND COPY
+
+Quiet attempt 4 (pre-run loadavg 6.79 against the ~5 threshold - the quietest of four, and the fastest:
+820.90s versus 1146-1453s on the loaded runs): 3336 passed, 7 failed, 23 skipped, 42 deselected, 2
+xfailed at HEAD 347670c. Six defects persist (momentum_maker_e2e's drawdown halt at -16.0% against a
+-15% cap; n3_events' daily-summary rollover; test_risk's replay_clock message; x1_e2e_smoke's three
+pillars/hostile-env/subprocess tests) and the ops_env_hash drift is GONE - the bridge pin landed last
+cycle closed it.
+
+THE ONE NEW FAILURE WAS OURS, and it is the same defect in a second file:
+test_every_dropin_template_has_a_live_counterpart asserted that
+deploy/dropins/hydrogenbot-job-bridge.service/zz-config-hash.conf pins afe3150c706df75e while the
+references now say 63a9ee565dfdc9b9. Re-landing the references pin closed the checker but left the
+drop-in template that CARRIES the pin - and that template is the one the test guards precisely because
+it ships AHEAD of the operator's root install, so a stale pin here would be written into /etc by the
+install itself. The template now carries 63a9ee565dfdc9b9 with the reason recorded above the line;
+tests/test_hydrogenbot_units.py and tests/test_ops_env_hash_repro.py together are 24 passed / 1
+skipped, verified by the Orchestrator.
+
+THE LESSON, which is a general one about pins: a config hash has as many copies as there are places
+that record it, and re-landing one is not re-landing it. The grep that found this (a repo-wide search
+for the old hash) is the step that should follow every pin change, and it found exactly one live copy
+left - the bridge-UNIT row in the references file, which stays by design because it is pid-sourced and
+the unit is inactive.
+
+AND THE HONEST CAVEAT, now weaker but not gone: four runs have been taken at pre-run loadavg 6.79 /
+9.15 / 9.62 / (the original) unrecorded, against a ~5 threshold. This run is the most trustworthy of
+the four - the fastest by 6-10 minutes, and it separated a real fix from a real defect rather than
+lumping them - but "0 LOAD-DEPENDENT" still is not a claim any of them can make.
