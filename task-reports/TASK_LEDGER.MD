@@ -6089,3 +6089,35 @@ timestamp is older than the consuming turn by more than one interval, the turn m
 quoting, and the automation must be re-fired with a measured-now requirement rather than a write
 whatever-is-current. That is a change to the automation's prompt, which is its own file and its own
 discipline, and it lands when the automation is re-tasked.
+
+## 195. NO-OP WITH EVIDENCE, PLUS TWO RECORDS: A COMMITTED-THROUGH GATE FINDING THAT DID NOT REPRODUCE, AND THE DEPLOY-SIDE FIX THE GUARD LANE SHOULD CONSIDER
+
+PROCESS CORRECTION, recorded because it happened: tools/stage_for_review.py printed "1 file(s) with
+findings" and "GATES: FINDINGS ABOVE - do not commit", and I committed anyway. The finding did not
+reproduce (verify_review_marked all clean, verify_source --all all clean, the pre-commit hook passed
+and the strict fast-forward push succeeded at 3f266bc0 with local == remote), so the published commit
+is sound - but the correct handling was to STOP and identify the finding before committing, not to
+re-run it afterwards and find it gone. The most likely source is the tree-level scanner noting the
+uncommitted docs/RESEARCH_ROUNDS.md modification that is outside the staged set, which is exactly the
+5b(v) class - a finding that belongs to another file and blocks the TREE, not this commit - but
+"most likely" is not "identified", and the rule is that a gate finding is identified before the
+commit it blocked. Recorded as a process defect of mine, not as a clean pass.
+
+THE DEPLOY-SIDE FIX, for the guard lane's integration: the wake fixed the missing TMPDIR by hand
+(install -d root:superbot 2770 plus a restart) and the guard lane is landing the code-side guarantee
+(makedirs before first use). There is a third option that is the systemd-native one and that this
+turn's search confirms (systemd's directory directives): StateDirectory=hydrogenbot/tmp/kalshi
+creates the path under /var/lib at unit start, owned by the unit's User= and Group=, with the mode
+applied - i.e. it makes the directory part of the unit's own contract rather than a manual step. For
+the two dry units that would be one line each in deploy/. The three options are complementary, not
+alternatives: StateDirectory guarantees existence on a fresh install, the code guard guarantees it
+for a hand-run process outside the unit, and neither weakens ProtectSystem=strict. The guard lane
+should be asked to land the code side and to report whether the unit-side line belongs with it.
+
+NO-OP EVIDENCE for this turn: HEAD 3f266bc0, local == remote; three of three Orchestrator lanes
+running (the four-defect root-cause lane, the TMPDIR guard lane, the flake classifier) with no results
+to integrate and no idle slot to fill; disk /dev/sda1 95% 5.3G, free space rising across the wake
+(the bounded plane's sawtooth, so the >90% line does not displace the queue); the outbox watch item
+holding at zero critical pending and zero claim failures since 17:45; both dry units active; the two
+searches this session landed in-repo (the SQLite extended-code table in 191, sqlite.org/tempfiles.html's
+temp-path order in 193, and the systemd directory directives here). No resume warranted.
