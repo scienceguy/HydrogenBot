@@ -4889,3 +4889,39 @@ THE S-50 LESSON, applied: this whole finding came from refusing to accept "No pr
 an absence measured at one instant - as an answer. The tool's --path mode is structurally unreliable
 for a DB whose holders open per-operation, and that is now a known limitation rather than a silent
 wrong answer.
+
+## 160. THE OUTBOX IOERR IS LOCALIZED TO THE PROCESS'S OWN CONNECTION, AND ITS ONSET REFUTES THE ONLY NAMED CAUSE
+
+Integrating the IOERR lane's deliverable, with its three verifications re-run by me:
+- local_db._get_conn IS per-thread (threading.local), sqlite3.connect(timeout=30.0) with
+  PRAGMA journal_mode=WAL, PRAGMA synchronous=NORMAL (per-connection), PRAGMA busy_timeout=30000 -
+  all four confirmed at the lines the lane named. Note the asymmetry it found: the DATABASE-level
+  synchronous is FULL (2) while each connection sets NORMAL (1); the per-connection value wins for
+  that connection.
+- The -wal and -shm inodes are 786443 and 786727, exactly the ones it named, and they are being
+  written continuously (mtimes inside the last second), so "not replaced underneath the handle" holds.
+- Commit 5eecdf1 exists and is what it says: "fix(local_db): BEGIN IMMEDIATE on the outbox claim so
+  busy_timeout applies", which added the guarded BEGIN IMMEDIATE at _execute_outbox_write's start.
+
+AND THE DISCRIMINATOR THAT REFUTES ITS CONCLUSION, which is my measurement and not the lane's:
+the errors did not start when that commit landed. The commit is dated Dec 4; the errors began
+2026-12-12 11:04:10 (first occurrence, 5,640 by 12:04). If BEGIN IMMEDIATE were the cause, eight days
+of cycles would have failed, and they did not. So "the most probable introducer is 5eecdf1" is
+inconsistent with the measured onset, and the honest state is: ONSET-CORRELATED, CAUSE UNKNOWN, with
+the onset itself as the thing to explain. Whatever changed at 11:04:10 is the next target - and the
+candidates are enumerated rather than guessed in the lane's own report (a process restart, a WAL state
+change, a concurrent writer arriving).
+
+What the lane did establish, and it is worth keeping: the asymmetry is real and bounded. The claim
+path works from a fresh connection and fails from the trader's own, continuously, at ~94/minute,
+while the DB passes quick_check, the volume has 7.5G free, fds are at 84 of 65536, and the process
+cycles normally (118,910 cycles). That combination rules out the DB, the filesystem, the lock and the
+process's liveness, and leaves the connection's own accumulated state - which is a hypothesis with a
+name, not a root cause.
+
+THE OPERATIONAL FACT, unchanged and still the reason this matters: 3,502 critical events are pending
+against 28,646 sent. The outbox is the settlement and PnL routing path, so the dry-run program's
+evidence plane is delivering at a fraction of its intake. Nothing was changed - no trader restart, no
+code edit, no DB write - because the units are ALREADY inactive (MainPID=0) and these traders run
+unsupervised, so a "restart the unit" fix would not bring them back at all. That is a second finding
+waiting on the first.
