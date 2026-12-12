@@ -68,6 +68,17 @@ recorder's two processes cross-checked by open files, lock ownership, start time
 cross-check the literature names as the only strong identity.
 
 <!-- RESUME-WATCH JOURNAL -->
+2026-12-12T07:45Z head=0e8d731 lanes=3/3 MINE (DJ-leak on the shared-state bisection; DJ-smoke on the
+  e2e harness - it reverted its own single-line bankroll fix this cycle, all three balance sites back to
+  100.0, so the three-line fix in ledger 146 is not yet landed; DJ-seqgap on the heartbeat gap series).
+  NO RESUME WARRANTED: nothing to integrate since 0e8d731, every unfixed signal has a lane on it, no
+  finished lane's files unconsolidated, disk measured 92pct / 8.4G free (the failing-line test held all
+  wake, content smaller than at wake start per ledger 127, and the recorder's own RETENTION_DISK_LOW is
+  warn-only per ledger 144). Step 5 checked and did not apply: the S-41 ladder's remaining items each
+  have an owner or an operator gate - and the HMAC probe ran this wake and returned FAIL, so the MATCH
+  leg is measurably open rather than assumed closed. Loadavg 15-18 from the lanes' own suites, which is
+  why the quiet-host gate re-run has still not been taken honestly.
+
 2026-12-12T05:00Z head=b935575 lanes=4/4 MINE (DJ-gate-retry waiting out loadavg 9.8 against its
   ~5 quiet threshold; DJ-unitfix on the six test_hydrogenbot_units.py failures under the no-deletion
   constraint; two earlier lanes re-entered the census as running after being believed finished, which
