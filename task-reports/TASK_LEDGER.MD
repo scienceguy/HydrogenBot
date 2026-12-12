@@ -5050,3 +5050,40 @@ claim with a 300s TTL. That is a read-only experiment and is the next measuremen
 THE OPERATIONAL FACT, unchanged: 3,278 critical events are still undelivered. The critical lane is
 the settlement and PnL routing path, so the dry-run program's evidence is still not reaching n8n.
 The traders are alive and cycling (now 6h42m up), and the units remain inactive.
+
+## 165. THE IOERR ONSET IS REFINED TO 11:01 AND MY SESSION IS EXONERATED, BUT THE CLAIMED ROOT CAUSE IS NOT DEMONSTRATED
+
+Integrating the onset-attribution lane's report, with each load-bearing claim re-verified by me and
+split into what held and what did not.
+
+WHAT HELD, and two of these are corrections to my own record:
+1. THE ONSET IS 11:01:00, NOT 11:04:10. My "first measured at 11:04:10" came from
+   `journalctl --since "60 min ago" | grep | head -1` - the first occurrence INSIDE a 60-minute
+   window, not the first occurrence. The lane found the true first at 11:01:01, one second after
+   another process began calling insert_outbox_event. My measurement was a sampling artifact, which
+   is the same family as the mtime inference in 155 and the sawtooth misreading in 157.
+2. THE SMOKE IS NOT IMPLICATED, and this one matters most because the alternative was my own doing:
+   scripts/e2e_smoke.py:54 force-sets `os.environ["SUPERBOT_LOCAL_DB_PATH"] = os.path.join(
+   _SMOKE_DATA, "smoke.db")` at import, and every pillar I ran inherits it. So the repeated smoke
+   runs at 11:00-11:10 did NOT write the live kalshi dry DB. Measured, and it clears this session.
+3. The UNIQUE constraint on event_outbox.event_id is real (schema confirmed), and
+   insert_outbox_event does catch sqlite3.IntegrityError and return the existing rowid rather than
+   failing - the code path the lane's story rests on exists as described.
+
+WHAT DID NOT HOLD:
+4. The three "unidentified processes" (PIDs 3720966, 3723148, 3724892) are GONE and the journal has
+   no matching lines for them from my side, so I cannot corroborate their existence, their cmdlines,
+   or their role. That evidence is the lane's alone and is unverified here.
+5. THE ROOT CAUSE IS NOT DEMONSTRATED. The story - repeated deterministic event-id reuse raising
+   IntegrityError, caught and returning the existing rowid, "cascading" into the claim's disk I/O
+   error - has no shown mechanism. I read the insert path: the exception is caught, a SELECT returns
+   the existing rowid, and nothing in that sequence touches the connection's lock state, the WAL, or
+   the shm. A caught exception in a DIFFERENT method on a per-thread connection does not make a
+   later independent UPDATE fail with SQLITE_IOERR. The lane asserts the cascade; it does not show it.
+
+SO THE STATE IS: onset corrected to 11:01 (my sampling artifact), the smoke exonerated (measured),
+the critical lane identified as the stuck one (164), and the cause still unproven - with one more
+hypothesis on the pile that has a real code path but no demonstrated link. The next measurement is
+the one 164 names, not this one: run the critical-lane claim against the live DB at its 30s TTL and
+compare it with the same claim at 300s, and see whether the IOERR follows the TTL rather than the
+story. Nothing was changed - no trader restart, no code edit, no DB write.
