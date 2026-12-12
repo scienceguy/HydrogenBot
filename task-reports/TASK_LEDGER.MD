@@ -4984,3 +4984,40 @@ confirmation, not a fix: the gate run that failed these three at loadavg 13.09 p
 risk-reset, so a quiet-host full-suite re-run is the thing that would close the loop - and it is the
 same measurement the protocol's load discipline already demands. Recorded as pending rather than
 claimed.
+
+## 163. S-49 REJECTED AS SPECIFIED, WITH ITS FLIP CONDITION: THE NAMED DEFECT IS ALREADY MITIGATED AND NO CAPTURED SHAPE EXISTS TO TEST AGAINST
+
+The S-49 lane (on its recorded retry after a provider 429) has landed
+tests/test_vendor_field_contract.py, and it reports 15 failures. I checked it before adopting, and the
+finding is not the one the signal predicted - in two separate ways.
+
+FIRST, THE ORACLE IS THE CODE ITSELF. The test's own comment states the shapes are "derived from
+fixture patterns and poly_us_trader.py code that reads these keys from the API response". A shape
+derived from the reader cannot detect drift in the reader: whatever the code reads, the shape will
+carry, so the only way the test can go red is a transcription slip by its author. Its 15 reds are
+artifacts of that derivation, not evidence about the venue. The note's other claim - that the shapes
+are "captured from repo fixtures under tests/fixtures/" - is false: that directory holds
+lip_kalshi_programs/schedules and lip_poly_clob_market/rewards_page, none of which are a /markets or
+/v1/markets response.
+
+SECOND, AND MORE IMPORTANT, THE NAMED DEFECT IS ALREADY MITIGATED. S-49's premise is that "1852 of
+1852 kept rows carry endDate where the S-34 sort reads end_date". Measured at this HEAD: every LIVE
+reader reads the camelCase names the venue actually carries, each with a documented fallback -
+poly_us_trader.py:289 `terms.get("windowEnd"), market.get("endDate")`, box_arbitrage.py:198,
+crossvenue_edge.py:146, trader.py:828. The snake_case `end_date` reads that remain
+(poly_us_trader.py:834/837/2286/2301) are on OUR OWN internal position records, not vendor payloads,
+and poly_us_trader.py:476 documents the fix outright: "the merged /v1/markets payload carries
+`endDate`, NOT `end_date`: reading [end_date] would...". So the shape-mismatch class the signal was
+raised for is closed in the live path.
+
+SO THE DELIVERABLE IS A DOCUMENTED REJECTION, with the flip condition that would make it real: the
+evidence plane does not capture raw /v1/markets or /markets responses (checked - /tmp/opencode/
+collected holds depth, incentives, perps, poly_us book/tape, settlement, terabox_stage, none of them
+a markets response), and the repo fixtures do not either. A consumer-driven contract test needs a
+captured response as its oracle; without one, the oracle is invented and the test proves nothing.
+FLIP CONDITION: record raw /markets and /v1/markets responses in the poly-us recorder (or land a
+fixture holding one real response), and this test becomes possible and worth landing. Until then it
+is rejected on evidence, not on effort.
+
+WHAT IS NOT CLAIMED: the lane may still be iterating; nothing of its is swept or committed while it
+runs. If it lands a captured oracle, this rejection is superseded by it.
