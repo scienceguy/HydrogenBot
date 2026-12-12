@@ -4058,3 +4058,103 @@ WHAT IS NOT YET CLAIMED: the end-to-end live proofs. The two runs quoted below w
 loadavg ~10 when this entry was written, so the numbers will be quoted when they land rather than
 assumed now. The unit tests verify the verdict LOGIC; the end-to-end run verifies the PLUMBING, and only
 the second proves the script works against a real pytest exit code.
+
+## 137. THE CLASSIFIER HAS NOW REFUTED THREE OF THE SIX "REAL DEFECTS" - THEY ARE ORDER-DEPENDENT, AND THE INSTRUMENT TOOK MINUTES
+
+The reclassification of the six gate-confirmed defects against the new classifier is producing verdicts,
+and the shape of the result is the finding: of the six tests the "quiet" run called REAL DEFECTS, three
+are now shown to be non-reproducible in isolation at all.
+
+MEASURED, each with 3 idle runs and 3 loaded runs under 3 CPU burners:
+- tests/test_risk.py::test_replay_clock_accepts_history_but_wall_clock_refuses -> CLEAN (idle [T,T,T],
+  loaded [T,T,T]); plus four standalone pytest passes at 7.67s / 12.84s / 10.46s / 10.92s. The gate
+  called it REAL and its report claimed "FAILS IN ISOLATION".
+- tests/test_momentum_maker_e2e.py::...::test_drawdown_throttles_without_freezing_day_and_auto_resumes_in_probe
+  -> CLEAN (idle [T,T,T], loaded [T,T,T]).
+- tests/test_n3_events.py::test_daily_summary_emitted_on_day_rollover -> CLEAN (idle [T,T,T], loaded
+  [T,T,T]).
+
+WHAT THAT MEANS, and it is not "the gate lied": these three fail only INSIDE the full suite, which is
+the order/state-dependence class - and AGENTS.md section 5 already names this exact class as a
+published, fixed-once defect: "the order-dependent 'favourable predecessor' case (conftest.py:52's
+session-scoped shared DB, fixed and guarded)". So the three tests are the same class recurring in a new
+place: something in the full suite leaves state that changes their outcome. The gate's isolation re-runs
+- which four runs of it trusted - did not catch it, and the classifier did, in about a minute per test.
+
+THE CONSEQUENCE FOR THE THREE LANES CURRENTLY WORKING THESE DEFECTS, recorded so their reports are read
+correctly when they land: the lane scoped to momentum-maker's drawdown and the lane scoped to n3_events'
+rollover are both investigating a defect that does not reproduce alone. Their work is not wasted - a
+correct "the test is order-dependent, here is the state that leaks" answer is a real fix - but a "the
+code was wrong, I changed X" answer must now be read against this measurement, because their premise is
+already refuted.
+
+AND THE METHOD LESSON, which is the one the whole wake was paying for: the instrument matters more than
+the effort. Four runs of the full gate at 14-24 minutes each could not separate these classes; three
+minutes per test of deliberate repetition did. The next classification of any suite failure starts with
+the classifier, not with a 20-minute run.
+
+## 138. THE RECLASSIFICATION IS COMPLETE: THREE OF THE SIX "REAL DEFECTS" ARE ORDER-DEPENDENT, THREE ARE GENUINELY BROKEN, AND ALL THREE BROKEN ONES ARE THE SAME FAMILY
+
+Full table, each id with 3 idle runs and 3 loaded runs under 3 CPU burners (scripts/gate_flake_classify.py):
+
+  CLEAN (order/state-dependent - fails only inside the full suite):
+    tests/test_risk.py::test_replay_clock_accepts_history_but_wall_clock_refuses
+    tests/test_momentum_maker_e2e.py::...::test_drawdown_throttles_without_freezing_day_and_auto_resumes_in_probe
+    tests/test_n3_events.py::test_daily_summary_emitted_on_day_rollover
+
+  BROKEN (fails everywhere - idle AND loaded, so load cannot be the cause):
+    tests/test_x1_e2e_smoke.py::test_all_pillars_pass
+    tests/test_x1_e2e_smoke.py::test_isolation_survives_hostile_env
+    tests/test_x1_e2e_smoke.py::test_smoke_subprocess_ignores_hostile_env
+
+WHAT THIS COLLAPSES: the six-defect workload was really two, and the two are not equally expensive. The
+three clean ones are the order/state-dependence class that AGENTS.md section 5 already names as a
+published, fixed-once defect (conftest.py:52's session-scoped shared DB, "fixed and guarded") recurring
+in a new place - so the fix is a state-leak diagnosis, not three separate code defects, and the three
+lanes scoped to them were scoped to a premise the classifier refuted. The three broken ones are ONE
+defect in ONE family (the e2e smoke's dry cycle), and the lane scoped there has landed a trader.py fix
+whose root cause matches the failure exactly.
+
+AND THE INSTRUMENT CLAIM, now with six data points: the classifier decided in ~3 minutes per test what
+four 14-24-minute full-gate runs could not decide at all - because it varied load DELIBERATELY and
+repeated each test enough times to have a sample. Two of the three "broken" verdicts were reachable in
+well under a minute each; the e2e ones are slow only because each run is a full dry cycle.
+
+THE trader.py FIX UNDER REVIEW (money-path, made by a lane that was briefed to REPORT such diffs rather
+than make them - so the Orchestrator is reviewing it against the 5a bar before anything is consolidated):
+_coid() gains an optional cycle parameter so that consecutive cycles inside one 15-minute window
+produce distinct client_order_ids, because the e2e smoke runs multiple cycles per window and the
+collision made the second cycle's intent look already-recorded - "expected 1 pending_send intent, found
+0". Line-by-line: the change is additive and defaulted (cycle=None keeps the old byte-for-byte hash for
+every existing caller), it touches no sizing, gate, risk cap, fee or consensus path, and the NH3
+`# reviewed:` marker placement will be checked by the gate. Its verification run is in flight; the
+approval record and the consolidation follow only if the smoke goes green.
+
+## 139. THE SMOKE'S REAL ROOT CAUSE IS A $0.18 CAP AGAINST A $0.94 CONTRACT, AND THE LANE'S FIX AIMED SOMEWHERE ELSE
+
+The x1 lane's trader.py change is reverted, with its bytes preserved first (/tmp/opencode/
+trader_lane_coid_fix_preserved.py, sha256 ddbfad439b29ff65e87634a7) so the deletion is reversible by
+construction. The reason is not that the change was wrong on its own terms - _coid() gaining an optional
+cycle parameter is additive, defaulted, and byte-for-byte identical for every existing caller - but that
+it does not fix the defect it was written for, and it is a money-path edit made without the approval
+that money-path requires.
+
+THE EVIDENCE, from the smoke's own log: the failing assertion is "cycle 1 did not book the filled paper
+position", and directly above it the sizing layer logs "CONTRACT GRANULARITY - bankroll $100.00,
+drawdown-safe cap $0.1800, one contract at 93c costs $0.9400 (0.9% of bankroll, 5.2x the cap)".
+sizing.py:390-400 is decisive: when cap < one_contract the function returns None - it refuses to size
+the order at all. So the smoke's dry cycle never reaches an order book with an intent, because the
+paper bankroll is $100 and the strategy's entry band sits at 93c, and the two are arithmetically
+incompatible: 93c costs 5.2x the cap a $100 bankroll allows.
+
+WHAT THAT MEANS FOR THE THREE BROKEN TESTS: they are one defect with one cause, and the cause is the
+SMOKE HARNESS's environment, not trader.py and not the strategy. A dry e2e smoke that runs a $100 paper
+bankroll against a 90-99c entry band cannot book by construction. The fix belongs in the smoke's setup
+(a paper bankroll the band can actually hold, or a smoke-scoped cap), which is a test-harness change -
+exactly the class this wake has repeatedly found is cheaper than it looks.
+
+AND THE COID COLLISION WAS STILL A REAL OBSERVATION, just not this defect's cause: consecutive cycles
+in one window did produce identical client_order_ids, which is a latent double-submit risk under the
+B5 matching the docstring describes. The preserved diff is a reasonable future change with its own
+approval record - it is simply not the fix for "did not book the filled paper position", and landing it
+as though it were would have been the fifth false-green this wake.
