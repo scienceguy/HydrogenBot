@@ -703,6 +703,36 @@ Orchestrator and all three lanes:
    the Orchestrator with the choice recorded the same turn; nothing that stops
    the MONEY may be.
 
+9. **OPERATOR PROCEDURES: STANDING BLANKET PERMISSION (operator 2026-12-12, in
+   perpetuity).** The operator authorises the Orchestrator to CONDUCT the
+   recorded operator procedures itself, without asking first, provided each is
+   recorded in the same turn (command, output, exit status, HEAD). The three
+   named procedures this covers:
+   (a) the recorder restart, by the zero-gap procedure in
+       docs/RECORDER_RESTART_PROCEDURE_CURRENT.md - restart the primary, let
+       the verified standby adopt it, verify adoption before the old writer is
+       gone;
+   (b) the HMAC match probe, by scripts/hmac_match_probe.py with its mandatory
+       --operator-ack flag, reading the secret BY REFERENCE and printing only
+       PASS/FAIL plus a timestamp - the flag remains required so a run is
+       always attributable to a decision, and the secret is never printed,
+       logged or stored;
+   (c) the tagged-order probe's recorder change, per
+       docs/TAGGED_ORDER_PROBE_DESIGN.md, at its measured ~0.23 MB/min
+       overhead on the ~5.9 MB/min baseline.
+
+   WHAT THE GRANT DOES NOT CARRY, because it cannot: the section-8 boundary is
+   not widened by it. No live order, no larger position size, no relaxed risk
+   cap, no DRY_RUN=false, no CONFIRM_LIVE, no funding of a live account, no
+   ticking of a live-only readiness box, and no waiver of the
+   different-identity review a risk-cap, sizing-bound or LLM-consensus change
+   requires. All three named procedures are DRY-plane actions; a procedure
+   that would reach the live path is not covered by this grant and keeps its
+   own explicit gate. And a procedure that turns out to be a DISK risk (for
+   example freezing the jobs plane while its export pass is the only thing
+   reaping the evidence plane) is executed only with that risk measured and
+   recorded in the same turn, not waived.
+
 ## 14. Measured constraints (real data)
 
 - Taker at ask on 15,102 real KXBTC15M windows: **-2.024c/contract** on the

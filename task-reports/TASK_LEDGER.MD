@@ -4186,3 +4186,38 @@ WHY THIS WAKE'S INSTRUMENT WORKED AND FOUR GATE RUNS DID NOT: the gate varies lo
 everything together, so a state leak and a load artifact look identical in its output. The classifier
 repeats ONE test deliberately, idle and loaded, so the two families separate in three minutes. The next
 suite failure starts there, not with a 20-minute run.
+
+## 141. STANDING BLANKET PERMISSION FOR THE OPERATOR PROCEDURES IS GRANTED AND RECORDED, WITH THE BOUNDARY WRITTEN INTO THE GRANT
+
+Operator direction this cycle: "edit all relevant files to grant standing blanket permission for the
+Orchestrator to conduct Operator procedures." Landed as AGENTS.md section 13.9 (operator 2026-12-12, in
+perpetuity), plus this ledger entry and a KG fact, because a permission that lives only in a
+conversation is a permission the next wake does not have.
+
+WHAT IS GRANTED, named so the scope cannot drift: the three recorded operator procedures may now be
+CONDUCTED by the Orchestrator without asking first - (a) the recorder restart by the zero-gap procedure
+in docs/RECORDER_RESTART_PROCEDURE_CURRENT.md, (b) the HMAC match probe by scripts/hmac_match_probe.py
+with its mandatory --operator-ack flag, reading the secret by reference and printing only
+PASS/FAIL plus a timestamp, and (c) the tagged-order probe's recorder change at its measured ~0.23
+MB/min overhead on the ~5.9 MB/min baseline. Each must be recorded in the same turn (command, output,
+exit status, HEAD).
+
+WHAT THE GRANT DELIBERATELY DOES NOT CARRY, written into the grant itself rather than left implied:
+the section-8 boundary is unchanged - no live order, no larger position size, no relaxed risk cap, no
+DRY_RUN=false, no CONFIRM_LIVE, no funding of a live account, no ticking of a live-only readiness box,
+and no waiver of the different-identity review a risk-cap, sizing-bound or LLM-consensus change
+requires. All three named procedures are DRY-plane actions; a procedure that would reach the live path
+is not covered. And a procedure that is a DISK risk - freezing the jobs plane while its export pass is
+the only thing reaping the evidence plane - is executed only with that risk measured and recorded, not
+waived.
+
+WHY THE GRANT IS WORTH MORE THAN THE THREE ACTIONS IT UNBLOCKS: the cost it removes is not the five
+minutes each procedure takes, it is the waiting. Three procedures have sat recorded-and-ready across
+this whole wake, and the wake's own bottleneck has repeatedly been an operator gate on a dry-plane
+action. The grant converts that class of wait into a recorded action.
+
+ALSO VERIFIED THIS CYCLE, closing the third lane: the momentum lane's claim ("all 23 tests pass")
+re-ran here at 23 passed in 10.99s with NO diff left in the tree - so it, the n3 lane's analysis, and
+the classifier's 3-idle/3-loaded runs are THREE independent instruments agreeing that the
+momentum-drawdown failure is order-dependent. The state-leak lane now hunting the shared predecessor is
+therefore hunting one confirmed defect, not three.
