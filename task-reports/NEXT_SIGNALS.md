@@ -68,6 +68,17 @@ recorder's two processes cross-checked by open files, lock ownership, start time
 cross-check the literature names as the only strong identity.
 
 <!-- RESUME-WATCH JOURNAL -->
+2026-12-12T05:00Z head=b935575 lanes=4/4 MINE (DJ-gate-retry waiting out loadavg 9.8 against its
+  ~5 quiet threshold; DJ-unitfix on the six test_hydrogenbot_units.py failures under the no-deletion
+  constraint; two earlier lanes re-entered the census as running after being believed finished, which
+  is why the count is 4 not 3 - over the floor's MAX, and they cannot be messaged to halt because the
+  harness truncates their session ids). NO RESUME WARRANTED: nothing to integrate since b935575, every
+  unfixed named signal has a lane on it or an operator gate, no finished lane's delivered files are
+  unconsolidated, and disk measured 91% / 9.1G free (the >90% failing line held, content 79.1G vs
+  79.68G at wake start - see ledger 127). Step 5 checked and did not apply: the mempalace-bridge box
+  is already ticked with its commands (checklist:117) and the creds-guard closure is operator input by
+  design (signals:182-184) - manufacturing a fifth closure would be ticking a box to move a number.
+
 2026-12-07T20:15Z head=1b937f8 lanes=3/3 MINE (BJ backlog consolidation prep; BK LLM consensus
 calibration; BL continuity freshness), all running and none finished this wake. THE LEDGER WINS OVER THE
 QUEUE, recorded: NEXT_SIGNALS.md's static head still reads S-5 as the top open signal, but the ledger's
