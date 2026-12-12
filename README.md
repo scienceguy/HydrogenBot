@@ -107,6 +107,8 @@ sudo install -d -m 0755 /etc/systemd/system/hydrogenbot-poly-us-dry.service.d
 sudo install -m 0644 deploy/dropins/hydrogenbot-poly-us-dry.service/*.conf /etc/systemd/system/hydrogenbot-poly-us-dry.service.d/
 sudo install -d -m 0755 /etc/systemd/system/hydrogenbot-job-bridge.service.d
 sudo install -m 0644 deploy/dropins/hydrogenbot-job-bridge.service/*.conf /etc/systemd/system/hydrogenbot-job-bridge.service.d/
+sudo install -m 0644 deploy/dropins/hydrogenbot-jobs.service/zz-backoff.conf /etc/systemd/system/hydrogenbot-jobs.service.d/
+sudo install -m 0644 deploy/dropins/hydrogenbot-recorder-kalshi-depth.service/zz-l2-record.conf /etc/systemd/system/hydrogenbot-recorder-kalshi-depth.service.d/
 
 # Enable (dry only, no live activation)
 systemctl enable --now hydrogenbot-kalshi-dry.service
@@ -133,6 +135,18 @@ systemctl --user restart hydrogenbot-recorder-kalshi-depth.service
 # Poly-US recorder user drop-in:
 install -d -m 0755 ~/.config/systemd/user/hydrogenbot-recorder-poly-us.service.d
 install -m 0644 deploy/dropins-user/hydrogenbot-recorder-poly-us.service/roll300.conf ~/.config/systemd/user/hydrogenbot-recorder-poly-us.service.d/roll300.conf
+# Job-bridge start-limit user drop-in:
+install -d -m 0755 ~/.config/systemd/user/hydrogenbot-job-bridge.service.d
+install -m 0644 deploy/dropins-user/hydrogenbot-job-bridge.service/zz-startlimit.conf ~/.config/systemd/user/hydrogenbot-job-bridge.service.d/
+# Jobs start-limit user drop-in:
+install -d -m 0755 ~/.config/systemd/user/hydrogenbot-jobs.service.d
+install -m 0644 deploy/dropins-user/hydrogenbot-jobs.service/zz-startlimit.conf ~/.config/systemd/user/hydrogenbot-jobs.service.d/
+# Kalshi-dry start-limit user drop-in:
+install -d -m 0755 ~/.config/systemd/user/hydrogenbot-kalshi-dry.service.d
+install -m 0644 deploy/dropins-user/hydrogenbot-kalshi-dry.service/zz-startlimit.conf ~/.config/systemd/user/hydrogenbot-kalshi-dry.service.d/
+# Poly-US dry start-limit user drop-in:
+install -d -m 0755 ~/.config/systemd/user/hydrogenbot-poly-us-dry.service.d
+install -m 0644 deploy/dropins-user/hydrogenbot-poly-us-dry.service/zz-startlimit.conf ~/.config/systemd/user/hydrogenbot-poly-us-dry.service.d/
 # Settlement recorder user drop-in:
 install -d -m 0755 ~/.config/systemd/user/hydrogenbot-recorder-settlement.service.d
 install -m 0644 deploy/dropins-user/hydrogenbot-recorder-settlement.service/roll300.conf ~/.config/systemd/user/hydrogenbot-recorder-settlement.service.d/roll300.conf

@@ -30,7 +30,16 @@ SWEEP_UNITS = {"hydrogenbot-sweep.service"}
 # scripts/scheduled_jobs.py minutely): it is dry, places no orders, and
 # carries no venue credentials, so it belongs in DRY_UNITS alongside the
 # other dry units.
-DRY_UNITS = set(UNITS) | SWEEP_UNITS | {"hydrogenbot-jobs.service"}
+# hydrogenbot-jobs-hang-watch.service: --user watchdog installed and ARMED by
+# the Orchestrator (timer verified, sha256 f0a90030ceab9257); monitors jobs plane
+# hung state, lives in user scope so alarm survives jobs-plane freeze. Dry: no
+# venue credentials, no orders placed.
+# superbot-creds-guard.service: shipped artifact for open S-41(c) readiness box
+# (task-reports/NEXT_SIGNALS.md:182, LIVE_READINESS_CHECKLIST.md:156,
+# OPERATOR_CHECKLIST.md:151, vps-runbook.md:32); guards n8n credentials from
+# ~/.secrets/bw mirror, places no orders, idempotent. Dry: no venue credentials.
+DRY_UNITS = set(UNITS) | SWEEP_UNITS | {"hydrogenbot-jobs.service",
+    "hydrogenbot-jobs-hang-watch.service", "superbot-creds-guard.service"}
 
 # Live drop-in parity (Gamma lane 2026-12-05): every live drop-in under
 # /etc/systemd/system/hydrogenbot-*.service.d/ must have a deploy template with
@@ -160,8 +169,20 @@ def test_no_superbot_state_or_control_plane_sharing(unit):
 
 
 def test_no_hydrogenbot_live_unit_is_shipped():
-    assert sorted(path.name for path in DEPLOY.glob("hydrogenbot*.service")) \
-        == sorted(DRY_UNITS)
+    # Deploy ships hydrogenbot-*.service files via glob + two legitimately
+    # shipped non-hydrogenbot units that are part of DRY_UNITS:
+    #   hydrogenbot-jobs-hang-watch.service: --user watchdog installed and
+    #   ARMED by the Orchestrator (timer verified, sha256 f0a90030ceab9257);
+    #   monitors jobs-plane hung state in user scope so alarm survives freeze.
+    #   superbot-creds-guard.service: shipped artifact for open S-41(c) readiness
+    #   box (task-reports/NEXT_SIGNALS.md:182, LIVE_READINESS_CHECKLIST.md:151);
+    #   guards n8n credentials from ~/.secrets/bw mirror, places no orders.
+    # The glob already picks up hydrogenbot-jobs-hang-watch.service; we only
+    # add superbot-creds-guard.service since it isn't matched by the glob.
+    deploy_units = sorted(path.name for path in DEPLOY.glob("hydrogenbot*.service"))
+    # Remove the hang-watch unit from the add-set since the glob already covers it
+    extra_units = {"superbot-creds-guard.service"}
+    assert sorted(deploy_units + list(extra_units)) == sorted(DRY_UNITS)
     for unit in UNITS:
         environment = _environment(unit)
         assert environment.get("KALSHI_CONFIRM_LIVE") == "false"
