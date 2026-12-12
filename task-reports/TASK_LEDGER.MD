@@ -5240,3 +5240,34 @@ clearing it, which is the defect.
 Nothing was changed - no trader restart, no code edit, no DB write. The supervision lane is measuring
 why a restart would not even work (the units are inactive; the traders are unsupervised processes), and
 the TTL lane is measuring whether the 30s critical TTL is what breaks the claim.
+
+## 171. THE OUTBOX BACKLOG'S GROWTH RATE DROPPED AN ORDER OF MAGNITUDE, WHICH QUALIFIES 170's TREND WITHOUT RETIRING IT
+
+Fourth measurement of the standing watch item, and it changes the rate rather than the direction:
+
+  12:0x   3,502 pending
+  12:5x   3,278 pending
+  13:4x   3,341 pending   (+63, ledger 170 called this the trend)
+  13:5x   3,346 pending   (+5)
+
+with the claim still failing at 89 errors per 2-minute window (~44/minute), and the normal lane still
+delivering cleanly (0 pending).
+
+SO: still monotonically non-decreasing, which is the part 170 got right and this keeps. But the
+per-interval growth went from +63 to +5, an order of magnitude, with no corresponding drop in the claim
+failure rate (44/min against 48/min before). The failure rate is unchanged and the accumulation rate is
+not, which means the thing clearing the backlog got MORE effective rather than less - the reap strokes
+170 identified are landing more often, or something else is claiming and delivering rows that was not
+before.
+
+WHAT THAT DOES TO THE CONCLUSION: 170's operational reading stands but its magnitude does not. The
+backlog is no longer growing at the rate that would matter if the reap strokes stopped; at +5 per
+interval it is nearly flat. The claim defect is unchanged (44 failures a minute) and the sender is
+still not the thing clearing the rows - that part is untouched. What changed is the net, and a net of
++5 per interval is a different operational fact from +63.
+
+RECORDED because a trend claim that only keeps the direction and drops the magnitude is exactly the
+kind of statement that goes stale quietly: 170 said "+63 rows per measurement interval", and if nobody
+re-measures, that number gets quoted as current. It is not. Four points now, and the honest shape is
+"monotonically non-decreasing at a rate that fell an order of magnitude between the third and fourth
+samples, cause of the fall unexamined".
