@@ -3892,3 +3892,33 @@ retry behaviour, but it means the manifest cannot by itself distinguish "one seg
 attempts" from "three segments, one attempt each" - the identity of a segment is its sha256, and a
 future audit should key on that rather than on row counts. Recorded so the next wake does not read the
 434 as 434 lost segments.
+
+## 131. THE SIX UNIT FAILURES ARE CLOSED BY THE ALLOW-LIST, AND THE GATE RE-RUN'S OWN CAVEAT IS RECORDED
+
+Published 1d4309c: the unitfix lane's work, reviewed and consolidated. tests/test_hydrogenbot_units.py now
+carries the two legitimately shipped units in DRY_UNITS with the reason beside each - the hang-watch
+(the watchdog armed this wake, timer verified, sha256 f0a90030ceab9257, dry: no credentials, no orders)
+and superbot-creds-guard (the shipped artifact for the open S-41(c) box, named at NEXT_SIGNALS.md:182 and
+three further docs) - so the test asserts the deploy tree against reality instead of demanding the files
+not exist. The four correspondence failures are closed by making the templates match the live host: the
+zz-startlimit.conf templates for job-bridge/jobs/kalshi-dry, the zz-backoff.conf templates, the poly-us
+user dir renamed to its live unit name, and the README documenting every kept template. Only UNTRACKED
+templates whose live counterparts do not exist were removed - the one deletion class the brief permitted,
+and the tracked P1 repoint survives (restored twice this wake and installed live). Verified by the
+Orchestrator before consolidation: 32 passed, 2 skipped across the two files.
+
+AND THE GATE RE-RUN'S RESULT, integrated with its own caveat front and centre: 3327 passed, 15 failed,
+24 skipped, classified per-failure with isolation re-runs at the same HEAD - 5 ORDER-DEPENDENT (pass in
+isolation), 10 REAL, 0 LOAD-DEPENDENT, 0 ENV-DEPENDENT; against the original 18 that is 2 fixed (the
+census fixture and the detector), 10 persisting and 2 NEW (both ModuleNotFoundError for l2_terabox_export,
+re-tasked this cycle). THE CAVEAT: the run's own pre-run loadavg was 9.15, not below the ~5 quiet threshold
+it was supposed to wait for, so "0 LOAD-DEPENDENT" is a claim the run cannot fully support - a loadav-9
+run cannot prove that no failure is load-dependent. Recorded rather than adopted: the classification is
+provisional until a genuinely quiet run, and the drop-in cluster being REAL is consistent with what the
+Orchestrator already measured independently (the six failures were red by design after the reverts).
+
+SO THE STATE OF THE GATE: the census-fixture and detector failures are closed by published fixes; the
+unit cluster is closed by the allow-list; the remaining 15 minus the 2 new minus the 6 unit ones leave
+roughly 7 real defects (l2_terabox import, ops env hash drift, x1 e2e smoke pillars, risk replay clock
+and the momentum-maker/n3 order-dependents) for the next rounds, and the whole classification wants one
+quiet-host confirmation.
