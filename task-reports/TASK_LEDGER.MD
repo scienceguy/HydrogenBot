@@ -4457,3 +4457,91 @@ whole-log merge would alarm constantly on the two-writer interleaving, since 0->
 3) and the false-pass test remain untracked. A lane is re-tasked this same turn to land the corrected
 version: per-writer grouping, a real test in tests/, the live-log negative result, and the corrected
 doc. Nothing from this lane's work is consolidated until that correction lands.
+
+## 148. THE SMOKE'S FOURTH BLOCKER IS DOWNSTREAM OF SIZING, AND LEDGER 146's "THREE LINES" WAS WRONG AS A CLAIM OF COMPLETENESS
+
+Instrumented the REAL pillar instead of a reconstruction of it (my first probe of cycle 1 was flawed -
+it never isolated paper_mode's state, which is why it kept reporting bankroll $100.00 while the real
+config said 523). The corrected instrumentation imports e2e_smoke, wraps sizing.calculate_sizing, and
+calls check_pillar_6_kalshi_e2e(db) with a fresh LocalDB. What the real pillar actually passes:
+
+  SIZING-INPUTS: {'kalshi_balance': VenueBalance(venue='kalshi', cash=523.0, ...), 'polymarket_balance':
+     None, 'win_prob': 0.99, 'entry_price_cents': 93, 'side': 'no', 'series': 'KXBTC15M',
+     'ticker': 'KXBTC15M-26NOV15-45', 'depth_at_price': 100, 'current_exposure_by_asset': {'BTC': 0.0},
+     'resting_orders_value': 0, 'paper': True, 'aggressive_fill': False}
+  SIZING-RESULT: SizingResult(size_dollars=0.94, size_contracts=1.01, kelly_dollars=112.07,
+     depth_cap_dollars=9.3, ..., per_trade_cap_dollars=0.9414,
+     constraints_binding=['kelly','depth','correlated','cash_floor','exposure_ceiling',
+     'per_trade_pct','max_trade_dollars'], venue_balances_used={'kalshi': 523.0},
+     bootstrap_active=False, warnings=[], blocked_by_contract_granularity=False)
+
+SO THE THREE-LINE BALANCE FIX WORKED, and it worked exactly as the arithmetic predicted: the cash
+basis is 523.0 at the sizing layer, the drawdown-safe cap is $0.9414, one contract at 93c is $0.94,
+and blocked_by_contract_granularity is now False. The size is expressible (0.94 dollars, 1.01
+contracts). Ledger 146's claim that "the complete fix is three lines" was therefore WRONG AS A CLAIM
+OF COMPLETENESS - it was right that the balance lived in three places and wrong that those three
+places were the whole defect. The granularity blocker is cleared and cycle 1 STILL does not book, so
+the fourth and final blocker is DOWNSTREAM of sizing: after the size is computed, the order is not
+placed, or the fill is not booked into the paper position that the assertion checks.
+
+WHAT THIS RETIRES: every theory that puts the blocker at or before the sizer. The bankroll, the cap,
+the granularity check and the venue snapshot are all measured-good now. The remaining candidate set is
+narrow: the order placement inside cycle (my first probe counted place=0 with a mis-set-up paper
+state, so that count was not trustworthy), the fill application, or the paper position bookkeeping the
+assertion reads. The next instrumentation point is named rather than guessed: wrap the pillar's own
+paper booking path and count the calls.
+
+AND THE PROCESS LESSON, recorded because it cost a full cycle: I ran a hand-built reconstruction of
+the pillar's setup and got a confident wrong answer ($100.00 bankroll from a probe that had not
+isolated paper_mode's state) while the real pillar was passing 523.0 through the same layer the whole
+time. Reconstruction is not instrumentation; the real function under the real setup is. This is the
+same family as ledger 127's df-vs-du and 144's mtime-vs-recorder-clock: reading a proxy for the
+system instead of the system.
+
+## 148. THE SMOKE'S FOURTH BLOCKER IS DOWNSTREAM OF SIZING, AND LEDGER 146's "THREE LINES" WAS WRONG AS A CLAIM OF COMPLETENESS
+
+Instrumented the REAL pillar instead of a reconstruction of it (my first probe of cycle 1 was flawed -
+it never isolated paper_mode's state, which is why it kept reporting bankroll $100.00 while the real
+config said 523). The corrected instrumentation imports e2e_smoke, wraps sizing.calculate_sizing, and
+calls check_pillar_6_kalshi_e2e(db) with a fresh LocalDB. What the real pillar actually passes:
+
+  SIZING-INPUTS: {'kalshi_balance': VenueBalance(venue='kalshi', cash=523.0, ...), 'polymarket_balance':
+     None, 'win_prob': 0.99, 'entry_price_cents': 93, 'side': 'no', 'series': 'KXBTC15M',
+     'ticker': 'KXBTC15M-26NOV15-45', 'depth_at_price': 100, 'current_exposure_by_asset': {'BTC': 0.0},
+     'resting_orders_value': 0, 'paper': True, 'aggressive_fill': False}
+  SIZING-RESULT: SizingResult(size_dollars=0.94, size_contracts=1.01, kelly_dollars=112.07,
+     depth_cap_dollars=9.3, ..., per_trade_cap_dollars=0.9414,
+     constraints_binding=['kelly','depth','correlated','cash_floor','exposure_ceiling',
+     'per_trade_pct','max_trade_dollars'], venue_balances_used={'kalshi': 523.0},
+     bootstrap_active=False, warnings=[], blocked_by_contract_granularity=False)
+
+SO THE THREE-LINE BALANCE FIX WORKED, and exactly as the arithmetic predicted: the cash basis is 523.0
+at the sizing layer, the drawdown-safe cap is $0.9414, one contract at 93c is $0.94, and
+blocked_by_contract_granularity is now False. The size is expressible (0.94 dollars, 1.01 contracts).
+Ledger 146's claim that "the complete fix is three lines" was therefore WRONG AS A CLAIM OF
+COMPLETENESS - right that the balance lived in three places, wrong that those three places were the
+whole defect.
+
+AND THE BLOCKER IS NOW NAMED, NOT GUESSED. Wrapping trader.cycle inside the real pillar and dumping
+state after it returns:
+
+  CYCLE-DONE positions={} resting_tickers=set() trades_placed=0 orders_today=0 consec_no_trade=1
+             sess_pnl=0.0 before_positions={}
+  CYCLE-RET None
+  PILLAR-RESULT: ('6 kalshi dry-run e2e (order->fill->settle->PnL)', False,
+                  'cycle 1 did not book the filled paper position')
+
+So cycle 1 ran to completion and PLACED NOTHING: trades_placed=0 and orders_today=0, while the
+sizing result for the same signal is a valid expressible size. The break is therefore strictly between
+calculate_sizing and state._place_order (trader.py:591, called at trader.py:4276) - after the sizer,
+after the gate, before any order intent is enqueued. Every theory that puts the blocker at or before
+the sizer (bankroll, cap, granularity, venue snapshot) is retired by measurement.
+
+THIS ENTRY WAS WRITTEN TWICE. The first append landed 4499 lines and then the file was rewritten at
+08:23:15 by a second writer back to its HEAD state (4459 lines), silently losing the entry - a
+lost-update race on TASK_LEDGER.MD, not a git operation (no checkout/reset exists in
+tools/stage_for_review.py or tools/preflight_commit.py, the working tree's other edits are intact, and
+no dangling commit contains it). The bytes survived only because the entry text is in the session
+transcript. Recorded because the ledger is the durable record and a writer that races it is a defect
+in its own right: the file needs a single-writer discipline or an append with an exclusive lock, and
+until then every append must be verified by grep AFTER it lands, not by the write's return value.
