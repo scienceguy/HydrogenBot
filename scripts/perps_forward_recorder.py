@@ -93,9 +93,12 @@ def annualization_factor(rows):
 
 
 def main():
+    # The output directory must exist BEFORE the pid write: the pid file lives
+    # inside it, so the old order crashed on a fresh host with FileNotFoundError
+    # on recorder.pid while the script itself was otherwise correct.
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(PIDF, "w") as f:
         f.write(str(os.getpid()) + "\n")
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
     log("recorder started pid=%d out=%s" % (os.getpid(), OUT))
     seen = set()
     start_ts = time.time()

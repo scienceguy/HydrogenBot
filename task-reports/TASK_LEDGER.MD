@@ -3488,3 +3488,47 @@ commands recorded. The open items the next wake inherits are the same three that
 operator: the deliberate freeze test, the HMAC probe run, and the tagged-order probe's recorder
 change - plus the now-concrete install question for the parity pins, which must quote the
 fingerprint measured after the last config change (currently 63a9ee565dfdc9b9 dry).
+
+## 117. THE RECORDER FLEET'S FOURTH FAMILY WAS CRASH-LOOPING AGAINST THE FOREGONE TREE, AND THE FIX WAS TWO LINES
+
+The recorder lane measured perps-forward as ActiveState=activating, MainPID=0, PID not alive, and
+diagnosed it as a SCRIPT-PATH mismatch rather than a stall. The Orchestrator confirmed it against the
+unit file: every path named /opt/superbot - the FOREGONE tree - WorkingDirectory, PYTHONPATH,
+ReadOnlyPaths, and an ExecStart with a path RELATIVE to that dead WorkingDirectory. python exited 2
+immediately on every attempt, so systemd never captured a PID (MainPID=0 reads like a stall and is
+not one) and, with StartLimitIntervalSec=0, restarted 1258 times without ever giving up. The four
+sibling units all point at /tmp/opencode/HydrogenBot with an ABSOLUTE script path, which is why they
+are active and this one was not.
+
+THE REPAIR (Orchestrator install decision, AGENTS.md 13.8 - a unit that will not arm because its job
+is broken is exactly the named blocker-override case): the unit now mirrors its siblings
+(WorkingDirectory and PYTHONPATH = /tmp/opencode/HydrogenBot; ExecStart =
+/opt/superbot/.venv/bin/python /tmp/opencode/HydrogenBot/scripts/perps_forward_recorder.py, the
+interpreter binary still exists there and is what the siblings use) AND restores the documented
+reliability bound (StartLimitIntervalSec=600 / StartLimitBurst=3), because StartLimitIntervalSec=0
+is the known-bad crash-loop pattern the settlement unit's own comments say was intentionally not
+used. The previous unit file is kept as
+hydrogenbot-recorder-perps-forward.service.bak-20261212.
+
+THE SECOND DEFECT, which only the repair could expose: with the path fixed the script started and
+failed FileNotFoundError on /tmp/opencode/collected/perps/forward/recorder.pid, because main() wrote
+the pid file BEFORE its own os.makedirs. One reorder (makedirs first) and the unit is now measured
+ACTIVE, MainPID 3162100, ExecMainStatus 0, writing perps_forward_20261203.jsonl. This is the same
+class as the bridge spill-directory defect recorded earlier: a missing directory is a first-run
+crash, not a configuration problem. The script carries the retention hook (recorder_retention.
+retain_async inside __roll__), so the new family is bounded like its siblings - which is the
+condition for arming a fourth recorder at 90% disk.
+
+THE INFRA RETRY LANDED (one recorded retry after the transient provider timeout, per the rule; the
+first run had delivered the backup-drill plan and the bridge finding, both already committed as
+8742a44): the n8n sweep's D1/D2/D3/G2 classification, the jobs-plane state (inactive, and the
+hang-watch timer confirmed armed), and a defect review of the detector that found three NEW issues
+without fixing them, as scoped: (1) FLAG_FILE surviving a reboot can suppress an alarm for a NEW
+freeze - /tmp is cleared on reboot so the flag is stale-but-present, which is the same class as the
+flag-arm defect already fixed; (2) os.popen/os.system in the detector; (3) the systemd-cat alarm can
+silently fail to reach the journal in a container, so the detector's alarm channel needs a second
+path. Those three are the next work items for that script and are NOT fixed in this commit.
+
+ALSO: the lane wrote its report to the repo ROOT, which .gitignore line 117 (*.md) silently ignores -
+a deliverable that cannot be committed where it lands. Moved into docs/ with the em-dash ASCII
+conversion applied, and the lesson recorded: a root-level *.md deliverable is invisible to git.
