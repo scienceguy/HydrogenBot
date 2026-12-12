@@ -52,8 +52,7 @@ ALL AGENT_TASKSv15 pillars (T15-60 through T15-71) **COMPLETE**
   - [x] Verify via `python -c "from kalshi_client import KalshiClient; print(KalshiClient().get_balance())"` (verified 2026-12-06: that exact read succeeded read-only; keys resolve to the live account; balance redacted)
 <!-- open: live account unfunded by design (dry-only lane) -->
 - [ ] **Polymarket US**: Live account funded (recommend ≥$500)
-  <!-- open: Bitwarden session not used; credential presence unverified -->
-  - [ ] `polymarket_us` SDK credentials in Bitwarden: `polymarket_api_key` + `polymarket_secret_key` (Ed25519, no passphrase)
+  - [x] `polymarket_us` SDK credentials in Bitwarden: `polymarket_api_key` + `polymarket_secret_key` (Ed25519, no passphrase) - PRESENCE RECORDED 2026-12-12: `ls ~/.secrets/bw | grep -i polymarket` returns both entries, mode 600, sizes 173 and 231 bytes (`stat -c '%a %s'`). Read by reference, no value ever printed. WHAT THIS DOES NOT PROVE, recorded so the tick is not overread: (a) no `*_FILE` pin for either name exists in the repo `.env` or any deploy drop-in (grep POLYMARKET.*_FILE over both returns nothing), so nothing in the config resolves them by the house pattern; (b) `polymarket_us_client.health_check()` returns True but calls `client.get("/v1/markets?limit=1", authenticated=False)` - an unauthenticated public probe - so it evidences connectivity, NOT credential function. Presence is not function; the functional leg still needs an authenticated read.
   - [x] Verify via `python -c "from polymarket_us_client import health_check; print(health_check())"` (verified 2026-12-06: health_check() returned True)
 - [x] **Run credential sync**: `python scripts/n8n_creds_sync.py --check` (all credentials present in n8n) — verified 2026-11-21: **49/49 present**
 
