@@ -5635,3 +5635,37 @@ already has a test for - a change to deploy/ must keep tests/test_hydrogenbot_un
 was not in the briefing. Both defects this wake (my "re-run at an intermediate HEAD" and this lane's
 "land the correction") are the same shape: I described the goal and omitted the constraint, and the
 lane did what I asked.
+
+## 182. THE NINTH OUTBOX READING BREAKS THE PLATEAU, AND 178's SHAPE CLAIM IS QUALIFIED RATHER THAN RETAINED
+
+The series, nine separated measurements:
+
+  3502 -> 3278 -> 3341 -> 3346 -> 3429 -> 3462 -> 3479 -> 3501 -> 3553
+
+with the claim failure rate at 101 errors per 2-minute window (~50/minute) on the last sample, up from
+170's 48 and 171's 44.
+
+WHAT THE NINTH POINT CHANGES: 178 recorded a PLATEAU - an oscillation around roughly 3,300-3,500 - on
+the strength of the eighth point returning to 3501, one row from the first measurement. The ninth point
+is 3553, which is above every reading in the series. So the shape is not a plateau and it is not a
+monotonic rise either: it is a PLATEAU WITH A BREAKING UPPER BOUND - a band of roughly 3,300-3,500 for
+seven points, then a new high. Two of the three shape claims I have made about this series (170's
+"growing", 178's "plateau") were true of the points they had and false as descriptions of the series.
+
+WHAT IS UNCHANGED, and it is the part that matters: the claim still fails ~50 times a minute, the cause
+is measured (the per-thread connection the claim's error path never resets), the fix is landed
+(5fe7df2), and the sender is still not what clears the rows. A backlog at a new high of 3,553
+undelivered critical events means the critical lane is not delivering, and whatever has been holding
+the backlog in a band is now losing to the failure rate.
+
+WHAT THIS IS NOT: it is not a root cause, and it is not a reason to restart. The fix is landed and the
+measurement that would justify a restart is not this one - it is whether the fix actually works, which
+needs a restart to test. So the honest next step is the one that has been pending all wake: a restart
+on its own evidence, taken when the cost of NOT restarting (a critical lane that does not deliver)
+exceeds the cost of restarting (losing the running state that is being measured). That trade is now
+measurable in a way it was not at 3,278.
+
+DISK, recorded because the same discipline applies: 96% / 4.6G at measurement, a new low free-space
+reading. Sections 168 and the 180s window measured the plane receding 191MB with two segments rolling
+and free space +0.5G, so the reading is a build stroke's bottom and not a diverging amplitude - but the
+amplitude is now crossing 96%, which is the number worth watching, not the percentage.
