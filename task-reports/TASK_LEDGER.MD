@@ -5403,3 +5403,38 @@ HEAD must name the mechanism - "git worktree add --detach <path> <commit>" or "c
 must forbid checkout in the shared tree; (2) the classifier's own briefing is the one that caused
 this and is still running, so it gets that correction in its next message; (3) anything of mine that
 is staged gets committed before the turn ends, or preserved with a sha256 outside the tree.
+
+## 175. THE THIRD REWIND IN ONE WAKE, AND THIS ONE DELETED THE VENV - RECORDED BECAUSE THE COMMITS ARE SAFE AND THE ENVIRONMENT IS NOT
+
+Third destructive git operation in the shared tree in under two hours, and the first with real
+collateral. Measured: HEAD detached at ee91fcf via chained checkouts ("from main to ee91fcf" then
+"to ff3e954" on the way here), while main sat correctly at ab9709b tracking origin/main. The
+working tree presented an older commit as current for long enough that a command chain ran against
+it and reported ".venv/bin/python: No such file or directory".
+
+THE DAMAGE, measured rather than assumed: `.venv` is ABSENT - deleted, which is what a `git clean`
+does to untracked files, and it is the only untracked thing of size in the tree (1.2G). The ledger
+entry this incident was first written as was lost with the revert and has been re-appended. Every
+COMMITTED artefact is safe: origin/main holds ab9709b and every commit of this wake is present
+locally and remotely. What is not safe is the environment: pytest, every tool that runs under
+.venv/bin/python, and any future restart of the dry traders (whose cmdline is
+/tmp/opencode/HydrogenBot/.venv/bin/python).
+
+THE TRADERS SURVIVE, and for a reason worth recording rather than assuming: a running interpreter
+keeps its mmap'd libraries and binary mapped, so deleting the directory does not disturb it. Both
+PIDs 3379138 and 3379151 are alive and cycling after the deletion. The IOERR defect continues at its
+measured rate. What the deletion blocks is the RESTART path - which matters because the fix for that
+defect (5fe7df2) is exactly what a restart would pick up.
+
+RECOVERY: `git checkout main` restored HEAD to ab9709b with a clean tree, no merge and no reset. The
+venv is being rebuilt from requirements.txt (create + pip install, both running as of this entry).
+Nothing committed was lost; the two stashes' bytes remain preserved at
+/tmp/opencode/stash0_preserved_full.patch and stash1_preserved_full.patch, and neither is popped.
+
+THE PATTERN, stated plainly because three is a pattern and not an incident: every one of these came
+from a git operation in a shared tree that no rule permits - stash -u (174), chained checkouts to
+intermediate commits (174, 175), and a clean (this entry). The recurring instruction defect is MINE:
+174 recorded that I briefed a lane to "consider re-running at an intermediate HEAD" without naming
+the safe mechanism. Every future briefing must carry verbatim: "NEVER run git stash, checkout,
+reset or clean in /tmp/opencode/HydrogenBot; use `git worktree add --detach <path> <commit>` or clone
+to /tmp for any experiment at another commit."
