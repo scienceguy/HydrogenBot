@@ -4843,3 +4843,49 @@ the removal. The file was actually landed at 614b675, and the correction is in t
 message. Write down here because the pattern matters: the quiet-host gate found a real defect that I
 introduced, and my own commit message then described a change it had not made - both caught by the
 discipline of reading the tree rather than the message.
+
+## 159. THE DRY-RUN PROGRAM HAS A LIVE DEFECT: 5,640 DISK I/O ERRORS AN HOUR ON THE OUTBOX CLAIM, AND 3,502 CRITICAL EVENTS ARE UNDELIVERED
+
+Found while measuring the S-50 tool's --path mode (it reported "No process holds path" for the shared
+exposure DB, where fuser had shown holders 40 minutes earlier). Chasing that discrepancy found
+something much more important than a tool defect.
+
+THE DEFECT, measured: the kalshi dry trader (PID 3379138, `trader.py --dry --interval 15`, up 5h44m)
+logs `WARNING local_db - claim_pending_outbox_events error: disk I/O error` 5,640 times in the last
+60 minutes - about 94 per minute, one per cycle, continuously from 11:04 to 12:04. The poly trader
+(PID 3379151) is healthy in the same window (HTTP requests cycling, 182 CPU ticks/10s).
+
+WHAT IT IS COSTING, measured from the DB read-only: event_outbox holds 3,502 CRITICAL events
+'pending' against 28,646 'sent', plus 46 normal pending, plus 3 pending_send pending. The outbox is
+the settlement and PnL routing path - the runbook's whole delivery plane - so this is not a
+cosmetic warning: rows are queuing faster than they are delivered, and the claim that would deliver
+them fails every cycle.
+
+WHAT IT IS NOT, measured before blaming the obvious:
+- the DB is HEALTHY: PRAGMA quick_check -> ok, journal_mode -> wal, synchronous -> FULL (2).
+- the claim path works PERFECTLY from outside the process: BEGIN IMMEDIATE, SELECT, ROLLBACK all
+  succeed against the live file, read-write, same uid.
+- no fd pressure (84 of 65536 open; system-wide 5,988 allocated), and the volume is at 92% with
+  7.5G free - not ENOSPC.
+- the traders ARE alive and cycling (Cycle 118910 at 12:04:30, MemPalace tasks processed between the
+  errors), so this is not a stall; it is one specific call failing.
+- the WAL is 4.1MB and growing, the -shm is fresh - writes do land.
+
+SO THE LOCALIZATION: the defect is in the trader process's OWN connection to that DB, not in the DB,
+the filesystem, the lock, or the process's liveness. local_db.py:1178 claim_pending_outbox_events
+takes `conn = self._get_conn()` under `self._lock` and issues a single UPDATE that flips pending rows
+to 'sending'; that UPDATE is what raises SQLITE_IOERR inside the process while the identical
+statement succeeds from a fresh connection outside it. That asymmetry is the thing to explain, and it
+is NOT yet explained - no root cause is claimed here.
+
+WHAT WAS NOT DONE, deliberately: nothing was changed in the trader's code, its connection settings,
+or the live DB. A running dry trader holding a 3,500-row critical backlog is not the place to
+experiment, and the first fix that suggests itself (restart the unit to reset its connection) is
+exactly the kind of action that needs a measurement of what the restart costs - and the units are
+ALREADY inactive (MainPID=0 for both dry units), so these traders are running UNSUPERVISED, which is
+its own finding: a restart through the unit would not bring them back at all.
+
+THE S-50 LESSON, applied: this whole finding came from refusing to accept "No process holds path" -
+an absence measured at one instant - as an answer. The tool's --path mode is structurally unreliable
+for a DB whose holders open per-operation, and that is now a known limitation rather than a silent
+wrong answer.
