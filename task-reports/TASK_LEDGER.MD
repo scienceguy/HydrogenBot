@@ -4704,3 +4704,72 @@ warn-only and retention proceeds, so the plane stays bounded; the line itself wi
 another compress-verify-prune pass, only by the plane's retention keeping pace. Recorded because
 "free under 2.0 GiB or over 90% used is a FAILING signal and that wake's work is the disk" is only
 actionable while there is disk work that can be done safely, and this turn measured that there is not.
+
+## 155. THE POLY PILLAR IS ISOLATED AND CONSOLIDATED, S-47 IS MEASURED NOT-OURS, AND MY OWN REFUTATION OF A LANE WAS FALSE
+
+THE POLY PILLAR (published f2cf92d). Pillar 7 was the last pillar seeding the cross-venue
+correlated reservation through get_shared_exposure_db() with NO argument, which resolves to the live
+units' DB - so every smoke run overwrote the dry traders' venue snapshots in the file their exposure
+cap reads. It now pins SUPERBOT_SHARED_EXPOSURE_DB_PATH and SUPERBOT_LOCAL_DB_PATH to the pillar's
+own db path, clears local_db's per-path caches first, restores both env vars in the finally block,
+and moves its snapshot cash 100.0 -> 35.0 to match PolyUSPaperTrader(initial_cash=35.0). Verified:
+5 passed, ASCII additions zero, gates and pre-flight clean.
+
+AND MY OWN REFUTATION WAS FALSE, which is the more important half of this entry. I read the live
+DB's sha and mtime change across a smoke run and recorded "hazard NOT closed". The control says
+otherwise: with NO smoke running the sha does not move over 60s, and every pillar run in isolation
+leaves the file byte-identical (check_pillar_6 and check_pillar_7 both "unchanged" from a script
+that checks the sha before and after each). The DB is held open and written by the two live dry
+units - trader.py --dry PID 3379138 and poly_us_trader.py PID 3379151, both up 4h42m - whose mtimes
+read 09:51 -> 10:25 -> 10:55: a ~30-minute cadence that my smoke run merely coincided with. Reading
+an mtime change and inferring its cause without a control is the same error class as ledger 127's
+df-vs-du, and it produced a false refutation of a lane's true claim. The rule this wake has now cost
+twice: a correlation is not an attribution, and a before/after pair is only evidence with a control.
+
+S-47 (the unowned 239 req/s burst) - MEASURED NOT-OURS, with what I re-verified myself:
+- port 41790 has NO listener and zero connections right now (ss -tlnp / ss -tn, run by me);
+- the code's pacing is real, not asserted: polymarket_us_client.py:32
+  POLYMARKET_MIN_GAP_SECONDS=0.20 ("Max 5 req/s to prevent Cloudflare 429 throttling"), :239
+  _BOOK_429_BACKOFF_S=(1.0, 2.0, 4.0), :240 _BOOK_429_ATTEMPTS=3, and rate_limit.py:358's
+  polymarket_us token bucket at 5.0 rps burst 2.0 - all four line numbers re-checked by me;
+- the burst itself belongs to the 12-07 record and did not recur.
+VERDICT (c) from the signal's own acceptance list: not ours, with a documented capture of zero
+recurrence over 60s at 1s resolution and the port's owner named as "none - idle".
+
+WHAT IS NOT CLOSED, said plainly: the acceptance's other limb wants a documented 24h capture, and
+this was 60s. A 24h per-PID attribution cannot be run from inside this container because there is no
+namespace-wide socket-to-PID attribution available here (the lane records the ledger's own note on
+this). So S-47 is closed on the "not ours by code, port idle, zero recurrence in the measured
+window" limb and REMAINS OPEN on the 24h limb, as a measurement-scope limitation rather than a code
+defect. Recorded as partially closed with its evidence, not as closed.
+
+## 156. NO RESUME WARRANTED - THE STATE, RE-DERIVED, WITH THE DISK MEASURED AND NOTHING SAFE TO RECLAIM
+
+Re-derived at the continuity check rather than trusting the prompt's snapshot block (which says HEAD
+9d3bdd1 and disk 84%, both of which are wrong; the file's own snapshot warning covers this):
+
+- HEAD f2cf92d, local == remote (git ls-remote).
+- Lane census 3 of 3 MINE, all running: the quiet-host full-gate run with per-failure isolation
+  splits and S-52 scoping; S-49's consumer-driven vendor-field contract test; S-50's
+  process-identity check (which this wake's false mtime attribution made necessary).
+- Ledger 155 sections, the last being the poly pillar's isolation, S-47's measured not-ours
+  verdict, and the correction of my own false refutation.
+- Tree 3 entries (docs/RESEARCH_ROUNDS.md, scripts/e2e_smoke.py - the S-49 lane does not touch it
+  but the S-50/S-49 lanes may, deploy/dropins/.../zz-backoff.conf classified and preserved in 151).
+- Disk /dev/sda1 96G 7.9G 92%, OVER the failing line and FALLING (8.4G -> 8.2G -> 7.9G across this
+  wake's three measurements).
+
+THE DISK, MEASURED AGAIN AND UNCHANGED IN CONCLUSION: the consumers are the same as ledger 154
+measured - the live opencode session DB 1.9G (which THIS SESSION's own messages grow, so it is not
+reclaimable by the session that is writing it), the evidence plane 1.5G, the repo+venv 1.2G, cvenv
+169M (UNKNOWN, preserved). Nothing new and large appeared, and my own scratch is kilobytes.
+
+The plane's retention is demonstrably working rather than merely claimed: a fresh compressed segment
+(kalshi_depth/l2_kxbtc15m.jsonl.1.zst, 3.7M) was written at 11:09, inside this turn's measurement
+window, and the directory holds 1.5G rather than growing - roll, compress, verify, prune, on
+cadence. That is the mechanism that keeps the plane bounded; the falling free-space figure is being
+driven by the live session DB and the plane's own raw roll window, not by an unreaped backlog.
+
+So STEP 4 applies (over 90%) and its honest answer is the same as 154's: there is no
+verified-superseded bulk data to reclaim, and another compress-verify-prune pass would be theatre.
+RECORDED AS A NO-OP with its evidence rather than as work.
