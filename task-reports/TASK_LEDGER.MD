@@ -4792,11 +4792,11 @@ book_deltas and settlement/2026-12-12.jsonl all touched) AND reaped 125MB of com
 history, and the volume ended the window with MORE free space than it started. The retention loop is
 not merely present, it is net-negative on a 120-second window.
 
-WHAT THIS CORRECTS: my §154/§156 claim that free space is "falling" and "driven by the live session
+WHAT THIS CORRECTS: my 154/156 claim that free space is "falling" and "driven by the live session
 DB". Measured: the session DB does not move across a 120s window, and the disk rises when retention's
 stroke lands. The four falling readings were four samples of a sawtooth's BUILD phase - each taken at
 a different point in the roll/compress/prune cycle - and reading a sawtooth as a trend is the same
-error class as reading an mtime and inferring its cause, which is what §155 recorded me doing to a
+error class as reading an mtime and inferring its cause, which is what 155 recorded me doing to a
 lane's true claim. The volume is bounded by the plane's retention, not diverging; 92-93% is the
 operating band, and the failing line (>90%) is crossed on every build stroke by design rather than by
 defect.
@@ -5299,7 +5299,7 @@ SO WHAT REMAINS, and it is now a small set: something in the LIVE PROCESS's accu
 copy cannot carry. The lane lists the candidates and they are the right ones - stale connections from
 prior failed claims, an intermediate transaction state, an in-memory anomaly in the sender, the WAL/SHM
 state of a process up 7+ hours. And the fact that narrows it hardest is already measured: the NORMAL
-lane's sender works in the same process at the same time (§164). Two senders, one process, one DB, one
+lane's sender works in the same process at the same time (164). Two senders, one process, one DB, one
 code path - and only the critical sender fails. So the defect is in THAT sender's own accumulated state,
 not in anything it shares.
 
@@ -5309,7 +5309,7 @@ the live critical sender's own connection - its thread, its fd, its WAL position
 place left the failure can live.
 
 AND THE OPERATIONAL FACT, re-measured with the fourth point: critical pending 3,353 against 3,346
-(+7), so §171's near-flat shape holds. The claim defect is unchanged (~44 failures a minute) and the
+(+7), so 171's near-flat shape holds. The claim defect is unchanged (~44 failures a minute) and the
 sender is still not what clears the rows.
 
 ## 173. THE SUPERVISION GAP IS REAL AND BIGGER THAN REPORTED: THE WATCHER THE RUNBOOK NAMES IS A DIFFERENT WATCHER
@@ -5719,7 +5719,7 @@ A RISE (3,553, then 3,570). The rise is two points old, which is the minimum a d
 evidenced by, and it is enough to stop describing the series as bounded.
 
 THE HONEST LIMIT, stated so the next reading can falsify it rather than confirm it: two points is a
-direction and not a slope. If the eleventh point comes back to ~3,500 the last two were alocal excursion and the band reading returns; if it holds above 3,550 the rise is real and the backlog is
+direction and not a slope. If the eleventh point comes back to ~3,500 the last two were a local excursion and the band reading returns; if it holds above 3,550 the rise is real and the backlog is
 growing at roughly +17 per interval against a claim that fails ~49 times a minute. Either outcome is
 recorded when it arrives.
 
