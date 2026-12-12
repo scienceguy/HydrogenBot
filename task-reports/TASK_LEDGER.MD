@@ -5148,3 +5148,25 @@ A lane is re-tasked this turn to do the thing this run should have done: name al
 against isolation, and say which of those 12 commits moved the count. A gate run that reports a count
 without its per-failure classification is not the honest instrument AGENTS.md section 5 describes, and
 this one is the second half of that lesson.
+
+## 168. THE DISK'S AMPLITUDE QUESTION, MEASURED AND ANSWERED FOR THIS WINDOW: THE REAP STROKE IS WINNING
+
+157 named the real signal to watch for the disk: not a single reading, but whether the sawtooth's
+build strokes grow deeper than the reap strokes free. Four consecutive downward readings (7.5 -> 7.4
+-> 6.7 -> 6.5G) with no upward stroke between looked like exactly that, so this turn measured it
+properly over a 180-second window rather than reading it off df:
+
+  plane size      2,067,879,833 -> 2,078,315,158 bytes   (+10,435,325, i.e. ingest)
+  disk free                6.4G -> 6.7G                 (+0.3G, i.e. the reap stroke landed)
+  .zst segments                3 -> 4                    (a fresh compressed segment appeared)
+  raw .jsonl files            12 -> 12                  (no new raw files left behind)
+
+So in this window the plane took on 10.4MB of new ingest AND rolled a fresh compressed segment, and
+the volume ended with 0.3G MORE free space than it started. Retention's roll-compress-verify-prune
+stroke freed more than the ingest stroke consumed, which is the definition of a bounded plane.
+
+WHICH MEANS the four downward readings were consecutive build strokes, not a growing amplitude - the
+same error as reading a sawtooth as a trend, made twice now (157 then this). The honest record is that
+the amplitude question is answered NO for this window and stays open as the standing watch item: it
+would take a window where the plane grows and free space does NOT rise to make it real, and that
+would be measured as an amplitude across windows, never as one reading.
