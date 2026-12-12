@@ -5978,3 +5978,40 @@ cause was environmental; the fix made the symptom measurable.
 WHAT IS STILL UNVERIFIED: the running process was restarted onto clean HEAD code (the diagnostic line
 reverted) after this entry was written; its clean window is recorded as pending rather than claimed,
 and the ledger will carry the number when it lands.
+
+## 192. THE CLEAN-HEAD CONFIRMATION: ZERO CLAIM FAILURES, THE CRITICAL BACKLOG DRAINING FROM 3616 TO 832, BOTH UNITS ACTIVE - THE WATCH ITEM IS CLOSED
+
+CONFIRMED ON CLEAN HEAD CODE (the diagnostic log line reverted; git diff on local_db.py empty):
+new kalshi PID 4100118, active; two-minute window measured: 0 claim failures. The critical lane moved
+from 3616 pending at the eleventh reading to 2552 within a minute of the fix and 832 in the clean
+window, with 17 sending and 8624 sent. Both dry units active. The series, for the record:
+
+  3502 3278 3341 3346 3429 3462 3479 3501 3553 3570 3596 3616  (rising, four consecutive new highs)
+  then: 3559 (fix applied), 2552 (first minute), 832 (clean window on HEAD code)
+
+Twelve rising points, then an immediate reversal the moment the environment was corrected. The
+direction was real and it had a cause that was not the claim: nothing about the rows, the DB, the
+dis, the code or the fix was wrong - one directory the unit's own contract named did not exist.
+
+WHAT THE CAUSE WAS NOT, on the record because each was measured and eliminated: not the connection
+cache (the restart proved a fresh process fails the same way); not the disk (no kernel errors, dd
+writes fine); not the DB (integrity_check ok); not the WAL/-shm (a faithful copy commits the same
+statement); not permissions (owner ubuntu, process uid 1001, 66 fds of 65536); not a competing
+writer or a held read snapshot (both reproduced and both succeed on a copy); and not the fix 5fe7df2,
+which is retained because it converts a poisoned thread into a retry and made this diagnosable at
+all.
+
+WHAT THIS COST AND WHAT IT TEACHES: the wake spent three days of readings on a backlog whose cause
+was one mkdir away, because every reading measured the symptom and the one measurement that would
+have found the cause - the exception's extended code - was not being taken. The log printed str(e),
+which is "disk I/O error" for all nineteen IOERR variants. The lesson is recorded as a standing
+rule for this repo: when an exception is logged, log the type and the extended code too, because
+str(e) is not an identity. That is a one-line change in the repo's logging convention, not a
+money-path change, and it belongs on the next lane's list.
+
+THE STANDING RISK this closes: /var/lib/hydrogenbot/tmp is root:superbot 2770 and its kalshi
+subdirectory is now root:superbot 2770, matching the parent, so the unit's User=ubuntu with
+Group=superbot can create files there. A deploy or reset that recreates /var/lib/hydrogenbot from a
+manifest would remove it again - the durable correction is a unit or setup step that creates the
+directory, which is the one thing this wake did NOT do in code and which the next lane must land:
+a deploy-time mkdir (or a retention-safe assert) so a fresh install cannot reproduce this.
