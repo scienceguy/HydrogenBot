@@ -1,0 +1,41 @@
+HydrogenBot Watcher Supervision - State of Dec 2026
+
+REALITY (what actually runs):
+  Unit:    hydrogenbot-watcher.service (systemd USER unit)
+  ExecStart: /home/ubuntu/.opencode/watcher/watcher.sh
+  What it monitors: OpenCode infrastructure units
+    - opencode-llm.service (LLM_UNIT)
+    - opencode-steward.service (STEWARD_UNIT)
+    - mempalace-hub.service (HUB_UNIT)
+    - opencode-mempalace-watch.service (MPWATCH_UNIT)
+  What it does NOT monitor: Any HydrogenBot trader or recorder units
+
+CLAIMS (what AGENTS.md previously documented):
+  "supervises the two dry units and the three recorder units"
+  - THIS IS INACCURATE. The watcher script does not supervise any
+  HydrogenBot units.
+
+ACTUAL SUPERVISED UNITS: NONE (zero HydrogenBot units)
+ACTUAL SUPERVISION COUNT: 0
+
+UNITS THAT SHOULD BE SUPERVISED (but aren't):
+  hydrogenbot-kalshi-dry.service      - Kalshi dry trader
+  hydrogenbot-poly-us-dry.service     - Polymarket US dry trader
+  hydrogenbot-recorder-kalshi-depth.service       - Kalshi depth recorder
+  hydrogenbot-recorder-perps-forward.service      - Perps-forward recorder
+  hydrogenbot-recorder-poly-us.service            - Poly-US recorder
+  hydrogenbot-recorder-settlement.service         - BRTI settlement recorder
+  hydrogenbot-recorder-kalshi-depth-standby.service - Kalshi depth standby
+
+GAP SUMMARY:
+  The repo's hydrogenbot-watcher.service unit file (installed by Beta lane,
+  2026-12-04) claims to supervise the two dry units but its ExecStart
+  points to watcher.sh which monitors only OpenCode infrastructure. AGENTS.md
+  section 11 further claims it supervises "the two dry units and the three
+  recorder units" - but the actual watcher supervises zero HydrogenBot units.
+  This gap is now documented in this file and in AGENTS.md section 11.
+
+REFERENCES:
+  - deploy/hydrogenbot-watcher.service    - the systemd unit file
+  - deploy/watcher.sh                      - the actual watcher script
+  - AGENTS.md §11                          - the documented claim (now corrected)

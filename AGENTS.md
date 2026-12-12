@@ -525,9 +525,21 @@ THE RULE, so a future turn does not spend itself on the wrong cause:
 - `hydrogenbot-jobs.timer` runs the repo's `scripts/scheduled_jobs.py` once a
   minute (digest, heartbeats, position-watchdog, db-prune, and the bounded
   CRSI dry round on a 900s cadence). n8n is not on any trading path.
-- `hydrogenbot-watcher.service` supervises the two dry units and the three
-  recorder units (strikes, 6 restarts/hour, PAUSE file).
-- The old superbot units and their releases CRSI pair are stopped/foregone.
+- `hydrogenbot-watcher.service` runs `/home/ubuntu/.opencode/watcher/watcher.sh`,
+  which supervises OpenCode serve + MemPalace + the steward + the mp-watch
+  (OpenCode infrastructure units). It does NOT supervise any HydrogenBot trader
+  or recorder units.
+
+  The two dry traders (`hydrogenbot-kalshi-dry.service`, `hydrogenbot-poly-us-dry.service`)
+  and the recorder units (`hydrogenbot-recorder-kalshi-depth.service`,
+  `hydrogenbot-recorder-perps-forward.service`, `hydrogenbot-recorder-poly-us.service`,
+  `hydrogenbot-recorder-settlement.service`, `hydrogenbot-recorder-kalshi-depth-standby.service`)
+  are not supervised by any systemd watcher unit in the repo.
+
+- `hydrogenbot-jobs.timer` runs the repo's `scripts/scheduled_jobs.py` once a
+  minute (digest, heartbeats, position-watchdog, db-prune, and the bounded
+  CRSI dry round on a 900s cadence). n8n is not on any trading path.
+  The old superbot units and their releases CRSI pair are stopped/foregone.
 
 ## 11. Credentials and venue APIs
 
