@@ -5929,3 +5929,52 @@ without reopen, or a shared keeper), not one opened per attempt.
 WHAT HAS NOT CHANGED THROUGH ANY OF THIS: the critical lane has not delivered a single row since
 before the restart (sent-ever is unchanged at 28646 across it), the backlog keeps rising, and the
 measurement remains the right one. No live order, no position-size change, no risk-cap change.
+
+## 191. THE IOERR IS ROOT-CAUSED: SQLITE_IOERR_GETTEMPPATH (6410) - THE UNIT'S TMPDIR DID NOT EXIST, AND THE CRITICAL CLAIM IS THE ONLY WRITE THAT NEEDS A TEMP B-TREE
+
+THE MEASUREMENT THAT ENDED IT. One instrumented log line (local_db.py's claim error path, reverted
+after the reading; ASCII-clean; not a money-path file) printed the exception TYPE and the extended
+code with every failure. Result, three consecutive lines: OperationalError code=6410. SQLite's
+result-code table (sqlite.org/rescode.html) makes 6410 the extended code
+SQLITE_IOERR_GETTEMPPATH - "unable to determine a temporary directory".
+
+WHY THAT CODE EXPLAINS EVERY OBSERVATION AT ONCE:
+- The claim's UPDATE ... ORDER BY CASE ... LIMIT 50 ... RETURNING needs an ephemeral temp b-tree.
+  The trader's per-cycle INSERTs do not sort, and the normal lane had ZERO matching rows (0 pending,
+  0 sending, fully drained), so neither ever needed a temp file. Only the critical lane, with 3,616
+  rows to sort, did - which is why the failure was critical-only in a process whose other writes
+  succeeded.
+- No syscall ever fails because SQLite gives up before naming a temp path: strace showed the openat
+  of the -wal succeeding, the fcntl write lock succeeding, ~200 page preads, then the rollback, and
+  no pwrite/fsync anywhere.
+- The fix (5fe7df2) made it deterministic rather than intermittent: it drops the cached connection
+  on failure, so every attempt opens a FRESH connection and re-resolves the temp path every time -
+  which is why the restart "refuted" the fix instead of helping.
+- A copy of the same file succeeded because my shell's environment resolved a temp directory fine.
+
+THE ROOT CAUSE, and it is a DEPLOY GAP, not a code defect: the unit's own contract says
+Environment=TMPDIR=/var/lib/hydrogenbot/tmp/kalshi (and the repo's tests/test_hydrogenbot_units.py:214
+asserts TMPDIR must live under STATE), but that directory DID NOT EXIST - /var/lib/hydrogenbot/tmp
+existed (root:superbot 2770), the kalshi subdirectory never had been created. The traders ran since
+06:16 with a TMPDIR pointing at nothing.
+
+THE FIX, smallest and inside the standing grant (section 13.8 names unit and deploy decisions on this
+host's dry units): sudo -n install -d -o root -g superbot -m 2770 /var/lib/hydrogenbot/tmp/kalshi, then
+the documented systemctl restart. No code change, no config change, no live-touching of any kind.
+
+THE MEASURED RESULT: claim failures from the new process = 0 (was 6410 once per second); critical
+pending 3616 -> 2552 within a minute; sending 292 -> 9; the drain is real. A separate observation,
+corrected rather than misread: the "sent ever" counter fell from 28646 to 5867. That is NOT lost data -
+23,077 rows older than seven days aged out through the intended policy at local_db.py:2399
+(sent/dead rows beyond outbox_keep_days), and the oldest surviving sent row is exactly 2026-12-05.
+The retention ran between my two readings; the counter is not monotonic and reading it as a deletion
+would have been a false alarm of my own making.
+
+WHAT 5fe7df2 IS WORTH, judged honestly after the fact: it did not fix this, but it is not wrong. It
+converts "one bad connection poisons a thread forever" into "retry on a fresh connection", which is
+why the failure stayed loud and diagnosable for three days of readings instead of going silent. The
+cause was environmental; the fix made the symptom measurable.
+
+WHAT IS STILL UNVERIFIED: the running process was restarted onto clean HEAD code (the diagnostic line
+reverted) after this entry was written; its clean window is recorded as pending rather than claimed,
+and the ledger will carry the number when it lands.
