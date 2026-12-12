@@ -5602,3 +5602,36 @@ AND THE ONE DATUM WORTH KEEPING from the stash timestamps: stash@{0} was created
 inside my own work window, from a tree at 7ca8b9d. That does not prove I created it - the tree was at
 7ca8b9d for every actor working in it - but it does bound it, and it is the closest the evidence gets.
 Rcorded as bounded, not as attributed.
+
+## 181. THE DEPLOY-PARITY LANE LANDED A UNIT THE DEPLOY CONTRACT FORBIDS - REMOVED, WITH THE CONTRACT QUOTED
+
+The parity lane, briefed to "land the correction if the template tree does not match what is
+installed", added deploy/hydrogenbot-watcher.service as a byte-identical copy of the installed unit
+~/.config/systemd/user/hydrogenbot-watcher.service (sha256 dbe21dbb888d294d10b2... both sides). Its
+reasoning was sound - that unit genuinely runs and genuinely had no template - and its landing broke
+the repo's own deploy contract, which the suite caught immediately:
+
+  tests/test_hydrogenbot_units.py:185  assert sorted(deploy_units + extra_units) == sorted(DRY_UNITS)
+  At index 5 diff: 'hydrogenbot-watcher.service' != 'superbot-creds-guard.service'
+
+and tests/test_hydrogenbot_units.py's second assertion fails the same way. So deploy/ is not "every
+unit that runs"; it is a CLOSED LIST. DRY_UNITS (tests/test_hydrogenbot_units.py:41-42) is
+`set(UNITS) | SWEEP_UNITS | {hydrogenbot-jobs.service, hydrogenbot-jobs-hang-watch.service,
+superbot-creds-guard.service}` - and hydrogenbot-watcher.service is not in it. Adding a unit is a
+deploy-contract change, which is a decision, not a parity correction.
+
+REMOVED, with the bytes preserved first (house rule): sha256 dbe21dbb888d294d10b2... at
+/tmp/opencode/hb_watcher_unit_preserved.service. The units test file is back to 18 passed.
+
+WHAT WAS RIGHT IN ITS REPORT, and it is the durable half: the installed unit's Description says
+"HydrogenBot Watcher: keeps the repo's dry traders alive" while its ExecStart is
+/home/ubuntu/.opencode/watcher/watcher.sh - the OpenCode infrastructure watcher. That is the same
+self-contradiction 173 recorded, now confirmed from the deployed file itself rather than from the
+running process alone. The finding stands; only the landing was wrong.
+
+THE LESSON, and it is the mirror of 174's: a briefing that says "land the correction if the tree does
+not match" can invite a change the repo's contract forbids. The missing sentence is the one this repo
+already has a test for - a change to deploy/ must keep tests/test_hydrogenbot_units.py green - and it
+was not in the briefing. Both defects this wake (my "re-run at an intermediate HEAD" and this lane's
+"land the correction") are the same shape: I described the goal and omitted the constraint, and the
+lane did what I asked.
