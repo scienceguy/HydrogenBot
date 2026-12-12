@@ -27,6 +27,15 @@ UNITS THAT SHOULD BE SUPERVISED (but aren't):
   hydrogenbot-recorder-settlement.service         - BRTI settlement recorder
   hydrogenbot-recorder-kalshi-depth-standby.service - Kalshi depth standby
 
+THE INSTALLED UNIT CONTRADICTS ITSELF (measured 2026-12-12):
+  ~/.config/systemd/user/hydrogenbot-watcher.service DOES exist (860 bytes) - installed, just not
+  in the repo. Its own comment says "Supervises only hydrogenbot-kalshi-dry.service and
+  hydrogenbot-poly-us-dry.service" and its Description says "keeps the repo's dry traders alive",
+  but its ExecStart is /home/ubuntu/.opencode/watcher/watcher.sh - the OpenCode infrastructure
+  watcher, which supervises opencode-llm, opencode-steward, mempalace-hub and
+  opencode-mempalace-watch and nothing else. So the unit's claim and its ExecStart disagree: it is
+  not a missing unit, it is a unit whose description describes something its command does not do.
+
 GAP SUMMARY:
   The repo's hydrogenbot-watcher.service unit file (installed by Beta lane,
   2026-12-04) claims to supervise the two dry units but its ExecStart
@@ -35,7 +44,13 @@ GAP SUMMARY:
   recorder units" - but the actual watcher supervises zero HydrogenBot units.
   This gap is now documented in this file and in AGENTS.md section 11.
 
-REFERENCES:
-  - deploy/hydrogenbot-watcher.service    - the systemd unit file
-  - deploy/watcher.sh                      - the actual watcher script
-  - AGENTS.md §11                          - the documented claim (now corrected)
+REFERENCES, corrected 2026-12-12 by the Orchestrator after measuring:
+  An earlier draft referenced deploy/hydrogenbot-watcher.service and deploy/watcher.sh.
+  NEITHER EXISTS IN THE REPO - ls returns no such file for both. That absence IS the
+  finding: the unit the runbook describes has no definition in the tree, and the script
+  that actually runs lives outside the repo at
+  /home/ubuntu/.opencode/watcher/watcher.sh (measured: PID 1494, cmdline
+  "/bin/bash /home/ubuntu/.opencode/watcher/watcher.sh", whose own header says it keeps
+  OpenCode serve + the MemPalace logstream watcher alive).
+  - AGENTS.md section 11   - the documented claim, now corrected
+  - ledger 173             - the measurement behind this file
