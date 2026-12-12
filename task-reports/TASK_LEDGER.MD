@@ -5351,3 +5351,55 @@ runbook believes something does, and the fix for THAT is a deploy/watcher change
 touching the running processes. A lane is re-tasked to land it - the trader units in a watcher's
 supervised set, or a documented statement in the runbook of who actually watches what - so that when a
 restart is eventually warranted, supervision exists instead of being assumed.
+
+## 174. INCIDENT: A LANE'S DESTRUCTIVE CHECKOUT IN THE SHARED TREE REVERTED AN UNCOMMITTED FIX AND DELETED AN UNTRACKED TEST - AND MY OWN INSTRUCTION INVITED IT
+
+WHAT HAPPENED, measured from the reflog rather than reconstructed: while the outbox fix and its
+test were staged and gating (uncommitted), a lane ran a checkout that moved the repo to a DETACHED
+HEAD at e67e560 - an intermediate commit. The reflog records it exactly:
+`HEAD@{0}: checkout: moving from main to e67e560`, immediately after
+`HEAD@{1}: reset: moving to HEAD`. The effect was to revert local_db.py to that older commit's
+content (discarding the uncommitted fix) and remove tests/test_outbox_claim_conn_reset.py.
+
+WHAT SURVIVED, and why the loss was recoverable rather than fatal: main was untouched at 7d81e28,
+origin/main was untouched at 7d81e28, and every published commit was intact in the object DB. Both
+lost artefacts were also in the session transcript, so the fix and the test were re-created verbatim
+and re-verified (2 passed with the fix, 1 failed without it, 2 passed again) before being committed
+as 5fe7df2. One trace of the deleted test survived on disk independently - its .pyc in
+tests/__pycache__/ - which is what proved the test had really run rather than being a claim.
+
+WHOSE INSTRUCTION IT WAS, and this is the part that matters: the lane that did it was the gate
+classification lane, and MY briefing to it said "consider re-running the suite at an intermediate
+HEAD if the count matters". I wrote that without saying HOW to do it safely. The safe ways are a
+throwaway clone or a worktree; the repo's own rules say so in two places (rule 6: "Probe experiments
+in a throwaway clone"; rule 0a: never run destructive git in a worktree you did not create). So the
+defect is mine: an instruction that names a git operation without naming its safe form is an
+instruction to do it unsafely, and the lane did exactly what I asked in exactly the way I failed to
+constrain.
+
+THE RULE THIS RE-TEACHES, which is already written down twice in AGENTS.md and was violated a third
+time anyway: an uncommitted change in a shared tree has no protection from another actor's checkout,
+and the ONLY durable place for work is a commit (or a preserved copy outside the tree). Both of my
+artefacts were staged - which is not committed, and is not preserved. tools/ledger_append.py has the
+same exposure, which is why it re-reads under a lock rather than trusting an in-memory copy.
+
+THE MECHANISM, CONFIRMED AFTER THE FACT FROM THE STASH AND NOT GUESSED: it was not a bare
+checkout. `git stash list` shows `stash@{0}: WIP on main: 7d81e28` and
+`git stash show --stat` shows it holds docs/RESEARCH_ROUNDS.md +255, local_db.py +10 and
+tests/test_outbox_claim_conn_reset.py +89 - my fix, my test, AND 255 lines of the hourly research
+rounds that are not mine. A pathspec-less stash with untracked files (stash -u) sweeps everything in
+the tree, which is rule 0a's exact hazard and it happened for the third time. THE BYTES ARE
+PRESERVED: the whole stash diff is saved at /tmp/opencode/stash0_preserved_full.patch, sha256
+b58742695c3fbe1820e96d61..., 380 lines. The stash itself is NOT popped and NOT dropped - the
+RESEARCH_ROUNDS.md lines exist only there and in that patch, and a pop is what conflicts.
+
+SO THE DURABILITY LESSON IS BLUNT: staged is not committed and committed-but-unpushed is not safe,
+but the only thing that actually lost data here was a stash in a shared tree, and its own warning
+label says exactly that. Nothing of mine was lost in the end because it was also in this session's
+transcript - which is not a mechanism, it is luck.
+
+WHAT CHANGES BECAUSE OF THIS, concretely: (1) every future lane briefing that involves a different
+HEAD must name the mechanism - "git worktree add --detach <path> <commit>" or "clone to /tmp" - and
+must forbid checkout in the shared tree; (2) the classifier's own briefing is the one that caused
+this and is still running, so it gets that correction in its next message; (3) anything of mine that
+is staged gets committed before the turn ends, or preserved with a sha256 outside the tree.
