@@ -4030,3 +4030,31 @@ AND THE HONEST CAVEAT, now weaker but not gone: four runs have been taken at pre
 9.15 / 9.62 / (the original) unrecorded, against a ~5 threshold. This run is the most trustworthy of
 the four - the fastest by 6-10 minutes, and it separated a real fix from a real defect rather than
 lumping them - but "0 LOAD-DEPENDENT" still is not a claim any of them can make.
+
+## 136. THE FLAKE CLASSIFIER LANDS, BECAUSE FOUR PASSIVELY-LOADED GATE RUNS COULD NOT DO ITS JOB
+
+Two searches this cycle (the built-in provider returned HTTP 402 and failed over to a second tool for
+the same query) returned one directly applicable method: a single re-run is "an observation with a
+sample size of one", so the classifier is REPEATED runs of ONE test - and the two failure families
+need two different instruments. A burner loop that drives load up on purpose finds the load-sensitive
+family (a fixed sleep long enough on an idle machine and short under contention is the dominant family);
+the same loop says nothing about a deterministic ordering bug, which needs re-ordering instead. And the
+expected verdict must be a fact rather than a judgement.
+
+THAT IS EXACTLY THE HOLE THIS WAKE KEPT HITTING: four full-gate runs at pre-run loadavg 6.79 / 9.15 /
+9.62 / unrecorded, each 14-24 minutes, each classifying by passive load and an isolation re-run, and
+none able to say "load-dependent" with authority because the load was never driven deliberately.
+scripts/gate_flake_classify.py closes it: it runs ONE test id N times idle and N times under real CPU
+burners and returns one of four verdicts - broken (fails everywhere, load cannot fix a real defect),
+load-sensitive (fails only under burners), intermittent (fails in some idle runs -> ordering/state) or
+clean - with the burners released in a finally block so no core is pinned after exit.
+
+LANDED WITH ITS TESTS: tests/test_gate_flake_classify.py drives classify() against synthetic pass/fail
+sequences (the source project's own pattern - the expected verdict is a fact, not a judgement), covering
+all four verdicts, the case where a test fails idle but passes loaded (broken, not load-sensitive), and
+burner release. 6 passed in 16.80s.
+
+WHAT IS NOT YET CLAIMED: the end-to-end live proofs. The two runs quoted below were still in flight at
+loadavg ~10 when this entry was written, so the numbers will be quoted when they land rather than
+assumed now. The unit tests verify the verdict LOGIC; the end-to-end run verifies the PLUMBING, and only
+the second proves the script works against a real pytest exit code.
