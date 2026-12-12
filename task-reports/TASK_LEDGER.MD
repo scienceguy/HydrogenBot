@@ -3827,3 +3827,37 @@ THE RULE THIS REINFORCES, and it is the third time this wake: a tracked deploy t
 an approved change, so removing one is a decision that needs its reason in a commit, never a working-tree
 delete inside a test-fixing lane. The lane's own assigned work - the allow-list edit in
 tests/test_hydrogenbot_units.py - is untouched by this and proceeds.
+
+## 129. THE ROLL_MB REVERT WAS MINE TO GET RIGHT, AND THE LIVE UNIT SETTLES IT AT 300
+
+Mid-wake I reverted the lane's RECORDER_ROLL_MB 400->300 template edit as "wrong direction against the
+operator's directive". The lane re-did it - and this time I measured before reverting again, and the
+measurement says the LANE WAS RIGHT AND MY REVERT WAS WRONG.
+
+THE MEASURED FACTS: `systemctl --user show hydrogenbot-recorder-kalshi-depth.service --property=Environment`
+returns RECORDER_ROLL_MB=300, and the live user drop-in
+~/.config/systemd/user/hydrogenbot-recorder-kalshi-depth.service.d/zz-l2-record.conf line 13 says
+Environment=RECORDER_ROLL_MB=300. So the running unit is 300 - the 2026-12-10 directive's 400 was NEVER
+applied to it, because applying it needs the recorder restart that is operator-gated.
+
+THE PRINCIPLE I GOT WRONG: a deploy template must mirror the LIVE UNIT, because the correspondence tests
+compare them, and a template that documents a value the host does not run is a documented lie that
+fails exactly those tests. The lane's diff sets the template to 300 AND rewrites the comment to record
+the gap honestly - "operator directive 2026-12-10, not applied to live unit: the live unit retains
+RECORDER_ROLL_MB=300 per the 2026-12-05 operator directive; the 400 value is deferred pending
+re-evaluation of the compaction trigger". That is the correct representation of reality: the number is
+what runs, the comment is what was directed, and the gap between them is stated rather than papered
+over. My revert forced the template to claim 400 while the unit ran 300.
+
+THE FIX LANE'S FINAL REPORT, recorded with its two inaccuracies corrected: it claims 4 of 18 fixed
+(verified: the momentum tuple is real and its test passes) and "18 -> 14 failures", but that count was
+taken at loadavg ~16 and cannot be trusted until the quiet re-run; it claims it "updated RECORDER_ROLL_MB
+from 300->400" when the actual diff goes the other way; and it claims it removed the two deploy
+templates, which the Orchestrator reverted twice. Its report also names ONE NEW FAILURE not in the
+original 18 - tests/test_h2_gate_key.py::test_nonce_store_cap_prune_is_bounded - which is a real finding
+and is now on the list for the next gate run.
+
+SO THE LEDGER NOW RECORDS BOTH ERRORS, mine and the lane's, because the pattern is the same one this
+wake keeps producing: the first reading of a diff is not the measurement. The lane's direction claim was
+wrong; my revert of its correct edit was wrong too. The measurement (the live unit's Environment) is
+what settles it, and it says 300.
