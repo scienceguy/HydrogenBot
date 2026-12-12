@@ -6486,3 +6486,33 @@ NO-OP EVIDENCE for the rest of this turn: HEAD 33760d89, local == remote; three 
 integrate; the outbox watch item at zero critical pending and zero claim failures; both dry units
 active and all recorders active in their own scope; no readiness box ticked and no live-only box
 touched. No resume warranted.
+
+## 206. NO-OP WITH EVIDENCE, AND THE MODE REVIEW ARMED: THE FHS SETGID CONVENTION IS THE STANDARD THE RECONCILIATION WILL BE JUDGED AGAINST
+
+NO-OP EVIDENCE for this turn: HEAD 34c8b9b7, local == remote; all three productive slots held (the
+test_b16 lane with config.py in flight, the fresh gate re-run still inside its mandatory HEAD
+verification - no exp-gate5 worktree yet, and the mode-reconciliation lane), plus two zombie sessions
+(the stuck classifier, and the first gate attempt whose stale exp-gate4 pytest is still burning a core
+until the fresh lane kills it); nothing finished to integrate; disk 95% 5.0G with free space rising
+again, so the >90% line trips on the percentage while the measured state is the bounded plane's
+sawtooth; the outbox watch item at zero critical pending and zero claim failures; both dry units
+active and all recorders active in their own user-unit scope; no readiness box ticked and no
+live-only box touched. No resume warranted.
+
+THE ARMED REVIEW, so the mode lane's report is checked against a standard rather than against its own
+argument: the searches returned the FHS/shared-directory convention directly - a group-shared
+directory carries the setgid bit (mode 2770) precisely so that files created inside inherit the
+group, which is the whole point of a directory whose group is superbot while its owner is the unit's
+User=. Our parent /var/lib/hydrogenbot/tmp is root:superbot 2770, exactly that convention. So the
+reconciliation has a standard to answer to: if the kalshi and poly-us TMPDIRs are owner-only
+directories, 0755 is defensible; if they are meant to be group-shared spools like their parent, 2770
+is what the convention prescribes and systemd's StateDirectory mode suffix is the way to re-assert
+it at every start. The systemd man-page fetch landed on the wrong section of a long page, so the
+StateDirectory owner:group:mode syntax is NOT yet independently confirmed at the exact line - the
+lane's quoted evidence for that syntax is to be verified when it reports, by fetching the
+StateDirectory= section directly rather than accepting a paraphrase.
+
+WHAT WOULD MAKE THIS ENTRY WRONG, recorded in advance: a systemd man-page reading that the mode
+suffix is not supported (in which case the 2770 answer has to come from the code guard alone and the
+guard test should assert the code path rather than the template), or evidence that the parent's 2770
+is itself incidental rather than conventional.
