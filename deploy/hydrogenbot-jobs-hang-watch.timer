@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the HydrogenBot jobs hang detector every 30 seconds
+Documentation=https://github.com/scienceguy/HydrogenBot
+
+[Timer]
+OnCalendar=*:00/30
+Persistent=true
+AccuracySec=3s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,17 @@
+[Unit]
+Description=HydrogenBot jobs plane hung-pass watch dog
+Documentation=https://github.com/scienceguy/HydrogenBot
+Wants=hydrogenbot-jobs.timer
+# Independent alarm channel: lives in user scope so its alarm survives a
+# jobs-plane freeze. Does NOT depend on the jobs service itself.
+#
+
+[Service]
+Type=oneshot
+ExecStart=/tmp/opencode/HydrogenBot/scripts/jobs_hang_detector.py
+TimeoutStartSec=30
+Nice=5
+ReadOnlyPaths=/opt/superbot/.env
+
+[Install]
+WantedBy=default.target
