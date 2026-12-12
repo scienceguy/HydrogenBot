@@ -4376,3 +4376,35 @@ AND THE PROCEDURE ITSELF, now proven end to end: the probe's design held - --ope
 read, verdict-only output, fail-closed on absence. Two of the three operator procedures are now executed
 under the standing grant (the recorder restart and this one), each with its measurement recorded in the
 same turn.
+
+## 146. THE SMOKE'S SECOND BLOCKER IS FOUND: THE BALANCE LIVES IN TWO PLACES AND THE FIX CHANGED ONE
+
+The smoke-harness lane's fix (config.DRY_STARTING_BALANCE 100.0 -> 523.0 in scripts/e2e_smoke.py) is
+REAL and PARTIAL, and the measurement that shows it is the CONTRACT GRANULARITY warning disappearing:
+with the $100 bankroll the smoke logged "one contract at 93c costs $0.9400, 5.2x the cap" and refused
+to size; with $523 that warning is GONE from two consecutive runs. So the first blocker is cleared and
+the arithmetic behind 523 is right - the drawdown-safe cap is 0.18% of bankroll, so $523 x 0.0018 =
+$0.9414 >= the $0.94 contract, the exact threshold bankroll.
+
+AND CYCLE 1 STILL DOES NOT BOOK, with no warning at all - which is why the second blocker was invisible
+until the first was removed. It is in the same function, two lines further down:
+
+    client.get_balance.return_value = 100.0
+    ...
+    db.upsert_venue_snapshot(venue=venue, mode="dry", cash=100.0, ...)
+
+The MOCK CLIENT still reports $100, and the venue snapshot records $100. trader.cycle(client) takes its
+cash basis from client.get_balance(), not from config.DRY_STARTING_BALANCE - so the sizing layer still
+saw a $100 bankroll and still refused, just without logging the granularity warning a second time (the
+warning fires on the path that computes the ratio, which the $100 path no longer reaches).
+
+SO THE COMPLETE FIX IS THREE LINES, not one: DRY_STARTING_BALANCE, client.get_balance.return_value,
+and both upsert_venue_snapshot cash values (kalshi and polymarket_us). The balance lives in two places
+- the paper state's config and the venue client's report - and a fix that changes one of them is half a
+fix. That is the same class as the config-hash pin that had two copies (ledger 135): a value that
+appears in more than one place must be re-landed in every place, and the grep for the old value is the
+step that finds the rest.
+
+RECORDED RATHER THAN APPLIED, because the lane that owns scripts/e2e_smoke.py is still running and a
+still-running lane's file is not mine to edit. The fix lands the moment it finishes, and this entry is
+what makes that a two-minute job instead of another diagnosis.
