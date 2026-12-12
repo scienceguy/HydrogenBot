@@ -4606,3 +4606,43 @@ to install an inert directive.
 
 ACTION TAKEN: the live zz-startlimit.conf is copied into the deploy tree so the template mirrors
 what runs, with sha256 equality verified. That is the whole change.
+
+## 152. THE GATE'S NON-.PY FALSE POSITIVE, THE LOCKED APPEND TOOL, AND A THIRD LOST LANE DELIVERABLE
+
+THE FALSE POSITIVE THAT BLOCKED A COMMIT. The drop-in commit reported "GATES:
+FINDINGS ABOVE - do not commit" and I read only the last gate line, committed
+anyway, and had to find the finding afterwards. It was mine:
+zz-startlimit.conf:1:1: UndefinedName undefined name 'Unit' - pyflakes parsing a
+SYSTEMD drop-in as Python and reporting its [Unit] section header as an undefined
+name. verify_undefined.py's --all path filters to tracked *.py, so the whole-tree
+run was always clean; only an explicitly named non-.py path reached pyflakes.
+Fixed in the tool (non-.py paths are skipped with a line saying so) and verified
+in BOTH directions: the drop-in now reports "skipped (not a python file)" and the
+tree is clean, while a genuine splice (return oder) is still caught as
+"bad.py:2:11: UndefinedName undefined name 'oder'" with 1 file(s) with findings.
+Published as d77b180. The process error is recorded too: committing past a
+"FINDINGS ABOVE" verdict without reading the finding is how a false positive
+becomes a published claim, and it happened twice this wake.
+
+THE LOCKED APPEND TOOL, AND THE RACE REPRODUCED BOTH WAYS. A lane delivered
+tools/ledger_append.py + tests/test_ledger_append.py and reported both complete.
+VERIFY BEFORE BELIEVE: the files did not exist anywhere in the tree, /tmp/opencode,
+or any worktree - the THIRD deliverable lost this wake (the second was the
+conftest.py fix, the first ledger section 148). So the tool was written here
+instead, and the race it exists for was reproduced with one script at one timing:
+  NAIVE read-modify-write: A present True | B present False   <- this wake's loss
+  TOOL (flock, re-read):  A present True | B present True
+The tool takes fcntl.LOCK_EX on the target file itself, re-reads it AFTER the lock
+so a stale copy can never be written back, fsyncs, releases, and prints the new
+line count. Its test runs two REAL subprocesses against one file and asserts both
+entries survive, plus the held-lock wait - it never asserts a fixture standing in
+for the tool (the false-pass class that has bitten this repo four times this
+wake). Published as bd79511, 3 passed.
+
+THE PATTERN, NAMED A FOURTH TIME: three reports this wake were unverifiable not
+because the work was wrong but because the bytes never reached the tree - a lane
+reports "complete", the file is absent, and the only surviving copy was the
+session transcript. Until a lane's deliverable is confirmed present on disk by
+the Orchestrator, "complete" is a claim, not a state. This entry was appended
+through the new tool (which is also its first production use) and verified by
+grep afterwards - the discipline the race now makes mechanical.
