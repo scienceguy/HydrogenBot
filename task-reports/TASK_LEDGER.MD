@@ -6015,3 +6015,43 @@ Group=superbot can create files there. A deploy or reset that recreates /var/lib
 manifest would remove it again - the durable correction is a unit or setup step that creates the
 directory, which is the one thing this wake did NOT do in code and which the next lane must land:
 a deploy-time mkdir (or a retention-safe assert) so a fresh install cannot reproduce this.
+
+## 193. THE MECHANISM IS COMPLETE: ProtectSystem=strict MAKES /tmp READ-ONLY FOR THE TRADER, SO THE MISSING TMPDIR WAS THE ONLY WRITABLE CANDIDATE THAT DID NOT EXIST
+
+191 recorded the cause as the missing TMPDIR and left the mechanism as "SQLite gives up before naming
+a temp path". The authoritative search order (sqlite.org/tempfiles.html, read this turn) is: PRAGMA
+temp_store_directory, then SQLITE_TMPDIR, then TMPDIR, then /var/tmp, then /usr/tmp, then /tmp, then
+the current working directory. On the documented order the missing TMPDIR alone is NOT fatal, because
+/var/tmp and /tmp follow - which is why my copy experiments succeeded and why 191's mechanism was
+honest but incomplete. The missing fact is the unit's own sandboxing, measured this turn with
+nsenter into the process's mount namespace:
+
+  NoNewPrivileges=true
+  ProtectSystem=strict
+  ReadWritePaths=/var/lib/hydrogenbot /var/lib/superbot/mempalace
+  PrivateTmp=false
+
+ProtectSystem=strict mounts the WHOLE filesystem read-only for the unit and then ReadWritePaths
+re-opens just those two paths. So for the trader process: /var/tmp and /tmp exist and are world-writable
+in my shell's namespace but are READ-ONLY in its own (confirmed via nsenter: both listed, neither
+writable); /usr/tmp does not exist at all; and the cwd is /opt/superbot, outside ReadWritePaths and
+therefore also read-only. Every one of the seven candidates fails. The ONLY writable directory the
+process has is /var/lib/hydrogenbot - which is exactly where the unit's Environment=TMPDIR points.
+So the unit's design was right all along: with this sandboxing the TMPDIR is not a preference, it is
+the only place SQLite may write a temp file, and a deploy that forgets to create it produces exactly
+the failure we spent days diagnosing. That is the durable-c fix the guard lane is landing, now with
+its why.
+
+ALSO MEASURED THIS TURN, for the readiness file: the settlement path is HALF-PROVEN. 167
+position.settled rows exist in event_outbox, every one status='sent' with delivered_at set - so the
+events do flow into the outbox and the sender does deliver them, which is one clause of the checklist
+box at line 166. The other clause ("acked by the active superbot-trade workflow") is not provable
+while S-48's httpHeaderAuth credential is missing and the workflows-active box is open, so line 166
+STAYS OPEN with the partial proof to be written beside it - recorded here rather than in the
+checklist itself, because a lane is editing that file this turn and a running lane's file is never
+swept. No box was ticked on partial evidence.
+
+PALACE STATE: the three KG facts for this wake are filed (outbox root-cause code, systemd scope,
+drain state). The diary write keeps failing on the hub lock held by the superbot mempalace MCP server
+(PID 3397012, "palace busy for ~5 minutes" on each attempt) - recorded rather than retried in a loop,
+because the KG facts are the durable record and the diary is the narrative.
