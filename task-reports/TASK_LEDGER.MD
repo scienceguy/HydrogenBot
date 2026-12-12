@@ -6267,3 +6267,43 @@ backlog to zero and the code fix protects the next start - but the moment a rest
 other reason, it lands on code that cannot reproduce the failure. The three layers now in place: the
 host directory (done), this code guard (4cdf1120), and the StateDirectory unit layer (the lane
 running now).
+
+## 200. NO-OP WITH EVIDENCE, TWO SEARCHES THAT ARM THE NEXT TWO REVIEWS, AND THE AUTOMATION'S STALENESS RULE PROVING IT MUST LIVE IN THE REGENERATION PROMPT RATHER THAN THE FILE
+
+THE AUTOMATION'S RULE DID NOT TAKE, and the evidence is the reason it must move: the staleness rule
+landed in orchestrator_resume_watch_prompt.txt at 21f14949, and the continuity automation has fired
+at least twice since, each time quoting the same 17:57Z-derived block with HEAD 2c89bcbe while the
+live HEAD moved to 5f19d539 and each time asserting "re-derived each run from live repo
+measurements". So a rule written into the FILE is not read by the process that REGENERATES the file -
+the automation regenerates from its own prompt, which still carries the old instruction set. The
+durable fix is in the spawning prompt of the automation (wherever that is generated from), and that
+is recorded here as a re-task, not as something this session can land: the file is the artifact, the
+prompt is the mechanism, and this wake has now measured that changing the artifact alone changes
+nothing. Until the prompt is fixed, every fire is a failed run by the rule's own definition and the
+block's timestamp is the only honest read of its age.
+
+TWO SEARCHES THAT ARM THE NEXT TWO REVIEWS, recorded so the review is not re-derived from scratch:
+- For the mempalace_bridge stub landing the four-defect lane has in flight: python's own mock
+  documentation confirms the lane's direction is the right one - patch() fails to replace attributes
+  that do not exist, and create=True cannot help because the attribute's parent is None, so the cure
+  has to be module-side (a stand-in object) rather than test-side. When the lane reports, the review
+  is whether the stubs accept the real classes' constructor arguments and return None from their
+  methods, and whether the runtime path still short-circuits on _MEMPALACE_AVAILABLE so the stubs
+  are inert when the library is present.
+- For the StateDirectory landing the deploy lane has in flight: systemd creates the directory under
+  /var/lib owned by the unit's User=/Group= with the mode applied, and it adds Requires/After mount
+  dependencies for the path. The review question this arms is the one the wake has not measured:
+  whether systemd adjusts the ownership/mode of PRE-EXISTING parent components, because
+  /var/lib/hydrogenbot already exists as root:superbot 2770 and is shared with the poly unit and the
+  recorders. If systemd only manages the final component, StateDirectory=hydrogenbot/tmp/kalshi is
+  safe; if it touches the parents, the unit line must not be used as-is. The deploy lane's parity
+  evidence will show which, and the review checks that explicitly rather than assuming.
+
+NO-OP EVIDENCE for this turn: HEAD 5f19d539, local == remote; three of three Orchestrator slots held
+(the deploy StateDirectory lane, the four-defect lane, and the stuck flake classifier whose slot was
+re-tasked); nothing finished to integrate; disk /dev/sda1 95% 5.0G - free space has come down
+0.3G from the wake's high, which is inside the sawtooth band and does not yet meet the flip
+condition (below 2.0G or a monotonic multi-reading decline); the outbox watch item at zero critical
+pending and zero claim failures since the fix; the code guard consolidated at 4cdf1120 with this
+record's predecessor 199 published at 5f19d539; no readiness box ticked and no live-only box
+touched. No resume warranted.
