@@ -136,8 +136,34 @@ def test_validate_all_raises_system_exit_on_live_mismatch(monkeypatch):
                     "cannot validate live/mismatch guard without real credentials")
     monkeypatch.setattr(config, "DRY_RUN", False)
     monkeypatch.setattr(config, "DRY_REFERENCE_HASH", "definitely-wrong")
+    monkeypatch.setattr(config, "LIVE_REFERENCE_HASH", "definitely-wrong")
     with pytest.raises(SystemExit):
         config.validate_all(silent=True)
+
+
+def test_live_drift_detected_when_fingerprint_mismatches_pin(monkeypatch):
+    """Gamma: live mode fails when LIVE_REFERENCE_HASH differs from computed fingerprint."""
+    import os
+    if not os.access("/etc/hydrogenbot/kalshi.env", os.R_OK):
+        pytest.skip("Kalshi credentials unavailable: /etc/hydrogenbot/kalshi.env is root-only; "
+                    "cannot validate live/mismatch guard without real credentials")
+    monkeypatch.setattr(config, "DRY_RUN", False)
+    monkeypatch.setattr(config, "LIVE_REFERENCE_HASH", "deadbeef12345678")
+    with pytest.raises(SystemExit):
+        config.validate_all(silent=True)
+
+
+def test_live_passes_when_fingerprint_matches_committed_pin(monkeypatch):
+    """Gamma: live mode passes when LIVE_REFERENCE_HASH matches computed fingerprint."""
+    import os
+    if not os.access("/etc/hydrogenbot/kalshi.env", os.R_OK):
+        pytest.skip("Kalshi credentials unavailable: /etc/hydrogenbot/kalshi.env is root-only; "
+                    "cannot validate live/mismatch guard without real credentials")
+    # Use the actual committed live pin for kalshi-dry unit
+    monkeypatch.setattr(config, "DRY_RUN", False)
+    monkeypatch.setattr(config, "LIVE_REFERENCE_HASH", "0126957d08a132ec")
+    # Should not raise - hash should match when config is consistent
+    config.validate_all(silent=True)
 
 
 def test_validate_all_allows_dry_run_with_missing_reference(monkeypatch):

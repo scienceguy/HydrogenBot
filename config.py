@@ -972,6 +972,9 @@ DRY_RUN = _env_bool("DRY_RUN", True)
 # Hash recorded from the dry-validated configuration. Live refuses to start
 # without a match; dry runs only warn so the reference can be established.
 DRY_REFERENCE_HASH = _env_str("DRY_REFERENCE_HASH", "")
+# Hash recorded from the live-validated configuration. Live refuses to start
+# without a match; dry runs only warn so the reference can be established.
+LIVE_REFERENCE_HASH = _env_str("LIVE_REFERENCE_HASH", "")
 ALLOW_NO_BUYS = _default_allow_no_buys(
     NO_ONLY, DRY_RUN, os.environ.get("ALLOW_NO_BUYS", ""))
 DRY_STARTING_BALANCE = _env_float("DRY_STARTING_BALANCE", 100.0)
@@ -1167,6 +1170,8 @@ __version__ = "2.0.0-superbot"
 _CONFIG_HASH_EXCLUDED = frozenset({
     "DRY_RUN",  # execution adapter selector
     "DRY_REFERENCE_HASH",  # self-reference
+    "LIVE_REFERENCE_HASH",  # live reference; excluded from fingerprint so config
+    # changes that don't affect the live pin don't trigger false drift alerts
     "DRY_STARTING_BALANCE",  # paper state, not a trading decision
     "PAPER_TAKER_EXIT_FEE",  # no-op: exits are always taker in both modes
     "SUPERBOT_DATA_DIR",
@@ -1213,19 +1218,27 @@ def config_hash() -> str:
 
 
 def validate_config_parity() -> bool:
-    """Refuse a live start unless the resolved config matches its dry reference."""
+    """Refuse a live start unless the resolved config matches its reference."""
     actual = config_hash()
-    reference = DRY_REFERENCE_HASH.strip()
-    if reference == actual:
-        log.info("Config hash %s matches dry reference", actual)
-        return True
-    reason = "missing" if not reference else f"expected {reference}, actual {actual}"
-    message = f"Config hash dry reference {reason}"
     if DRY_RUN:
+        reference = DRY_REFERENCE_HASH.strip()
+        if reference == actual:
+            log.info("Config hash %s matches dry reference", actual)
+            return True
+        reason = "missing" if not reference else f"expected {reference}, actual {actual}"
+        message = f"Config hash dry reference {reason}"
         log.warning("%s; dry run continues", message)
         return True
-    log.error("%s; refusing live start", message)
-    return False
+    else:
+        # Live mode: check live reference hash
+        reference = LIVE_REFERENCE_HASH.strip()
+        if reference == actual:
+            log.info("Config hash %s matches live reference", actual)
+            return True
+        reason = "missing" if not reference else f"expected {reference}, actual {actual}"
+        message = f"Config hash live reference {reason}"
+        log.error("%s; refusing live start", message)
+        return False
 
 
 def validate_credentials():
