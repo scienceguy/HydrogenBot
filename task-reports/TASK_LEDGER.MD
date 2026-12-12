@@ -3663,3 +3663,34 @@ THE LESSON ABOUT WHAT A RESTART IS FOR: the stale registrations were invisible u
 restarted and re-read the registry - which is the same process-identity lesson as S-50 (a running
 process holds the image it started with, so "the fix is deployed" and "the fix is live" are different
 claims). The restart is the only thing that made either the fix or this defect observable.
+
+## 123. THE DISK HELD THE FAILING LINE, AND A SWEEP FOUND A SECRET SITTING IN /tmp
+
+DISK, measured at this wake's spot-check: 91% used, 9.4G free - over the STEP 4 failing line of >90%
+again, with free space 4.7x the 2.0 GiB floor. The cause is the evidence plane writing at its
+measured rate, not a leak: kalshi_depth grew 785M -> 1008M and poly_us holds 535M, settlement 180M,
+perps 1M, a 1.7G plane that ROLLS AND REAPS (a .zst segment sits beside its already-pruned raw, so
+retention is doing its job). No new verified-superseded data was identified this cycle - the big
+reclaim (1.87G compress-verify-prune + apt clean + 136M journal vacuum) already ran earlier this
+wake - so nothing was deleted on trust, and the honest record is that the line is being held by the
+plane's own bound while the operator's recorder/export lever waits for them.
+
+THE FINDING THAT OUTRANKS THE DISK: /tmp/opencode/bugcrowd_totp_secret.txt exists, mode 0600. It was
+NEITHER READ NOR PRINTED NOR COPIED - its existence came from an ls, and its value is not in this
+ledger, in MemPalace, or anywhere else. A TOTP seed in a shared scratch directory is exactly the
+class the no-secrets rule exists for: it is one overly-broad directory read away from exposure, and
+no repo path references it. It is recorded, not remediated, because deleting another operator's
+credential could break a workflow this project does not own - the remedy is theirs (move it under
+~/.secrets with a 0600 file, or delete it once the enrolment it was for is done). Whoever reads this
+next should treat the file's continued existence as an open exposure, not as tidying.
+
+ALSO RECORDED from the fix lane's tree (reviewed, not yet consolidated): its model.py one-liner adds
+'momentum' to the accepted model_type tuple, which is the root-cause fix for the gate's
+"unknown model_type: 'momentum'" failure - and the review matters, because a careless fix there
+would have priced momentum as gbm. It does not: after the check, momentum falls through to the same
+"skip the market" return as raw_mid and locked_share, so the change is behavior-preserving and lets
+the gated-off test reach its assertion. The lane also deleted deploy/hydrogenbot-jobs-hang-watch.service
+and deploy/superbot-creds-guard.service - the ARMED detector's repo template - which the Orchestrator
+restored immediately with a path-scoped checkout (the live unit and timer were never touched and are
+still armed). Deleting a repo template is not a fix for a template-correspondence failure; adding the
+missing templates, which the lane also did, is.
