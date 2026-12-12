@@ -6597,3 +6597,39 @@ or taken over (the gate measurement is running now from exp-gate6 at the live HE
 quietest window at loadavg 5.20). What the census says for the next wake: a lane's first checkpoint
 should be a host-visible artifact (a worktree, a file mtime, a process) rather than a session state,
 because "running" has been wrong more often than right.
+
+## 210. THE MODE IS RECONCILED AND PROVEN: StateDirectoryMode=2770, MEASURED BY THREE THROWAWAY UNITS AND A DELETE-AND-RESTART, WITH THE GUARD READING THE CODE'S OWN MODE SO THE TWO CANNOT DRIFT
+
+THE SYNTAX, settled by experiment rather than by a doc page. The systemd man page's StateDirectory
+section could not be extracted (three fetches landed on DevicePolicy), and the local host has no man
+page, so three throwaway units were used instead - a oneshot with a StateDirectory under
+/var/lib/hydrogenbot/tmp, started, inspected, and removed each time, never touching the real traders:
+(1) the plain path created 0755; (2) the path with a ":ubuntu:superbot:2770" suffix ALSO created 0755
+- and still 0755 with UMask=0000 - so the colon-separated mode suffix is SILENTLY IGNORED by systemd
+255; (3) StateDirectoryMode=2770 created exactly 2770 ubuntu:superbot. So the working directive on
+this host is StateDirectoryMode=, and the suffix form is a no-op that would have looked correct in a
+file diff while changing nothing.
+
+WHAT THAT MEANS FOR THE MODE LANE, recorded rather than blamed: the lane, inert for an hour, woke up
+mid-flight and appended a ":0755" suffix to the LIVE drop-ins only - the no-op form experiment (2)
+just refuted - which made live and template diverge and broke the parity test (2 failed). Its
+direction was right (the modes should agree) and its mechanism was wrong; the live files were
+normalized to the verified-correct content, and the parity test is back to green (20 passed across
+the units and guard files).
+
+WHAT LANDED, all of it verified by measurement: StateDirectoryMode=2770 in both live drop-ins and
+both repo templates, byte-identical (sha dea9a37d... and 05cd3c8f... both sides); the recreated
+directory measured 2770 ubuntu:superbot after an rm -rf and a unit restart - the same
+delete-and-restart proof the existence layer got, now with the mode; and the trader healthy
+(active, zero claim failures, the critical backlog back to its normal single in-flight row).
+
+THE GUARD, and why it reads instead of restating: tests/test_tmpdir_deploy.py now asserts that every
+dry unit's TMPDIR under STATE has a StateDirectory creating it AND a StateDirectoryMode that EQUALS
+the mode local_db.py's _ensure_tmpdir chmods - read from the source with a regex rather than written
+twice, so a change to either side fails the test instead of drifting silently. Proved to bite in both
+directions: it passes on the correct tree and fails when the StateDirectoryMode line is removed.
+
+THE ANSWER TO 204's OPEN QUESTION, for the record: 2770 is the right answer, because the parent
+/var/lib/hydrogenbot/tmp is root:superbot 2770 by the FHS convention for a group-shared spool
+directory, and 0755 would have made the child weaker than its parent for no reason - the setgid bit
+is what makes files created inside inherit the superbot group.

@@ -32,6 +32,23 @@ STATE = "/var/lib"
 DRY_UNIT_TEMPLATES = sorted(DEPLOY.glob("hydrogenbot-*-dry.service"))
 
 
+def _code_guard_mode() -> str:
+    """The mode local_db.py's _ensure_tmpdir creates, read rather than restated.
+
+    Restating it in this test would let the two answers drift apart silently;
+    reading it from the source means a change to either side fails here.
+    """
+    import re
+
+    source = (REPO / "local_db.py").read_text(encoding="utf-8")
+    match = re.search(r"os\.chmod\(\s*tmpdir\s*,\s*0o(\d+)\s*\)", source)
+    assert match, "local_db.py's _ensure_tmpdir no longer chmods a mode"
+    return match.group(1)
+
+
+code_guard_mode = _code_guard_mode()
+
+
 def _service_assignments(files):
     """Every Environment=/StateDirectory= assignment in each file's [Service].
 
@@ -75,6 +92,7 @@ def test_every_tmpdir_under_state_has_a_statedirectory_creating_it():
         for value in assignments.get("StateDirectory", []):
             for item in shlex.split(value):
                 created.add(f"{STATE}/{item.lstrip('/')}")
+        modes = assignments.get("StateDirectoryMode", [])
 
         for tmpdir in tmpdirs:
             if tmpdir.startswith(f"{STATE}/"):
@@ -85,4 +103,19 @@ def test_every_tmpdir_under_state_has_a_statedirectory_creating_it():
                     "the 6410 SQLITE_IOERR_GETTEMPPATH failure returns the "
                     "moment the directory is missing on a fresh install"
                 )
+                # The mode must be named, and it must agree with the code guard
+                # in local_db.py, so a fresh install and a hand-run process do
+                # not each invent their own answer. Measured on systemd 255:
+                # a mode given as a StateDirectory= path suffix is silently
+                # ignored, and StateDirectoryMode= is the directive that works.
+                assert modes, (
+                    f"{unit.name}: no StateDirectoryMode= for {tmpdir}; the "
+                    "code guard in local_db.py creates it 2770 and a fresh "
+                    "install would silently disagree"
+                )
+                for mode in modes:
+                    assert mode == code_guard_mode, (
+                        f"{unit.name}: StateDirectoryMode={mode} disagrees with "
+                        f"the code guard's {code_guard_mode} in local_db.py"
+                    )
     assert covered, "no dry unit names a TMPDIR under STATE; the fixtures moved"
