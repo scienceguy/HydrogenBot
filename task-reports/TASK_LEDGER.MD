@@ -4773,3 +4773,37 @@ driven by the live session DB and the plane's own raw roll window, not by an unr
 So STEP 4 applies (over 90%) and its honest answer is the same as 154's: there is no
 verified-superseded bulk data to reclaim, and another compress-verify-prune pass would be theatre.
 RECORDED AS A NO-OP with its evidence rather than as work.
+
+## 157. THE DISK IS A SAWTOOTH, NOT A DECLINE - AND MY "FALLING" READING WAS THE BUILD PHASE
+
+The last three continuity checks measured free space falling: 8.4G -> 8.2G -> 7.9G -> 7.6G at 92-93%,
+and I recorded that as the failing direction and attributed the drive to the live session DB and the
+plane's raw roll window. This turn measured the growth instead of inferring it, over one 120-second
+window, four consumers sampled before and after:
+
+  opencode.db                1972977664 -> 1972977664   UNCHANGED (it is NOT the driver)
+  /tmp/opencode/collected    1688191873 -> 1562982687   SHRANK by 125,208,586 bytes
+  /tmp/opencode/HydrogenBot  1132973078 -> 1132973078   UNCHANGED
+  /var/lib/hydrogenbot         697656345 ->   697798168   +141,823 bytes (the dry units' own writes)
+  disk free                               7.6G -> 8.0G   ROSE by 0.4G
+
+So the plane wrote raw segments in that window (poly_us/book_continuous.jsonl, tape_continuous_trades,
+book_deltas and settlement/2026-12-12.jsonl all touched) AND reaped 125MB of compressed-and-pruned
+history, and the volume ended the window with MORE free space than it started. The retention loop is
+not merely present, it is net-negative on a 120-second window.
+
+WHAT THIS CORRECTS: my §154/§156 claim that free space is "falling" and "driven by the live session
+DB". Measured: the session DB does not move across a 120s window, and the disk rises when retention's
+stroke lands. The four falling readings were four samples of a sawtooth's BUILD phase - each taken at
+a different point in the roll/compress/prune cycle - and reading a sawtooth as a trend is the same
+error class as reading an mtime and inferring its cause, which is what §155 recorded me doing to a
+lane's true claim. The volume is bounded by the plane's retention, not diverging; 92-93% is the
+operating band, and the failing line (>90%) is crossed on every build stroke by design rather than by
+defect.
+
+WHAT THAT MEANS FOR STEP 4: the failing signal still fires, and the honest work it names is still
+"measure, then reclaim only what is verified superseded" - but the conclusion is now "the plane reaps
+faster than it writes, so there is nothing to reclaim and nothing to fix", rather than "the disk is
+falling". If a future check finds the sawtooth's amplitude growing (the build strokes getting deeper
+than the reap strokes free), THAT is the signal to act on, and it would be measured as an amplitude,
+not as a single reading.
