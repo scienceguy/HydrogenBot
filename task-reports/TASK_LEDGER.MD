@@ -5438,3 +5438,36 @@ intermediate commits (174, 175), and a clean (this entry). The recurring instruc
 the safe mechanism. Every future briefing must carry verbatim: "NEVER run git stash, checkout,
 reset or clean in /tmp/opencode/HydrogenBot; use `git worktree add --detach <path> <commit>` or clone
 to /tmp for any experiment at another commit."
+
+## 176. THE ENVIRONMENT IS REBUILT AND THE RECOVERY IS COMPLETE - AND THE ONE THING THAT MADE IT RECOVERABLE WAS THAT EVERYTHING HAD BEEN PUSHED
+
+Closing 175 with the recovered state measured rather than assumed.
+
+THE VENV IS BACK. Rebuilt from requirements.txt (create + pip install, both completing this hour) and
+verified by importing what the repo actually loads: requests, sqlite3, cryptography, aiohttp,
+websockets all import, and pytest reports 9.2.0. The fast subset - tests/test_outbox_claim_conn_reset.py
+(the fix's own guard), tests/test_seq_gap_watch.py and tests/test_ledger_append.py - passes 9/9 against
+the rebuilt environment. The x1 family's re-run against the rebuilt venv was started and had not
+finished when this entry was written; it is recorded as pending, not as passing.
+
+THE TREE HAS HELD. main at 8a62663 tracking origin/main at 8a62663, working tree clean, and no further
+detach or clean since the recovery - which is the first quiet stretch in two hours.
+
+THE TRADERS WERE NEVER AFFECTED. Both PIDs 3379138 and 3379151 are alive and cycling (8h29m at last
+measurement), because a running interpreter keeps its mmap'd libraries mapped and deleting the
+directory does not disturb it. The outbox defect continues at its measured rate, and the fix for it
+(5fe7df2) is safe on the remote waiting for a restart that the rebuilt venv now makes possible.
+
+WHY THE RECOVERY WAS POSSIBLE AT ALL, and it is the single most useful fact this wake produced: every
+artefact at risk had been PUSHED. 174 lost data because its work was uncommitted; 175 lost nothing
+because its work was on origin/main. Three incidents, one variable, and the variable was push
+discipline. The stash patches stay preserved at /tmp/opencode/stash{0,1,2}_preserved_full.patch
+(31583, 2307 and 889563 bytes) and none is popped - the 889KB one holds 121 files that are not mine
+and exist only there.
+
+WHAT IS NOW IN FORCE, verbatim, in every lane briefing: "NEVER run git stash, checkout, reset or clean
+in /tmp/opencode/HydrogenBot; use `git worktree add --detach <path> <commit>` or clone to /tmp for any
+experiment at another commit." Two lanes were launched this turn under that instruction - one to
+attribute the three destructive operations from the harness's own shell logs, one to re-run the full
+gate suite inside a dedicated worktree rather than the shared tree - so the thing that caused the
+damage is now also the thing that cannot repeat without being visible.
