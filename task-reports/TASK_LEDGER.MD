@@ -5513,3 +5513,32 @@ is a measurement of the old commit, and it will look exactly like a regression. 
 told it to record its HEAD, and it did (ff3e954), and nobody checked that it was current until now.
 The check is now part of the integration step: any lane result whose recorded HEAD is not the HEAD at
 integration time is re-taken before it is believed.
+
+## 178. THE EIGHTH OUTBOX READING RETURNS THE BACKLOG TO ITS STARTING POINT, WHICH SUPERSEDES 170/171's "GROWING" READING WITH A PLATEAU ONE
+
+The series, eight separated measurements this wake:
+
+  3502 -> 3278 -> 3341 -> 3346 -> 3429 -> 3462 -> 3479 -> 3501
+
+with the claim failure rate at 99 errors per 2-minute window (~50/minute) on the last sample, up from
+170's 48 and 171's 44.
+
+WHAT THE LONGER SERIES SAYS, and it is not what 170 and 161 said. 170 called two rising points a trend
+and recorded "+63 rows per measurement interval"; 171 qualified it to "+5 per interval" after a fourth
+point; the eighth point returns the backlog to 3501, which is within one row of the FIRST measurement,
+3502. So over roughly two hours the net change is approximately zero: one reap stroke of ~224 cleared
+the backlog, and accumulation has since refilled it to the same level. The honest shape is an
+OSCILLATION AROUND A PLATEAU of roughly 3,300-3,500, not a monotonic rise - and both earlier entries
+were true of the points they had and wrong as descriptions of the series.
+
+WHAT DID NOT CHANGE, and is the part that matters: the claim still fails ~50 times a minute, the cause
+is measured (the per-thread connection the claim's error path never resets), the fix is landed
+(5fe7df2), and the sender is still not what clears the rows. A plateau at ~3,500 undelivered critical
+events is not a benign reading - it means the critical lane is not delivering, permanently, and the
+backlog is held in check only by reap strokes that are not the sender.
+
+THE LESSON ABOUT MY OWN RECORDS: 170 recorded a trend from two points, 171 corrected the magnitude from
+four, and this entry corrects the direction from eight. Two of those three were written before the
+series could support them. The rule this wake keeps paying for - a number is not a shape until the
+series is long enough to show one - is now recorded against my own entries rather than only against
+lanes'.
