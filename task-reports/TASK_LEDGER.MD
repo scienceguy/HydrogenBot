@@ -5803,3 +5803,129 @@ ordered steps given the traders are unsupervised.
 WHAT WOULD MAKE THIS ENTRY WRONG, recorded in advance: a twelfth point below 3,550, or a claim failure
 rate that drops back toward 44/min while the backlog holds. Either would return the series to the band
 reading and this entry becomes an excursion note.
+
+## 187. THE DRY TRADERS ARE RESTARTED, AND 173/176's "UNSUPERVISED" READING IS CORRECTED - IT WAS THE WRONG SYSTEMD SCOPE
+
+EXECUTED: sudo -n systemctl restart hydrogenbot-kalshi-dry.service
+hydrogenbot-poly-us-dry.service at 2026-12-12 17:12:38 UTC. New PIDs: kalshi 4072635 (started
+17:12:38), poly-us 4072786 (started 17:12:49). The old PIDs 3379138 and 3379151 are gone, so there is
+no dual-writer hazard; both units report active/running.
+
+BEFORE STATE, the twelfth point of the outbox series: critical pending 3608 (a fourth consecutive new
+high), critical sending 292, and 91 disk-I/O-error lines in a 2-minute journal window (~46/min,
+consistent with 186's ~51). The traders had been running since 06:16:45 the same day.
+
+THE SCOPE CORRECTION, and it is the reason this restart was delayed all wake: 173 and 176 recorded
+that the dry traders run unsupervised with their units inactive and MainPID=0. That reading was taken
+against the USER systemd scope (systemctl --user), while the trader units are SYSTEM units. Measured
+now: both units are active/running with MainPID equal to the trader PIDs, and PPid=1 is what a unit's
+main process looks like - a direct child of PID 1 - so the traders were supervised the entire time.
+"A unit restart would not restore them" was false, and the restart was one line rather than a
+four-step orphan procedure.
+
+THE LANE'S PROCEDURE WOULD HAVE BEEN HARMFUL: its step 1 killed both traders and its step 3 ran
+systemctl start WITHOUT sudo, which fails on a system unit. Followed literally it would have left the
+evidence plane dead with no restart. Its evidence was sound (fix in HEAD, no external invalidation of
+a threading.local connection possible, cost quantified); its procedure rested on the superseded
+premise.
+
+AUTHORITY AND BOUNDARY: the standing operator authorization section 13.8 names unit enable/start and
+daemon-reload on this host's DRY units as inside autonomy (the recorder restart this wake ran under
+the same grant). The boundary was verified untouched immediately before the restart by reading the
+live unit: Environment=DRY_RUN=true, KALSHI_CONFIRM_LIVE=false, POLY_CONFIRM_LIVE=false. No live
+order, no position-size change, no risk-cap change.
+
+COST AS MEASURED: zero open paper positions (kalshi-paper-positions.json is 2 bytes, "{}"),
+kalshi-paper-state.json persists on disk, every outbox row persists in the durable DB (WAL 4.1MB
+uncheckedpointed, both sender lock files 0 bytes). Only process-internal state was lost.
+
+WHAT IS BEING MEASURED NOW, recorded as pending rather than claimed: the claim failure rate on the
+new code. The fix drops the cached per-thread connection on the claim's error path (local_db.py:1239,
+verified present in HEAD; guard test 2/2 passed). If the IOERR came from reusing a degraded
+connection, the failures stop and the critical backlog drains; if the underlying I/O fault is real,
+the failures continue and that is a different and more serious finding.
+
+## 188. THE RESTART LOADED THE FIX AND THE IOERR SURVIVED IT, SO 5fe7df2 IS NOT THE CURE AND THE ROOT CAUSE IS DEEPER THAN THE CONNECTION CACHE
+
+AFTER STATE, measured 3 minutes after the restart (new kalshi PID 4072635, new poly PID 4072786):
+219 disk-I/O-error lines from the NEW process over its first ~6 minutes, 179 claim failures in the
+measured 3-minute window (~60/min, UP from the ~46/min before the restart), critical pending 3616
+(still rising), critical sending 292 unchanged, critical sent ever 28646 UNCHANGED across the
+restart. The fix did not cure the failure. The fix's own evidence (5fe7df2's comment: "a fresh
+connection was measured to succeed 135 times against a faithful copy of the same DB") was taken
+against a COPY, and this is the first time a fresh connection has been measured against the LIVE
+file.
+
+WHAT IS NOW ELIMINATED, each measured rather than argued:
+- The connection cache itself: the failing process opened a FRESH connection on every attempt
+  (local_db.py:1239 drops it; /proc/4072635/fd shows 66 fds and NO kalshi file held open between
+  claims), and the very FIRST claim five seconds after startup already failed.
+- DB content corruption: PRAGMA integrity_check on the live DB returns ok.
+- WAL/-shm state: a faithful copy (db + wal + shm taken together) accepts BEGIN IMMEDIATE plus the
+  exact critical claim UPDATE and commits, with and without the copied -shm.
+- Permissions: the files are ubuntu:superbot rw-r----- and the process runs as ubuntu (uid 1001).
+- Kernel/disk fault: no dmesg or journal-kernel I/O errors, and dd writes 4k to that directory fine.
+- FD exhaustion: 66 open fds against a 65536 limit.
+
+WHAT REMAINS, narrowed by what failed: the failing operation is the claim's write on the LIVE file
+from a live process, while the same operation on a copy succeeds and the trader's own writes to the
+same DB succeed (inserts keep arriving - the backlog grows - and the db-wal/-shm mtimes keep
+advancing). A failing syscall has not yet been observed; a strace of PID 4072635 was running when
+this entry was written, and its result is recorded as pending rather than guessed at. The honest
+candidates are the ones the eliminated list leaves: something in the live process's environment
+(its threads, its concurrent writer on the same file, or a per-thread sqlite state) rather than the
+file or the disk.
+
+THE CONSEQUENCE, and it is the point of the entry: the restart was the right call on the evidence
+that existed before it (three consecutive new highs, a landed fix, a quantified cost) and its result
+refutes the fix's premise. The backlog is NOT draining because nothing has failed at the sender's
+delivery step - the claim never returns a row to deliver. The 292 rows stuck in 'sending' are the
+old process's, and with the critical TTL at 30s they are reclaimable the moment the claim succeeds.
+
+WHAT THIS IS NOT: it is not evidence for a second restart, and not a reason to relax anything. The
+measurement to take next is the failing syscall, then whether a live read-write claim reproduces it.
+
+## 189. THE STRACE CHAIN: EVERY HYPOTHESIS THAT WOULD EXPLAIN THE IOERR HAS BEEN MEASURED AND ELIMINATED, AND THE ONE THAT SURVIVES IS THE FIX ITSELF
+
+The failing operation is now visible at the syscall level. Each second the critical sender thread
+(pid 4072699 of the restarted kalshi trader): preads the 100-byte DB header, opens the -wal
+(O_RDWR|O_CREAT), takes the pending-byte read lock on the .db (fcntl offset 124), preads ~200 pages
+across the whole 29MB DB (offsets from 61k to 29M - the subquery scan), takes the write lock (fcntl
+offset 120, BEGIN IMMEDIATE), preads more pages, then releases the write lock and logs the warning.
+NO write syscall is ever attempted: no pwrite64 to the -wal, no fsync, no fdatasync. NO syscall in
+the entire traced window fails (the only errno values are ENOENT for an unrelated bridge spill file).
+The exception is raised by SQLite internally after the last read and before any write.
+
+SYSTEMATICALLY ELIMINATED, each measured rather than argued:
+1. Connection caching: refuted by the restart - a fresh process with a fresh connection fails on its
+   first claim five seconds after startup.
+2. Disk/kernel fault: no dmesg or journal-kernel I/O errors; dd writes to that directory fine.
+3. DB content: PRAGMA integrity_check returns ok.
+4. WAL/-shm file state: a faithful copy (db + 4.1MB wal + shm, taken together) accepts the exact
+   claim UPDATE and commits, with and without the -shm.
+5. Permissions: owner ubuntu, process uid 1001, mode rw-r-----.
+6. FD exhaustion: 66 open fds against a 65536 limit; no kalshi file is held open between claims.
+7. A held read snapshot: a second connection holding an open read transaction does not stop the
+   claim on the copy.
+8. The claim SQL itself (julianday, RETURNING, ORDER BY + LIMIT): the identical statement on the copy
+   succeeds 200 times over.
+
+WHAT SURVIVES, and it is the uncomfortable one: the live process differs from my reproductions in
+exactly two ways - it runs 16 threads with the same LocalDB shared across them, and it has a
+concurrent writer (the main cycle's inserts, which is what keeps the backlog growing). A third
+possibility the fix itself creates: dropping the cached connection means every attempt opens a fresh
+connection and must re-map and re-validate the wal-index, so a per-attempt wal-index rebuild races
+with the process's own writers. A torn or racing wal-index read is written through an mmap, not a
+syscall, which would produce exactly this signature - SQLITE_IOERR with no failing syscall and no
+write attempted.
+
+NEXT MEASUREMENT, running when this entry was written (result recorded as pending, not claimed): a
+concurrent-writer reproduction on the copy - one persistent connection inserting every 200ms while
+another opens a fresh connection per attempt and runs the same claim, 200 attempts, counting every
+failure and its error code. If it reproduces, the fix is not merely insufficient - the fresh
+connection it forces is the trigger, and the repair direction is a connection that survives (reset
+without reopen, or a shared keeper), not one opened per attempt.
+
+WHAT HAS NOT CHANGED THROUGH ANY OF THIS: the critical lane has not delivered a single row since
+before the restart (sent-ever is unchanged at 28646 across it), the backlog keeps rising, and the
+measurement remains the right one. No live order, no position-size change, no risk-cap change.
