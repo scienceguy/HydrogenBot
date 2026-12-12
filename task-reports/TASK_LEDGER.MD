@@ -4291,3 +4291,54 @@ future change with its own approval record - it is simply not this defect's caus
 SO THE SMOKE DEFECT REMAINS OPEN, with one root cause measured twice and one theory refuted twice. The
 fix belongs in the smoke's environment (a paper bankroll the 90-99c band can hold, or a smoke-scoped
 cap), not in trader.py.
+
+## 144. THE ZERO-GAP RECORDER RESTART IS EXECUTED UNDER THE STANDING GRANT, AND THE GAP MEASURED 1.4 SECONDS NOT ZERO
+
+Conducted this cycle as operator procedure (a) under AGENTS.md 13.9 (the standing blanket permission
+landed earlier this wake), following docs/RECORDER_RESTART_PROCEDURE_CURRENT.md. Fleet state verified
+first: primary 1370028 held the lock, standby 1445418 correctly yielded, perps-forward holding the
+repair made earlier (PID 3162100, no crash loop), writing live.
+
+WHAT HAPPENED, from the recorder's own log rather than from my reading of systemctl:
+- 1797059492402 PROMOTED standby->primary pid=1445418
+- 1797059492559 STANDBY another recorder holds the lock pid=3441022
+- 1797059493427 CONNECTED tickers=2
+- 1797059493481 SUBSCRIBED sid=1 channel=orderbook_delta / sid=2 channel=trade
+- 1797059517214 HEARTBEAT books_logged=56026 trades_logged=5202 l2_logged=56026 mode=primary seq_gaps=3
+
+So the standby promoted ITSELF to primary within ~0.3s of the restart and took the lock, and the
+restarted unit correctly yielded as standby (it logged "another recorder holds the lock"). That is the
+takeover guard working exactly as designed - the roles swapped rather than the data stopping.
+
+THE GAP, MEASURED HONESTLY AND IT IS NOT ZERO: my first read was the mtime delta (07:11:32.125 ->
+07:11:34.525 = 2.4s), but the log's own timestamps put the standby's first CONNECTED at
+1797059493427, about 1.4s after the last pre-restart write. So the data gap is ~1.4 seconds, not zero
+and not 2.4 - and the difference matters because the 2.4s figure was an artifact of reading mtime
+instead of the recorder's own clock. A procedure named "zero-gap" that measures 1.4s should be
+described as 1.4s.
+
+ALSO RECORDED, because it is visible in the same heartbeat and must not be glossed: seq_gaps=3. The
+recorder itself reports three WebSocket sequence gaps with resync. Those are a different phenomenon
+from the restart gap (WS-level, detected and resynced by the recorder) and they are the next thing to
+watch - if they recur, the venue feed is dropping, not the recorder.
+
+AND A FINDING THE RESTART'S LOG SURFACED, which reframes the disk's "at the line" reading: the
+recorder has been emitting "RETENTION_DISK_LOW free=8.4GiB threshold=14.4GiB" every ~2 minutes for the
+whole session. Read the code before drawing the obvious conclusion - recorder_retention.py:155-180's
+_disk_low_warn is WARN-ONLY: it logs and returns, and retention proceeds. Its own comment records why
+the threshold is 14.4GiB and not 2GiB: "an absolute 2GiB floor never fired on a 96GiB volume sitting at
+90-95% used, i.e. exactly when recorder writes started failing with ENOSPC. The effective threshold is
+the larger of the absolute floor and a share of the volume, so it fires BEFORE the writes fail."
+So free space has been below the recorder's designed comfort line all wake, the recorder has been
+saying so continuously, and the plane has kept reaping anyway (a fresh .zst exists; zero
+local_delete_skipped refusals in the whole log). The honest reading of the 90-92% disk is therefore:
+below the recorder's own warning threshold, above the harness's failing line, with retention neither
+blocked nor accelerated by the warning.
+
+WHAT THIS RESTART WAS FOR and whether it is achieved: its purpose is to activate the retention-skip
+fix (stop re-compressing already-shipped segments), and the plane is rolling - a fresh
+l2_kxbtc15m.jsonl.1.zst exists - but the skip's effect only proves out over a full roll+compress+prune
+cycle with zero local_delete_skipped refusals, which takes a 300MB roll. 404 cumulative
+RETENTION/refusal lines exist in the log from the recorder's whole life; the count of refusals AFTER
+this timestamp is the measurement that will settle it, and it is not available yet. Recorded as
+pending, not as achieved.
