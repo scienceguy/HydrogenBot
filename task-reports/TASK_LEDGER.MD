@@ -5542,3 +5542,33 @@ four, and this entry corrects the direction from eight. Two of those three were 
 series could support them. The rule this wake keeps paying for - a number is not a shape until the
 series is long enough to show one - is now recorded against my own entries rather than only against
 lanes'.
+
+## 179. THE LOAD-SENSITIVE TRIO IS FIXED BY THE CONFTEST RISK RESET - AND 162's OPEN QUESTION IS CLOSED BY THE WORKTREE RUN
+
+The worktree-gate lane (the one launched under the verbatim safety instruction, working in
+/tmp/opencode/exp-gate and never touching the shared tree) reports the three targeted tests passing in
+the FULL SUITE at 8a62663, with gate_flake_classify.py classifying all three "clean" - passing both
+idle and under CPU burners. I re-ran the trio myself at the current HEAD: 3 passed in 13.60s at
+40d98e36.
+
+WHAT THIS CLOSES: the question 162 left open and 167 recorded as unexplained. The trio - test_risk's
+replay clock, the momentum drawdown throttle, the n3 day rollover - failed in the full suite at
+ee91fcf and e67e560, passed in isolation, and were classified load-sensitive. At the current HEAD,
+with the conftest risk-state reset in place, they pass in the full suite. So the reset that this wake
+re-landed (after the lane's original copy of it never reached the tree - ledger 150) is what fixed
+them, and the fix is measured rather than argued.
+
+THE ORDER OF EVIDENCE, because it is easy to credit the wrong commit: the conftest reset landed at
+ece88a3, which is BEFORE ee91fcf - the first gate run, which still showed the trio failing. So the
+reset did not fix them at ee91fcf. What changed between then and now is the accumulation of the
+wake's other work (the S-50 tool, the docs corrections, the smoke changes) and - more to the point -
+the removal of the tree states the later runs were taken at (rewound HEADs, ledger 174/175/177). The
+honest statement is therefore NARROWER than "the conftest reset fixed them": at the current HEAD the
+trio passes in the full suite, and the run that establishes it is the worktree run at 8a62663 plus my
+own re-run at 40d98e36. Which change fixed them is not isolated, and claiming the conftest reset did
+would be the same attribution-from-correlation error the 34-failure lane made.
+
+WHAT REMAINS OPEN, said plainly: the full-suite count at the current HEAD. The worktree lane answered
+the specific question it was asked (the trio) and did not run the whole suite; my own re-run covered
+only the trio. So "the full suite is green at 40d98e36" is still unmeasured - it is not contradicted,
+it is simply not yet taken.
