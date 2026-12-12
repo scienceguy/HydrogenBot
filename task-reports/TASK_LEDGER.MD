@@ -4408,3 +4408,52 @@ step that finds the rest.
 RECORDED RATHER THAN APPLIED, because the lane that owns scripts/e2e_smoke.py is still running and a
 still-running lane's file is not mine to edit. The fix lands the moment it finishes, and this entry is
 what makes that a two-minute job instead of another diagnosis.
+
+## 147. THE SEQ-GAP LANE'S CENTRAL CLAIM IS REFUTED BY DIRECT READS, AND ITS TEST WAS A FALSE PASS
+
+The lane that took the seq_gaps=3 observation from ledger 144 delivered a series, a doc, a watcher and
+a passing test. VERIFY BEFORE BELIEVE was applied before adopting any of it, and three of its five
+claims do not survive the log. The lane's per-value counts were right (4729 heartbeats: 2496 at 1,
+1199 at 0, 690 at 3, 347 at 2); everything it concluded FROM them was wrong, for one reason.
+
+THE ROOT CAUSE OF ITS ERROR: THE LOG HAS TWO WRITERS. Both recorder processes - the primary and its
+standby twin - append HEARTBEAT lines to /tmp/opencode/collected/kalshi_depth/recorder.log. There is
+no pid field in heartbeats (grep -c "pid=" = 6 lines, none of them heartbeats), so the only writer key
+is mode=. Each writer heartbeats every ~60s, offset by ~24-36s, which is exactly the alternating
+0->3->0->3 the lane read as a counter oscillating. Merging two writers is what produced the whole
+wrong story, and the pre-restart standby line proves the standby holds its own connection:
+
+  1797059397135 ... mode=standby seq_gaps=3 ... refreshes=113 resyncs=2 tickers=2 row_age_s=-1.0
+
+THE FIVE MEASURED CORRECTIONS (each is a direct read, not an argument):
+1. "seq_gaps is cumulative and resets on process restart" - half right: it is a PER-CONNECTION counter
+   that SURVIVES A ROLE CHANGE. The standby that promoted at 07:11:32 carried its accumulated 3 across
+   promotion; it resets only when a process restarts with a fresh connection.
+2. "3 first appeared AT the restart" - wrong. The transition to 3 is at ms 1797040673740, which is
+   1797059492402 - 1797040673740 = 18,818,662 ms = 5.23 HOURS before the restart's PROMOTED line, and
+   it happened on the STANDBY's own connection.
+3. "seq_gaps=0 only in standby" - wrong. The whole-log mode x value pairs are 1248 standby/1 and 1248
+   primary/1, 608 primary/0 and 591 standby/0, 376 primary/3 and 314 standby/3, 347 primary/2. A
+   standby accumulates its own gaps.
+4. "the first heartbeat after the restart reads 2" - wrong. It reads 3 (1797059517214), which is what
+   section 144 recorded verbatim at the time; the 2 is the EARLIER primary's counter.
+5. "3 appeared at the restart, so the gaps are the thing to watch" - wrong in the direction that
+   matters: the primary's counter is FLAT AT 3 across the last 376 primary heartbeats (through
+   1797063274576). Sequence gaps are NOT recurring and the venue feed is NOT deteriorating. No alarm
+   is warranted now.
+
+SO THE ANSWER TO THE QUESTION LEDGER 144 LEFT OPEN IS: the seq_gaps=3 came from the standby's own
+connection 5.2 hours before the restart, survived its promotion unchanged, and has not moved since.
+The flip condition for a real alarm is a SINGLE writer's counter incrementing.
+
+AND THE FIFTH FALSE-PASS TEST OF THIS WAKE: scripts/seq_gap_watch_test.py is not a test of anything.
+It writes a synthetic log, re-reads its own fixture, and asserts the values are the values it wrote -
+it never imports or executes seq_gap_watch.py. "3/3 passed" therefore proves nothing about the
+watcher, in the same class as the HMAC probe that compared a key to itself (ledger 137's export
+alarms and this one are the same defect: an assertion about the fixture rather than the system).
+
+LANDED AND PENDING, NOT COMMITTED: docs/SEQ_GAP_FINDING.md, scripts/seq_gap_watch.py (its
+whole-log merge would alarm constantly on the two-writer interleaving, since 0->3 is an increment of
+3) and the false-pass test remain untracked. A lane is re-tasked this same turn to land the corrected
+version: per-writer grouping, a real test in tests/, the live-log negative result, and the corrected
+doc. Nothing from this lane's work is consolidated until that correction lands.
