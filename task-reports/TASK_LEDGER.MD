@@ -5087,3 +5087,28 @@ hypothesis on the pile that has a real code path but no demonstrated link. The n
 the one 164 names, not this one: run the critical-lane claim against the live DB at its 30s TTL and
 compare it with the same claim at 300s, and see whether the IOERR follows the TTL rather than the
 story. Nothing was changed - no trader restart, no code edit, no DB write.
+
+## 166. THE TTL HYPOTHESIS MEASURED FROM OUTSIDE: BOTH TTLs PASS, WHICH CONFIRMS NOTHING YET
+
+Continuity check, and the first thing it did was run the measurement 165 names as next rather than
+waiting for it: the critical-lane claim against the live DB at ttl=30 and ttl=300, from a fresh
+external connection, five attempts each. Result: 5/5 and 5/5, no errors at either TTL.
+
+SAID HONESTLY, THAT CONFIRMS NOTHING. My probe ran BEGIN IMMEDIATE + SELECT + ROLLBACK - it exercises
+the write lock but not the UPDATE that flips pending rows to 'sending', which is the statement the
+real claim issues. So it neither confirms the TTL hypothesis nor refutes it; it is a weaker instrument
+than the thing it was testing, and recording it as evidence either way would be the same class of
+error as the mtime inference in 155. The TTL hypothesis stays open.
+
+WHAT IT DOES ESTABLISH, because it was measured rather than assumed: an external connection at either
+TTL acquires the WAL write lock cleanly, five times out of five, while the trader's own connection
+fails at the same instant. That asymmetry is now measured twice - once in 159 and again here - and it
+is the fact the next experiment has to explain, in a setting where the real UPDATE and a real
+competitor are present. A lane is re-tasked this turn to build that setting against a COPY of the live
+DB (cp, never mv; the live files stay untouched), so the failure can be provoked and observed rather
+than inferred from the outside.
+
+AND THE STANDING FACT, re-measured this turn because it is the thing the goal depends on: disk 94% /
+6.7G, which under 157's sawtooth reading is a build stroke, not a divergence - the plane measurably
+reaped 125MB in a 120s window earlier and free space rose. The failing signal still fires; the
+conclusion is still that there is no verified-superseded bulk to reclaim.
