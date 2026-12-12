@@ -5021,3 +5021,32 @@ is rejected on evidence, not on effort.
 
 WHAT IS NOT CLAIMED: the lane may still be iterating; nothing of its is swept or committed while it
 runs. If it lands a captured oracle, this rejection is superseded by it.
+
+## 164. THE OUTBOX IOERR IS LANE-SPECIFIC: THE NORMAL LANE DELIVERS AND THE CRITICAL LANE IS THE ONE STUCK
+
+A continuous-monitoring pass over the defect 159/160 recorded, which narrows it further than either
+entry did. Measured at 12:5x against the live DB read-only:
+
+  critical lane: 3278 pending, 28646 sent   <- sent is UNCHANGED since 159's measurement
+  normal lane:       0 pending,   687 sent   <- sent GREW from 641; the lane is delivering
+  pending_send:      3 pending
+
+and the error rate over two 2-minute windows was 86 and 91 (about 43-45/minute), where 159 measured
+94/minute. So it is not a clean on/off: the rate has roughly halved since.
+
+WHAT THIS RULES IN AND OUT, measured rather than argued: the claim code path is SHARED - one
+claim_pending_outbox_events with a lane parameter - so a defect in the shared SQL would take both
+lanes down. The normal lane delivering while the critical lane does not says the failure is specific
+to the critical lane's claim, and the code's own difference between them is the TTL: the critical
+lane claims with critical_ttl_seconds=30 against the normal lane's claim_ttl_seconds=300
+(local_db.py:1180-1181). A shorter TTL means MORE frequent reclaim attempts on rows another claimer
+may still hold, which is exactly where a lock/IOERR asymmetry would surface first.
+
+That is a hypothesis with a name and a mechanism, not a root cause - and it is the most specific one
+yet because it is the only difference the two lanes have. What would confirm it: a run of the
+critical-lane claim in isolation against the live DB with the same 30s TTL, compared against the same
+claim with a 300s TTL. That is a read-only experiment and is the next measurement, not a guess.
+
+THE OPERATIONAL FACT, unchanged: 3,278 critical events are still undelivered. The critical lane is
+the settlement and PnL routing path, so the dry-run program's evidence is still not reaching n8n.
+The traders are alive and cycling (now 6h42m up), and the units remain inactive.
