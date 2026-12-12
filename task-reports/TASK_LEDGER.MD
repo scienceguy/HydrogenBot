@@ -6762,3 +6762,34 @@ NO-OP EVIDENCE for the rest of this turn: HEAD 2de80c79, local == remote, ledger
 213 (the attributed full-suite count) published; nothing left to integrate; the outbox watch item at
 zero critical pending and zero claim failures; both dry units active with the 2770 TMPDIR in place;
 disk in the sawtooth band. No resume warranted.
+
+## 215. THE TWO INDEPENDENT GATE RUNS AGREE, THE QUEUE'S STALE HEAD IS REGENERATED, AND THE TURN IS A NO-OP WITH EVIDENCE
+
+THE CROSS-VALIDATION. The fresh gate lane, long inert, finally reported: worktree at f616947e (current
+at ITS start, five commits behind now), loadavg 6.97-8.42, full suite 24 failed / 3339 passed, and an
+isolation verdict of exactly 4 real/environment-specific failures (template mirroring plus the .env
+drift) with the remaining 20 load/order-dependent and all trader tests passing individually. My own
+run, taken independently from exp-gate6 at 9b12dc97 at a quieter loadavg, produced the same counts
+with the same attribution. Two runs, two worktrees, two different HEADs, one answer: 3339 passed with
+24 attributed failures, of which 4 are environmental (2 of them my own worktrees' age - both trees
+predate the state-dir templates - and 2 the operator-owned .env pin) and 20 are the load class. The
+measurement is no longer one run's claim; it is reproduced.
+
+THE QUEUE'S STALE HEAD, regenerated with the tool rather than hand-edited: the continuity header
+named S-47 as top open, but the ledger closed S-47 at L155 (measured not-ours: code, port idle, zero
+recurrence), so the queue's head was naming a closed signal - the blocker the operator's section 13.8
+names explicitly (a queue head that names a closed signal, the ledger wins). The regenerated header
+carries head=6142356, the honest lane census (0 productive lanes, 3 zombie sessions), and
+top_open_signal=S-48 with its operator-owned status, and S-47's heading now carries the CLOSED
+annotation the file's own convention prescribes. One correction to my own attempt: the first
+annotation pass missed because my match string had 12X where the file has 12x, and the second pass
+with the verbatim string landed.
+
+NO-OP EVIDENCE for this turn: HEAD 6142356a, local == remote; no productive lane is running and none
+of the remaining named signals is lane-worthy - S-48's credential and the .env re-pin are operator
+decisions, and the live-only readiness boxes (funded accounts, CONFIRM_LIVE, DRY_RUN=false,
+venue-observed fills) are forbidden from a dry-run program by the prompt's own rule; the outbox watch
+item at zero critical pending and zero claim failures; both dry units active with the 2770 TMPDIR in
+place; disk in the sawtooth band with free space rising. The two searches this session landed in-repo
+(the httpHeaderAuth scope at 197, the n8n 404 semantics that closed the settlement box at 212). No
+resume warranted.
