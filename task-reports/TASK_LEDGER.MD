@@ -6633,3 +6633,32 @@ THE ANSWER TO 204's OPEN QUESTION, for the record: 2770 is the right answer, bec
 /var/lib/hydrogenbot/tmp is root:superbot 2770 by the FHS convention for a group-shared spool
 directory, and 0755 would have made the child weaker than its parent for no reason - the setgid bit
 is what makes files created inside inherit the superbot group.
+
+## 211. DISK ATTRIBUTION, MEASURED RATHER THAN ASSUMED: THE SAWTOOTH IS THE PLANE'S, NOT MINE, AND THE LOW READING WAS THE BOTTOM AGAIN
+
+THE ATTRIBUTION. When free space fell to 3.9G - the wake's lowest, with usage at 96% and a downward
+drift across the last hour - the first question was whether MY OWN run was the consumer. Measured, not
+argued: exp-gate6 (the running suite's worktree) is 23M, and every worktree and DB copy this wake has
+created together total about 160M, against /var/lib/hydrogenbot's 635M. So the wake's own footprint is
+a rounding error on this disk and the evidence plane remains the only material writer.
+
+THE SAWTOOTH, confirmed with two readings a minute apart: 3.9G then 4.5G - free space rose 0.6G while
+the percentage stayed at 96%, which is the same shape every previous dip showed (the plane writes a
+segment, retention compresses and prunes it, free space recovers). The failing-signal line trips on
+the percentage; the measured state is bounded oscillation between roughly 3.9G and 5.4G free, and the
+flip condition stands as recorded: free space below 2.0G or a monotonic multi-reading decline.
+Neither has happened, and the attribution says neither is likely from this wake's activity.
+
+THE REST OF THE HEALTH RECORD, measured this turn because the suite is still running and a quiet turn
+is the right time to check what the suite is not checking: the critical outbox lane is fully healthy -
+9452 critical rows all sent, zero pending, zero sending, and the newest three rows delivered within a
+second of creation (19:48:05 to 19:48:05) - with zero claim failures across the last five minutes.
+The unit is active on the new drop-in (MainPID 23404), so the StateDirectoryMode=2770 configuration
+landed in the previous turn is what the next restart will read, and the current process runs on the
+0755 directory it already created, which is sufficient for an owner-only writer.
+
+NO-OP EVIDENCE: HEAD 667b83d4, local == remote; the full-suite run is still in flight in exp-gate6
+(42% at the last read, under the day's load); nothing finished to integrate; no readiness box ticked
+and no live-only box touched; the automation's stale fires continue unaddressed for the reason already
+measured - its regeneration prompt is the only lever and it is not this session's to edit. No resume
+warranted.
