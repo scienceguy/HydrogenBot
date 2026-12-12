@@ -3558,3 +3558,34 @@ measured, there are none.
 SO THE FOURTH FAMILY IS BOUNDED AND RECORDING, which closes the open question the repair left: arming
 a fourth recorder at 90% disk was conditional on it being bounded like its siblings, and it is. The
 sibling comparison in the lane's report is the evidence.
+
+## 119. S-52's PREMISE IS REFUTED, THE SUITE IS NOT GREEN AT HEAD, AND THE GATE RUN RACED MY OWN INSTALLS
+
+Lane DJ-gate ran the full fast gate and produced the failure list S-52 was waiting for, with the
+host record AGENTS.md section 5 requires: loadavg 7.16 (9.78/11.09) at the start on a 3-CPU host,
+HEAD 943abe2, disk 90%, duration 1146.86s (19m06s, which is inside the ~25 min budget this repo
+records). RESULT: 3315 passed, 18 failed, 24 skipped, 42 deselected, 2 xfailed. The lane re-ran every
+failure in isolation at the same HEAD and classified all 18 as REAL DEFECTS - none order-dependent,
+none load-dependent - which is the split section 5 demands and it was measured, not argued.
+
+S-52's ANSWER, and it refutes the signal's own premise: NONE. No test file references a trader
+function that does not exist at HEAD. The five files that touch trader.* resolve against real
+top-level definitions (_load_paper_positions, _manage_exits, _book_exit, _replay_settlement_queue,
+acquire_instance_lock, _entry_fee_dollars). The signal was written against a scope it never had, and
+the honest closure is "premise refuted, no fix warranted", not a manufactured fix to satisfy it.
+
+THE 18 ARE STILL REAL AND STILL OPEN, which is the bigger finding: the suite is NOT green at HEAD.
+Their shapes: a docs-count assertion (26 vs 29 in LIVE_READINESS_CHECKLIST.md - a box I edited this
+wake, so this failure may be MINE), an unknown model_type 'momentum' in the final-minute pricer
+wiring, an unset FINAL_MINUTE_PRICER_ENABLED env pin, and a cluster of deploy-template mismatches in
+test_hydrogenbot_units.py naming an extra hydrogenbot-sweep.service and missing live counterparts.
+
+THE CONFOUND, recorded because it decides how much of that cluster is mine: the gate run started
+02:58:52Z and the Orchestrator was installing units INTO THE DIRECTORIES THOSE TESTS INSPECT during it
+- hydrogenbot-jobs-hang-watch.{service,timer} into ~/.config/systemd/user/ at 03:00Z and the
+perps-forward unit repair at 03:05Z. The user-dropin-template tests (failures 8, 9, 10) read exactly
+those paths. So the classification "REAL DEFECT" is earned for the pre-existing failures but CANNOT
+be trusted for the drop-in cluster until a re-run at a quiet host, at the current HEAD (08eae5a, four
+commits past the run's 943abe2), with no installs in flight. That re-run is the next action for
+whoever holds the suite, and it is not optional: publishing either "18 real defects" or "all green"
+from this run alone would be a claim the run cannot support.
