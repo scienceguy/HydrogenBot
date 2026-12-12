@@ -5703,3 +5703,34 @@ WHAT IS STILL UNMEASURED, and it is now the third time this wake it has been the
 full-suite count at the CURRENT HEAD (905128b1). Two runs exist, both at other trees. The lane exists
 to re-run it correctly - five minutes of fetch-and-verify then the 15-minute suite - and that is the
 next thing launched, with the corrected instruction.
+
+## 184. THE TENTH OUTBOX READING IS A SECOND CONSECUTIVE NEW HIGH, WHICH MAKES THE DIRECTION THE SHAPE AND RETIRES THE BAND
+
+The series, ten separated measurements:
+
+  3502 -> 3278 -> 3341 -> 3346 -> 3429 -> 3462 -> 3479 -> 3501 -> 3553 -> 3570
+
+with the claim failing at 98 errors per 2-minute window (~49/minute) on the last sample.
+
+WHAT THE TENTH POINT SETTLES that the ninth could not: one new high is an outlier; two consecutive new
+highs are a direction. So the shape that survives all ten points is neither 170's monotonic rise, nor
+178's plateau, nor 182's plateau-with-a-break - it is a BAND FOR SEVEN POINTS (3,278-3,501) FOLLOWED BY
+A RISE (3,553, then 3,570). The rise is two points old, which is the minimum a direction can be
+evidenced by, and it is enough to stop describing the series as bounded.
+
+THE HONEST LIMIT, stated so the next reading can falsify it rather than confirm it: two points is a
+direction and not a slope. If the eleventh point comes back to ~3,500 the last two were a局部
+excursion and the band reading returns; if it holds above 3,550 the rise is real and the backlog is
+growing at roughly +17 per interval against a claim that fails ~49 times a minute. Either outcome is
+recorded when it arrives.
+
+WHAT IS UNCHANGED, and it is the part that matters: the claim still fails ~49 times a minute, the cause
+is measured, the fix is landed (5fe7df2), and the sender is still not what clears the rows. A backlog
+of 3,570 undelivered critical events means the critical lane is not delivering and the thing that was
+bounding it has stopped bounding it - whether that is the reap strokes failing or the intake rising is
+not distinguished by this series and should not be guessed at.
+
+THE CONSEQUENCE, now firmer than 182's: with two consecutive new highs the cost of NOT restarting is
+no longer the smaller side of the trade it was at 3,278. The fix is landed and tested; the measurement
+that would justify the restart is the restart itself. That is the operator's call, not another data
+point, and it is now a call with a rising number behind it rather than a flat one.
