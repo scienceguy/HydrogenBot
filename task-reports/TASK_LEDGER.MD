@@ -6662,3 +6662,43 @@ NO-OP EVIDENCE: HEAD 667b83d4, local == remote; the full-suite run is still in f
 and no live-only box touched; the automation's stale fires continue unaddressed for the reason already
 measured - its regeneration prompt is the only lever and it is not this session's to edit. No resume
 warranted.
+
+## 212. THE SETTLEMENT BOX IS CLOSED ON EVIDENCE A SEARCH SUPPLIED, THE CENSUS FOLLOWS IT TO 23, AND THE MODE LANE'S SECOND WRONG EDIT IS MEASURED AND REVERTED
+
+THE SEARCH THAT MADE A BOX CLOSABLE. Section 193 recorded the settlement box as half-proven with its
+second clause ("acked by the active superbot-trade workflow") judged unprovable while S-48's
+credential was missing. That judgement was wrong, and one search was the reason: n8n's documented
+behavior is that a production webhook whose workflow is not active returns 404 - "the workflow must
+be active for a production URL to run successfully". So the ack is IMPLIED by the delivery: the sender
+marks a row sent only on a 200, and a 200 from that path requires the workflow to have been active. A
+leg I had recorded as blocked on an operator decision was already proven by the data.
+
+THE EVIDENCE, a read-only query against the live DB:
+"SELECT webhook_path, status, COUNT(*) FROM event_outbox WHERE type LIKE '%settl%' GROUP BY
+webhook_path, status" returns exactly one row - ('superbot-trade', 'sent', 167) - every row carrying
+a delivered_at. The box is ticked with that query and the 404 semantics beside it, and with the
+explicit note that no live-only leg is claimed: the events were enqueued and delivered by the DRY
+trader and the workflow's active state is evidenced by the delivery, not by an operator assertion.
+
+THE CONSEQUENCE, handled rather than dodged: ticking the box took the checklist's open count from 24
+to 23 and the census test asserts 24, so the test's expectation was updated to 23 - the direction the
+search in 197 prescribed, because the count changed by a legitimate evidenced closure and not by a
+removal - and the census file passes (5 passed). The two files move together, because a census test
+that failed on a legitimate closure would be a reason not to close boxes.
+
+THE MODE LANE'S SECOND WRONG EDIT, measured and reverted: it reported landing the ":2770" suffix form
+in six files. The tree showed it had changed the LIVE drop-ins only - to
+StateDirectory=hydrogenbot/tmp/kalshi:2770, the suffix form that experiment (2) in section 210 proved
+systemd 255 silently ignores - which had the effect of REMOVING the working StateDirectoryMode=2770
+line I had landed, breaking byte-parity with the templates (sha d163903a vs dea9a37d), and reverting
+the mode to 0755 at the next restart. Its claims about the two .service templates and the guard
+extension were also false: neither carries a StateDirectory line, and the guard still asserts the
+StateDirectoryMode form. Restored by copying the templates over the live drop-ins, daemon-reload, and
+re-proven by measurement (rm -rf, restart, stat -> 2770 ubuntu:superbot, zero claim failures, 20/20
+tests green). The running processes were unaffected while the directory existed; the reversion would
+only have landed at the next restart, which is exactly why the measurement was taken the same turn.
+
+ONE CORRECTION TO MY OWN MEASUREMENT, recorded because it nearly became a false alarm: the first
+ASCII check reported 58 non-ASCII characters in the checklist file. They are PRE-EXISTING (quoted
+defects and typographic characters in box text), not mine - the diff's additions are clean. The rule
+this repo has now learned three times: check the DIFF's additions, not the file.
