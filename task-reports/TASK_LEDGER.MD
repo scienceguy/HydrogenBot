@@ -6223,3 +6223,47 @@ holds that file this turn), it must not touch local_db.py (the guard lane holds 
 the deploy templates and the installed units byte-consistent at every step, because the units parity
 test fails on divergence and the two dry traders must never run from a template that does not match
 what is installed.
+
+## 199. THE TMPDIR GUARD LANE'S REPORT IS VERIFIED TRUE AND CONSOLIDATED - THE CAUSE IS NOW FIXED IN CODE, AND 195's ATTRIBUTION OF ITS OWN BUG IS CORRECTED
+
+(This section was written in the same turn as the consolidation commit 4cdf1120 but the append step
+was omitted from that batch, so the commit carried the code while this record did not land with it.
+The omission is recorded here rather than quietly repaired: the ledger and the code are now one
+commit apart, which is exactly the split this repo's rules exist to prevent, and it was caused by a
+missing tool call in the batch, not by a disagreement between them.)
+
+VERIFIED BEFORE ADOPTED, with the evidence rather than the report: _ensure_tmpdir() is at
+local_db.py:176 and is called from _get_conn() immediately after sqlite3.connect (which is lazy) and
+before the first statement, so the first statement on a fresh connection has a guaranteed temp path.
+It reads TMPDIR, returns when unset or already a directory, and otherwise os.makedirs(exist_ok=True)
+plus os.chmod(0o2770) - the chmod is separate from makedirs' mode argument specifically so the
+process umask cannot weaken it, which matters because the unit's Group=superbot is what the setgid
+bit exists to give. The full diff was read line by line: local_db.py carries the method and the call
+and nothing else; tests/test_hydrogenbot_units.py carries only the new test plus the import os it
+needs (104 changed lines, every one TMPDIR-related). Measured tails: tests/test_hydrogenbot_units.py
+19 passed (18 at HEAD plus the new test), tests/test_outbox_claim_conn_reset.py 2 passed (no
+regression in the earlier guard), both files ASCII-clean, verify_undefined all clean.
+
+THE 195 CORRECTION, and it is mine: 195 recorded the Nonexistent undefined-name finding as the
+four-defect lane's bug. It was this lane's - the test at
+tests/test_hydrogenbot_units.py::test_tmpdir_ensure_before_sqlite_operation is the guard lane's
+deliverable, and the four-defect lane has no edit in that file. The lane fixed the casing bug before
+reporting (the test now uses nonexistent consistently), which is why the gate reads clean. The
+finding's identification, its line, and its cure were right; the attribution of WHOSE file it was
+was wrong, and it is corrected here rather than left standing.
+
+THE CONSOLIDATION: local_db.py and tests/test_hydrogenbot_units.py were committed together in
+4cdf1120 as one logical change - the guard lane's single deliverable. The files carry no other
+lane's work (verified by the full diff read), so the 4a(e) bar for sweeping a running lane's files
+is not engaged. NOT a money-path change under the AGENTS.md money-path list (gates, risk, trader,
+poly_us_trader, fees, signals, sizing, venue clients), so no money-path approval record is required;
+the judgement that local_db.py sits on the trader's data path but outside that list is recorded here
+so it can be challenged rather than assumed.
+
+WHAT THIS DOES NOT DO, recorded so the wake does not overclaim: the running trader does not carry
+this code (it started before the change), so the process is still protected only by the directory
+that now exists on disk. No restart is warranted on evidence - the host fix already drained the
+backlog to zero and the code fix protects the next start - but the moment a restart happens for any
+other reason, it lands on code that cannot reproduce the failure. The three layers now in place: the
+host directory (done), this code guard (4cdf1120), and the StateDirectory unit layer (the lane
+running now).
