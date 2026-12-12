@@ -6734,3 +6734,31 @@ its attribution is exactly the dishonest reading AGENTS.md warns about.
 WHAT IT DOES NOT SETTLE, recorded so the number is not over-read: a quiet-host run is a snapshot, not
 a guarantee - the load class will reappear under a loaded host, and the .env pair will keep failing
 until the operator re-pins. Neither is a regression and both are recorded with their flip conditions.
+
+## 214. THE b16 LANE FINALLY REPORTED AND IT CORROBORATES THE HARVEST - INCLUDING A ROOT CAUSE THAT SHARPENS THE OPERATOR'S .ENV DECISION
+
+THE REPORT, and what it confirms: the lane reported its fix complete with the root cause it found -
+.env.example carries LLM_EVAL_FAIL_OPEN=true with a trailing inline comment ("true    # an LLM outage
+must not stop the bot trading"), the _env_bool parser saw the whole string as the value, and the
+import-side-effect test caught the resulting stderr warning. That is exactly the three-line fix
+harvested at 029f76fe (strip after "#" before interpreting), verified the same way (3 passed on its
+file, 36 passed across all eight config-touching files). So the lane's delayed report AGREES with the
+direct verification, which is the outcome the verify-before-believing rule exists to produce: the
+report was not needed to act, and when it arrived it confirmed rather than contradicted.
+
+THE SHARPER DIAGNOSTIC it supplies for the operator's .env decision: the four-defect lane's .env is a
+byte-exact copy of .env.example (4974 bytes both), and the pinned reference hash was computed on
+2026-12-05 from a .env that existed then. If the pinned file had also been a copy of the example, the
+hash would match and there would be no drift - so the pinned .env was NOT the example: it was the
+production-defaults baseline AGENTS.md section 8 describes, while .env.example carries placeholders.
+The operator's re-pin decision is therefore not "re-pin to whatever .env is now", because that would
+pin placeholders as the baseline; the decision is whether the repo's .env baseline should BE the
+example's content (in which case the pin is re-computed and the test's floor expectation is
+reconciled with .env.example line 106) or whether a production-defaults file must be restored from
+wherever it was lost (the same incident that took the .venv). That is a materially different decision
+than the one 190 recorded, and it is now recorded with the evidence that distinguishes them.
+
+NO-OP EVIDENCE for the rest of this turn: HEAD 2de80c79, local == remote, ledger 6736 lines with
+213 (the attributed full-suite count) published; nothing left to integrate; the outbox watch item at
+zero critical pending and zero claim failures; both dry units active with the 2770 TMPDIR in place;
+disk in the sawtooth band. No resume warranted.
