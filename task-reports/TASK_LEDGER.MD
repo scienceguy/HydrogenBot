@@ -6055,3 +6055,37 @@ PALACE STATE: the three KG facts for this wake are filed (outbox root-cause code
 drain state). The diary write keeps failing on the hub lock held by the superbot mempalace MCP server
 (PID 3397012, "palace busy for ~5 minutes" on each attempt) - recorded rather than retried in a loop,
 because the KG facts are the durable record and the diary is the narrative.
+
+## 194. THE CONTINUITY AUTOMATION'S OWN SNAPSHOT WENT STALE FOR SEVEN HOURS AND ITS COMPLETION QUOTED THE STALE HEAD INTO A LIVE TURN - THE RECYCLED-STATE FAILURE, INSIDE THE MECHANISM MEANT TO PREVENT IT
+
+The resume-watch automation reported its task complete, quoting "HEAD 59939ee, disk 96G 8.4G 92%, lanes
+3 of 3 MINE" as verified-at-wake-time. Measured against the live system: HEAD is 2c89bcbe (remote
+equal), disk is 95% 5.3G, the tree has 4 entries not 3, and the three named lanes are not the three
+lanes actually running. The automation's file was honest - its block is timestamped 09:55Z and
+self-labels A SNAPSHOT, NOT AUTHORITY - but the block had not been refreshed in seven hours (file
+mtime 10:38, i.e. the automation fired at 10:38 and wrote something else), and its completion message
+carried the stale numbers into a turn where they were simply wrong.
+
+THIS IS THE THIRD INSTANCE OF THE 183 DEFECT SHAPE THIS WAKE (a measurement taken at one moment and
+adopted at another): 177's classifier at a rewound HEAD, 183's worktree at a stale origin/main ref,
+and now the automation's own snapshot. The first two were lanes; this one is the mechanism, which
+makes it the more important instance: a continuity mechanism that quotes its own stale state is worse
+than no mechanism, because it lends "verified at wake time" to numbers that are hours old.
+
+THE FIX, smallest and immediate: the CURRENT STATE block is rewritten from live reads at 17:57Z
+(HEAD 2c89bcbe with local == remote, disk 95% 5.3G rising, the three lanes named by their actual
+tasks, ledger 193 sections with what the last three closed, the outbox watch item closed and holding
+at zero, and the standing TMPDIR risk). The block also now names WHY it was rewritten, so the next
+turn that reads it cannot mistake the correction for a fresh derivation.
+
+WHAT SURVIVES OF THE AUTOMATION'S WORK, and it is not nothing: the snapshot discipline itself - the
+derivation timestamp, the self-label, the warning that the block has gone stale twice - is exactly
+right, and it is what made this detectable in one command. The defect is only that the block's
+refresh cadence did not match its consumption cadence.
+
+RECORDED FOR THE NEXT FIX, not landed this turn (the automation is not running now and it is not
+mine to extend mid-flight): the block should carry its own staleness rule - if the derivation
+timestamp is older than the consuming turn by more than one interval, the turn must re-derive before
+quoting, and the automation must be re-fired with a measured-now requirement rather than a write
+whatever-is-current. That is a change to the automation's prompt, which is its own file and its own
+discipline, and it lands when the automation is re-tasked.
