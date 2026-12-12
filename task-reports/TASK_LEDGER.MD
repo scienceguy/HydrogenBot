@@ -4807,3 +4807,39 @@ faster than it writes, so there is nothing to reclaim and nothing to fix", rathe
 falling". If a future check finds the sawtooth's amplitude growing (the build strokes getting deeper
 than the reap strokes free), THAT is the signal to act on, and it would be measured as an amplitude,
 not as a single reading.
+
+## 158. THE QUIET-HOST GATE RAN HONESTLY UNDER LOAD: 3352 PASSED, 4 FAILED, ALL FOUR CLASSIFIED - AND ONE OF THEM WAS MINE
+
+The full gate ran its course this wake: `.venv/bin/python -m pytest tests/ -q -m "not data"`,
+3352 passed, 4 failed, 23 skipped, 42 deselected, 2 xfailed, 889.75s, at HEAD ee91fcf with loadavg
+13.09/14.33/15.36 at the start. The count is classified LOADED, not clean - AGENTS.md's own ruler
+(green at loadavg ~4, red at ~7) means a bare count at 13 is not a verdict on the tree, and the host
+was SIGKILLing the run's own processes for OOM during it. The split was measured per failure rather
+than argued:
+
+  1. test_hydrogenbot_units.py::test_every_dropin_template_has_a_live_counterpart - a PERSISTENT
+     defect, and it was MINE. Its message named the exact path: the deploy template
+     .../zz-startlimit.conf has no live counterpart at /etc/systemd/system/hydrogenbot-poly-us-dry.
+     service.d/. That file was the parity copy I made in ledger 151 - a USER-unit drop-in
+     (~/.config/systemd/user/...) placed in the SYSTEM-unit template tree. Verified, fixed and
+     published (6a8dfe7 removes it; the units file is 18 passed).
+  2-4. test_momentum_maker_e2e's drawdown throttle, test_n3_events' day rollover, and test_risk's
+     replay clock - all three pass in ISOLATION at the same HEAD (I re-ran the 7-test set myself:
+     7 passed), so they are the load-sensitive order-dependence class, not defects.
+
+S-52 IS SCOPED, AND ITS ANSWER IS "NO MISSING TRADER FUNCTIONS AT HEAD". The signal asked about tests
+referencing trader functions that do not exist. Measured at this HEAD, not argued:
+`hasattr(trader,'get_shared_exposure_db')` is True (so the earlier HEAD's missing symbol is gone), and
+`locked_share_probability`/`locked_share_wrap` live in model.py - the test
+tests/test_final_minute_pricer_wiring.py:93 imports them from `model`, not from `trader`, so the name
+in the test title was a naming artifact rather than a broken import. With 3352/3356 passing and the
+four failures all classified above, S-52's two classes separate cleanly: (a) the undeclared
+dependency, already fixed by conftest's .env.example fallback, and (b) tests referencing absent
+trader functions - none at this HEAD.
+
+AND THE COMMIT THAT OVERSTATED ITSELF, corrected in the same breath: 6a8dfe7's message described
+landing zz-backoff.conf while its staging had failed ("Run with --reset first"), so it published only
+the removal. The file was actually landed at 614b675, and the correction is in that commit's own
+message. Write down here because the pattern matters: the quiet-host gate found a real defect that I
+introduced, and my own commit message then described a change it had not made - both caught by the
+discipline of reading the tree rather than the message.
