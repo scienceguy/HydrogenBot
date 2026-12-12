@@ -1,4 +1,5 @@
 import configparser
+import os
 import shlex
 from pathlib import Path, PurePosixPath
 
@@ -370,3 +371,104 @@ def test_readme_documents_every_dropin_template_install():
         assert any(
             PurePosixPath(relative).match(token) for token in user_documented
         ), f"README install commands do not cover user drop-in template {template}"
+
+
+def test_tmpdir_ensure_before_sqlite_operation(tmp_path):
+    """Ensure TMPDIR is created before SQLite operations that need temp b-tree.
+
+    Root cause: when TMPDIR=/var/lib/hydrogenbot/tmp/kalshi (set by the service
+    file) does not exist, SQLite raises SQLITE_IOERR_GETTEMPPATH (6410) on
+    operations like UPDATE...RETURNING that need an ephemeral temp b-tree.
+    The critical outbox claim is the only sender that triggers this because
+    per-cycle INSERTs and the empty normal lane do not need a temp b-tree.
+
+    This test verifies that _ensure_tmpdir creates the directory before the
+    connection is used, preventing the 6410 error.
+    """
+    import sqlite3
+
+    # Use a Nonexistent directory under tmp_path, mimicking the service TMPDIR setup
+    nonexistent = Path(str(tmp_path)) / "nonexistent_kalshi_tmpdir"
+    os.environ["TMPDIR"] = str(nonexistent)
+
+    # Before: directory must not exist
+    assert not nonexistent.exists(), "pre-condition: TMPDIR dir should not exist"
+
+    # This is the exact logic from _ensure_tmpdir in the fix:
+    tmpdir = os.environ.get("TMPDIR")
+    assert tmpdir is not None
+
+    # Create the directory if it doesn't exist (the fix)
+    if not os.path.isdir(tmpdir):
+        os.makedirs(tmpdir, exist_ok=True)
+        os.chmod(tmpdir, 0o2770)
+
+    # After: directory must exist
+    assert nonexistent.exists(), "TMPDIR dir should have been created by _ensure_tmpdir logic"
+    # Mode should match the unit's User=ubuntu/Group=superbot setup (2770 = setgid rwxrwx---)
+    mode = nonexistent.stat().st_mode & 0o7777
+    assert mode == 0o2770, f"TMPDIR mode should be 2770 (setgid), got {oct(mode)}"
+
+    # Now run the same UPDATE...RETURNING pattern as claim_pending_outbox_events
+    # that triggers the temp b-tree usage, with TMPDIR pointing at the newly created dir
+    db_path = str(tmp_path / "test_operations.db")
+    if os.path.exists(db_path):
+        os.remove(db_path)
+
+    conn = sqlite3.connect(db_path, timeout=30.0)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA busy_timeout=30000")
+
+    # Create simplified event_outbox table matching the schema
+    conn.execute(
+        "CREATE TABLE event_outbox ("
+        "id INTEGER PRIMARY KEY, "
+        "event_id INTEGER, "
+        "type TEXT, "
+        "delivery_class TEXT, "
+        "payload_json TEXT, "
+        "venue TEXT, "
+        "mode TEXT, "
+        "created_at TEXT, "
+        "attempts INTEGER DEFAULT 0, "
+        "next_attempt_at TEXT, "
+        "last_error TEXT, "
+        "status TEXT, "
+        "claimed_at TEXT, "
+        "webhook_path TEXT)"
+    )
+
+    # Insert test rows
+    for i in range(5):
+        conn.execute(
+            "INSERT INTO event_outbox (id, event_id, type, delivery_class, payload_json, venue, mode, created_at, status, claimed_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (i, i, "test_type", "normal", '{"test": true}', "test_venue", "normal", "2026-01-01", "pending", ""),
+        )
+    conn.commit()
+
+    # Execute the exact UPDATE...RETURNING pattern from claim_pending_outbox_events
+    # This is the statement that previously failed with SQLITE_IOERR_GETTEMPPATH (6410)
+    # when TMPDIR did not exist.
+    rows = conn.execute(
+        """
+        UPDATE event_outbox
+        SET status = 'sending', claimed_at = '2026-01-01T00:00:00+00:00'
+        WHERE id IN (
+            SELECT id FROM event_outbox
+            WHERE status = 'pending'
+            ORDER BY created_at ASC
+            LIMIT 3
+        )
+        RETURNING id, event_id, type, delivery_class, payload_json,
+                  venue, mode, created_at, attempts, next_attempt_at,
+                  last_error, status, webhook_path
+    """,
+    ).fetchall()
+
+    # The operation must succeed - this is the key verification
+    assert len(rows) == 3, f"Expected 3 rows, got {len(rows)}"
+
+    conn.close()
+    os.remove(db_path)

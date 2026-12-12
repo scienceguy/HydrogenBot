@@ -173,11 +173,36 @@ class LocalDB:
                                  "error": str(e)})
             raise
 
+    def _ensure_tmpdir(self) -> None:
+        """Ensure the TMPDIR environment variable points to an existing directory.
+
+        SQLite uses TMPDIR for temporary files needed by operations such as
+        UPDATE...RETURNING (b-tree creation, sorting). If TMPDIR does not exist,
+        SQLite raises SQLITE_IOERR_GETTEMPPATH (error 6410). This method creates
+        the directory if needed, matching the unit's User=ubuntu/Group=superbot
+        ownership and mode 2770 (setgid rwxrwx---). The mode is explicitly set
+        via os.chmod after os.makedirs to ensure it is respected regardless of
+        the process umask.
+        """
+        tmpdir = os.environ.get("TMPDIR")
+        if not tmpdir:
+            return
+        if os.path.isdir(tmpdir):
+            return
+        # Create the directory; mode 0o2770 (rwxrwx--- with setgid) ensures
+        # the superbot group can write, matching the deploy service setup
+        # (e.g. TMPDIR=/var/lib/hydrogenbot/tmp/kalshi). os.chmod is used
+        # instead of makedirs mode= argument to avoid umask interference.
+        os.makedirs(tmpdir, exist_ok=True)
+        os.chmod(tmpdir, 0o2770)
+
     def _get_conn(self) -> sqlite3.Connection:
         """Get or create a dedicated connection per thread for true isolation."""
         if not hasattr(self._local, "conn") or self._local.conn is None:
             conn = sqlite3.connect(self.db_path, timeout=30.0)
             conn.row_factory = sqlite3.Row
+            # Ensure TMPDIR exists before any SQLite operation that may need temp files
+            self._ensure_tmpdir()
             # Enable WAL mode and 30s busy timeout for rock-solid concurrency
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA synchronous=NORMAL")
