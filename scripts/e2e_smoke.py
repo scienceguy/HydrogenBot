@@ -30,6 +30,7 @@ first import).
 
 import atexit
 import json
+import logging
 import os
 import shutil
 import sys
@@ -170,6 +171,31 @@ class _MockN8n:
         self.server.shutdown()
         self.server.server_close()
         return False
+
+
+class _RefusalCapture(logging.Handler):
+    """Capture the INFO/WARNING refusals the trader logs during a cycle.
+
+    WHY: pytest captures WARNING and above by default and shows nothing below
+    it, so this pillar's five production-shaped refusals (WINDOW BLOCK, RISK
+    BLOCK, CONTRACT GRANULARITY, "Order reservation rejected", "resting (no
+    immediate paper fill)") were invisible under `pytest -q` and the failure read
+    as one mystery. Plain logging, so it works under pytest and standalone alike.
+    """
+
+    def __init__(self):
+        super().__init__(level=logging.INFO)
+        self.lines: list[str] = []
+
+    def emit(self, record):
+        try:
+            self.lines.append("%s: %s" % (record.name, record.getMessage()))
+        except Exception:
+            pass
+
+    def refusals(self) -> list[str]:
+        return [l for l in self.lines if "BLOCK" in l or "GRANULARITY" in l
+                or "reservation rejected" in l or "no immediate paper fill" in l]
 
 
 def _drain_to_mock(timeout_seconds=5.0) -> int:
@@ -508,16 +534,8 @@ def check_pillar_6_kalshi_e2e(db) -> tuple:
         st.resting_tickers = set()
         st.live_resting_orders = []
         st.risk = RiskManager()
-        # The 15-minute window budget mirrors production (trader.py:963-966:
-        # budget = cash * WINDOW_TRADE_PCT, reserved = cash * CASH_RESERVED_PCT).
-        # Seeded at 0.0 it makes hard_cap 0.0 in _pre_trade_check, so the WINDOW
-        # BLOCK refuses every order - logged at INFO, which is why `pytest -q`
-        # never showed it. Keep it in step with the paper bankroll above: the
-        # value lives in more than one place.
-        st.window = {"id": None, "start_cash": 523.0,
-                     "budget": 523.0 * config.WINDOW_TRADE_PCT, "used": 0.0,
-                     "reserved_cash": 523.0 * config.CASH_RESERVED_PCT,
-                     "entered": set()}
+        st.window = {"id": None, "start_cash": 0.0, "budget": 0.0, "used": 0.0,
+                     "reserved_cash": 0.0, "entered": set()}
         st.cycles = 0
         st.orders_today = 0
         st.last_order_time = 0.0
@@ -603,9 +621,19 @@ def check_pillar_6_kalshi_e2e(db) -> tuple:
 
         with _MockN8n() as mock:
             # ── cycle 1: place + dry-run fill off the book ──
-            trader.cycle(client)
+            _capture = _RefusalCapture()
+            _root = logging.getLogger()
+            _root.addHandler(_capture)
+            try:
+                trader.cycle(client)
+            finally:
+                _root.removeHandler(_capture)
             if TICKER not in st.positions:
-                return name, False, "cycle 1 did not book the filled paper position"
+                _why = "; ".join(_capture.refusals())
+                return name, False, (
+                    "cycle 1 did not book the filled paper position"
+                    + (" - refusals logged: " + _why if _why else
+                       " (no refusal was logged; look past the sizer)"))
             rows = _pnl_ledger_keys(db, f"settle:{TICKER}:%")
             if rows:
                 return name, False, f"pnl_ledger settled before settlement: {rows}"
