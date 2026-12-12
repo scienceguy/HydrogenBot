@@ -3779,3 +3779,25 @@ with a matching round-trip sha256, apt clean, 136M journal vacuum) ran earlier a
 was verified-superseded in three subsequent measurements, so nothing was deleted on trust - and the
 honest description of the disk at wake close is "at the line, held, with the growth diffuse and the
 structural lever (the recorder/export cadence) still the operator's".
+
+## 127. A CORRECTION: THE "+8G OF GROWTH" WAS A MEASUREMENT ARTIFACT, AND THE VOLUME IS SMALLER THAN WHEN THE WAKE BEGAN
+
+Mid-wake I read df's "used" climbing from 86G to 88G and treated it as ~8G of new consumption. The
+apples-to-apples measurement says otherwise, and the correction is worth recording because the same
+trap is waiting for the next wake: `du -x --max-depth=1 /` NOW gives 79.1G of content (home 31.6G,
+opt 22.5G, usr 12.8G, var 6.2G, tmp 6.0G) against 79.68G at this wake's start (home 30.6G, opt 22.5G,
+usr 12.8G, var 7.0G, tmp 6.8G). The volume's CONTENT IS SMALLER than when the wake began: the verified
+reclaim net-freed ~2.7G and the lanes' test artifacts added ~2.1G, netting -0.6G. df's "used" counts
+blocks including the evidence plane's transient peaks and filesystem overhead, so a rising df line read
+against an earlier du line manufactures growth that does not exist.
+
+WHAT THAT MEANS FOR THE FAILING SIGNAL: the >90% used test is still firing (91%, 8.8G free), but it is
+firing against a 96G volume whose content shrank this wake - the percentages are a property of the
+denominator as much as the data, and the honest description is "at the line, held" rather than "filling".
+The 2.0 GiB free floor is not close (8.8G is 4x it), and nothing new was verified-superseded across four
+measurements, so no further reclaim was taken on trust.
+
+ALSO MEASURED, and it explains the host noise the gate lane keeps waiting out: loadavg 16.12
+(13.70/11.79) from the lanes' own pytest runs. The quiet-host re-run's threshold (~5) is not going to
+be reached while two lanes run suites, which is a scheduling fact the next wake should plan around: run
+the full gate when the lanes are idle, not alongside them.
