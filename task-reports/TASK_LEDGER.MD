@@ -6410,3 +6410,39 @@ WHAT REMAINS OPEN, deliberately: the .env drift stays an operator-owned re-pin (
 gitignored and harmless host-side; a fresh clone still lacks the test baseline, which is the partial-fix
 case section 202 predicted); test_b16's boolean parsing is with a lane now; the full-suite count at the
 current HEAD is with the other lane. Both slots were re-tasked this turn, so the floor holds.
+
+## 204. THE DEPLOY LAYER IS PROVEN BY MEASUREMENT, NOT ARGUED: THE DIRECTORY WAS DELETED AND THE RESTARTED UNIT RECREATED IT, WITH ZERO CLAIM FAILURES
+
+THE MEASUREMENT. rm -rf /var/lib/hydrogenbot/tmp/kalshi, then the documented unit restart, then read
+the result: systemd created the directory itself (ubuntu:superbot, mode 0755, timestamped at the
+restart), the unit is active with a new MainPID, and the claim failure count is zero. That is the
+third layer of the 6410 fix proven end to end, and it is the strongest of the three because it is the
+only one tested the way a fresh install would hit it: no directory at start, no manual step, no
+operator in the loop. The host install -d protected the running process; the code guard protects a
+hand-run process; StateDirectory now protects the unit path itself, and the failing case was exercised
+rather than assumed.
+
+THE MODE OBSERVATION, recorded because it is a real discrepancy between two landed layers: systemd
+creates the directory 0755 (owner-write only) while my code guard in local_db.py creates it 2770
+(owner-write plus group-write plus setgid). For this unit both work, because the trader's own
+User=ubuntu is the owner and nothing else writes to kalshi's TMPDIR - but the two layers are not
+equivalent, and a future reader should know which is which rather than assume the test covered both.
+0755 is also the weaker of the two against a group-writer being added later; the setgid bit exists so
+files created inside inherit the superbot group, which matters if a recorder or a second process is
+ever pointed at that path. The guard test does not check the mode, and that is a named follow-up
+rather than an oversight to be quietly dropped.
+
+WHAT THE SEARCHES ADDED, and one of them refuted a fear: the bluez issue surfaced by the systemd
+search shows that under ProtectSystem=strict a ReadWritePaths path that does not EXIST makes systemd
+fail its mount namespacing outright - which is why this test had to be run rather than reasoned about,
+because our ReadWritePaths=/var/lib/hydrogenbot exists but the StateDirectory subpath did not. It
+worked, so the ordering is: the parent bind is established and the StateDirectory is created inside
+it. The re-pin search returned nothing usable across three tools (including the built-in provider's
+known 402), so the .env re-pin stays exactly where it was: an operator-owned decision with no
+external-best-practice shortcut to offer it.
+
+NO-OP EVIDENCE for the rest of this turn: HEAD 3e32b820, local == remote, ledger 6412 lines; three of
+three slots held (the test_b16 lane, the full-suite gate lane, the stuck classifier slot); nothing
+finished to integrate; disk 95% with free space in the wake's sawtooth band; the outbox watch item at
+zero critical pending and zero claim failures across the restart; both dry units active. No resume
+warranted.
