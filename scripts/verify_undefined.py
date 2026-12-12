@@ -118,6 +118,13 @@ def main():
     for p in paths:
         if not pathlib.Path(p).exists():
             continue
+        if not p.endswith(".py"):
+            # Not a Python file: pyflakes parses systemd drop-ins, ledgers and
+            # configs as code and reports their first token as an undefined
+            # name. --all has always filtered to *.py via _tracked(); an
+            # explicitly named non-.py path takes the same treatment.
+            print("%s: skipped (not a python file)" % p)
+            continue
         real = find_undefined(p)
         if not real:
             print("%s: no undefined names" % p)
