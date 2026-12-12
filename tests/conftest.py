@@ -5,10 +5,14 @@ so this autouse fixture creates the singleton before each test. That keeps
 monkeypatch.setattr(trader.state, ...) and wholesale
 monkeypatch.setattr(trader, "state", ...) working as before.
 """
+import os
 import sys
 import tracemalloc
 
 import pytest
+
+# Repository root, for constructing absolute paths to local_data etc.
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Enable tracemalloc so pytest captures the allocation traceback for
 # PytestUnhandledThreadExceptionWarning (asyncio loop-cleanup warnings).
@@ -64,3 +68,42 @@ def _empty_poly_book_ttl_caches():
     yield
     poly_us_trader._book_ttl_cache.clear()
     poly_us_trader._bbo_ttl_cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_config():
+    """Reset risk state in shared DB after each test (session-scoped shared DB leak fix).
+
+    The shared superbot_local_dry.db uses session-scoped bot_state that can leak
+    between tests. After each test, reset the six risk-related keys to empty dicts
+    so subsequent tests start with a clean risk state.
+    """
+    yield
+    # -- Reset risk state in shared DB (session-scoped shared DB leak fix) --
+    try:
+        db_path = os.environ.get("SUPERBOT_LOCAL_DB_DIR", "local_data")
+        db_full = os.path.join(REPO, db_path, "superbot_local_dry.db") if not os.path.isabs(
+            db_path
+        ) else db_path
+        if not os.path.isabs(db_full):
+            db_full = os.path.join(REPO, "local_data", "superbot_local_dry.db")
+        if os.path.exists(db_full):
+            import sqlite3
+
+            conn = sqlite3.connect(db_full)
+            cursor = conn.cursor()
+            for key in (
+                "risk_state",
+                "risk_consecutive_losses",
+                "risk_halted",
+                "risk_halt_reason",
+                "risk_cooldown_started_at",
+                "risk_halted_at",
+            ):
+                cursor.execute(
+                    f"UPDATE bot_state SET value_json = '{{}}' WHERE key = ?", (key,)
+                )
+            conn.commit()
+            conn.close()
+    except Exception:
+        pass
