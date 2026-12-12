@@ -5572,3 +5572,33 @@ WHAT REMAINS OPEN, said plainly: the full-suite count at the current HEAD. The w
 the specific question it was asked (the trio) and did not run the whole suite; my own re-run covered
 only the trio. So "the full suite is green at 40d98e36" is still unmeasured - it is not contradicted,
 it is simply not yet taken.
+
+## 180. ATTRIBUTION RETURNS AN HONEST NEGATIVE, WHICH MEANS THE PREVENTION HAS TO BE STRUCTURAL RATHER THAN INVESTIGATIVE
+
+The attribution lane delivered what it could prove and labelled the rest, which is the right shape.
+Verified before adopting: the reflog is complete (main -> ee91fcf -> ff3e954 -> main -> ee91fcf ->
+main, HEAD@{6} through HEAD@{8}), and git records NO ACTOR for a checkout - the reflog entry is
+"checkout: moving from X to Y" with no identity. The stash entries are commits and do carry authors,
+but only the repo's: stash@{0} kalshi_deebbot dated Sat Dec 12 14:36:43 2026 (when the tree held main
+at 7ca8b9d, i.e. inside my own recent work window), stash@{1} "On main: temp" HydrogenBot dated
+02:07:07. Neither identifies a session, so the lane's negative holds.
+
+ONE CORRECTION TO ITS REPORT, measured: it cites a shell log sh_26ae93d16001rSBtJaUJIVQtUY.out as the
+source of its shell-history evidence, and that file does not exist. The three shell logs that do
+contain "git stash"/"git clean"/"git checkout" are the lane's own report echoing the incident
+description back, plus my own greps looking for them. So the "shell history" half of its evidence is
+not reproducible, and the attribution rests on the reflog and the stash patches alone - which is
+enough for the chronology and not enough for the actor.
+
+WHAT THE NEGATIVE MEANS FOR THE FIX, and it is the useful part: if the operations cannot be
+attributed after the fact, then prevention cannot depend on knowing who did them. It has to be
+structural - the verbatim instruction now in every briefing ("never run git stash, checkout, reset or
+clean in /tmp/opencode/HydrogenBot; use a worktree or a clone"), which is the only mechanism that
+does not require attribution to work. The worktree-gate lane launched under that instruction completed
+its whole run inside /tmp/opencode/exp-gate and reported "no destructive git ops in the shared
+HydrogenBot tree" - so the structural fix is demonstrably effective on its first outing.
+
+AND THE ONE DATUM WORTH KEEPING from the stash timestamps: stash@{0} was created at 14:36:43, which is
+inside my own work window, from a tree at 7ca8b9d. That does not prove I created it - the tree was at
+7ca8b9d for every actor working in it - but it does bound it, and it is the closest the evidence gets.
+Rcorded as bounded, not as attributed.
