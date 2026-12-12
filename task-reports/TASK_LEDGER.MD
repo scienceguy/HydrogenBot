@@ -3984,3 +3984,19 @@ after the move - the lane's number, reached only after its fix plus this one.
 
 SO THE LEDGER RECORDS BOTH: the lane's root cause was correct, its verification was not, and the
 defect it surfaced is now closed with a recorded approval.
+
+## 134. THE TOTP SEED IS DELIBERATELY SET ASIDE, BY OPERATOR DIRECTION, AND THE RECORD SAYS SO
+
+Operator direction this cycle: "Let's ignore the TOTP seed." Recorded so the next wake does not either
+re-raise it as an open action or mistake its absence from the queue for a fix.
+
+WHAT THE DECISION DOES AND DOES NOT CHANGE: the file /tmp/opencode/bugcrowd_totp_secret.txt still
+exists, mode 0600, owner-readable, and was never read, printed or copied by any agent this wake - so
+the exposure is unchanged by setting it aside. What changes is the queue: it is no longer a named
+action, and the standing time-sensitive framing I attached to it in earlier wakes is withdrawn.
+
+WHAT A DELIBERATE SET-ASIDE IS NOT: it is not a remediation and not a judgement that the file is safe.
+A 0600 TOTP seed in a shared scratch directory is one overly-broad directory read from compromise, and
+that mechanical fact does not depend on the queue. If the operator later wants it gone, the action is
+the same one it always was - move it under ~/.secrets or delete it once its enrolment is done - and this
+entry is the pointer.
