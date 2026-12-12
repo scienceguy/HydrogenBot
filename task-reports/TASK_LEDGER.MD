@@ -5471,3 +5471,45 @@ experiment at another commit." Two lanes were launched this turn under that inst
 attribute the three destructive operations from the harness's own shell logs, one to re-run the full
 gate suite inside a dedicated worktree rather than the shared tree - so the thing that caused the
 damage is now also the thing that cannot repeat without being visible.
+
+## 177. THE 34-FAILURE "REGRESSION" WAS THE REWOUND TREE, NOT A COMMIT - MEASURED AT THE CURRENT HEAD
+
+The gate-classification lane delivered a 34-failure table at "HEAD e67e560" with 20+
+tests/test_trader.py tests marked "fails alone / broken", and named commit a01c539 (the S-50
+process_identity tool) as the cause, on the evidence that the count moved after it. I verified the
+load-bearing claims at the CURRENT HEAD before adopting any of it:
+
+  tests/test_trader.py::test_cycle_does_not_crash_on_unknown_balance
+  tests/test_trader.py::test_cycle_prunes_stale_resting_value
+  tests/test_trader.py::test_p4_foreign_position_not_adopted     -> 3 passed alone (6.48s)
+  tests/test_trader.py (the whole file)                          -> 96 passed, 5 skipped (19.79s)
+  tests/test_process_identity.py (the blamed commit's tests)     -> 4 passed (8.01s)
+
+So every one of the lane's "fails alone" verdicts is false at this HEAD, and the regression it
+attributed to a01c539 does not exist here.
+
+WHY, and it is the same incident as 174/175 rather than a new one: the lane's own run metadata says
+"Current | ff3e954 | 22 failed". ff3e954 is Ledger 166 - an OLD commit that the tree was detached at
+during the rewind. So the 34-failure run measured a tree that was weeks of commits behind current,
+and its per-failure "isolation" verdicts were then also taken at that same old HEAD. A count from an
+old tree compared against a count from a new tree produces exactly this artifact: 30 new failures
+that are not failures, attributed to whichever commit happens to sit between the two HEADs.
+
+THREE THINGS THIS SETTLES, and one it does not:
+- SETTLED: there is no test regression from a01c539. The process_identity tests pass, and the
+  test_trader.py suite is green.
+- SETTLED: the three load-sensitive tests still fail in the full suite and pass in isolation (the
+  lane confirmed it, and 162 recorded the same). That part of its report stands.
+- SETTLED: the 4-vs-34 comparison between the two gate runs is not a like-for-like comparison, because
+  the two runs were not at the same tree. 167 recorded the count difference as unexplained; it is now
+  explained, and the explanation is the rewind.
+- NOT SETTLED: whether the full suite at the CURRENT HEAD is green. The lane never ran it here (it ran
+  at ff3e954), and the worktree-gate lane launched this turn exists to answer exactly that. Until it
+  reports, the honest state is "test_trader.py and the process_identity tests are green at 1fa56ea5;
+  the full-suite count at this HEAD is unmeasured".
+
+THE PROCESS LESSON, fourth in this family: a measurement taken while HEAD is detached at an old commit
+is a measurement of the old commit, and it will look exactly like a regression. The lane's briefing
+told it to record its HEAD, and it did (ff3e954), and nobody checked that it was current until now.
+The check is now part of the integration step: any lane result whose recorded HEAD is not the HEAD at
+integration time is re-taken before it is believed.
