@@ -5170,3 +5170,40 @@ same error as reading a sawtooth as a trend, made twice now (157 then this). The
 the amplitude question is answered NO for this window and stays open as the standing watch item: it
 would take a window where the plane grows and free space does NOT rise to make it real, and that
 would be measured as an amplitude across windows, never as one reading.
+
+## 169. S-49's FINAL VERDICT: THE TEST ITSELF PRODUCES A FALSE POSITIVE ON A CORRECT READER, WHICH IS WORSE THAN NO TEST
+
+The S-49 lane delivered again, now asserting that its 4 red failures "surface exactly the
+missing/vendor-rename drift" and that one of them is "exactly matching the documented defect where
+1852 of 1852 kept rows carry endDate where the S-34 sort reads end_date". I checked that specific
+claim rather than accept it, and it is false in a way that settles the deliverable.
+
+THE CLAIM: the test flags poly_us_trader.py:834 reading `end_date` as the S-34 defect.
+
+WHAT IS ACTUALLY AT 834: `exposure_by_expiry(state)` - the docstring reads "A5: total equity (cost)
+exposed per expiry window (end_date)". Its loop is `for p in state.get("positions") or []`, where
+`state` is OUR OWN internal state dict, not a venue payload. Our code WRITES that key into those
+records at poly_us_trader.py:2437 (`"end_date": end_dt.isoformat()`). So the reader is correct, the
+key is ours, and the venue has nothing to do with it.
+
+WHY THE TEST FLAGS IT ANYWAY: the test's poly shape is the lane's own inline construction and does not
+carry `end_date`, so the assertion fires. That is a FALSE POSITIVE - a correct internal reader
+reported as vendor drift - and it is the precise failure mode the signal exists to prevent, running
+in reverse. The same applies to the other three reds (market_finder.py:174/175 `yes_bid_size_fp` /
+`no_bid_size_fp` and :207 `floor_strike`, which are the fixed-point field names the Kalshi Trade API
+migrated TO - the runbook records that migration - so the code reading them is correct too).
+
+SO THE VERDICT, superseding 163's narrower rejection: S-49 is rejected on evidence, and the evidence
+is now the deliverable's own output. A test whose oracle is invented cannot distinguish venue drift
+from its own construction, and this one demonstrates it by flagging correct code. Left in the tree it
+would send the next reader to "fix" three correct readers and one internal one.
+
+WHAT IS PRESERVED, so the round is not lost: the 14 enumerated reader sites with file:line, which ARE
+real work and are the useful half - they are the list a future contract test would assert against once
+a captured oracle exists.
+
+THE FLIP CONDITION, unchanged from 163 and still the only thing that makes this possible: the evidence
+plane holds no raw /markets or /v1/markets response (checked), and neither do the repo fixtures. Record
+raw markets responses in the poly-us recorder, or land one real response fixture, and this test becomes
+possible. Until then the oracle is invented and the test proves nothing - and here, worse than
+nothing.
