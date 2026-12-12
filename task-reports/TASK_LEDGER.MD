@@ -6338,3 +6338,37 @@ WHAT REMAINS OPEN, unchanged: the automation's regeneration prompt (where the st
 live, per 200) is not this session's to edit; the four-defect and deploy lanes are still running
 with their files unreported; the stuck flake classifier still occupies a slot by its session state.
 The outbox watch item holds at zero critical pending and zero claim failures.
+
+## 202. THE ARTIFACT-REFRESH THEORY IS REFUTED - THE AUTOMATION DOES NOT READ THE FILE IT CLAIMS TO CORRECT - AND THE .ENV REVIEW POINT IS ARMED FOR THE FOUR-DEFECT LANE
+
+THE REFUTATION, measured twice now. 201 recorded that refreshing the prompt block was "the lever this
+session actually holds" on the theory that the mechanism quotes the file. The file was refreshed and
+committed (852a8a19, then the timestamp correction 6915aae7), the block now carries the live HEAD, and
+the automation's next fire STILL quoted HEAD 2c89bcbe - a HEAD that exists nowhere in the file any
+longer. So the automation does not read the file it reports having corrected; it carries its own
+snapshot and re-reports it. The theory is refuted by direct measurement, and the consequence is
+recorded plainly: refreshing the artifact changes nothing, the only lever is the automation's
+regeneration prompt (not this session's to edit, re-tasked in 200), and until that is fixed every one
+of its completions is zero evidence by the resume-watch prompt's own VERIFY BEFORE YOU BELIEVE rule.
+Its queued diary write is likewise stale by construction and will be corrected by the KG triple's
+timestamp rule rather than by argument.
+
+THE .ENV REVIEW POINT, armed for the four-defect lane's landing: the search result confirms the common
+practice is that .env stays gitignored and tests read process.env with CI supplying values another
+way - which does NOT fit this repo, because AGENTS.md section 8 states the repo .env IS the test
+baseline that must stay at production defaults. So the repo's own contract requires a file its
+.gitignore hides, and the two candidate corrections have different consequences: creating a local
+untracked .env (what the last lane attempted and never landed) leaves a fresh clone failing exactly as
+before, while making .env tracked through a .gitignore exception - the pattern .env.example already
+uses with its !.env.example negation - satisfies the test baseline permanently but requires the file
+be proven secret-free first. The review is therefore: if the lane lands a local .env only, the
+fresh-clone case is still broken and that is a partial fix to be recorded as such; if it lands the
+gitignore exception, the content must be enumerated and shown to carry no secret, and
+test_model_min_edge_floor's expectation (the explicit floor value) must be reconciled with
+.env.example's line 106.
+
+NO-OP EVIDENCE for this turn: HEAD 6d759d3f, local == remote, ledger 6340 lines; three of three work
+slots held (deploy StateDirectory lane, four-defect lane, stuck flake classifier); nothing finished to
+integrate; the outbox watch item at zero critical pending and zero claim failures since the fix; the
+search landed as the review point above; no readiness box ticked and no live-only box touched. No
+resume warranted.
