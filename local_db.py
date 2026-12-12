@@ -1227,6 +1227,16 @@ class LocalDB:
                      "last_error", "status", "webhook_path"], row)) for row in rows]
             except Exception as e:
                 log.warning("claim_pending_outbox_events error: %s", e)
+                # The per-thread connection is cached in _local.conn and _get_conn()
+                # never recreates it, so a connection that raised is reused for the
+                # life of the thread and the same failure recurs forever. Measured
+                # on the live kalshi dry trader: ~44 failures a minute on the
+                # critical sender, tens of thousands of absorbed exceptions, while
+                # the normal sender in the same process stays healthy. Drop the
+                # cached connection so the next call opens a fresh one - a fresh
+                # connection was measured to succeed 135 times against a faithful
+                # copy of the same DB.
+                self._local.conn = None
                 return []
 
     def mark_outbox_sent(self, event_id: int) -> bool:
