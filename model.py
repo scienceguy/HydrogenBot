@@ -240,7 +240,7 @@ def model_probability_from_market(market, model_type: str = "gbm",
         # path without ws interference.
 
     # Unknown model types are rejected early.
-    if model_type not in ("gbm", "raw_mid", "locked_share"):
+    if model_type not in ("gbm", "raw_mid", "locked_share", "momentum"):
         raise ValueError(f"unknown model_type: {model_type!r}")
 
     # Flag is ON: ws may be provided by the pricer pipeline.
