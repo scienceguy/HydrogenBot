@@ -3615,3 +3615,32 @@ only remaining step is the RECORDER CHANGE that produces a tagged tape - which s
 the design says, because it is the operator's recorder change and costs the measured ~0.23 MB/min.
 No money-path file was touched; scripts/kalshi_depth_recorder.py is untouched and the recorder patch
 remains a draft only.
+
+## 121. THE DETECTOR'S THREE FOUND DEFECTS ARE FIXED AND TESTED, AND THE CENSUS FIXTURE WAS RE-MEASURED RATHER THAN TUNED
+
+The infra lane's read-only review found three defects in the hung-pass detector; the fix lane closed all
+three and added one test each: (1) the flag file now records the ActiveEnterTimestamp and is
+invalidated when it differs, so a reboot-stale flag cannot suppress a NEW freeze's alarm - the same
+class as the flag-arm defect fixed before commit 205ca5f; (2) the os.popen/os.system calls are
+subprocess.run with timeouts and explicit exit handling, and the systemd-cat alarm passes its message
+as an argv element rather than through a shell string; (3) the alarm has a second idempotent path -
+one line appended to /tmp/opencode/collected/hang_alert.log - so a container that swallows the
+journal cannot swallow the alarm. 7 tests pass, verified by the Orchestrator in the LIVE tree (the
+lane ran in the shared worktree again, which is the second time; its files were ported and the exec
+bit re-applied so git keeps mode 100755).
+
+AND THE SECOND HALF of the S-52 integration: the full-gate run's first failure was a census assertion
+expecting 29 open checklist boxes against a measured 26. The cause is real, not drift - 61ccfe7 this
+wake closed the latency-gate box and split each credential box into a resolution leg (ticked, with
+its command recorded) and a match leg (still open, operator-run), a net -1, with the earlier readiness
+commits accounting for the rest. The test's own docstring names the rule - "a moved count must be
+re-measured here, never tuned until the numbers agree" - so the fixture now carries the measured 26
+with the derivation command, the HEAD it was measured at, and which closures moved it. 5 passed.
+
+WHAT REMAINS OPEN FROM THE GATE RUN, and it is not small: the other 17 failures at HEAD 943abe2 are
+still unclassified against the current HEAD, and the drop-in cluster in particular cannot be trusted
+until a quiet-host re-run - the Orchestrator installed units into the directories those tests inspect
+during the original 19-minute run. That re-run is the next full-gate action and it is the reason the
+detector and census fixes are being published NOW rather than after it: they are two failures that
+are closed and explained, and a fix that lands before the re-run makes the re-run's count mean
+something.

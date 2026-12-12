@@ -52,10 +52,21 @@ def test_the_counts_reproduce_the_census_that_motivated_the_tool():
     derivation is the honest one - it counts what the file contains - so the
     expected number tracks the file, and a moved count must be re-measured
     here, never tuned until the numbers agree. CURRENT_STATUS.md still
-    reproduces 27 register rows exactly."""
+    reproduces 27 register rows exactly.
+
+    RE-MEASURED 2026-12-12 at ea12b7a with the tool's own derivation
+    (`grep -c '-\s*\[\s*\]' docs/LIVE_READINESS_CHECKLIST.md`) -> 26.
+    The count moved from 29 for real reasons, not drift: 61ccfe7 this wake
+    closed the latency-regression-gate box and split each credential box into
+    a resolution leg (now ticked, with its command recorded) and a match leg
+    (still open, operator-run), a net -1 from that commit; the earlier
+    readiness commits (9507a1c's re-measured credential annotation,
+    dac9ffe's MemPalace-bridge tick, caef7ed's rewording) account for the
+    rest. The new number is measured, and the next move must be measured the
+    same way."""
     obj = json.loads(run().stdout)
     got = {i["input"]: i.get("open") for i in obj["inputs"]}
-    assert got["docs/LIVE_READINESS_CHECKLIST.md"] == 29, got
+    assert got["docs/LIVE_READINESS_CHECKLIST.md"] == 26, got
     assert got["docs/CURRENT_STATUS.md"] == 27, got
     assert got["docs/CURRENT_STATUS.md"] == 27  # the register reproduces exactly
 
