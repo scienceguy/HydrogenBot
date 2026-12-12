@@ -4668,3 +4668,39 @@ The shape is consistent: a report describes work or a measurement without the by
 being on disk. The remedy that works is the one now in place - the Orchestrator re-runs the claim
 against the system before adopting it, and confirms a deliverable's files exist before consolidating
 them - and the ledger is the record of which reports survived that check.
+
+## 154. DISK OVER THE FAILING LINE, MEASURED: NO VERIFIED-SUPERSEDED BULK RECLAIM EXISTS, AND THE LINE IS HELD BY LIVE DATA
+
+The resume-watch's own STEP 4 applied this turn: df read /dev/sda1 96G 88G 8.2G 92%, over the >90%
+failing line. So this turn's work was the disk, not the queue. What the measurement found:
+
+WHAT HOLDS THE LINE, all live data rather than superseded scratch:
+- /home/ubuntu/.local/share/opencode/opencode.db - 1.9G, THE LIVE SESSION DATABASE, in use.
+- /tmp/opencode/collected - 1.6G, the evidence plane, and GROWING (poly_us/book_continuous.jsonl and
+  tape_continuous_trades.jsonl both written inside the 3 minutes before the measurement).
+- /tmp/opencode/HydrogenBot - 1.2G (repo + .venv), /tmp/opencode/cvenv - 169M.
+
+THE TRAP, recorded because it nearly reclaimed a live database: /tmp/opencode/dbrestore2/
+opencode.db.verified.bak (1.97G) looks like scratch, and it is not. It is a HARDLINK to the live
+opencode.db - same inode 601585, link count 2, `find -xdev -inum` returns both names. Deleting the
+/tmp name frees ZERO bytes (the live name keeps the blocks) while removing the redundancy, and the
+reverse mistake would take the live DB's name off a 1.9G database. Classified NOT superseded and left
+alone. This is ledger 127's du-vs-du lesson again: two names are not two copies, and a size in du is
+not a reclaimable number.
+
+WHAT WAS RECLAIMED, and how little it was: 34 leaked /tmp/x1-smoke-* directories (27M total), the
+atexit-cleaned temp dirs of smoke runs that were killed before their cleanup fired. Provably
+superseded - the smoke recreates them per run - and it moved the reading from 92%/8.2G to 92%/8.2G,
+which is the honest outcome: 27M does not move a 96G volume's percentage.
+
+WHAT WAS NOT, and why: /tmp/opencode/cvenv (169M) is a venv from Dec 10 14:37 with nothing running
+from it and no recorded purpose. UNKNOWN, so preserved and reported rather than deleted - the house
+rule is that an unowned file is classified, not removed.
+
+SO THE HONEST READING OF THE FAILING LINE: it is structural on this volume - the live session DB plus
+a bounded-but-writing evidence plane plus the repo venv, with no verified-superseded bulk data left to
+reclaim. The recorder's own RETENTION_DISK_LOW (free below its 14.4GiB threshold, ledger 144) is
+warn-only and retention proceeds, so the plane stays bounded; the line itself will not be cleared by
+another compress-verify-prune pass, only by the plane's retention keeping pace. Recorded because
+"free under 2.0 GiB or over 90% used is a FAILING signal and that wake's work is the disk" is only
+actionable while there is disk work that can be done safely, and this turn measured that there is not.
