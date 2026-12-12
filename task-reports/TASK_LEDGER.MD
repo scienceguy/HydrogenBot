@@ -3922,3 +3922,34 @@ unit cluster is closed by the allow-list; the remaining 15 minus the 2 new minus
 roughly 7 real defects (l2_terabox import, ops env hash drift, x1 e2e smoke pillars, risk replay clock
 and the momentum-maker/n3 order-dependents) for the next rounds, and the whole classification wants one
 quiet-host confirmation.
+
+## 132. THE BRIDGE HASH DRIFT WAS MY OWN CHANGE'S FOOTPRINT, AND THE PIN IS LANDED WITH THE REASON
+
+The gate retry's 7 persisting defects are integrated, and one of them was ours: test_ops_env_hash_repro's
+"no drift is expected on the repo-reproducible rows" failed with "actual drift detected in 'bridge':
+expected afe3150c706df75e, recomputed 63a9ee565dfdc9b9". 63a9ee565dfdc9b9 is EXACTLY the fingerprint the
+Orchestrator measured after enabling LATENCY_REGRESSION_GATE=true for S-41(b) earlier this wake (ledger
+115 recorded the move at the time), and the report's number matches the Orchestrator's independent
+recompute (`scripts/ops_env_hash_repro.py --from-env .env` -> 63a9ee565dfdc9b9). So the drift was not a
+defect in the checker: it was the checker doing its job on a config change we made and had not re-pinned.
+
+THE PIN IS LANDED: the bridge row in deploy/config-hash.references now carries 63a9ee565dfdc9b9 with the
+reason recorded above the row (the S-41(b) enable, the ledger section, and the recompute command).
+tests/test_ops_env_hash_repro.py is 6 passed / 1 skipped after the change, verified by the Orchestrator.
+
+WHAT IS DELIBERATELY NOT RE-PINNED: the bridge-UNIT row (pid:hydrogenbot-job-bridge.service) keeps its
+old value, because that row can only be recomputed by reading the live unit's environment and the unit
+is INACTIVE - a non-root repro cannot verify it, and AGENTS.md's rule is that an unverifiable row is
+never silently re-pinned. It is recorded here as the next root-verifiable pin, not as clean.
+
+THE OTHER SIX PERSISTING DEFECTS, with the errors the report carries: (1) momentum_maker_e2e's drawdown
+throttle test trips RISK HALT at -16.0% against a -15% cap; (2) n3_events' daily-summary rollover
+emission; (3) [this one, closed]; (4) test_risk's replay_clock message ('risk cap: $1.00 > max $0.18'
+instead of 'stale'); (5)(6)(7) x1_e2e_smoke's three pillars / hostile-env / subprocess tests, all
+"cycle 1 did not book the filled paper position". Those are named, not fixed, and they are the next
+lanes' work.
+
+AND THE RUN'S OWN CAVEAT, recorded for the third time: pre-run loadavg 9.62, above the ~5 quiet
+threshold, duration 24:13. So "all 7 REAL, none order/load/environment-dependent" is a classification
+taken on a busy host - the numbers are measured, the label is provisional, and one genuinely quiet run
+is still owed.

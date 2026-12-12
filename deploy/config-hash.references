@@ -93,7 +93,11 @@ poly-us-dry   5d0a1fa795160086    pid:hydrogenbot-poly-us-dry.service
 # row a non-root context can recompute, so it is the row the hourly
 # config-hash-drift job alerts on. The live bridge process started
 # 2026-12-04 18:48 and picks this pin up only on its next restart.
-bridge        afe3150c706df75e    env:.env
+# RE-PINNED 2026-12-12 (Orchestrator): the pure .env baseline moved from afe3150c706df75e to
+# 63a9ee565dfdc9b9 when S-41(b) enabled LATENCY_REGRESSION_GATE=true (the gate's baseline is
+# recorded in docs/LIVE_READINESS_CHECKLIST.md; ledger 115 names the move). Recomputed with the
+# repo's own tool: scripts/ops_env_hash_repro.py --from-env .env -> 63a9ee565dfdc9b9.
+bridge        63a9ee565dfdc9b9    env:.env
 
 # The same pin measured against the live bridge unit's environment, which adds
 # nothing hash-relevant over the repo .env.
