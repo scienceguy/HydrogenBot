@@ -5733,3 +5733,39 @@ THE CONSEQUENCE, now firmer than 182's: with two consecutive new highs the cost 
 no longer the smaller side of the trade it was at 3,278. The fix is landed and tested; the measurement
 that would justify the restart is the restart itself. That is the operator's call, not another data
 point, and it is now a call with a rising number behind it rather than a flat one.
+
+## 185. THE GATE RUN AT A VERIFIED-HEAD FINDS FOUR REAL DEFECTS AND REFUTES ITS OWN LOAD VERDICT
+
+The corrected lane ran the suite at 905128b1 - the first run this wake whose HEAD it verified current
+before creating the worktree - and reported 30 failed / 3330 passed at loadavg 10.08. Its table names
+each failure with an isolation verdict, which is the shape the earlier runs lacked. Verified each
+load-bearing row myself at 19e5c9e4 before adopting:
+
+THE REAL FINDINGS, all four reproduced by me and none of them load:
+- tests/test_ops_env_hash_repro.py::test_a_real_mismatch_alerts_and_exits_nonzero - FAILS.
+- tests/test_model_min_edge_floor.py::test_env_files_carry_the_explicit_floor[.env] - FAILS, because
+  .env DOES NOT EXIST in the repo (ls returns nothing). Both are consequences of the same gap: the
+  repo's .env is absent, so every test that reads it fails. That is a real, durable finding.
+- tests/test_condition2_census.py - the count-mismatch row the lane names; it FAILED in my run too
+  (3 failed, 1 passed across the four environment rows, so three of four reproduce).
+- the MemPalace-library rows (b16 import side effects, b19, h3/h4 palace, mempalace_bridge x4) fail
+  on a missing library - an environment gap, not a repo defect, and not contradicted.
+
+WHAT ITS REPORT GETS WRONG, and it is the mirror of its predecessor's error: the lane concludes "zero
+defects are load-dependent" while its own table says the test_trader.py rows "pass in isolation". I
+ran the whole file: 96 passed, 5 skipped in 13.03s. So that family passes ALONE and passes IN-FILE,
+and fails only in the full suite - which is the definition of the order/state-dependent flake class
+AGENTS.md records (green at ~4, red at ~7). The previous run of the same suite called 25 of 30
+load-sensitive; this one calls none; the truth is between them, and the file-level result is the
+evidence: the trader family is load/order-sensitive, the environment rows are not.
+
+WHAT THIS MEANS FOR THE WAKE'S OLDEST OPEN QUESTION: the full-suite count at a current tree now
+exists and is 3330 passed / 30 failed, of which four are real environment defects (.env absent, the
+census count, and the MemPalace library) and the remainder are the load/order class. That is the first
+time this wake a gate run has been taken at a verified-current HEAD, and it is the reason the previous
+three runs disagreed: two of them measured older trees and this one finally did not.
+
+THE DEFECT THIS CORRECTS IS THE BRIEFING'S, AGAIN: the run that worked was the one whose instruction
+began with `git fetch origin && git rev-parse origin/main && git rev-parse HEAD` and refused to
+proceed unless the sha was current. Three runs cost this wake measuring old trees, and the sentence
+that fixed it is now the first line of every gate-run briefing rather than an afterthought.
