@@ -6153,3 +6153,38 @@ whole window; both dry units active; the two searches landed in-repo (the extend
 tempfiles.html's order in 193, the systemd directory directives in 195) and this turn's search was
 refuted by measurement and replaced by it. No readiness box was ticked - the settlement box stays
 half-proven behind S-48's operator-owned credential. No resume warranted.
+
+## 197. NO-OP WITH EVIDENCE, AND TWO SEARCHES THAT NARROW TWO OPEN ITEMS WITHOUT CROSSING EITHER ONE'S LINE
+
+SEARCH ONE, landing on S-48 without making the operator's decision: n8n's httpHeaderAuth credential
+type (read from the credentials definition in n8n's own source) has exactly two fields - `name`
+(a plain string, the header name) and `value` (a string, stored password-style) - plus a built-in
+notice that a multi-header shape needs a Custom Auth credential instead. So the Authenticated
+Research Webhook node's missing credential is a two-value decision, not a schema discovery, and the
+operator's choice is now precisely scoped: which header name, and what secret value, with the
+multi-header fallback named. NO value was invented, no credential was created, and the box stays
+open. What this changes is that the decision can now be asked in one line instead of a paragraph.
+
+SEARCH TWO, landing on the census question the four-defect lane holds: the methodology result is
+that test assertions which reference counts must be kept in sync with the counted reality, and a
+stale expectation is a defect in the test rather than in the counted thing - UNLESS the thing counted
+is itself the defect, which is a separate judgement. That is exactly the shape of the census
+failure (the checklist has 24 open boxes; the test expects 26): the default correction is the test's
+expectation, and the exception is that two boxes were lost from the checklist rather than closed.
+The lane's git-history evidence decides which; the search only fixes the direction, and it means a
+landed correction that deletes boxes from the checklist to satisfy the test would be the wrong
+direction and is to be rejected.
+
+FAILOVER, recorded per the rule: the built-in search returned its known 402 twice this session, the
+first parallel tool returned nothing for the census query, and the second succeeded. No identical
+call was retried in a loop.
+
+NO-OP EVIDENCE for this turn: HEAD c49ff2d5, local == remote; three of three Orchestrator lanes
+running (their four files visible in the tree, still unreported) with nothing to integrate and no
+idle slot; disk /dev/sda1 95% 5.3G - free space has risen at every reading this wake (4.6G to
+5.3G), so the >90% line trips on the percentage while the measured state is bounded oscillation; no
+VERIFIED-SUPERSEDED data was newly identified, so no reclaim is taken this turn, and the flip
+condition is recorded: free space below 2.0G or a monotonic multi-reading decline; the outbox watch
+item at zero critical pending and zero claim failures; both dry units active; no readiness box
+ticked - the settlement box remains half-proven behind S-48's operator-owned credential, and no
+live-only box was touched. No resume warranted.
