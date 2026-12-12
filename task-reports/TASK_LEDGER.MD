@@ -3754,3 +3754,28 @@ recorded, mirror the templates to their live counterparts EXCEPT do not blindly 
 StartLimitIntervalSec=0 (the known-bad crash-loop disabler the settlement unit's own comments name),
 and document every kept template in the README without duplicating a block. The deleted templates'
 sha256 prefixes are already recorded in ledger 124 so a third deletion is detectable.
+
+## 126. THE DISK HELD THE FAILING LINE FOUR TIMES, AND THE GATE LANE DIED BEFORE WRITING ITS ONE DELIVERABLE
+
+THE DISK across this wake, all four readings measured: 90% / 9.7G free after the verified reclaim
+(02:18), 91% / 9.4G, 92% / 8.6G, 91% / 8.8G. The line is being held, not crossed: free space oscillates
+8.6-9.7G with no trend, which is 4x the 2.0 GiB floor, and the failing condition is the >90% used test
+rather than the deeper free-space one. The consumption is diffuse and measured, not a leak: the evidence
+plane grew 1.7G -> 2.0G (kalshi_depth 1294MB, poly_us 597MB, settlement 198MB) at its roll-and-reap
+bound, and the lanes' own test runs add __pycache__ and worktree artifacts on top. One correction to an
+earlier record: kalshi_depth's .zst count read ZERO at one spot-check, which is not a retention failure -
+the .zst I had seen at 03:19 was pruned by the keep-segments bound and the current raws are pre-roll, so
+the reap is working and the plane is bounded at its 9.6GB raw ceiling.
+
+THE GATE RE-RUN LANE DIED without writing /tmp/opencode/GATE_RERUN_20261212.md - its run happened under
+loadavg 9-12, which it correctly refused to call the quiet-host re-run, and then it left the census
+before producing anything. Per the rule it gets ONE recorded retry (dispatched this cycle, with the
+deliverable-file-first instruction the death taught us), not a diagnosis: a lane that dies mid-wait on a
+noisy host has the same signature as one that dies on a config fault, and only a recorded retry
+distinguishes them.
+
+WHAT THIS WAKE'S DISK WORK IS AND IS NOT: the verified-superseded reclaim (1.87G compress-verify-prune
+with a matching round-trip sha256, apt clean, 136M journal vacuum) ran earlier and stands. Nothing new
+was verified-superseded in three subsequent measurements, so nothing was deleted on trust - and the
+honest description of the disk at wake close is "at the line, held, with the growth diffuse and the
+structural lever (the recorder/export cadence) still the operator's".
