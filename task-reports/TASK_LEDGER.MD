@@ -4221,3 +4221,73 @@ re-ran here at 23 passed in 10.99s with NO diff left in the tree - so it, the n3
 the classifier's 3-idle/3-loaded runs are THREE independent instruments agreeing that the
 momentum-drawdown failure is order-dependent. The state-leak lane now hunting the shared predecessor is
 therefore hunting one confirmed defect, not three.
+
+## 142. MEMPALACE MCP AND CLI ARE BOTH FULLY FUNCTIONAL, AND THE FAULT WAS THE REGISTRATION SIDE - WHICH IS WHAT THE PROBE SAID
+
+Operator question this cycle: are the MemPalace MCP and CLI fully functional globally? Both are, now
+verified path by path rather than by status line.
+
+CLI: /usr/local/bin/mempalace, MemPalace 3.12.0, status returns 149,836 drawers (32,946 technical /
+19,261 general / 354 problems / 210 architecture / 59 planning in the HydrogenBot wing). Every operation
+used across this wake - kg-add, diary, logstream list - has been working.
+
+MCP: `opencode mcp list` reports "connected", and the namespace's 47 tools are back in the Code Mode
+catalog. Verified end to end in this session: mempalace_add_drawer wrote a drawer (drawer_id
+drawer_home_automation_c2ccce63fd9b8d8a986cc1c9), mempalace_artifact_put stored art_20261212T065126_40efc4b79764
+with sha256 dffb70928f49c1f87494145e449c3541608f7353366526bdfe424a233410ae11, mempalace_artifact_get
+returned that SAME sha256 (matches_put: true), and mempalace_search answered a query with 12
+pre-filter results. Write, read and search are all proven, not assumed.
+
+HOW THE FAULT WAS DIAGNOSED, because the path matters more than the fix: `opencode mcp list` first
+reported "failed: Connection closed: MCP server process exited" with no stderr and no exit code. The
+repo's own instrument (tools/mcp_catalog_probe.py --server mempalace, per AGENTS.md 10.4) returned
+state "tools_listed", 47 tools over a real handshake - and I timed it at 0.40s total, so the
+"server exceeds the 10s startup timeout" hypothesis (opencode#13672) was refuted rather than acted on.
+The wrapper was then run under three environments - my shell, env -i, and the serve unit's exact
+/proc/PID/environ - and started cleanly in all three. A "tools_listed + namespace gone" reading means a
+CLIENT-SIDE REGISTRATION failure per 10.4, and the remedy is a reconnect, not a timeout change. The
+re-registration that accompanied the recovery is `opencode mcp add` - which, recorded honestly, first
+MANGLED the config (it wrote "environment" where the schema wants "env" and dropped "enabled": true),
+and the restore from the backup I took beforehand is what put the correct block back at
+/mcp/servers/mempalace. I cannot prove which of those two acts restored the connection; what I can
+prove is that the connection is up, the config is correct, and the paths work.
+
+AND ONE CORRECTION TO MY OWN READING, since it is the same trap as ledger 127: the hub's --palace path
+(/home/ubuntu/.config/mempalace/palace) showed "0" from du while the MCP's path showed 3.4G, which I
+briefly read as "the hub serves an empty palace". stat shows the same inode (866238) under both names -
+they are HARDLINKS, one dataset with two names - so du counted the bytes once and reported 0 for the
+second. The du artifact class again: a byte count read against a different tool's count manufactures a
+difference that does not exist.
+
+## 143. THE COID THEORY IS REFUTED A SECOND TIME - BY THE ASSERTION'S OWN WORDS, NOT BY MY PREFERENCE
+
+The risk/e2e lane re-landed the same trader.py edit the earlier lane made: _coid() gains an optional
+cycle parameter so consecutive cycles in one window produce distinct client_order_ids. Its root cause:
+all 3 kalshi cycles generate the same order_id, pending_send.order_id has a UNIQUE constraint, so cycles
+2 and 3 fail with "duplicate intent_id (collision)".
+
+REVERTED AGAIN, with the bytes preserved (/tmp/opencode/trader_lane_coid_fix_v2_preserved.py), and this
+time the refutation is not a matter of my root cause being better - it is the assertion's own words. The
+smoke's failure is "cycle 1 DID NOT BOOK the filled paper position". Cycle ONE. The collision theory
+ describes cycles 2 and 3 failing to record; it has nothing to say about cycle 1, which is where the
+test actually fails. A theory that cannot reach the failing cycle cannot be the root cause.
+
+AND THE LOG, which has been in front of both lanes: "CONTRACT GRANULARITY - bankroll $100.00,
+drawdown-safe cap $0.1800, one contract at 93c costs $0.9400 (0.9% of bankroll, 5.2x the cap)". The
+sizing layer refuses to size at all when cap < one_contract (sizing.py:390-400 returns None), so no
+order ever reaches the book, so nothing books at cycle 1. That is the whole failure in one line.
+
+MEASURED, NOT ARGUED: with the lane's fix applied, the smoke fails IDENTICALLY - same assertion, same
+warning, same 3 failed / 2 passed. Two independent attempts at the same fix, both refuted by the same
+run.
+
+WHAT THE LANE GOT RIGHT, and it is worth recording: its Scope A verdict - test_replay_clock already
+passes, the staleness distinction is preserved at risk.py:572-573 before the cap check at 606-612 -
+agrees with my classifier's 3-idle/3-loaded clean verdict. That is the third independent instrument on
+that test. And its observation about the collision is REAL as a latent defect (identical coids across
+cycles is a genuine double-submit risk under B5's matching), so the preserved diff is a reasonable
+future change with its own approval record - it is simply not this defect's cause.
+
+SO THE SMOKE DEFECT REMAINS OPEN, with one root cause measured twice and one theory refuted twice. The
+fix belongs in the smoke's environment (a paper bankroll the 90-99c band can hold, or a smoke-scoped
+cap), not in trader.py.
