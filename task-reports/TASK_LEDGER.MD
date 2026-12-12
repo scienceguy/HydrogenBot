@@ -4475,46 +4475,6 @@ calls check_pillar_6_kalshi_e2e(db) with a fresh LocalDB. What the real pillar a
      'per_trade_pct','max_trade_dollars'], venue_balances_used={'kalshi': 523.0},
      bootstrap_active=False, warnings=[], blocked_by_contract_granularity=False)
 
-SO THE THREE-LINE BALANCE FIX WORKED, and it worked exactly as the arithmetic predicted: the cash
-basis is 523.0 at the sizing layer, the drawdown-safe cap is $0.9414, one contract at 93c is $0.94,
-and blocked_by_contract_granularity is now False. The size is expressible (0.94 dollars, 1.01
-contracts). Ledger 146's claim that "the complete fix is three lines" was therefore WRONG AS A CLAIM
-OF COMPLETENESS - it was right that the balance lived in three places and wrong that those three
-places were the whole defect. The granularity blocker is cleared and cycle 1 STILL does not book, so
-the fourth and final blocker is DOWNSTREAM of sizing: after the size is computed, the order is not
-placed, or the fill is not booked into the paper position that the assertion checks.
-
-WHAT THIS RETIRES: every theory that puts the blocker at or before the sizer. The bankroll, the cap,
-the granularity check and the venue snapshot are all measured-good now. The remaining candidate set is
-narrow: the order placement inside cycle (my first probe counted place=0 with a mis-set-up paper
-state, so that count was not trustworthy), the fill application, or the paper position bookkeeping the
-assertion reads. The next instrumentation point is named rather than guessed: wrap the pillar's own
-paper booking path and count the calls.
-
-AND THE PROCESS LESSON, recorded because it cost a full cycle: I ran a hand-built reconstruction of
-the pillar's setup and got a confident wrong answer ($100.00 bankroll from a probe that had not
-isolated paper_mode's state) while the real pillar was passing 523.0 through the same layer the whole
-time. Reconstruction is not instrumentation; the real function under the real setup is. This is the
-same family as ledger 127's df-vs-du and 144's mtime-vs-recorder-clock: reading a proxy for the
-system instead of the system.
-
-## 148. THE SMOKE'S FOURTH BLOCKER IS DOWNSTREAM OF SIZING, AND LEDGER 146's "THREE LINES" WAS WRONG AS A CLAIM OF COMPLETENESS
-
-Instrumented the REAL pillar instead of a reconstruction of it (my first probe of cycle 1 was flawed -
-it never isolated paper_mode's state, which is why it kept reporting bankroll $100.00 while the real
-config said 523). The corrected instrumentation imports e2e_smoke, wraps sizing.calculate_sizing, and
-calls check_pillar_6_kalshi_e2e(db) with a fresh LocalDB. What the real pillar actually passes:
-
-  SIZING-INPUTS: {'kalshi_balance': VenueBalance(venue='kalshi', cash=523.0, ...), 'polymarket_balance':
-     None, 'win_prob': 0.99, 'entry_price_cents': 93, 'side': 'no', 'series': 'KXBTC15M',
-     'ticker': 'KXBTC15M-26NOV15-45', 'depth_at_price': 100, 'current_exposure_by_asset': {'BTC': 0.0},
-     'resting_orders_value': 0, 'paper': True, 'aggressive_fill': False}
-  SIZING-RESULT: SizingResult(size_dollars=0.94, size_contracts=1.01, kelly_dollars=112.07,
-     depth_cap_dollars=9.3, ..., per_trade_cap_dollars=0.9414,
-     constraints_binding=['kelly','depth','correlated','cash_floor','exposure_ceiling',
-     'per_trade_pct','max_trade_dollars'], venue_balances_used={'kalshi': 523.0},
-     bootstrap_active=False, warnings=[], blocked_by_contract_granularity=False)
-
 SO THE THREE-LINE BALANCE FIX WORKED, and exactly as the arithmetic predicted: the cash basis is 523.0
 at the sizing layer, the drawdown-safe cap is $0.9414, one contract at 93c is $0.94, and
 blocked_by_contract_granularity is now False. The size is expressible (0.94 dollars, 1.01 contracts).
