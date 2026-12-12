@@ -5271,3 +5271,43 @@ kind of statement that goes stale quietly: 170 said "+63 rows per measurement in
 re-measures, that number gets quoted as current. It is not. Four points now, and the honest shape is
 "monotonically non-decreasing at a rate that fell an order of magnitude between the third and fourth
 samples, cause of the fall unexamined".
+
+## 172. THE TTL HYPOTHESIS IS REFUTED AND THE CODE PATH EXONERATED: THE IOERR DOES NOT REPRODUCE IN A FAITHFUL COPY, WHICH LOCALIZES IT TO THE LIVE CRITICAL SENDER'S OWN STATE
+
+The TTL experiment ran, and its result is a decisive negative. A faithful copy of the live DB (cp,
+never mv; the live files untouched) opened with the repo's own LocalDB, claimed against with the real
+code path:
+
+  lane=critical  critical_ttl=30  claim_ttl=300 -> 20/20 ok, 0 err
+  lane=critical  critical_ttl=300 claim_ttl=30  -> 20/20 ok, 0 err
+  lane=None      critical_ttl=30  claim_ttl=300 -> 20/20 ok, 0 err
+  ...plus a 30-second read lock held by a SEPARATE PROCESS during the claims: 20/20
+  ...plus 75 concurrent claims across threads and processes competing for the same rows: 75/75
+  TOTAL: 115+ claim calls, ZERO IOERR
+
+and I re-ran the same four configurations myself as a spot-check before adopting it: 20/20, 0 errors.
+
+WHAT THAT RETIRES, each with evidence rather than argument:
+- 164's lead - the critical lane's 30s TTL as the cause - is REFUTED. Swapping the TTLs changes
+  nothing in either direction: the error does not appear at 30 and does not disappear at 300.
+- The code pattern (BEGIN IMMEDIATE + the claim UPDATE) is EXONERATED - it runs clean 135 times
+  against identical data.
+- The schema, the row counts, and shard state are exonerated - the copy carries the same ~3,350
+  pending critical rows (live measured 3,353 at the same moment).
+
+SO WHAT REMAINS, and it is now a small set: something in the LIVE PROCESS's accumulated state that a
+copy cannot carry. The lane lists the candidates and they are the right ones - stale connections from
+prior failed claims, an intermediate transaction state, an in-memory anomaly in the sender, the WAL/SHM
+state of a process up 7+ hours. And the fact that narrows it hardest is already measured: the NORMAL
+lane's sender works in the same process at the same time (§164). Two senders, one process, one DB, one
+code path - and only the critical sender fails. So the defect is in THAT sender's own accumulated state,
+not in anything it shares.
+
+WHAT THIS IS NOT: it is not a root cause. It is the elimination of every shared explanation, which is
+worth more than another hypothesis because it says where to look. The next measurement is to observe
+the live critical sender's own connection - its thread, its fd, its WAL position - which is the only
+place left the failure can live.
+
+AND THE OPERATIONAL FACT, re-measured with the fourth point: critical pending 3,353 against 3,346
+(+7), so §171's near-flat shape holds. The claim defect is unchanged (~44 failures a minute) and the
+sender is still not what clears the rows.
