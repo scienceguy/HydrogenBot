@@ -3589,3 +3589,29 @@ be trusted for the drop-in cluster until a re-run at a quiet host, at the curren
 commits past the run's 943abe2), with no installs in flight. That re-run is the next action for
 whoever holds the suite, and it is not optional: publishing either "18 real defects" or "all green"
 from this run alone would be a claim the run cannot support.
+
+## 120. THE TAGGED-ORDER PROBE EXISTS, ITS EXTRACTOR RECOVERS A PLANTED ASYMMETRY, AND THE LANE'S OWN TESTS WERE NOT IN THE REPO
+
+Lane DJ-probe built the LEG 2 unblocker to the approved design: tools/tag_module.py (UUID4 tag
+assignment, propagation across snapshots by client_order_id, trade tagging, and the overhead
+computation), tools/extract_band.py (walks a tagged tape, buckets by 10c price band, and reports
+fill_rate_loser vs fill_rate_winner with a significant/too_few_rows verdict per bucket), and
+docs/TAGGED_ORDER_PROBE_STATUS.md. Its overhead claim measured out at the design's number: 0.23
+MB/min at 200 ops/s and a 20-byte tag, inside the 1-3 MB/min bracket.
+
+THE THING THE LANE GOT WRONG, corrected in consolidation: it reported "tests passed" for four
+claims, but its test functions live INSIDE tools/extract_band.py under a __main__ block, so pytest
+never collects them - a verification nobody can re-run is not a verification. tests/test_tag_module.py
+is now the repo-native version of those four claims against the public API, and WRITING IT FOUND A
+DEFECT IN MY OWN FIRST DRAFT, which is the point: my initial tape used (i % 100) < rate*100 over only
+40 rows, so EVERY row was filled and the extractor honestly returned asymmetry 0.0 on a tape I had
+labelled 0.96/0.84. With the fraction fixed, the planted tape recovers fill_rate_loser 0.95 vs
+fill_rate_winner 0.825 (asymmetry > 0.05) and the symmetric tape returns exactly 0.0 - which is the
+pair of results that makes a future 0.0 on REAL data meaningful instead of ambiguous. 6 passed.
+
+WHAT THIS UNBLOCKS, precisely: the maker fill-band study (LEG 2) was blocked because L2-only data
+cannot compute the band. The extractor now exists and is tested against controlled outcomes, so the
+only remaining step is the RECORDER CHANGE that produces a tagged tape - which stays unapplied, as
+the design says, because it is the operator's recorder change and costs the measured ~0.23 MB/min.
+No money-path file was touched; scripts/kalshi_depth_recorder.py is untouched and the recorder patch
+remains a draft only.
