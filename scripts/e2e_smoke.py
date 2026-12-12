@@ -36,7 +36,7 @@ import sys
 import tempfile
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # ── isolate from production before any repo import ──────────────────────
@@ -441,6 +441,9 @@ def check_pillar_6_kalshi_e2e(db) -> tuple:
     saved["config.DRY_STARTING_BALANCE"] = getattr(config, "DRY_STARTING_BALANCE", None)
     saved["config.ML_MODEL_PATH"] = getattr(config, "ML_MODEL_PATH", "")
     saved["trader.PAPER_POSITIONS_FILE"] = trader.PAPER_POSITIONS_FILE
+    saved["SUPERBOT_LOCAL_DB_PATH"] = os.environ.get("SUPERBOT_LOCAL_DB_PATH")
+    saved["SUPERBOT_SHARED_EXPOSURE_DB_PATH"] = os.environ.get(
+        "SUPERBOT_SHARED_EXPOSURE_DB_PATH")
     saved["paper_mode.STATE_FILE"] = paper_mode.STATE_FILE
     saved["paper_mode._state"] = paper_mode._state
     saved["control.STATE.pause_entries"] = control.STATE.pause_entries
@@ -458,6 +461,17 @@ def check_pillar_6_kalshi_e2e(db) -> tuple:
         config.DRY_STARTING_BALANCE = saved["config.DRY_STARTING_BALANCE"]
         config.ML_MODEL_PATH = saved["config.ML_MODEL_PATH"]
         trader.PAPER_POSITIONS_FILE = saved["trader.PAPER_POSITIONS_FILE"]
+        if saved["SUPERBOT_LOCAL_DB_PATH"] is not None:
+            os.environ["SUPERBOT_LOCAL_DB_PATH"] = saved["SUPERBOT_LOCAL_DB_PATH"]
+        else:
+            os.environ.pop("SUPERBOT_LOCAL_DB_PATH", None)
+        if saved["SUPERBOT_SHARED_EXPOSURE_DB_PATH"] is not None:
+            os.environ["SUPERBOT_SHARED_EXPOSURE_DB_PATH"] = saved[
+                "SUPERBOT_SHARED_EXPOSURE_DB_PATH"]
+        else:
+            os.environ.pop("SUPERBOT_SHARED_EXPOSURE_DB_PATH", None)
+        from local_db import _shared_exposure_dbs as _restore_shared
+        _restore_shared.clear()
         paper_mode.STATE_FILE = saved["paper_mode.STATE_FILE"]
         paper_mode._state = saved["paper_mode._state"]
         control.STATE.pause_entries = saved["control.STATE.pause_entries"]
@@ -481,7 +495,7 @@ def check_pillar_6_kalshi_e2e(db) -> tuple:
     try:
         config.DRY_RUN = True
         config.LLM_EVALUATION_ENABLED = False
-        config.DRY_STARTING_BALANCE = 100.0
+        config.DRY_STARTING_BALANCE = 523.0
         trader.PAPER_POSITIONS_FILE = type(trader.PAPER_POSITIONS_FILE)(tmp) / "paper_positions.json"
         paper_mode.STATE_FILE = type(paper_mode.STATE_FILE)(tmp) / "paper_state.json"
         paper_mode._state = None
@@ -494,8 +508,16 @@ def check_pillar_6_kalshi_e2e(db) -> tuple:
         st.resting_tickers = set()
         st.live_resting_orders = []
         st.risk = RiskManager()
-        st.window = {"id": None, "start_cash": 0.0, "budget": 0.0, "used": 0.0,
-                     "reserved_cash": 0.0, "entered": set()}
+        # The 15-minute window budget mirrors production (trader.py:963-966:
+        # budget = cash * WINDOW_TRADE_PCT, reserved = cash * CASH_RESERVED_PCT).
+        # Seeded at 0.0 it makes hard_cap 0.0 in _pre_trade_check, so the WINDOW
+        # BLOCK refuses every order - logged at INFO, which is why `pytest -q`
+        # never showed it. Keep it in step with the paper bankroll above: the
+        # value lives in more than one place.
+        st.window = {"id": None, "start_cash": 523.0,
+                     "budget": 523.0 * config.WINDOW_TRADE_PCT, "used": 0.0,
+                     "reserved_cash": 523.0 * config.CASH_RESERVED_PCT,
+                     "entered": set()}
         st.cycles = 0
         st.orders_today = 0
         st.last_order_time = 0.0
@@ -507,13 +529,22 @@ def check_pillar_6_kalshi_e2e(db) -> tuple:
 
         market = MarketInfo(
             ticker=TICKER, series="KXBTC15M",
-            close_time=datetime.now(timezone.utc), strike=0, strike_type="",
+            # minutes_left=5.0 below says this market closes in 5 minutes:
+            # a close_time of "now" contradicts that and _is_stale
+            # (risk.py:572) then reads it as data older than 1.0s and blocks
+            # every order - a race that only shows under load.
+            close_time=datetime.now(timezone.utc) + timedelta(minutes=5.0),
+            strike=0, strike_type="",
             yes_bid=7, yes_ask=8, no_bid=92, no_ask=93,
             yes_liquidity=100, no_liquidity=100, minutes_left=5.0,
             bracket_role="MAIN")
         # NO_ONLY is the production strategy: exercise the NO side end to end.
+        # force_taker=True because a dry-run fill is only simulated for a taker
+        # signal (trader.py:4371-4373 sets fill_count from _dry_run_fill_count
+        # only when _aggressive_fill_for is true; otherwise the order rests and
+        # cycle 1 books nothing, which is the whole "cycle 1 did not book" defect).
         sig = TradeSignal("NO", "no", 93, 1.0, 1.0, "x1 smoke", market,
-                          win_prob=0.99)
+                          win_prob=0.99, force_taker=True)
         trader.se.evaluate = lambda m, cash, max_trade_override=None: [sig]
         trader.se.rank_signals = lambda sigs: list(sigs)
         trader.gates.prefetch = lambda assets: None
@@ -523,7 +554,12 @@ def check_pillar_6_kalshi_e2e(db) -> tuple:
 
         from unittest.mock import MagicMock
         client = MagicMock()
-        client.get_balance.return_value = 100.0
+        # Paper bankroll for the smoke: the 90-99c NO band needs a bankroll whose
+        # drawdown-safe cap (0.18% of bankroll) covers one contract at 93c ($0.94),
+        # i.e. >= $523 at $0.0018 per dollar. Kept in step with
+        # config.DRY_STARTING_BALANCE above and the venue snapshots below -
+        # the balance lives in three places and one fix is half a fix.
+        client.get_balance.return_value = 523.0
         client.get_positions.return_value = []
         client.get_orders.return_value = []
         client.get_market.return_value = {"result": "no"}
@@ -533,8 +569,37 @@ def check_pillar_6_kalshi_e2e(db) -> tuple:
         now = time.time()
         for venue in ("kalshi", "polymarket_us"):
             db.upsert_venue_snapshot(
-                venue=venue, mode="dry", cash=100.0, exposure=0.0,
+                venue=venue, mode="dry", cash=523.0, exposure=0.0,
                 exposures={"BTC": 0.0}, source_ts=now, written_at=now)
+
+        # The cross-venue correlated reservation is a SEPARATE database from
+        # the trader state DB: _record_entry_intent reads its snapshots from
+        # get_shared_exposure_db(), so seeding only this pillar's db left the
+        # reservation refusing every order ("Order reservation rejected",
+        # logged at INFO - invisible under pytest -q). Mirror the poly pillar
+        # below and seed both dry venues for BTC on the reservation DB. Point
+        # the env at THIS pillar's db path so the rows the assertions read and
+        # the rows the reservation writes are the same file - and so the smoke
+        # never writes the live units' shared-exposure DB (the poly pillar
+        # still does; see the ledger's follow-up).
+        os.environ["SUPERBOT_SHARED_EXPOSURE_DB_PATH"] = str(db.db_path)
+        from local_db import _shared_exposure_dbs as _cached_shared_dbs
+        _cached_shared_dbs.clear()
+        from local_db import get_shared_exposure_db
+        reservation_db = get_shared_exposure_db()
+        # ...and the trader's own emit_event goes to get_local_db(), which
+        # resolves SUPERBOT_LOCAL_DB_PATH and CACHES per path: without
+        # re-pointing it here, order.placed lands in the module-level smoke DB
+        # while this pillar's assertions read its own db ("cycle 1 emitted no
+        # outbox events"). Restored in restore() above.
+        os.environ["SUPERBOT_LOCAL_DB_PATH"] = str(db.db_path)
+        from local_db import _local_dbs as _cached_local_dbs
+        _cached_local_dbs.clear()
+        _rnow = time.time()
+        for _venue in ("kalshi", "polymarket_us"):
+            reservation_db.upsert_venue_snapshot(
+                venue=_venue, mode="dry", cash=523.0, exposure=0.0,
+                exposures={"BTC": 0.0}, source_ts=_rnow, written_at=_rnow)
 
         with _MockN8n() as mock:
             # ── cycle 1: place + dry-run fill off the book ──
