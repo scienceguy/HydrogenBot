@@ -4925,3 +4925,35 @@ evidence plane is delivering at a fraction of its intake. Nothing was changed - 
 code edit, no DB write - because the units are ALREADY inactive (MainPID=0) and these traders run
 unsupervised, so a "restart the unit" fix would not bring them back at all. That is a second finding
 waiting on the first.
+
+## 161. CORRECTION TO 149: THE WINDOW-BUDGET "DEFECT" WAS DEAD CODE, AND THE FIVE-BLOCKER SEQUENCE IS NOW FOUR-AND-A-MYSTERY
+
+Commit b69cdb8's message says the blocker sequence in 149 is corrected "in the ledger entry that
+accompanies this commit". It did not - 160 is about the outbox IOERR and contains no such correction,
+which is the third time this wake one of my own messages has described work the tree does not show.
+This is that correction, and it is owed because 149 is a published record that is wrong in a way that
+matters: it names five defects where at least one was never a defect.
+
+WHAT 149 CLAIMED: "WINDOW BLOCK - the pillar seeded st.window budget=0.0, so _pre_trade_check's
+hard_cap was 0.0 and every order was refused... Now mirrors production (trader.py:963-966: budget =
+cash * WINDOW_TRADE_PCT...)".
+
+WHAT IS ACTUALLY TRUE, measured twice this turn: trader.py:923-972 rolls the 15-minute window at the
+cycle boundary and REBUILDS `state.window["budget"] = cash * config.WINDOW_TRADE_PCT` from the
+trader's own cash. Because the pillar's fixture sets `"id": None` and the cycle computes a real window
+id, the roll fires before `_pre_trade_check` ever reads the budget - so anything the fixture assigns
+there is overwritten. The fixture line I added is DEAD CODE.
+
+THE MEASUREMENT, not an argument: with the ORIGINAL fixture (`"budget": 0.0`), the suite passes 5/5.
+With my "fix" (523.0 * config.WINDOW_TRADE_PCT), it also passes 5/5. A change that cannot make a
+passing test fail and cannot make a failing test pass is not a fix - it is a line that reads like one.
+The 149 attribution came from an instrumentation run I made OUTSIDE run_all(), which is the same
+mistake 148 records: a reconstruction is not the real thing, and in that environment the precedence of
+the roll over the fixture was not exercised.
+
+WHAT THIS LEAVES OPEN, said plainly rather than papered over: four of the five are unaffected (the
+three-place bankroll, the maker/taker signal, the unseeded reservation DB, the cached local-DB path -
+each was measured to change the outcome). The fifth is now "unknown what actually refused that order
+in that run", and the honest record is that the WINDOW BLOCK I saw logged may have been real but was
+NOT remediable by the fixture change I made. The refusal-capture landed in b69cdb8 exists precisely so
+the next occurrence names its own cause instead of being inferred.
