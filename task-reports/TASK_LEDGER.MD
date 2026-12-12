@@ -6446,3 +6446,43 @@ three slots held (the test_b16 lane, the full-suite gate lane, the stuck classif
 finished to integrate; disk 95% with free space in the wake's sawtooth band; the outbox watch item at
 zero critical pending and zero claim failures across the restart; both dry units active. No resume
 warranted.
+
+## 205. THE RECORDER "OUTAGE" WAS MY SCOPE ERROR - THEY ARE USER UNITS AND ALL ACTIVE - RECORDED AS THE WAKE'S THIRD SCOPE CONFUSION, WITH THE DISK SAWTOOTH CONFIRMED AND 204's MISREAD CORRECTED
+
+THE FALSE ALARM AND ITS CORRECTION, in that order because the order is the lesson. I read the
+resume-watch prompt's assertion that "the evidence plane is being written by PID-checked primaries
+with standby twins correctly yielding", checked systemctl for hydrogenbot-recorder-*, got
+not-found/inactive for all six, saw poly-us segments untouched for two days, and began recording an
+evidence-plane outage. The measurement that corrected it was the same command with --user: all four
+recorder primaries plus the kalshi-depth standby are loaded/active/running, enabled, and the standby
+is exactly the yielding twin the prompt described. The plane never stopped; I looked in the wrong
+systemd scope. The poly-us-gates.jsonl timestamp is the TRADER's own gates log, which in dry-run
+poly simply has not emitted a line in two days, and that is not the recorder's segment.
+
+THE PATTERN, now three for three this wake: 173/176 read the dry traders' units in the user scope and
+concluded "unsupervised, MainPID=0" (they were system units, supervised); the deploy-parity lane put
+a user-unit drop-in into the repo's system-unit tree; and now I checked user units as system units.
+Every hydrogenbot-unit question in this repo needs BOTH scopes queried before any conclusion, and the
+durable rule written from it: systemctl is-active <unit> is not an answer until
+systemctl --user is-active <unit> has also returned something, and "not-found" in one scope means
+nothing about the other.
+
+THE DISK, settled with three readings a minute apart: 4.3G, then 4.6G, then 4.8G - the wake's lowest
+reading was the sawtooth's bottom and free space is rising again. The evidence plane's log directory
+is 157M against its documented 371M bound, one raw segment and no fresh .zst in the window, so the
+plane is quiet rather than diverging. The failing-signal line trips on the percentage (96%) while the
+measured state is bounded oscillation; the flip condition stands as recorded: free space below 2.0G
+or a monotonic multi-reading decline.
+
+204's MISREAD, corrected: I reported that the section-204 commit had never landed because I read a
+partially-flushed output file. It had landed - 33760d89, remote equal, ledger 6448 lines - and my
+re-run found nothing to do. That is the second partial-output misread this wake (the first was the
+tail -6 that swallowed the reproduction summary), and the pattern in both is reading a file while
+the writer still holds it. The rule that follows: a commit's existence is established by
+git rev-parse HEAD, never by the tail of an output file.
+
+NO-OP EVIDENCE for the rest of this turn: HEAD 33760d89, local == remote; three of three slots held
+(the test_b16 lane, the full-suite gate lane, the stuck classifier slot); nothing finished to
+integrate; the outbox watch item at zero critical pending and zero claim failures; both dry units
+active and all recorders active in their own scope; no readiness box ticked and no live-only box
+touched. No resume warranted.
