@@ -5719,8 +5719,7 @@ A RISE (3,553, then 3,570). The rise is two points old, which is the minimum a d
 evidenced by, and it is enough to stop describing the series as bounded.
 
 THE HONEST LIMIT, stated so the next reading can falsify it rather than confirm it: two points is a
-direction and not a slope. If the eleventh point comes back to ~3,500 the last two were a局部
-excursion and the band reading returns; if it holds above 3,550 the rise is real and the backlog is
+direction and not a slope. If the eleventh point comes back to ~3,500 the last two were alocal excursion and the band reading returns; if it holds above 3,550 the rise is real and the backlog is
 growing at roughly +17 per interval against a claim that fails ~49 times a minute. Either outcome is
 recorded when it arrives.
 
