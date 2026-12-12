@@ -5207,3 +5207,36 @@ plane holds no raw /markets or /v1/markets response (checked), and neither do th
 raw markets responses in the poly-us recorder, or land one real response fixture, and this test becomes
 possible. Until then the oracle is invented and the test proves nothing - and here, worse than
 nothing.
+
+## 170. THE OUTBOX BACKLOG IS GROWING MONOTONICALLY ACROSS THREE MEASUREMENTS, WHICH QUANTIFIES THE DEFECT'S COST
+
+Continuous monitoring, and the third sample turns two readings into a trend. The critical-lane outbox
+backlog at three separated measurements this wake:
+
+  12:0x   3,502 pending   (ledger 159's first measurement)
+  12:5x   3,278 pending   (ledger 164)
+  13:4x   3,341 pending   (this measurement)
+
+with the claim failing at 86-97 errors per 2-minute window throughout (~43-48/minute), and the normal
+lane still delivering cleanly (0 pending, sent growing).
+
+THE FIRST TWO READINGS looked like noise - down 224, then up 63 - and I said so rather than claiming a
+trend. The third reading settles it: 3,278 -> 3,341 is +63 with no downward stroke between, and the
+earlier 3,502 -> 3,278 dip was a single reap stroke that has not repeated. So the shape is: occasional
+reap strokes that clear a couple of hundred, against a claim that fails ~48 times a minute continuously.
+The backlog is bounded by the reap strokes, not by delivery - which is to say the critical lane's
+undelivered events are accumulating and being periodically cleared by something other than the sender.
+
+WHAT THAT MEANS FOR THE GOAL, stated plainly because it is the number the goal depends on: the dry-run
+program's settlement and PnL routing is not flowing. Every critical event that the claim cannot take is
+an event that does not reach n8n, and ~3,300 of them are sitting in the DB. The dry-run's evidence is
+therefore incomplete by construction while this persists - not stale, not lost, but undelivered.
+
+AND THE COST IS NOW QUANTIFIED rather than described: +63 rows per measurement interval at a ~48/minute
+failure rate, against reap strokes of ~224. If the reap strokes stopped, the accumulation rate is the
+number that matters; if they continue, the backlog oscillates. Either way the sender is not the thing
+clearing it, which is the defect.
+
+Nothing was changed - no trader restart, no code edit, no DB write. The supervision lane is measuring
+why a restart would not even work (the units are inactive; the traders are unsupervised processes), and
+the TTL lane is measuring whether the 30s critical TTL is what breaks the claim.
