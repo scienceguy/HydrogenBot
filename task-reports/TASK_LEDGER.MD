@@ -6188,3 +6188,38 @@ condition is recorded: free space below 2.0G or a monotonic multi-reading declin
 item at zero critical pending and zero claim failures; both dry units active; no readiness box
 ticked - the settlement box remains half-proven behind S-48's operator-owned credential, and no
 live-only box was touched. No resume warranted.
+
+## 198. THE FLAKE CLASSIFIER IS A STUCK LANE - ITS PROCESSES ARE GONE WHILE ITS SESSION STILL READS RUNNING - AND THE SLOT IS RE-TASKED ON THE DEPLOY-SIDE HALF OF THE ROOT CAUSE
+
+MEASURED, not assumed: no gate_flake_classify process exists on the host (ps returns nothing for it
+across two patterns) and no flake-classifier output file exists under /tmp/opencode at any depth,
+while tools.subagent_status still reports session ses_ddfc10739 as running. That is a stuck lane: the
+session is alive and the work is not. The retry rule wants ONE recorded retry on a transient cause
+before diagnosing, and the transient retry could not be delivered - every attempt to message the
+session failed on a harness-side session-id truncation (the tool received "ses" for the full id, four
+times, on two different sessions). So the retry is recorded as BLOCKED BY THE HARNESS rather than
+skipped, and the diagnosis follows: the lane's underlying question no longer needs it.
+
+WHY THE SLOT IS RE-TASKED RATHER THAN RETRIED: the classifier existed to verify section 179's claim
+that the three load-sensitive tests (replay clock, drawdown throttle, n3 day rollover) are clean.
+That question was already closed by direct measurement - the worktree gate run and my own re-run
+established the trio passes in the full suite at the current HEAD (ledger 162/186), so the classifier
+was redundant when it was launched and is redundant now. A retry would buy nothing that is not
+already measured, and a stuck lane holding a slot while a named unfixed signal has no lane is the
+loop failure the floor exists to prevent.
+
+THE NEW TASK, and it is the deploy-side half of the wake's root cause: 195 recorded that the durable
+fix is three-layered - the manual install -d (done), the code-side makedirs (the guard lane), and the
+systemd-native StateDirectory= in the unit templates (unlanded). The new lane lands the third layer:
+StateDirectory=hydrogenbot/tmp/kalshi in deploy/hydrogenbot-kalshi-dry.service and the poly
+equivalent in deploy/hydrogenbot-poly-us-dry.service, with the live counterpart under
+/etc/systemd/system placed as a drop-in, the parity tests verified green before and after, and a NEW
+test file (tests/test_tmpdir_deploy.py, NOT the contested tests/test_hydrogenbot_units.py that the
+four-defect lane is editing this turn) asserting that every dry unit template names a
+StateDirectory creating its TMPDIR - so a future template without one fails CI.
+
+WHAT THE LANE MUST NOT DO: it must not edit tests/test_hydrogenbot_units.py (the four-defect lane
+holds that file this turn), it must not touch local_db.py (the guard lane holds it), and it must keep
+the deploy templates and the installed units byte-consistent at every step, because the units parity
+test fails on divergence and the two dry traders must never run from a template that does not match
+what is installed.
