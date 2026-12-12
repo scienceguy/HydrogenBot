@@ -6307,3 +6307,34 @@ condition (below 2.0G or a monotonic multi-reading decline); the outbox watch it
 pending and zero claim failures since the fix; the code guard consolidated at 4cdf1120 with this
 record's predecessor 199 published at 5f19d539; no readiness box ticked and no live-only box
 touched. No resume warranted.
+
+## 201. THE PALACE DIARY IS UNAVAILABLE ALL WAKE (hub locked by the superbot mempalace server), THE CORRECTION IS ROUTED TO THE KG WHERE WRITES SUCCEED, AND THE PROMPT BLOCK IS REFRESHED TO THE LIVE CLOCK
+
+MEASURED, over the whole wake: every diary write to /var/lib/superbot/mempalace fails with
+"palace busy for ~5 minutes ... held by PID 3397012 (/opt/superbot/.venv/.../mempalace/mcp_server/
+--transport http)". The holder is a persistent service, not a transient writer, so the failure is not
+a retry-able queue delay - it is a lock the wake cannot obtain, and retrying it in a loop is exactly
+what the rules forbid. What DID succeed all wake, on a different database path
+(~/.config/mempalace/palace), is the knowledge-graph writes: the outbox root-cause code, the systemd
+scope correction, the drain state, the S-48 decision scope, and now this correction. So the durable
+record for this wake lives in the KG and the ledger, and the diary's narrative is simply unavailable
+until the hub lock clears - recorded rather than pretended, because a memory that claims a write it
+did not make is worse than no memory.
+
+THE CORRECTION, now in the KG where it will be read: the live HEAD at 2026-12-12T18:29Z is
+6915aae7, and any continuity-automation diary line or prompt block quoting an older HEAD is stale by
+definition. The automation has now fired five times quoting the 17:57Z block's HEAD 2c89bcbe while
+the live HEAD moved twice since.
+
+THE PROMPT BLOCK IS REFRESHED, because that is the lever this session actually holds: the mechanism
+quotes the file, so the file now carries HEAD e6e518c5 (since advanced to 6915aae7), disk 95% 5.4G,
+ledger 200 sections, the three lanes named, the closed watch item, the standing TMPDIR risk, and a
+derivation timestamp from the repo's authoritative clock (scripts/utc_now.py, 18:28:55Z) - the first
+commit of this pair carried a placeholder "18:2xZ" and was corrected in the next, because AGENTS.md
+section 4 names utc_now.py as the only authoritative clock for every time claim and an approximate
+timestamp in a staleness marker defeats the marker.
+
+WHAT REMAINS OPEN, unchanged: the automation's regeneration prompt (where the staleness rule must
+live, per 200) is not this session's to edit; the four-defect and deploy lanes are still running
+with their files unreported; the stuck flake classifier still occupies a slot by its session state.
+The outbox watch item holds at zero critical pending and zero claim failures.
