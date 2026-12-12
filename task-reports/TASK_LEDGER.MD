@@ -3402,3 +3402,89 @@ nothing to ack; the lanes were dispatched through the subagent tool rather than 
 task.request events, so their integration record IS this ledger entry. A stale session
 ("recreate continuity automation", ses_da36) has been re-firing completions all wake; its
 deliverable was adopted in section 113 and its re-fires carry no new measurement.
+
+## 115. FIVE PER-LANE COMMITS PUBLISHED, AND TWO LANES' CLAIMS WERE CORRECTED BEFORE THEY LANDED
+
+CONSOLIDATED this wake under AGENTS.md 4c, each as its own logical commit, each staged path-by-path
+through tools/stage_for_review.py with the four source gates and the pre-flight clean on the staged
+diff, and pushed once as a strict fast-forward from the fresh-read base 108baa9:
+- 205ca5f the hung jobs-pass detector (4 files, tests re-run by the Orchestrator: 4 passed in
+  141.21s, and 17 passed / 4 skipped inside the consolidation suite) with the fail-silent
+  flag-arm defect fixed before commit;
+- d0873f2 the per-environment config-hash references (config.py, tests/test_dry_live_parity.py);
+- 61ccfe7 the corrected continuity prompt, the two S-41 boxes, ledger 113-114 and the maker-fill
+  rejection docs (docs/RESEARCH_ROUNDS.md is NOT in it: the hourly research automation committed
+  its own +521 lines at 02:07 as 9973dda while this wake ran, so that path was already clean);
+- 8cb5dad the evidence-plane procedures;
+- 943abe2 the research-verdict record.
+Publication gate (5b): git ls-remote read 108baa9 immediately before the push; push was
+108baa9..943abe2; both rev-parse outputs quote 943abe2d371b6d378e826318e6e876adebd10344 after.
+
+TWO LANE CLAIMS WERE REFUTED BY DIRECT MEASUREMENT AND CORRECTED IN THE COMMIT, which is the
+verify-before-believe rule doing its job: (1) DJ-evidence's "0.25 MB/min current recorder rate" was
+a 2318-minute AVERAGE diluted by retention pruning, not a write rate - measured independently over
+the last 90 minutes: 8 rolled files, 556,975,334 bytes, 5.90 MB/min instantaneous - so the
+tagged-order probe's cost conclusion survives (a ~0.23 MB/min INCREASE on a ~5.9 MB/min baseline)
+while the doc's absolute number was wrong by ~12x; (2) the same lane's HMAC probe computed an HMAC
+with the key and compared it against ITSELF, which can only ever print PASS, and read a secret path
+(~/.secrets/bw/n8n_api_key) that does not exist on this host - it now makes one read-only
+authenticated GET against the n8n API with PASS only on 200, and reads the path the S-41(a)
+enumeration measured as resolving (~/.secrets/n8h_api_key... precisely: ~/.secrets/n8n_api_key).
+A THIRD, smaller one: the same lane's doc names perps-forward with MainPID=0 in activating - recorded
+as an operator note, not acted on.
+
+WHAT THE THREE LONG-LIST LANES DELIVERED, in one paragraph each because each lands in its own file:
+DJ-infra is still running (n8n D1/D2/D3/G2 sweep with versionId snapshots and a MemPalace entry per
+edit, jobs-plane state verification, the mempalace-bridge box, the backup and network-down drill
+plans); DJ-strategy finished with all ten research queries "no change warranted", each with its
+flip condition, plus two measured-but-not-landed drafts as MemPalace artifacts (the
+probability_of_net_profit replacement - an LLM-consensus change, so 5a(e) applies - and the
+direct-member fee-grid alignment, fees.py being money-path); DJ-evidence finished with the rootless
+S-47 attribution script (one-shot measured 0 req/s on port 41790, no process holding it, so the
+12-07 burst record is stale as a current condition), the corrected HMAC probe, the tagged-order
+probe design and the recorder restart procedure re-derived against the live fleet.
+
+NOT DONE, and named so the next turn does not rediscover it: the hung-pass detector's unit and
+timer are committed but NOT installed (enable --now is the Orchestrator's install decision and is
+the next concrete action); DRY_REFERENCE_HASH / LIVE_REFERENCE_HASH pins are deployment records
+that must quote the fingerprint measured after the last config change (the current measured dry
+fingerprint is 63a9ee565dfdc9b9); the .env change enabling LATENCY_REGRESSION_GATE is in the
+working env and NOT in git (the .env is the test baseline; the record lives in the checklist box
+and here); the perps-forward MainPID=0 anomaly needs a look; and the two finished lanes' slots are
+re-tasked this turn per the floor.
+
+## 116. THE HUNG-PASS DETECTOR IS ARMED, AND ITS FIRST ELAPSE EXPOSED A 203/EXEC THAT ONLY THE INSTALL COULD SHOW
+
+INSTALLED this wake (Orchestrator install decision, AGENTS.md 13.8): the units were copied to
+~/.config/systemd/user/, daemon-reload, enable --now hydrogenbot-jobs-hang-watch.timer. The first
+elapse at 03:00:02 FAILED with status=203/EXEC - systemd could not execute the script, because the
+file had been copied without its execute bit (git had it recorded 100644, and cp does not preserve
+the mode). Fixed with chmod +x on the live file AND git update-index --chmod=+x so a fresh clone
+does not reproduce the failure; the re-run at 03:02:23 starts and finishes clean, and with
+hydrogenbot-jobs.service inactive (measured) it correctly does NOT alarm. The existing
+hydrogenbot-jobs-watch.service uses the same direct-ExecStart pattern, so the exec bit is the
+convention here, not an anomaly.
+
+THE VERIFICATION THIS DOES AND DOES NOT CONSTITUTE: a live jobs unit in `activating` for over 2100s
+would alarm, and an inactive one does not - both now observed. The third leg (a deliberate freeze:
+freeze the unit, watch the detector fire, unfreeze, watch it clear) is NOT performed, because
+freezing the jobs plane on a host whose export pass is the only thing reaping the evidence plane is
+a disk risk, not a test. The procedure is recorded for the operator instead, per the signal's own
+acceptance text.
+
+ALSO LANDED: the HMAC probe's procedure doc (missed by the earlier evidence commit because the
+swept set named five paths and this was the sixth), the em-dash ASCII conversion applied to the two
+infra docs before they landed, and the sixth per-lane commit of the wake published as 8742a44 with
+remote/local equality verified. A THIRD-LANE EVENT: the original infra lane died on a transient
+provider timeout ("timed out waiting for response headers") after landing two of its five tasks; per
+the rule it got ONE recorded retry on a fresh session scoped to the three remaining tasks, with the
+two landed files excluded. A silent retry would have been a forgery; the retry is recorded here.
+
+WAKE STATE at the ledger's close: HEAD 8742a44, remote/local equal, disk 86G used / 11G free / 90%
+(the failing line, held, after this wake's verified reclaim), three lanes running on disjoint scopes
+(the infra retry, the full-gate failure-list run for S-52, and the recorder-fleet measurement
+including the perps-forward MainPID=0 anomaly), and the two S-41 boxes closed by config with their
+commands recorded. The open items the next wake inherits are the same three that wait on the
+operator: the deliberate freeze test, the HMAC probe run, and the tagged-order probe's recorder
+change - plus the now-concrete install question for the parity pins, which must quote the
+fingerprint measured after the last config change (currently 63a9ee565dfdc9b9 dry).
