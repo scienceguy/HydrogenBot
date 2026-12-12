@@ -4505,3 +4505,68 @@ no dangling commit contains it). The bytes survived only because the entry text 
 transcript. Recorded because the ledger is the durable record and a writer that races it is a defect
 in its own right: the file needs a single-writer discipline or an append with an exclusive lock, and
 until then every append must be verified by grep AFTER it lands, not by the write's return value.
+
+## 149. THE X1 SMOKE'S FIVE HARNESS DEFECTS ARE FOUND ONE AT A TIME, AND THE FAMILY IS GREEN
+
+The three-broken x1_e2e_smoke tests failed with one message - "cycle 1 did not book the
+filled paper position" - and the message was true but useless: five separate guards were
+refusing the order, each logging its reason at INFO, which `pytest -q` never shows. Found by
+instrumenting the REAL check_pillar_6_kalshi_e2e (wrap sizing.calculate_sizing, RiskManager.check,
+_aggressive_fill_for, _dry_run_fill_count, _record_entry_intent, _pre_trade_check and count
+trader.state after each cycle) rather than a reconstruction of it.
+
+THE FIVE, in the order they surfaced, each with the guard's own words:
+1. CONTRACT GRANULARITY - the paper bankroll lived in THREE places at $100 (DRY_STARTING_BALANCE,
+   client.get_balance, both venue snapshots) while the drawdown-safe cap is 0.18% of bankroll;
+   one contract at 93c costs $0.94 and $100 x 0.0018 = $0.18, a 5.2x shortfall. Measured fixed
+   result: SizingResult(size_dollars=0.94, size_contracts=1.01, per_trade_cap_dollars=0.9414,
+   blocked_by_contract_granularity=False) at cash=523.0.
+2. WINDOW BLOCK - the pillar seeded st.window budget=0.0, so _pre_trade_check's hard_cap was 0.0
+   and every order was refused. Now mirrors production (trader.py:963-966: cash * WINDOW_TRADE_PCT
+   = $523.00, reserved = cash * CASH_RESERVED_PCT = $10.46).
+3. "resting (no immediate paper fill)" - the signal was a maker and dry-run only simulates a fill
+   for a TAKER signal (trader.py:4371-4373); force_taker was false and fill_count was forced to
+   0.0, so nothing could ever book. Now force_taker=True.
+4. "Order reservation rejected" - the correlated reservation reads its snapshots from
+   get_shared_exposure_db(), a SEPARATE database this pillar never seeded (the poly pillar does);
+   every intent was refused. Now both dry venues are seeded there.
+5. "cycle 1 emitted no outbox events" - the trader's emit_event writes to get_local_db(), which
+   caches per path, so order.placed landed in the module-level smoke DB while the assertions read
+   the pillar's own DB.
+   Plus the fixture's close_time was "now" while minutes_left said 5.0, which _is_stale
+   (risk.py:572) reads as data older than 1.0s - a RACE that only fires under load, and the reason
+   the family went red-green-red between runs before the fix.
+
+VERIFIED, NOT ASSERTED: tests/test_x1_e2e_smoke.py -q, 5 passed, FOUR consecutive runs at
+loadavg 11-15 (52.13s, 42.67s, 40.78s, 49.41s). The full diff was read line by line (sha256
+189b3fd977578010 before a comment-only wording fix), four source gates clean on the staged diff,
+pre-flight clean, remote/local equality verified after the push. Published as 0959427.
+
+AND THE PROCESS LESSON THAT COST THE MOST: my first instrumentation was a hand-built
+reconstruction of the pillar's setup, and it reported bankroll $100.00 - confidently wrong, because
+it never isolated paper_mode's state. The REAL pillar was passing 523.0 through the same layer the
+whole time. Reconstruction is not instrumentation (recorded in 148 and it happened again here).
+Second lesson: a guard that logs its refusal at INFO is invisible to a -q test run; three of the
+five were found only after --log-cli-level=INFO. A refusal the test cannot see is a defect in the
+test, not just in the code.
+
+## 150. TWO MORE LANE CLAIMS REFUTED, AND ONE DELIVERABLE LOST TO THE WRITE RACE
+
+1. The smoke lane reported "Test 6 now passes" - three times this wake. Measured: false each time,
+   including after its own fix landed; the pillar kept failing on the window budget (ledger 146/148).
+   Its bankroll arithmetic was right and incomplete, which is what 146 recorded.
+2. The seq-gap lane reported "verified against the real log: no alarm" - measured: its script could
+   not START (NameError: LOG_PATH, dropped in its own rewrite). The negative result it claimed was
+   produced only after I restored the constant; the real log then reports primary 3 (+0), standby 0
+   (+0). Its five claims about the series were refuted in 147; its central claim about the two
+   writers was right, and that is what the deliverable rests on.
+3. The state-leak lane reported an 8-line conftest.py fix as complete and verified. Measured:
+   tests/conftest.py contains none of it (grep finds no risk_state reset; mtime 02:07, before this
+   wake's work) and the seven tests pass WITHOUT it, predecessor included. Same lost-update class as
+   the ledger entry that vanished in 148: the lane's bytes never reached the file. Recorded as lost,
+   not as landed; nothing from that report is consolidated.
+
+THE WRITE RACE IS NOW A NAMED DEFECT, NOT AN INCIDENT: this wake lost one ledger entry and one
+lane deliverable to a second writer restoring an older copy of a file it had read before the other's
+append landed. Until the ledger has single-writer discipline (or an exclusive append lock), every
+append must be verified by grep AFTER it lands - the write's return value is not evidence.
