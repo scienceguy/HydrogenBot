@@ -4957,3 +4957,30 @@ each was measured to change the outcome). The fifth is now "unknown what actuall
 in that run", and the honest record is that the WINDOW BLOCK I saw logged may have been real but was
 NOT remediable by the fixture change I made. The refusal-capture landed in b69cdb8 exists precisely so
 the next occurrence names its own cause instead of being inferred.
+
+## 162. THE LOAD-SENSITIVE TRIO IS NOT A DEFECT CLASS IN THESE TESTS, AND ONE OF THEM IS THE FEATURE UNDER TEST
+
+Integrating the load-sensitivity lane's deliverable, with its central claim re-verified by me: the
+trio passes in the failing order at loadavg 7.55 (7 passed in 7.49s), and the AGENTS.md
+"wall-clock-under-load" class (a 2.0s assertion on a 5.2s loop) does not manifest in any of them.
+
+THE CLASSIFICATIONS, each read in the code rather than taken from the report:
+- test_risk.py::test_replay_clock_accepts_history_but_wall_clock_refuses is (a) INTENTIONAL: the test
+  passes now=event_ts to judge the market against its OWN time and asserts not-stale, then omits now
+  so the wall clock judges the same 2023 market and asserts stale. The comment in the test says it
+  out loud - "Judged at today's wall clock the same market is ancient and must refuse." The assertion
+  IS the replay-protection feature, so "fixing" it would delete the test's purpose.
+- test_momentum_maker_e2e's drawdown throttle is (c) robust for its stated purpose: the auto-resume
+  threshold is HALT_MIN_MINUTES=0, so the gap between the two time.time() calls cannot matter. The
+  lane's caveat is the right one - it would become load-sensitive if the threshold were ever raised,
+  which is a flip condition worth recording, not a defect now.
+- test_n3_events' day rollover is (b) but harmless: it sets RiskState fields directly rather than via
+  initialize(), and the conftest fixture that landed THIS WAKE (the six risk keys in the shared DB) is
+  what makes inter-test leakage a non-issue - which is to say the failure the gate run saw and this
+  fix addresses are plausibly the same thing, and no full-suite re-run has been taken to confirm it.
+
+SO THE ACTION IS: NO CODE CHANGE. The lane's verdict stands, verified. What remains open is the
+confirmation, not a fix: the gate run that failed these three at loadavg 13.09 predates the conftest
+risk-reset, so a quiet-host full-suite re-run is the thing that would close the loop - and it is the
+same measurement the protocol's load discipline already demands. Recorded as pending rather than
+claimed.
