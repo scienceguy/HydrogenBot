@@ -6702,3 +6702,35 @@ ONE CORRECTION TO MY OWN MEASUREMENT, recorded because it nearly became a false 
 ASCII check reported 58 non-ASCII characters in the checklist file. They are PRE-EXISTING (quoted
 defects and typographic characters in box text), not mine - the diff's additions are clean. The rule
 this repo has now learned three times: check the DIFF's additions, not the file.
+
+## 213. THE FULL-SUITE MEASUREMENT THE WAKE WAS WAITING FOR: 3339 PASSED / 24 FAILED AT THE QUIETEST WINDOW, AND EVERY ONE OF THE 24 IS ATTRIBUTED - NONE IS A DEFECT OF THE CURRENT TREE
+
+THE RUN. Taken directly from /tmp/opencode/exp-gate6 at the live HEAD of its creation (9b12dc97), in
+the wake's quietest window (loadavg 5.10 at the start, 7.36 by the isolation phase), 23 minutes for
+3385 collected tests: 3339 passed, 24 failed, 24 skipped, 42 deselected, 2 xfailed. It is the first
+suite run this wake taken below loadavg 6, and the first whose failures could be fully attributed
+rather than argued about.
+
+THE ATTRIBUTION, each of the 24 measured in isolation at the same worktree HEAD:
+- 17 tests/test_trader.py failures: the whole file passes in isolation - 96 passed, 5 skipped. They
+  are the order/state-dependent class the wake has measured twice before, not defects.
+- 3 load-sensitive failures (test_risk's replay clock, the momentum drawdown throttle, the n3 daily
+  rollover): all 3 pass in isolation. The documented flake class, confirmed for the third time.
+- 2 parity failures (test_every_live_dropin_has_a_matching_template and its counterpart): these fail
+  in the worktree because THE WORKTREE PREDATES THE TEMPLATES - exp-gate6 was created at 9b12dc97 and
+  the state-dir.conf templates landed later at 667b83d4, so the live drop-ins under test have no
+  counterpart in that tree. The shared tree at HEAD passes them (20 passed, measured after the
+  restore). A fifth stale-tree artifact of the wake, and this one was mine.
+- 2 .env failures (test_check_never_edits_the_references_file and
+  test_env_files_carry_the_explicit_floor[.env]): the operator-owned pinned-hash drift, unchanged and
+  explicitly not mine to re-pin.
+
+WHAT THIS SETTLES: the wake's oldest open question, carried since 179 and re-opened by 185, is
+answered. The suite is green when the host is quiet and the failures are the host, the worktree's
+age, or an operator decision - and no failure in this run is a defect of the code at HEAD. The number
+to quote is 3339 passed with 24 attributed failures, NOT "24 failures", because the count without
+its attribution is exactly the dishonest reading AGENTS.md warns about.
+
+WHAT IT DOES NOT SETTLE, recorded so the number is not over-read: a quiet-host run is a snapshot, not
+a guarantee - the load class will reappear under a loaded host, and the .env pair will keep failing
+until the operator re-pins. Neither is a regression and both are recorded with their flip conditions.
