@@ -1,107 +1,57 @@
-HydrogenBot Orchestrator - standing objective (authority file; the harness truncates goal
-objectives to "A", so this file plus TASK_LEDGER.MD plus task-reports/NEXT_SIGNALS.md are the
-sanctioned authority for the goal text).
+GOAL (operator-set 2026-12-13, superseding the 2026-12-07 text). Three completion
+conditions, ALL of which must hold before this goal is closed or considered met:
 
-GOAL: drive HydrogenBot toward $3.25M dry-run net P&L on Kalshi or Polymarket US, and to zero
-open must-fix / should-fix / unimplemented-nice-to-have / unchecked items. Dry-run only.
+  1. $3.25M in MEASURED dry-run net P&L on Kalshi or Polymarket US, on the
+     recorded tape - never a forecast, projection or extrapolation.
+  2. 100% LIVE READINESS: every box in docs/LIVE_READINESS_CHECKLIST.md either
+     ticked with a recorded command/test/commit beside it, or explicitly and
+     auditably blocked on a named operator decision (the funded-account,
+     CONFIRM_LIVE, DRY_RUN=false, funding and live-observed-fill legs, each of
+     which requires its own explicit operator approval and is NEVER ticked from
+     a dry-run program).
+  3. Zero open must-fix / should-fix / nice-to-have / unchecked items.
 
-HARD BOUNDARIES (never crossed by any automation or lane):
-- No live orders. No position-size increase. No risk-cap relaxation. No DRY_RUN=false. No
-  CONFIRM_LIVE. No funding of a live account.
-- Never print, echo or store a secret value. Credentials stay on the *_FILE reference path
-  (env vars are readable via /proc/<pid>/environ).
-- ASCII only.
-- Money-path changes (gates.py, risk.py, trader.py, poly_us_trader.py, fees.py, signals.py,
-  venue clients) need exact-diff review and an Orchestrator approval record binding the diff
-  sha256, base HEAD, test evidence and expiry. Any risk-cap, sizing-bound or LLM-consensus
-  change additionally needs a DIFFERENT-IDENTITY review.
-- A box in a readiness table is ticked only with a command/test/commit recorded beside it.
-  'Fixed but no retest' stays open. Live-only boxes are never ticked from a dry-run program.
+THE PRIMARY WORK IS NOW OPTIMIZATION AND CALIBRATION - get trades flowing. The
+dry trader currently places no orders (orders_today = 0, state idle-no-signal),
+so tune the gates and parameters INSIDE THE DRY-RUN PATH: MIN_EV_EDGE_PCT,
+GATES_MIN_CUSHION_Z, MIN_DEPTH_CONTRACTS, probe sizes, entry/exit logic, signal
+selection and sizing bounds. Every change is MEASURED, never asserted: record
+before/after on the recorded tape (admitted trades per hour, net P&L after ALL
+frictions on the executed cent-grid fee model, max drawdown, and the
+binding-constraint distribution), and REVERT any change whose realized net P&L
+does not improve. A negative result is a complete deliverable.
 
-LANE FLOOR: MIN 3 MAX 3 concurrent subagents (reviewers count; the Orchestrator is excluded). A
-finished lane is re-tasked the same turn. An idle slot while a named signal is unfixed is a
-loop failure.
+STANDING BOUNDARIES - this objective does not widen them:
+  - Dry-run only, as before: no live order, no larger live position size, no
+    relaxed live risk cap, no DRY_RUN=false, no CONFIRM_LIVE, no funding of a
+    live account, no ticking of a live-only readiness box.
+  - Dry/live parity stays one code path and one config; a dry-run relaxation
+    that reaches the live config is a defect, not a promotion. AGENTS.md
+    section 11b authorises dry-run/backtest parameter changes as MEASUREMENTS;
+    the live config keeps its own approval gate.
+  - The $3.25M figure is a forecast OUTPUT and is never an input to sizing,
+    tuning, martingale/doubling, wider bands or looser limits.
+  - A risk-cap, sizing-bound or LLM-consensus change still needs a
+    different-identity review even in the dry path; self-review never covers
+    those. Money-path diffs need exact-diff review plus an Orchestrator approval
+    binding diff sha256, base HEAD, test evidence and expiry.
+  - No safety gate is a knob: the kill switch, the daily loss lockout, the
+    exposure caps and their tests are out of scope entirely.
 
-RESEARCH CADENCE: 12 searches per research round, sequential, spread across every available
-tool with failover on failure. Each finding lands a change, a documented rejection with its
-flip condition, a consolidation commit, or a new named signal.
+PROCESS DISCIPLINE, unchanged: lane floor MIN 3 MAX 3 concurrent subagents with a
+finished lane re-tasked the same turn and an idle slot on an unfixed named
+signal treated as a loop failure; one recorded retry on a transient cause before
+diagnosing. Verify before believing - re-read the system rather than adopting a
+lane's report. Twelve sequential searches per research round with failover
+across tools, each finding landing a change, a documented rejection with its
+flip condition, a consolidation commit, or a new named signal. Store actionable
+findings in MemPalace every round. Disk: df every wake; below 2.0 GiB free or
+above 90% used is a failing signal; reclaim only verified-superseded data with
+compress-verify-prune, never delete on trust. The ledger
+(task-reports/TASK_LEDGER.MD) wins over the queue when they disagree.
 
-DISKSPACE MANAGEMENT IS AN ORCHESTRATOR ROLE: run df -h / every wake. Free <2.0 GiB OR usage
->90% is a FAILING signal and that wake's work is the disk, not the queue. Reclaim only
-VERIFIED-SUPERSEDED data with compress-verify-prune; never delete on trust. Terabox is the
-default home for inactive files; the local copy is pruned only after the archive copy is
-confirmed.
-
-MEMORY (binding, every round): store actionable research information in all relevant MemPalace
-locations - drawers, wings, rooms, tunnels and hallways - using all relevant MemPalace MCP and
-CLI tools. Agents read and write MemPalace WITHOUT PROMPTING.
-
-CURRENT GATE STATE (see AGENTS.md/TASK_LEDGER.MD and the v17 register):
-- Latest full suite: 1673 passed, 3 skipped in 226.27s on the e692c94 worktree (2026-11-22).
-- v17 register table is the authority: T17-06 parity/config-hash OPEN, T17-07 synthetic removal
-  OPEN, T17-08 NO-only edge OPEN, T17-50 protocol alignment incomplete.
-- Published this session: 41ddf42 (patch-completeness gate, S-53), a168012 (VETO reads repo q),
-  f0fc4de (fixture-ledger guard), b31b4d1 (--write-and-advance), dce4e61 (S-42 funnel identity),
-  caef7ed (autonomy grant + readiness docs), 9533c9a (S-44 jobs line), 3769770 (Alist/rclone
-  removal + Supabase doc purge), 1b937f8 (S-46 zero-slug stream), plus S-51 (100b4f6) and the
-  continuity monitor's 1886ee0/799c15d.
-=== UPDATE 2026-12-09 (research round 12 integrated; the goal TOOL's objective field is unusable
-from this session, so this file remains the objective's authority - see the note at the end) ===
-
-RESEARCH CADENCE CONFIRMED AND SHARPENED: 12 searches per round, sequential, spread across every
-available tool, with failover on a blocked call to a DIFFERENT tool for the SAME query. Measured on
-this round: Arctic Shift blocked once with its exact error (422, "Maybe slow down a bit") and the
-same query succeeded on TinyFish. A blocked tool is recorded with its error and the round continues.
-
-EVERY ROUND MUST STORE ITS ACTIONABLE INFORMATION IN ALL RELEVANT MEMPALACE LOCATIONS - drawers,
-wings, rooms, tunnels and hallways - using all relevant MemPalace MCP and CLI tools: artifact put for
-evidence and reports, kg add for new single-valued facts, kg supersede when a fact is replaced,
-kg invalidate when it ends without replacement, logstream append for coordination, and a logstream
-status event per round. Search the palace BEFORE answering about past work and quote what is stored
-verbatim. This is not optional and it is not delegated: the Orchestrator files every round itself.
-
-GATE STATE AS RE-DERIVED THIS ROUND (the ledger wins over the queue's head):
-- Closed: BE's zstd-27 standby-twin defect (a0b28b0, PID-liveness lock validation, 124 tests); BF's
-  poly guesswork-slug 404s with the Orchestrator's fail-open amendment (3c66bec, 30 tests, money-path
-  approval record); the twelve-search research round's four method citations; the i-have-adhd global
-  skill and command install.
-- Open and ranked: S-48 (n8n's direct-DB repair silently reverts at the next restart unless
-  activeVersionId was aligned - the highest-value open item); S-49 (the full gate fails on
-  environment, 36F/44E, with a published harness fix); S-50 (the resume-watch automation is addressed
-  to a dead subagent session and carries a stale top signal); S-51 (the restored recorder unit files
-  live in /etc and their survival across a wipe is unproven); the consolidation backlog (255 WANTED /
-  477 OBSOLETE / 1 UNKNOWN, tests group first with the 8 untracked test files preserved).
-- The v17 register table remains the gate authority: T17-06 parity and config-hash OPEN, T17-07
-  synthetic removal OPEN, T17-08 NO-only edge OPEN, T17-50 protocol alignment incomplete.
-
-MEASURED CONSTRAINT ADDED THIS ROUND: n8n's workflow_entity carries versionId AND activeVersionId
-(a foreign key into workflow_history), and issue #35558 documents that an active workflow whose
-activeVersionId is not aligned is re-activated from the STALE snapshot on the next restart. Any
-n8n repair made by a direct database write must align both columns in the same statement or it is a
-ticking revert.
-
-=== THE GOAL-TOOL OBJECTIVE FIELD: THE ONE-CHARACTER COLLAPSE WAS TRANSIENT, AND IT IS NOW FILLED ===
-
-THE HISTORY, because the workaround was recorded as permanent and that turned out to be wrong. For many
-turns every update_goal_objective and replace_goal parameter emitted from this session arrived as a SINGLE
-CHARACTER - a literal "G", then a literal "Z" - while the SAME long text emitted correctly through the shell,
-the write tool and the subagent prompt field. The harness was not truncating: what I emitted WAS one
-character. The conclusion recorded at the time, and it was reasonable, was that the fault was in my emission
-of that particular parameter and that the objective could not be restored from this session at all.
-
-IT WAS RESTORED, on a later attempt, with the full current objective - both completion conditions, the hard
-boundaries, the authority files, the lane floor and its model route, the research cadence, the MemPalace
-directive, the disk role, the money-path approval rule, the verify-before-believing rule and the current open
-items. The goal object is no longer a placeholder, and the continuation prompt's <untrusted_objective>
-field now carries the real objective instead of one letter.
-
-THE CORRECTED WORKAROUND, which is what a future session should actually do:
-(a) the objective lives in THREE places - the goal object, THIS file, and the ledger - and any of them may
-    be authoritative; when they disagree the ledger wins over the queue, and this file wins over the
-    continuation prompt's objective field;
-(b) if a goal-tool parameter collapses again, DO NOT burn turns re-emitting it: write the text to this file
-    (the shell and write tools carry long text reliably), continue the goal work, and retry the tool in a
-    LATER TURN BOUNDARY - which is when it succeeded this time. The collapse was tied to my state within a
-    turn, not to the tool or the harness;
-(c) never treat a one-character objective as the goal, and never let it stop the work - this session's
-    objective file and ledger kept the run going through the entire failure.
+NOTE ON THE GOAL OBJECT: the OpenCode goal object's objective field truncated to
+a single character on every emission attempt this turn (the same fault recorded
+in the 2026-12-07 session). The goal tool's record is therefore "T"; THIS FILE
+is the authoritative objective until the field can be filled, and the goal's own
+text names this file as its authority.

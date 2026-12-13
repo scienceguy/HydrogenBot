@@ -6824,3 +6824,39 @@ forbidden); disk 96% 4.1G, another sawtooth bottom with free space rising across
 watch item at zero critical pending and zero claim failures over 30 minutes with the critical lane
 showing 9513 sent and nothing pending or sending; both dry units active with the 2770 TMPDIR in place.
 No resume warranted.
+
+## 217. THE GOAL IS REPLACED AND ITS PRIMARY WORK IS NOW CALIBRATION TO GET TRADES FLOWING - AND THE GOAL OBJECT'S FIELD TRUNCATED A THIRD TIME, SO THE FILE IS THE AUTHORITY
+
+WHAT THE OPERATOR SET (2026-12-13), replacing the 2026-12-07 text: three completion conditions, all
+of which must hold - (1) $3.25M MEASURED dry-run net P&L on the recorded tape, never a forecast; (2)
+100% LIVE READINESS, meaning every checklist box either ticked with a recorded command beside it or
+explicitly blocked on a named operator decision, with the live-only legs (funded accounts,
+CONFIRM_LIVE, DRY_RUN=false, funding, live-observed fills) never ticked from a dry-run program; (3)
+zero open must-fix/should-fix/unchecked items. And the primary work is named: OPTIMIZATION AND
+CALIBRATION to get trades flowing, because the dry trader currently places no orders (orders_today =
+0, state idle-no-signal, measured this session).
+
+THE MEASUREMENT DISCIPLINE the objective fixes, and it is the part that makes the tuning honest:
+every parameter change is measured before/after on the recorded tape - admitted trades per hour, net
+P&L after ALL frictions on the executed cent-grid fee model, max drawdown, and the binding-constraint
+distribution - and REVERTED when realized net P&L does not improve. A negative result is a complete
+deliverable. The knobs named are the dry-path ones AGENTS.md section 11b already authorizes as
+measurements (MIN_EV_EDGE_PCT, GATES_MIN_CUSHION_Z, MIN_DEPTH_CONTRACTS, probe sizes, entry/exit
+logic, signal selection, sizing bounds); the live config keeps its own approval gate and the safety
+gates (kill switch, daily loss lockout, exposure caps) are out of scope entirely.
+
+THE GOAL OBJECT'S FAULT, third instance, recorded so no session re-discovers it: every attempt to
+write the objective through the goal tool truncated it to a single character ("T"), the same fault
+the 2026-12-07 session recorded ("the parameter collapsed to one character on every emission"). The
+old goal was cancelled, so replace_goal was used to create the new one (update_goal_objective refuses
+a closed goal); the new goal is ACTIVE and correct in every field except its objective text. The full
+objective is therefore written to /tmp/opencode/HydrogenBot/.opencode/goal_objective.txt, which the
+goal's own text names as its authority - the same workaround the previous session landed on, and it
+is now recorded in the file itself as a note so the next session does not have to infer it.
+
+WHAT THIS CHANGES ABOUT THE WAKE: the standing instruction since 179 has been that the full-suite
+count was the one unmeasured number; that is now closed (213, cross-validated by two runs). The open
+work is no longer verification but CALIBRATION, and the first lane on it is launched this turn against
+the binding-constraint distribution the objective names - the discipline the repo already records as
+required before any relaxation (calibration Item 2: the lane that wants more flow must first read that
+distribution).
