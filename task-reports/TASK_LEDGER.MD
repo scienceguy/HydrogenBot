@@ -7661,3 +7661,54 @@ ONE FURTHER CHECK ON THE MECHANISM: `gates.py:985` returns allowed=True for woul
 so the shadow era really did permit entries; the enforced era does not. The 1,019 rows are therefore a mixture
 of two policies, and any future replay must stratify by `decision` BEFORE it computes a mean. The single-gate
 table above does exactly that, which is why it is the number adopted here.
+
+## 232. RESEARCH ROUND: THE 15-MINUTE CRYPTO FAVOURITE BIAS IS MEASURED AND NOT HARVESTABLE AT THIS LATENCY, AND OUR OWN TAPE AGREES
+
+TWO SEARCHES, SEQUENTIAL, WITH FAILOVER (tavily returned an empty result set for both queries; each query was
+re-run on a DIFFERENT tool, parallel-search, rather than retried identically):
+1. "Kalshi maker order fill rate queue position one cent spread binary market adverse selection"
+2. "short-horizon crypto binary option calibration favourite-longshot bias 15 minute markets"
+
+FINDING 1 - THE PAPER THAT IS OUR EXACT STRATEGY, AND ITS RESULT IS ZERO.
+"A Real Bias You Cannot Harvest: Favourite-Longshot Pricing in 15-Minute Cryptocurrency Binaries" (Jackson
+Lamoureux, github.com/lamouro/kalshi-research, papers/02-crypto-15min/main.tex). Abstract, quoted: four
+independent systems traded Kalshi 15-minute crypto binaries over five months, three with real money; "486
+settled real-money trades returning $6.39, with every book's day-clustered confidence interval straddling
+zero". The paper's own framing: the favourite-longshot bias is present at the mid, statistically strong, and
+not harvestable. The reason it gives is microstructural, not statistical, which is the part that matters to us.
+WHY THIS IS DIRECTLY RELEVANT AND NOT JUST INTERESTING: our band (buy the 70-85c favourite, hold to expiry) is
+the same trade the paper's four systems made. Their pooled +$6.39 on 486 trades over five months is a
+zero-edge result after costs. Our tape reproduces it: taker at ask is -2.024c/contract on 15,102 windows, and
+the enforced-era candidates the gates blocked average -14.71c (n=105). Three independent measurements, one
+conclusion: the edge the band is trying to capture is consumed before we can reach it.
+
+FINDING 2 - THE MAKER PATH, MEASURED ON KALSHI BY SOMEONE ELSE, ALSO DOES NOT PAY.
+"kalshi-rfq-market-maker-volume-optimizer" (github.com/pranay123-stack, paper sports RFQ on real Kalshi data,
+977 tests). Its headline table, quoted: flow the maker WON scored -0.0155 (price minus real payout), flow the
+maker PASSED scored +0.0048, "selection cost -0.0204 / contract". Its strategy table shows realized edge
+falling as fill rate rises: passive fill 5.38 pct realized edge +0.0010 (essentially zero), balanced fill 15.6
+pct realized -0.0180, aggressive fill 7.67 pct realized -0.0416. Its plain conclusion: "a one-cent spread,
+minus Kalshi's real maker fee, leaves roughly a twentieth of a cent of theoretical" edge - and that is before
+adverse selection. This is the same structural fact Iota is measuring from our side: on 1c books, bid+1 == ask,
+so a maker cannot improve without crossing, and when it does fill it fills on the side that is about to lose.
+
+THE HONEST SYNTHESIS, stated as a decision rather than a citation: TWO independent external studies and our
+own three measurements all say the same thing - the bias exists, and it is not harvestable by buying
+favourites at the ask or by resting at the touch on a one-tick book. That is a DOCUMENTED REJECTION with its
+flip condition, not a reason to stop: the remaining untested lever is a maker fill model that reproduces the
+loser/winner asymmetry (our own rule: a model that fills 98-100 pct of everything is a price-touch model, not
+a queue model), and the only population where we have measured a positive number is the shadow-era candidate
+stream at +4.75c/row - which Kappa is now testing for duplication bias. If Kappa shows that +4.75c survives
+de-duplication with a CI excluding zero, the question changes from "can the band be tuned" to "what selected
+that population", because it is the one measured positive in the whole record.
+
+A WEIGHTING CORRECTION OWED TO ENTRY 228, recorded because I made the claim and the arithmetic is ambiguous:
+- The "model q understates wins by 19.1 points" figure compared the MEAN q (0.682, unweighted across 69
+  tickers) with the ORDER-weighted win rate (0.873). That is not a like-for-like pair.
+- The contract-weighted arithmetic on the same 118 settled orders: stake $165.19, payouts $171.00, so the
+  contract-weighted payout rate is 0.9293 against a price-weighted entry of 0.8978, i.e. +3.2c gross per
+  contract before the 0.26c fee, +2.8c net. By orders it is 0.873 against 0.898, i.e. negative. Both are true;
+  the money follows contracts, so the per-contract figure is the one that describes the settled subset.
+- The statement that survives both weightings is the gate2 one, which IS price-matched: mean q 0.6967 against
+  mean ask 77.36c on the same 404 rows, q - ask = -7.68c. That is the number the gate actually computes with,
+  and it is the one to quote.
