@@ -7401,3 +7401,48 @@ WHAT IS ESTABLISHED AND WHAT IS NOT:
 - NOT ESTABLISHED: that relaxing gate3 improves P&L. The objective names GATES_MIN_CUSHION_Z as a knob to
   tune in dry-run, and the tuning must be justified by realized P&L on the recorded tape, not by the
   appeal of flow.
+
+## 227. THE EXIT PATH IS NOT THE LOSS CENTER - HOLDING THE 23 EXITED POSITIONS WOULD HAVE LOST MORE - AND THE STRATEGY'S REAL SHAPE IS 118 SMALL WINS AGAINST 23 LARGER LOSSES
+
+THE HYPOTHESIS THIS ENTRY TESTS, stated so its refutation is meaningful: the dry P&L is -$2.0428 while the
+settlement component is +$5.1772, so -$7.22 of loss must sit in the 23 exit events. The obvious inference -
+"the exit rule is destroying value, hold to expiry and the account is positive" - is exactly what the
+practitioner research from round 12 claimed, and it is WRONG on our own data.
+
+THE MEASUREMENT (local DB + 23 public settlement lookups, no key):
+- pnl_ledger, grouped by key prefix: 118 rows keyed `settle:` sum +$5.1772; 23 rows keyed `exit:` sum
+  -$7.22; total -$2.0428. Every one of the 141 orders matches an exit or a settle; nothing is unexplained.
+- For each of the 23 exited tickers, the public market record gives expiration_value and floor_strike, so
+  the winner is decidable by the contract rule (YES wins iff expiration_value >= floor_strike). One request
+  per ticker, sequential, cached.
+- Result: HOLDING those same 23 positions to expiry would have returned -$10.023, not -$7.22. The exit rule
+  IMPROVED the outcome by +$2.80 on the exited subset. Only 4 of the 23 held positions would have won.
+- This is not a defence of the exit rule in general: the exited subset is selected for losing positions, so
+  its win rate is not the strategy's. It does refute the specific claim that the exits are the loss center.
+
+THE STRATEGY'S ACTUAL SHAPE, now measured rather than inferred:
+- 118 settled positions: +$5.1772 total, +4.4c per position.
+- 23 exited positions: -$7.22 total, -31.4c per position.
+- That is the classic negative-expectancy profile the research predicted: many small wins, fewer larger
+  losses, and the losses outweigh the wins. A 74 pct win rate at 74c average entry is worth ~0 before fees.
+- The executions are consistent with that: 66 YES buys avg 81.5c (max 84c, so the YES entries respected the
+  band), 75 NO buys avg 92.2c of which 49 on 2026-12-08 at 94.7c (a separate path, lane E is identifying it).
+
+WHY THIS ENTRY MATTERS FOR THE GOAL: it kills the cheapest hoped-for fix. Turning off the exit path would
+have made the last five days' P&L WORSE, not better, and the research claim that motivated it does not
+transfer to this rule. The remaining measured candidates for improvement are the ones with evidence rather
+than appeal: gate3's unreachable floor (entry 226), the unreachable combination it creates, and the fact
+that the model's q sits below the market's ask at the band. None of them is fixed by deleting the exits.
+
+TWO FURTHER MEASURED FACTS ABOUT THE DATA PLANE, because they limit every replay:
+- settlement_data, bbo_snapshots and orderbook_snapshots are EMPTY in the dry DB (0 rows each). There is no
+  local outcome table and no local book history for any of the 618 gate-evaluated tickers. Every
+  counterfactual must fetch settled markets from the public API, and no historical spread analysis is
+  possible from the recording as it stands - the tables exist and nothing writes them.
+- spot_ticks has 21 rows total. The data plane is recording almost nothing that a later analysis needs,
+  which is why the gates-log fields are the only usable evidence we have.
+
+CORRECTION TO THE LANE-D BRIEF: it was told to join settlement_data; that table is empty. It has been
+re-tasked to fetch outcomes from the public API instead (verified working on 23 tickers), cache them, and
+replay the gate scenarios against real settlements. No conclusion about gate relaxation can be drawn until
+that replay exists.

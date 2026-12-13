@@ -75,9 +75,19 @@ OPERATIONAL FACTS MEASURED 2026-12-13, each with its defect recorded:
     dcc9e61cf9ad44bb): G10 drift is open and visible on every start.
 
 DRY PAPER BASELINE (measured, the goal's real starting point): balance $97.9572,
-total P&L -$2.0428 on a $100 start (settlement +$5.1772, exit -$7.22), 141 trades,
-3346 consecutive zero-tradeable cycles. The $3.25M target is measured FROM THIS
-NEGATIVE STATE, and no forecast of it is ever an input to sizing or tuning.
+total P&L -$2.0428 on a $100 start, 141 trades, 3346 consecutive zero-tradeable
+cycles. The $3.25M target is measured FROM THIS NEGATIVE STATE, and no forecast
+of it is ever an input to sizing or tuning.
+  - The P&L shape is measured, not inferred: 118 settled positions made +$5.1772
+    (+4.4c each) and 23 exited positions lost -$7.22 (-31.4c each).
+  - HOLDING the 23 exited positions to expiry would have returned -$10.023, so
+    the exit rule CUT losses on the exited subset; it is NOT the loss center,
+    and the practitioner "hold beats exit" claim does not transfer to this rule.
+  - No order has been placed since 2026-12-08 21:40 (five days).
+  - settlement_data, bbo_snapshots and orderbook_snapshots are EMPTY and
+    spot_ticks has 21 rows: there is no local outcome or book history, so every
+    counterfactual must use the public settled-market API, and no historical
+    spread analysis is possible from the recording as it stands.
 
 NAMED LEADS FROM THE 2026-12-13 TWELVE-SEARCH ROUND (each landed only with its
 own measured before/after, and any size/strategy change keeps its
