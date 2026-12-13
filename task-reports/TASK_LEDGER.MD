@@ -7353,3 +7353,51 @@ THE GOAL'S HONEST POSITION: balance $97.9572, P&L -$2.0428, 141 trades, last ord
 candidate pipeline produced 897 in-band evaluations in nine days that the gates blocked. The next number
 that matters is the counterfactual P&L of those blocked candidates (lane D), because it decides whether
 the gates are protecting the balance or starving it.
+
+## 226. THE FLOW ROOT CAUSE, MEASURED: GATE3'S CUSHION FLOOR OF 1.80 HAS REJECTED 100 PCT OF EVERY CANDIDATE EVER RECORDED, AND ITS OWN CALIBRATION BAND IS NOT THE ENTRY BAND
+
+THE MEASUREMENT, one pass over the 1,019-row gates log (2026-12-03T10:29 to 2026-12-12T18:52), no lane:
+- 897 rows have entry_price_cents in the 70-85 ask band.
+- 448 rows are inside the 6.0-11.0 minute entry window.
+- 404 rows are BOTH in band and in window. So the band and the window do coincide routinely; the question
+  was never whether a candidate can be in both.
+- OF THOSE 404, AND OF ALL 1,018 ROWS THAT CARRY A cushion_z, ZERO have cushion_z >= 1.80. The maximum in
+  the entire recorded history is 1.21. The distribution: p50 0.45, p90 0.70, p95 0.79, p99 0.95; 8 rows
+  reach 1.00, 1 row reaches 1.20, none reaches 1.50.
+
+WHAT THAT MEANS, stated plainly: `GATES_MIN_CUSHION_Z=1.80` (config.py:455, unchanged since the imported
+snapshot) is not a tight gate. It is an UNREACHABLE one at the configured entry band. Every candidate the
+pipeline has produced in nine days fails gate3 by construction, so the layer behind it (gate2 net EV, the
+maker criteria, the order path) is never reached with a real candidate. That is why 3,350+ consecutive
+cycles log "no tradeable markets" and why no order has been placed since 2026-12-08 21:40.
+
+WHY THE THRESHOLD AND THE BAND DISAGREE, from the gate's own comment (config.py:456-460): the 1.80 value
+was calibrated on "settled 15M history, 92c-99c band, minutes 6-11", where the favourite is deep in the
+money and cushion_z is large BY CONSTRUCTION. The live entry band is 70-85c, where the market is explicitly
+uncertain and the same geometry cannot produce z near 2. A threshold measured on one population is being
+applied to a disjoint one. That is a calibration error, not a risk appetite.
+
+THE LANE CHECK (verify before believing, including my own earlier inference):
+- Lane A reported 12 of 108 observations in band, 0 in the entry window, 11 locked, and concluded "window
+  membership is the binding rejection". Its 108 observations came from one 10-minute sample taken at market
+  open, where every market is 2.3-2.7 minutes in; the 9-day log shows 404 band+window rows, so the window
+  is NOT the binding constraint. The lane's locked-book count (11 of 12 with yes_bid + 1 == yes_ask) is
+  still useful and is recorded below.
+- The locked-book fact is structural and separate: when the spread is one tick, `_maker_price` correctly
+  returns None because a passive order cannot improve the bid without crossing. On 1-tick books the maker
+  path has no valid quote at all, so even a gate-passed candidate would need the taker path or a wider book.
+
+THE HONEST READING OF THE GATES, which the counterfactual will now test: with z ~ 0.48 at entry, the GBM
+q ~ 0.68 against a 77c ask means gate2 would reject most candidates even if gate3 were removed, and that is
+consistent with our own measured -2.024c/contract taker result. So relaxing gate3 may convert a 100 pct
+rejection into a small-N flow of NEGATIVE-EV trades. That is exactly why the change is not made on the
+strength of this entry: the counterfactual replay against settlement_data (lane D) must show the realized
+hold-to-expiry P&L of the blocked candidates first, and any gate change needs the different-identity review
+that a risk-cap change requires under AGENTS.md 5a(e).
+
+WHAT IS ESTABLISHED AND WHAT IS NOT:
+- ESTABLISHED: gate3 at 1.80 rejects every recorded candidate; the value was calibrated on a band the
+  entry config never enters; no order since Dec 8; the candidate pipeline has not been starved of inputs.
+- NOT ESTABLISHED: that relaxing gate3 improves P&L. The objective names GATES_MIN_CUSHION_Z as a knob to
+  tune in dry-run, and the tuning must be justified by realized P&L on the recorded tape, not by the
+  appeal of flow.

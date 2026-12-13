@@ -44,12 +44,23 @@ turn tunes a knob that cannot matter:
      applied to the price actually paid, not the ask. That is a strategy-bound
      change: measured before/after plus different-identity review, never a
      quiet threshold edit.
-  3. DATA FRESHNESS: when candidates reached the gates, gate5 book/spot age
+  3. GATE3 IS UNREACHABLE AT THE ENTRY BAND AND IS THE REAL ROOT CAUSE OF ZERO
+     FLOW: across 1,018 recorded cushion_z values the maximum is 1.21 and ZERO
+     reach GATES_MIN_CUSHION_Z=1.80 (config.py:455; p50 0.45, p99 0.95; 8 rows
+     reach 1.00, none reaches 1.50). 404 candidates were both in the 70-85 band
+     AND inside the 6.0-11.0 window, so inputs were never the problem. The
+     threshold was calibrated on the 92-99c band (its own comment at
+     config.py:456-460 says so), a population the entry band never occupies.
+     That is a calibration error, not risk appetite. The fix must be MEASURED:
+     counterfactual hold-to-expiry P&L of the blocked candidates on the recorded
+     tape, and a different-identity review because it moves a risk cap.
+  4. DATA FRESHNESS is the next constraint behind gate3: gate5 book/spot age
      carried 48.6 pct of reasons; spot age p50 7.04s against the 1.0s line.
-  4. THE ECONOMIC GATES: net EV 26.6 pct, cushion z 24.8 pct of rejections.
-  5. THE MARKET REGIME: 88.0 pct of recorded candidates were priced 70-85c and
-     most live markets were not, so quiet periods are partly a regime. Band
-     widening is NOT justified by any measured source.
+  5. THE BOOK IS OFTEN ONE TICK WIDE: 11 of 12 band observations in a 10-minute
+     sample were locked (yes_bid + 1 == yes_ask), where _maker_price correctly
+     returns None, so the maker path has no valid quote on such books.
+  6. THE MARKET REGIME still matters: 88.0 pct of recorded candidates were
+     priced 70-85c, and band widening is NOT justified by any measured source.
 
 OPERATIONAL FACTS MEASURED 2026-12-13, each with its defect recorded:
   - The dry unit is pinned to LOG_LEVEL=INFO by the drop-in
