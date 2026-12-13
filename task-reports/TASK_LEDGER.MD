@@ -7954,3 +7954,12 @@ TeraBox archive will be claimed unless the archive path is verified to exist.
 - Lane CE (manifest recovery): the exporter manifest went missing after 6 ships; the ships are evidenced by the run log and one Terabox download-back hash check, and no .zst deletions were needed because the ship script's own flow already removed them.
 
 NOTE: the last subagent spawn was emitted twice by the harness (two distinct sessionIDs for the same brief, ses_d91f63305 and ses_d91f20c2). Only the diagnostic task should proceed once; the duplicate is recorded so it is not mistaken for two lanes.
+
+## 60. LANE RESULTS INTEGRATED (2026-12-13)
+- Lane CD: 400 MB roll->compress->ship->verify->DELETE-local chain works for l2; SHIP_DELETE_LOCAL=1; 53 tests pass; disk 100%->84%.
+- Lane CB: retention now consults the exporter manifest and skips verified segments; 9 tests pass; the 14.4 GiB threshold is an early-warning guard, not a bug.
+- Lane CI: WAL checkpoint freed 3.0 MB on /var/lib/superbot/mempalace/logstream.sqlite3, zero data loss; syslog (922 MB) and duplicate embeddings blocked with reasons.
+- Lane CH: RECORDER_ROLL_MB=400 is correct (419,430,400 bytes) and the live drop-in value 300 was wrong; it is an env setting, not a code change.
+- Lane CJ: gate residual measured 33 FAILED / 3279 PASSED / 0 ERROR; class-(c) env/fixture triage enumerated.
+- Lane CE: the exporter manifest went missing after 6 ships; ships are evidenced by the run log plus one Terabox download-back hash check.
+NOTE: the last diagnostic subagent spawn was emitted twice by the harness (two distinct sessionIDs for one brief). Recorded so it is not mistaken for two lanes.
