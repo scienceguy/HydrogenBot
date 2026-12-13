@@ -7963,3 +7963,6 @@ NOTE: the last subagent spawn was emitted twice by the harness (two distinct ses
 - Lane CJ: gate residual measured 33 FAILED / 3279 PASSED / 0 ERROR; class-(c) env/fixture triage enumerated.
 - Lane CE: the exporter manifest went missing after 6 ships; ships are evidenced by the run log plus one Terabox download-back hash check.
 NOTE: the last diagnostic subagent spawn was emitted twice by the harness (two distinct sessionIDs for one brief). Recorded so it is not mistaken for two lanes.
+
+## 61. WAKE NO-OP EVIDENCE (2026-12-17)
+HEAD cf268c55, lanes 3/3 (CK diagnostic, CL gate failures, continuity). Disk 85% used / 15G free. Integrated and consolidated lanes CD/CB/CI/CJ/CH/CE. Top open signal as re-derived: the remaining gate failures (class-(c) environment/fixture) and the DEGRADED-function diagnostic. No resume warranted this wake.
