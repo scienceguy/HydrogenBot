@@ -7275,3 +7275,81 @@ quote over the recorded gates log plus a fresh live sample, reporting admitted c
 rule and the realized outcome of the historical band admissions. Two lanes are running that measurement
 now (book quality on the live book; fair value versus price using gbm.py). No gate threshold is touched
 until those numbers exist.
+
+## 225. THE UNCOMFORTABLE MEASUREMENT: THE DRY TRADER HAS NOT PLACED AN ORDER SINCE 2026-12-08 21:40, `own_price_cents` IS A COPY OF `entry_price_cents`, AND THREE LANE CLAIMS DID NOT SURVIVE DIRECT READS
+
+THE ORDER HISTORY, read directly from the dry DB (no lane report):
+- orders: 141 rows, ALL action='buy', spanning 2026-12-05T23:49:07 to 2026-12-08T21:40:23. Nothing after
+  that instant - FIVE DAYS with zero orders.
+- 66 YES buys, avg 81.5c, max 84c (inside the 70-85 band, consistent).
+- 75 NO buys, avg 92.2c, and ALL 49 of the >=90c rows are on 2026-12-08 (avg 94.7c). A NO buy at 92c is a
+  YES buy at 8c, so those entries did not come from the 70-85 YES band. Their attribution is a named open
+  question (lane E is tracing the code path), and until it is answered no statement about "the band's
+  realized P&L" may include them.
+- pending_send: 49 confirmed, 3 pending, newest 2026-12-08 21:40, all venue='kalshi' mode='dry'. No PAUSE
+  file exists, control_state and control_inbox are empty, so the stop is not a pause switch.
+- Settlement P&L splits cleanly by side: YES +$4.17 on 54 filled orders, NO +$1.0072 on 64 filled orders =
+  +$5.1772, which is the settlement component already recorded. The -$7.22 "exit" component is separate
+  (pnl_ledger) and the net -$2.0428 stands.
+
+A FIELD THAT CANNOT ANSWER THE QUESTION IT LOOKS LIKE IT ANSWERS: gates.py:778 assigns
+`metrics["own_price_cents"] = own_price` where the immediately preceding line is
+`own_price = entry_price_cents`. The two fields are the same number by construction. A cross-tabulation of
+them (897 in-band asks and "896 of them also in-band on the own quote") is therefore a TAUTOLOGY, not
+evidence, and this entry records that so no future reader repeats it. The recorded data can NOT decide
+whether the band should key on the ask or on a maker's bid+1, because the maker quote was never recorded.
+The smallest additional recording needed is the own-side BID (or the spread) per candidate - a field, not
+a behaviour change.
+
+THREE LANE CLAIMS, CHECKED AGAINST THE DATA (the "verify before you believe" rule, applied to lanes and to
+this Orchestrator's own inference):
+1. "46.1 pct of the 141 executed trades entered outside the 70-85 band" - TRUE AS A COUNT, FALSE AS A
+   CLAIM ABOUT THE BAND. The rows outside the band are the NO-side Dec 8 entries (NO 90-97c = YES 3-10c);
+   no YES entry exceeds 84c. The band governed the YES entries exactly as configured.
+2. "The gates log does not record a bid, so the two rules cannot be compared" - HALF RIGHT. A bid is
+   missing, but `own_price_cents` exists and was misread: it is a copy of the entry price, not a separate
+   quote.
+3. "4 of 9 markets show a positive model edge, XRP +12.36c at bid+1" - NOT EVIDENCE OF AN EDGE. The probe
+   ran at minutes_in=0 with spot within a few cents of the strike, where a zero-drift GBM returns q~0.49
+   and cushion_z~0 BY CONSTRUCTION, and it applied standard taker/maker fees even though the measured
+   KXBTC15M/KXETH15M maker fee is zero. The +12c is the model disagreeing with a market that is pricing
+   the 60-second BRTI average and the drift the model sets to zero. Recorded as a probe-shape result only;
+   no trading conclusion is drawn from it.
+
+WHAT THE RECORDED CANDIDATE SET ACTUALLY SHOWS: 1,019 gate evaluations between 2026-12-03T10:29 and
+2026-12-12T18:52, with 897 in the 70-85 ask band and 100 of those reaching a real decision='block' (the
+rest are shadow_mode='would_block'). So the gate layer DID see in-band candidates across five days and
+blocked every one; the reasons are the known mix (gate5 freshness, gate2 net EV, gate3 cushion). The
+counterfactual - what those 100 blocked candidates would have earned held to expiry - is being measured
+against settlement_data now (lane D), and it is the only number that can justify relaxing any of them.
+
+DISK: A FAILING SIGNAL ADDRESSED WITH VERIFIED RECLAMATION, AND TWO LEVERS REFUSED WITH EVIDENCE.
+- Measured start: 96 pct used, 4.0 GiB free. The objective's own rule makes over 90 pct a failing signal.
+- RECLAIMED, compress-verify-prune: /tmp/test_backup.db (1.97 GB, a Dec 10 opencode DB copy whose sha256
+  8ad16d0a... differed from the live DB, so it was NOT a duplicate and was not deleted on trust). zstd -T4
+  -6 -> 336,771,926 bytes; `zstd -t` clean; decompressed sha256 8ad16d0a... IDENTICAL to the original;
+  only then was the raw removed. Result: 6.0-6.5 GiB free, 94 pct used. The .zst sha256 is 30c5e7aa...
+- REFUSED, with the measurement that forbids it: /opt/superbot is 22.1 GB and AGENTS.md calls it FOREGONE,
+  but 13 live processes execute from it and 27 processes have a cwd inside it, including
+  /opt/superbot/.venv/bin/python running this repo's settlement_recorder.py and the mempalace CLI
+  (/usr/local/bin/mempalace resolves into that venv). Deleting it would stop the evidence plane and the
+  palace CLI. That makes the foregone tree LOAD-BEARING: a deployment defect to fix deliberately, never a
+  disk reclaim.
+- REFUSED, because gc would destroy the snapshots: ~/.local/share/opencode/snapshot/global/62f3167d... is
+  12.6 GB of 1,180,833 LOOSE git objects with ZERO refs and no commits. Objects are referenced externally
+  by the harness, not by git refs, so `git gc --prune` would delete every snapshot. Do not run it; if this
+  space must be reclaimed it needs an explicit retention decision, not a gc.
+- LEARNED: /tmp/opencode/dbrestore2/opencode.db.verified.bak is a HARD LINK to the live
+  ~/.local/share/opencode/opencode.db (same inode 601585), so removing that path frees nothing. Recorded
+  so nobody "reclaims" it twice.
+
+CODE CHANGE, non-money-path, landed with the ledger: market_finder.py's INFO line said
+"Maker-only criteria: ask 70-85c, liq>=5, window 6.0-11.0min" while the function never reads minutes_in;
+the window is enforced in signals.py:729. The line now says "In-band brackets" and states the window is
+applied later by signals. This is the reporting defect that produced the false "flow exists" read in
+ledger 223/224; the count itself is unchanged.
+
+THE GOAL'S HONEST POSITION: balance $97.9572, P&L -$2.0428, 141 trades, last order five days ago, and the
+candidate pipeline produced 897 in-band evaluations in nine days that the gates blocked. The next number
+that matters is the counterfactual P&L of those blocked candidates (lane D), because it decides whether
+the gates are protecting the balance or starving it.

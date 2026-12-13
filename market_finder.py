@@ -461,7 +461,9 @@ def find_active_markets(client: KalshiClient, extra_band=None, target_series=Non
 
     tradable_count = len(result)
     criteria_type = "Taker criteria" if config.AGGRESSIVE_FILL else "Maker-only criteria"
-    log.info("Available markets: %d | Tradable brackets: %d (%s: ask %d-%dc, liq>=5, window %.1f-%.1fmin)",
+    # The entry window is enforced by signals.evaluate, not here; claiming it as a
+    # finder criterion overstated this count and caused a false "flow exists" read.
+    log.info("Available markets: %d | In-band brackets: %d (%s: ask %d-%dc, liq>=5; window %.1f-%.1fmin applied later by signals)",
              total_available, tradable_count, criteria_type, MIN_P, MAX_P, config.ENTRY_WINDOW_START_MIN, config.ENTRY_WINDOW_END_MIN)
     try:
         import signals
