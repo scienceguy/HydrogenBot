@@ -6965,3 +6965,41 @@ HEAD" comment is the stale half; box 175 (preview_order returns True for valid p
 as written - the call raises RuntimeError "No private key found" rather than returning False, which
 makes it an environment/credential item (the same operator-owned class as the HMAC legs), not a
 pass-or-fail check.
+
+## 220. THE ZERO-FLOW ROOT CAUSE IS NARROWED TO OUR OWN MARKET FETCH: THE VENUE HAS ONE OPEN MARKET IN EVERY TARGET SERIES WHILE THE TRADER REPORTS ZERO TRADEABLE MARKETS FOR 2,780 CYCLES
+
+THE TRADER'S OWN EVIDENCE, found in its log before the lane reported: "Alert: 2779 consecutive cycles
+with 0 tradeable markets (threshold=10)" - and the first occurrence of the run is 16:12:48 yesterday
+(19 cycles), so the universe has been empty for roughly 11.6 hours and about 2,780 cycles at 15s
+intervals. The trader is healthy otherwise: it cycles (reported_state heartbeat true, cycle 124818),
+it loads its series fee models ("Series fee models loaded: 17890 series" at 17:39 and again at 19:12
+yesterday, after my restarts), and its outbox delivers.
+
+WHAT IS RULED OUT, each with a measurement rather than an assumption:
+- NOT the venue: the public endpoint returns one OPEN market for each of the nine TARGET_SERIES right
+  now - KXBTC15M-26DEC122000 (floor_strike 47717.2, last 0.4700, closing 2026-12-13T01:00:00Z, i.e.
+  minutes away) and 1-of-1 for KXETH15M, KXSOL15M, KXXRP15M, KXDOGE15M, KXBNB15M, KXHYPE15M, KXZEC15M
+  and KXNEAR15M. Verified with status=open and limit=100 on the venue's public /markets.
+- NOT the config: TARGET_SERIES carries exactly those nine series (KXBTC15M through KXNEAR15M), and the
+  same tickers flowed through the gates historically (KXBTC15M 331, KXSOL15M 206, KXETH15M 188,
+  KXXRP15M 87 lines in the gates log), so the filter is pointed at markets that exist.
+- NOT the series metadata: 17,890 series fee models load from the venue, so the venue auth and the
+  series endpoint work from this process.
+
+WHAT REMAINS, and it is the break: the step between "series fee models loaded" and "tradeable
+markets" - the market fetch/parse for the target series, or the tradeable window filter applied to
+what it returns. The candidate sites are trader.py:273 and trader.py:4555 (both iterate
+config.TARGET_SERIES) and the fetch/parse between them. Because the venue returns markets and the
+trader sees none, the defect is a parse or a filter, not an absence of data.
+
+WHY THIS IS THE GOAL'S FIRST LEVER, recorded so the order of work is not relitigated: the
+binding-constraint distribution in 218 (gate5 48.6 pct) describes the window when candidates flowed.
+The CURRENT constraint is upstream of every gate - no markets reach the gates at all - so no gate
+calibration can produce a trade until this is fixed. The lane launched on it (the early-return
+inventory, the per-cycle reason table, and the fetch-path trace) will name the mechanism; this entry
+fixes the boundary of the search so it cannot wander into the gates.
+
+WHAT WOULD MAKE THIS ENTRY WRONG, recorded in advance: a market fetch that succeeds for the process
+but whose "tradeable" filter (minutes-left window, min depth, status handling) legitimately excludes
+the single near-expiry market per series - which would be a timing-window defect rather than a parse
+defect, and would still be ours, but a different one.
