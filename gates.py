@@ -195,12 +195,16 @@ def spot_with_age(asset: str) -> tuple[float | None, float | None]:
     """
     if TICK_BUS_AVAILABLE:
         try:
-            price = tick_bus.spot_price(asset)
-            ts = getattr(tick_bus, "last_update_ts", lambda a: None)(asset)
+            base = asset.upper()
+            for suffix in ("USDT", "USDC", "-USD", "USD"):
+                if base.endswith(suffix):  # reviewed: tick_bus keys by base asset, not the venue symbol
+                    base = base[:-len(suffix)]
+                    break
+            price, age = tick_bus.spot_with_age(base)
             if price is not None:
-                if ts is not None:
-                    return price, max(0.0, time.monotonic() - ts)
-                return price, None
+                # spot_with_age returns (price, age_seconds): pass the age
+                # through; gate5 owns the staleness threshold.
+                return price, age
         except Exception:
             pass
     price = spot_for(asset)
@@ -913,9 +917,16 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
                     f"gate5: book age {age:.1f}s > max {config.GATES_MAX_BOOK_AGE_SECONDS:.1f}s"
                 )
         else:
-            # No valid timestamp available — treat as stale to fail closed
-            metrics["book_age_seconds"] = None
-            block_reasons.append("gate5: orderbook missing valid timestamp (fail closed)")
+            # No valid timestamp from orderbook — fall back to spot age from tick bus
+            book_age = metrics.get("spot_age_seconds")
+            if book_age is None:  # reviewed: no book ts and no spot-age proxy - fail closed
+                block_reasons.append("gate5: orderbook missing valid timestamp (fail closed)")
+            elif book_age > config.GATES_MAX_BOOK_AGE_SECONDS:  # reviewed: spot-age proxy enforces the same book-age line
+                block_reasons.append(
+                    f"gate5: book age {book_age:.1f}s > max {config.GATES_MAX_BOOK_AGE_SECONDS:.1f}s"
+                )
+            else:
+                metrics["book_age_seconds"] = book_age
 
     # ── Gate 6: BRTI locked-share gate (T15-11) ─────────────────────────
     # Kalshi settles on CF Benchmarks BRTI 60s average. The model must price

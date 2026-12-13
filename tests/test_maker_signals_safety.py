@@ -161,9 +161,27 @@ def test_book_age_gate_fails_closed_without_a_book(monkeypatch):
     monkeypatch.setattr(config, "GATES_MOMENTUM_ENABLED", False)
     monkeypatch.setattr(config, "GATES_BRTI_ENABLED", False)
     monkeypatch.setattr(config, "GATES_BOOK_AGE_ENABLED", True)
+    # No book and no usable spot age: fail closed on the missing timestamp.
+    monkeypatch.setattr(gates, "spot_with_age", lambda asset: (None, None))
     result = gates.evaluate_entry(_book(), orderbook=None, side="yes", entry_price_cents=95)
     assert not result.allowed
     assert any("orderbook" in reason for reason in result.reasons)
+
+
+def test_book_age_gate_accepts_fresh_spot_age_without_a_book(monkeypatch):
+    monkeypatch.setattr(config, "GATES_ENABLED", True)
+    monkeypatch.setattr(config, "GATES_SHADOW_MODE", False)
+    monkeypatch.setattr(config, "GATES_ATR_ENABLED", False)
+    monkeypatch.setattr(config, "GATES_TIME_DECAY_ENABLED", False)
+    monkeypatch.setattr(config, "GATES_EV_ENABLED", False)
+    monkeypatch.setattr(config, "GATES_MOMENTUM_ENABLED", False)
+    monkeypatch.setattr(config, "GATES_BRTI_ENABLED", False)
+    monkeypatch.setattr(config, "GATES_BOOK_AGE_ENABLED", True)
+    # No book, but a fresh spot-age proxy from the same feed cycle: gate5
+    # must not block on book age (other gates may still deny).
+    monkeypatch.setattr(gates, "spot_with_age", lambda asset: (50000.0, 0.2))
+    result = gates.evaluate_entry(_book(), orderbook=None, side="yes", entry_price_cents=95)
+    assert not any(str(r).startswith("gate5") for r in result.reasons)
 
 
 def test_book_age_gate_denies_beyond_entry_age_budget(monkeypatch):

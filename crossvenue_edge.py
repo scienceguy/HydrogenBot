@@ -82,12 +82,11 @@ def get_spot_with_age(symbol: str, max_age_s: float = 1.5) -> tuple[Optional[flo
                 if base.endswith(suffix):
                     base = base[:-len(suffix)]
                     break
-            price, ts = tick_bus.spot_with_age(base)
+            price, age = tick_bus.spot_with_age(base)
             if price is not None:
-                age = max(0.0, time.monotonic() - ts) if ts is not None else None
-                if age is not None and age > max_age_s:
-                    return None, age
-                return price, age
+                # spot_with_age already returns (price, age_seconds); a stale
+                # tick returns (None, age) per the H6 contract, fresh passes.
+                return (None, age) if age is not None and age > max_age_s else (price, age)
         except Exception:
             pass
     price, age = binance_feed.spot_with_age(f"{symbol}USDT")
