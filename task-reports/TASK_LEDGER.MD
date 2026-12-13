@@ -7211,3 +7211,67 @@ TWO FURTHER DEFECTS MEASURED WHILE READING THE UNIT, recorded because both disto
 THE HONEST STATE OF THE GOAL AFTER THIS CORRECTION: balance $97.9572, P&L -$2.0428, 141 trades, and the
 flow path is blocked at signals.evaluate on a market the finder accepts. The WS, the band regime and
 the gates are all downstream of that one measurement now.
+
+## 224. THE PROBE ANSWERS IT: signals.evaluate DECLINES AS "LATE", THE FINDER NEVER APPLIES THE WINDOW IT ADVERTISES, AND THE BAND'S REFERENCE PRICE IS THE DEFECT THAT MATTERS
+
+THE PROBE (read-only, /tmp/opencode/probe_signal.py, no repo edit, public API only): it loads the real
+config, calls market_finder.find_active_markets(client) and then signals.evaluate() on each MAIN market,
+printing every returned signal and its reason. It needs KALSHI_KEY_FILE because KalshiClient always loads
+a signing key even for public reads; with KALSHI_KEY_FILE=$HOME/.secrets/kalshi_private.pem it runs and
+places nothing. MEASURED OUTPUT, verbatim shape:
+  bands: yes 70-85 | window 6.0-11.0 | min_liq None
+  markets returned: 1
+    KXBTC15M-26DEC122045-45 role=MAIN yb=76 ya=73 yb_l=2800 ml=2.6
+  KXBTC15M-26DEC122045-45 ask=73 bid=76 ml=2.6
+    evaluate -> 1 signals, 0 tradeable
+     yes px 73 q 0.0 trade False why Late (12.4min) (exit: Early exit zone 2.6min with weak moment...
+    _maker_price(bullish) -> None
+So the candidate the finder reports as tradeable is declined by the signal layer, and the price the
+signal layer would pay does not exist: yes_bid 76 above yes_ask 73 is a CROSSED book, and _maker_price
+returns None for crossed/locked books by design.
+
+THREE DISTINCT FACTS, each measured, and they must not be conflated:
+1. THE LATE REJECTION IS CORRECT. minutes_in 12.4 is outside the 6.0-11.0 window and signals.py:729-731
+   enforces it. This is the gate doing its job, not a defect. The literature agrees with the direction:
+   adverse selection in prediction markets widens effective spreads and concentrates as resolution
+   approaches (NBER, "Adverse Selection in Prediction Markets: Evidence from Kalshi"), so a late maker
+   quote is the most-picked-off quote in the market.
+2. THE FINDER'S "TRADABLE BRACKETS" COUNT IS AN OVERSTATEMENT. find_active_markets (market_finder.py:337)
+   admits on yes_ask or no_ask in the band and NEVER reads minutes_in, yet its INFO line prints
+   "Maker-only criteria: ask 70-85c, liq>=5, window 6.0-11.0min" (market_finder.py:465). The window is
+   applied only in signals.py. So "Tradable brackets: 1" means "one market is priced in band", not "one
+   market is tradeable", and the earlier read of that line as evidence of flow was too generous. This is
+   a REPORTING defect: the log describes criteria it did not apply.
+3. THE BAND'S REFERENCE PRICE IS THE REAL ECONOMIC DEFECT. The band qualifies the ASK (73c here) while a
+   maker order would rest at bid+1 (45c when bid is 44c, as on the 01:39 KXBNB example) - a 30c+ gap on a
+   wide book. The pricing literature says the quote should be anchored to fair value, not to the visible
+   ask: the naive "one minimum edge either side of fair" rule fails the moment the visible market is
+   wider than twice the minimum half-spread, which is exactly this book ("The Two-Anchor Quote"); and the
+   optimal market-making spread decomposes into a microstructure term plus an adverse-selection term
+   proportional to the agent's mean absolute estimation error, so calibration - not spread width - is
+   what decides profitability (Shah 2026, Digital Finance). VERDICT: the band must be applied to the
+   price we would actually pay (own-side quote / model fair value), and that change is a strategy-bound
+   change requiring its own measured before/after and different-identity review. NOT applied this turn.
+
+WHAT IS LANDED THIS TURN: nothing in the money path. The probe is the deliverable: it converts the
+question "why no trades" from an inference into a printed reason, and it rules out the WS, the band
+regime and the gates as the immediate cause - all three are downstream of a candidate set that, at the
+moment measured, contained one market, outside the window, on a crossed book.
+
+THE TWO SEARCHES THIS ROUND (the continuity check's floor, not the hourly 12-search cadence), with the
+tool and the outcome:
+- tavily (advanced): "15-minute crypto prediction market entry timing last minutes before expiry adverse
+  selection" -> botforkalshi's KXBTC15M explainer: the side that is ahead has been slightly underpriced
+  by about two-thirds of a cent at the executable price, the fee takes that edge, and entries at 90c or
+  more showed no edge. VERDICT: consistent with our own negative taker numbers; no new entry.
+- parallel-search (basic): maker quoting inside wide spreads -> "The Two-Anchor Quote" (quote relative to
+  fair value, cap the half-spread at the visible market), NBER Kalshi adverse-selection paper (wider
+  effective spreads on single-name markets, adverse selection concentrated near resolution), and the
+  Shah decomposition (spread >= 2 x phi x alpha). VERDICT: adopted as the formal basis for the reference-
+  price fix named above; recorded, not landed.
+
+NEXT MEASUREMENT, smallest complete form: a read-only comparison of band-on-ask versus band-on-own-side-
+quote over the recorded gates log plus a fresh live sample, reporting admitted count per hour under each
+rule and the realized outcome of the historical band admissions. Two lanes are running that measurement
+now (book quality on the live book; fair value versus price using gbm.py). No gate threshold is touched
+until those numbers exist.

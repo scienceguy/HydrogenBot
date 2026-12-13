@@ -24,20 +24,26 @@ does not improve. A negative result is a complete deliverable.
 THE MEASURED ORDER OF CONSTRAINTS (2026-12-13, direct reads of the running
 unit, not lane reports; item 1 CORRECTED the same day by measurement), so no
 turn tunes a knob that cannot matter:
-  1. signals.evaluate DECLINES THE CANDIDATES. With logging restored (the repo
-     .env sets LOG_LEVEL=WARNING, which had suppressed every INFO line and
-     produced a false "dead WS" diagnosis), market_finder reports
-     "Tradable brackets: 1" on a live market (KXBNB15M, ask 78c, bid 44c,
-     mid 61c, skew -11c) and the same cycle logs "No actionable trade signals";
-     the gates log gains no new line, so the rejection is inside signals.py,
-     one layer earlier than gates.py. That is the first measurement to make.
-     The WS is NOT dead: the process holds an ESTABLISHED TLS connection to
-     external-api-ws.kalshi.com and DEBUG shows live {"channel":"ticker"}
-     frames arriving.
-  2. THE BAND'S REFERENCE PRICE IS AMBIGUOUS AND MATTERS MORE THAN ITS WIDTH:
-     market_finder qualifies on the ASK (70-85c) while a maker quote rests at
-     bid+1, 33c lower on the measured example. Applying the band to the ask
-     admits markets whose own-side quote is nowhere near it.
+  1. signals.evaluate DECLINES THE CANDIDATES, AND THE PROBE SAYS WHY (ledger
+     224): on the one market the finder admitted it returns 1 signal, 0
+     tradeable, reason "Late (12.4min)" - the 6.0-11.0 window enforced at
+     signals.py:729, i.e. correct behaviour, and the NBER Kalshi adverse-
+     selection evidence says late quotes are the most picked-off ones. The
+     finder's "Tradable brackets" count is an OVERSTATEMENT: find_active_markets
+     never reads minutes_in yet its INFO line claims the window as a criterion
+     (market_finder.py:465). The WS is NOT dead (ESTABLISHED TLS to
+     external-api-ws.kalshi.com; live ticker frames at DEBUG); the earlier
+     no-reconnect reading was a LOG_LEVEL=WARNING artefact.
+  2. THE BAND'S REFERENCE PRICE IS THE DEFECT THAT MATTERS, MORE THAN ITS
+     WIDTH: market_finder qualifies the ASK (73-78c measured) while a maker
+     quote rests at bid+1 (33c+ lower on a wide book), and on one measured
+     market the book was CROSSED (yes_bid 76 > yes_ask 73) so _maker_price
+     correctly returned None. "The Two-Anchor Quote" (fair-value anchor, cap
+     the half-spread at the visible market) and Shah 2026 (optimal spread
+     >= 2*phi*alpha, i.e. calibration decides) both say the band must be
+     applied to the price actually paid, not the ask. That is a strategy-bound
+     change: measured before/after plus different-identity review, never a
+     quiet threshold edit.
   3. DATA FRESHNESS: when candidates reached the gates, gate5 book/spot age
      carried 48.6 pct of reasons; spot age p50 7.04s against the 1.0s line.
   4. THE ECONOMIC GATES: net EV 26.6 pct, cushion z 24.8 pct of rejections.
