@@ -7743,3 +7743,63 @@ credential decision) and it describes S-47 as open, while the ledger closed S-47
 have since closed or documented the gate, flow and research questions. Per the resume-watch rule the queue is
 read AFTER the ledger, the disagreement is recorded here rather than silently dropped, and no turn should be
 dispatched against the queue's head until it is re-derived.
+
+## 234. THE LAST POSITIVE NUMBER IN THE RECORD IS A DUPLICATION ARTIFACT, VERIFIED INDEPENDENTLY; AND THREE EXTERNAL SOURCES SAY THE 70-85c FAVOURITE BAND IS STRUCTURALLY UNHARVESTABLE
+
+KAPPA (lane) asked whether the 1,019 gates-log rows are independent observations. They are not: gates.py:543
+logs on a DECISION CHANGE per (ticker, side, entry_price_cents), so one market contributes up to 6 rows. Kappa
+reported 37.3 pct duplicate rows and 38.2 pct of (ticker, side) pairs with more than one row. THE ORCHESTRATOR
+RECOMPUTED IT (own script, 1,000-resample percentile bootstrap): 1,019 rows over 639 pairs, max 6 rows per pair.
+THE VERDICT CONFIRMS KAPPA AND CORRECTS ITS BREADTH:
+- all rows: n=1019, mean +2.74c, CI95 [0.13, 5.26].
+- first row per pair: n=639, mean +1.67c, CI95 [-1.47, 4.74].
+- last row per pair: n=639, mean +1.36c, CI95 [-1.64, 4.73].
+- mid-window row per pair: n=639, mean +1.35c, CI95 [-1.58, 4.31].
+So the pooled +2.74c is a duplication artifact, exactly as Kappa said; the honest pooled figure is +1.35 to +1.67c
+and NO de-duplicated rule excludes zero. ONE REFINEMENT to Kappa's wording: the shadow-era subset does not
+collapse to negative, it becomes BORDERLINE: first-row n=568 +3.37c CI [0.00, 6.58], last-row +3.08c CI
+[-0.31, 6.12], mid-window +3.05c CI [-0.35, 6.39]. The lower bound sits on zero, so the correct statement is
+"indistinguishable from zero", not "clearly positive". The enforced-era subset stays decisively negative across
+all rules: -11.9 to -12.4c, CI upper bounds all below zero (n=71). The era contrast survives de-duplication as
+a SIGN, not as a measured edge. Per-asset on the first-row set: KXSOL15M +5.26c (n=123), KXETH15M +3.32c (n=131),
+KXBTC15M +1.95c (n=183), KXXRP15M -3.75c (n=57), KXDOGE15M -8.15c (n=27). No asset clears zero with a usable
+sample once the per-asset CI is considered; the spread across assets is itself evidence of noise, not of a
+selectable asset.
+
+TWO SEARCHES THIS WAKE, SEQUENTIAL, EACH ON A DIFFERENT TOOL, BOTH SUCCEEDED:
+S1 (parallel-search) "Kalshi settled markets profitability by series favourite longshot calibration across
+categories". Findings:
+- kalshiview.com/markets/accuracy: 1,878 settled Kalshi markets, price 7 days before close vs resolution. The
+  70-80 pct band resolved Yes 55.6 pct of the time against an average price of 74.1 pct, i.e. -18.5c per
+  contract before fees on the YES side. The 80-90 pct band resolved 68.9 pct against 84.4 pct (-15.5c). The
+  only band inside sampling noise of its price was 90-100 (93.1 vs 96.4). THIS IS OUR BAND, MEASURED ACROSS A
+  DIFFERENT, MARKET-WIDE SAMPLE, AND IT LOSES THE SAME WAY OUR TAPE DOES.
+- github.com/abhaymettu/kalshi-calibration: 6,303 settled contracts priced 1 hour before close, Brier
+  reliability 0.00054, no favourite-longshot bias (logit slope 0.986, SE 0.027, p=0.605), and "what a naive
+  backtest reads as an edge is mostly the spread: the last trade sits 1.17 points above the quote midpoint".
+  The last clause is a direct methodological warning for Lambda's settled-market scan: last_price is not an ask.
+S2 (parallel-search) "prediction market maker fill simulation adverse selection winner loser asymmetry queue
+position model". Findings:
+- github.com/Tharul28/prediction-market-trading: a slow back-of-queue maker loses 0.5-2c per contract on real
+  Kalshi data; fees are about a third of that, the rest is adverse selection; no variant made money on held-out
+  games; a jump guard that pulls quotes cut the loss by two-thirds but traded a quarter as much.
+- arXiv 2610.26789: simulators built on Brownian mids, synthetic fill probabilities and synthetic
+  counterparties "understate adverse selection in ways that may result in an overestimation of performance",
+  and the venues publish only book updates, not order-level data. This is the reason a fill model cannot be
+  validated from public books alone.
+- Pablozh123/prediction-market-terminal preregistration: on the same day, the touch fill model gives
+  (-12,121, -2,413) USD while the tape model gives (+881, +5,889) USD; queue_front and queue_back land at +18
+  and +11 cents per fill against +51 for tape. THE SIGN OF MAKER PNL IS CHOSEN BY THE FILL ASSUMPTION, which is
+  the quantitative form of our own rule that a 98-100 pct fill model is a price-touch model, not a queue model.
+
+THE DOCUMENTED REJECTION NOW STANDS ON FIVE INDEPENDENT MEASUREMENTS, and it is the honest state of this
+strategy: our taker tape (-2.024c/contract, 15,102 windows), our enforced-era candidates (-11.9 to -12.4c
+de-duplicated), our pooled de-duplicated candidate set (CI includes zero), kalshiview's market-wide 7-day
+calibration (-18.5c in the 70-80 band), and the RFQ maker study's selection cost (-0.0204/contract). The
+favourite-longshot bias at 15-minute crypto horizons is real and priced out before a retail taker reaches it.
+FLIP CONDITIONS, so this is a rejection and not a mood: (i) a fill model validated against order-level
+(not book-level) data that reproduces the loser/winner asymmetry, with a measured positive expectancy after
+fees in the queue_front and queue_back variants both; (ii) a candidate source outside the 15M crypto series
+where kalshiview's own band table shows a positive band (Lambda is scanning for one now, and the abhaymettu
+finding says any apparent edge there must beat last-trade-vs-mid by 1.17 points before it is real). The band
+itself is not a flip condition any more: it is measured negative by a market-wide sample.
