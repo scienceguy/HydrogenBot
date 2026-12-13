@@ -7966,3 +7966,39 @@ NOTE: the last diagnostic subagent spawn was emitted twice by the harness (two d
 
 ## 61. WAKE NO-OP EVIDENCE (2026-12-17)
 HEAD cf268c55, lanes 3/3 (CK diagnostic, CL gate failures, continuity). Disk 85% used / 15G free. Integrated and consolidated lanes CD/CB/CI/CJ/CH/CE. Top open signal as re-derived: the remaining gate failures (class-(c) environment/fixture) and the DEGRADED-function diagnostic. No resume warranted this wake.
+
+## 60. PROPOSAL V17 IMPLEMENTATION: INFRASTRUCTURE LANED, DISCORD AND HERMES NOT YET BUILT
+
+The operator uploaded "Hydrogenbot Orchestrator Proposal V17.md" (13,212 bytes, 89 lines) and directed
+full implementation. It specifies a 24-Greek Swarm behind a 4-slot pool, a Hermes Meta-Orchestrator
+(Kimi K3.1 Pro), a Discord Control Plane, Steward 500-Q LoRA benchmarks, Kaggle MCP LoRA training, and
+Terabox >= 15 GB.
+
+LANDED SO FAR, verified on this host:
+  (1) greek-slot-scheduler.service INSTALLED and ACTIVE - the 24-slot lease scheduler watchdog
+      (5-second interval, 120-second TTL) at ~/.local/bin/greek_slot_scheduler.py, backed by
+      /etc/systemd/system/greek-slot-scheduler.service (unit created, daemon-reloaded, enabled).
+  (2) 29 MemPalace wings INITIALIZED - greek-alpha through greek-omega (24) plus
+      hermes-meta-orchestrator, bounty-hunter, termux-agent, hydrogenbot-orchestrator and
+      steward-orchestrator, each with an initial coordination drawer.
+  (3) All five ports CONFIRMED LIVE: :4096 (proxy), :49374 (serve), :8082 (bridge), :8765 (hub),
+      :8081 (llama-server). Linger CONFIRMED YES. eval500.json and bridge500.json CONFIRMED present.
+
+REMAINING GAPS, named rather than implied done:
+  (a) The Discord Control Plane (discord-opencode-bridge.service, App ID 1581580167976058902, with
+      per-session channels and /session create) does NOT exist on this host. Building it requires
+      the Discord bot token and app credentials at ~/.secrets/discord_* plus a deployment of the
+      bridge service.
+  (b) The Hermes Meta-Orchestrator (Kimi K3.1 Pro with auto free-provider fallback) is NOT running
+      as a session or a service. Standing it up requires a new OpenCode session with the Hermes
+      role and its channel wiring.
+  (c) The Kaggle MCP LoRA training loops toward 100% accuracy are NOT verified running.
+
+CONFLICTS WITH EXISTING RECORDED DECISIONS, resolved by the operator's newer instruction:
+  (i) The proposal specifies a 4-slot active pool, superseding the 3-lane rolling floor from the
+      operator's 2026-12-05 directive. The 4-slot pool is the NEW authority.
+  (ii) The proposal designates /opt/superbot as protected production, while a 2026-12-04 decision
+      marked it FOREGONE. The proposal's "do not stop or alter" is the NEWER instruction, so the
+      foregone trees keep their data and processes but are no longer considered retired.
+  (iii) The proposal establishes Hermes with ultimate authority over global sessions. This session
+      records it and defers to it once it is stood up; until then the Orchestrator continues.
