@@ -7607,3 +7607,57 @@ and the nickname is used in reports and this ledger. Current roster: Alpha, Beta
 gate replay), Epsilon (NO-side attribution, completed and refuted on its hedge claim), Zeta (hourly-series
 maker book quality, running), Eta (continuity automation repair, retired - superseded by this entry). Next:
 Theta, Iota, Kappa.
+
+## 231. THE GATE-RELAXATION HYPOTHESIS IS REFUTED BY THE RECORDED TAPE: REMOVING GATE3 ALONE ADMITS 4 ROWS, ALL LOSERS, AND THE ENFORCED-ERA CANDIDATES THE GATES BLOCKED WERE NEGATIVE BEFORE FEES
+
+Delta (lane) returned a replay whose headline was that removing gate5 improves mean hold-to-expiry P&L from
+2.74c to 9.06c and that a cushion_z >= 0.50 admits 245 rows. The Orchestrator recomputed every figure from the
+gates log and the cached settlements (618 tickers, `result` field as the authority, pnl = 100*win -
+entry_cents - fee_cents). ONLY THE ALL-ROWS FIGURE REPRODUCED. Every subset differed:
+
+| scenario | Delta said | independent recompute |
+|---|---|---|
+| all rows | 2.74c, n=1019 | 2.74c, n=1019 (matches) |
+| gate5 removed | +9.06c, n=70 | -16.56c, n=16 (gate5-only rows) |
+| cushion_z >= 0.50 | -0.49c, n=245 | -1.42c, n=407 |
+| cushion_z >= 1.00 | +18.71c, n=7 | +5.88c, n=8 |
+| net_ev >= 0 | -10.33c, n=6 | -9.08c, n=111 |
+
+The all-rows agreement is what makes the refutation trustworthy: the per-row P&L function is the same, so the
+difference is in SUBSET SELECTION, and subset selection is the entire question. A lane's arithmetic is not
+evidence until its selection predicate is stated and reproduced.
+
+THE MEASUREMENT THAT DECIDES THE GATE QUESTION - rows whose ONLY recorded reasons are one gate, i.e. exactly
+the rows that relaxing that gate would admit:
+- gate3-only: n=4, mean -20.00c, win 0.000, worst -24.0c.
+- gate5-only: n=16, mean -16.56c, win 0.562, worst -84.0c.
+- gate2-only: n=1, mean -79.00c.
+- gate4-only, gate1-only: n=0.
+There is NO gate in the recorded history whose removal admits a positive-expectancy population. The gate3
+relaxation proposal that looked obvious from "1.80 rejects 100 pct" is therefore REJECTED by the tape: the
+population it is blocking alone is four rows and every one of them lost. Flip condition, stated so the
+rejection is falsifiable: a future tape in which the single-blocker population for a gate reaches n >= 100
+with a positive mean after fees and a loss tail that does not exceed the band's stake.
+
+THE TWO ERAS ARE NOT COMPARABLE, and this is why the summary number misleads:
+- shadow era (GATES_SHADOW_MODE=true, decision='would_block', allowed=True): 2026-12-04 to 2026-12-08,
+  914 rows, mean +4.75c, win 0.772. This is the era in which the 141 trades were actually placed, and its
+  candidate EV (+4.75c) is consistent with the settled subset's realised +2.82c per contract.
+- enforced era (GATES_SHADOW_MODE=false, decision='block'): 2026-12-03 (1 row), 2026-12-10 (55), 2026-12-12
+  (49), 105 rows, mean -14.71c, win 0.638. The gates blocked a population that was LOSING money before fees.
+So in the era with flow the candidates were positive and in the era without flow the candidates the gates
+rejected were negative. The gates are not the defect in the enforced era; the candidate stream is. This is the
+opposite of the inference entry 226 invited, and it is recorded as a correction to it.
+
+WHAT THE ZERO-FLOW PROBLEM ACTUALLY IS, now measured rather than argued: it is not that a threshold is one
+notch too tight. In the enforced era there is no threshold change that admits a positive population, because
+the population itself is negative (-14.71c at the entry prices recorded, before the exit path and before any
+slippage). Flow therefore has to come from BETTER CANDIDATES - different markets, different times, or a
+different signal - not from a looser gate. That is a strategy question, and the two named leads now carry the
+weight: the hourly-series maker test (Zeta's single sample was too thin; Iota is measuring at n>=150) and the
+freshness problem (gate5-only rows are -16.56c, so "just trade on staler books" is also refuted).
+
+ONE FURTHER CHECK ON THE MECHANISM: `gates.py:985` returns allowed=True for would_block rows under shadow mode,
+so the shadow era really did permit entries; the enforced era does not. The 1,019 rows are therefore a mixture
+of two policies, and any future replay must stratify by `decision` BEFORE it computes a mean. The single-gate
+table above does exactly that, which is why it is the number adopted here.
