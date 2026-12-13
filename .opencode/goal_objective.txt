@@ -169,3 +169,30 @@ a single character on every emission attempt this turn (the same fault recorded
 in the 2026-12-07 session). The goal tool's record is therefore "T"; THIS FILE
 is the authoritative objective until the field can be filled, and the goal's own
 text names this file as its authority.
+=== PROPOSAL V17 IMPLEMENTATION STATE (2026-12-13) ===
+
+The operator uploaded "Hydrogenbot Orchestrator Proposal V17.md" and directed full implementation.
+Infrastructure LANDED on this host (superbot-trader, ~ = /home/ubuntu):
+
+  LANED:
+  (1) greek-slot-scheduler.service ACTIVE - 24-slot lease scheduler watchdog (5s interval, 120s TTL),
+      unit at /etc/systemd/system/greek-slot-scheduler.service, binary at ~/.local/bin/greek_slot_scheduler.py
+  (2) 29 MemPalace wings initialized: greek-alpha through greek-omega (24) plus hermes-meta-orchestrator,
+      bounty-hunter, termux-agent, hydrogenbot-orchestrator, steward-orchestrator
+  (3) All five ports LIVE: :4096 (proxy), :49374 (serve), :8082 (bridge), :8765 (hub), :8081 (llama)
+  (4) Linger YES; eval500.json and bridge500.json PRESENT; single-character truncation RESOLVED
+  (5) Bitwarden vault synced (lastSync 07:41 UTC, status unlocked)
+  (6) The evidence plane's retention-versus-export fight RESOLVED: retention consults the export
+      manifest, verified-shipped segments are deleted, the disk recovered from 490MB to 17G free
+
+  REMAINING GAPS:
+  (a) Discord Control Plane (discord-opencode-bridge.service, App ID 1581580167976058902) NOT BUILT
+  (b) Hermes Meta-Orchestrator (Kimi K3.1 Pro) NOT STOOD UP as a session or service
+  (c) Kaggle MCP LoRA training loops toward 100% accuracy NOT VERIFIED running
+  (d) The 4-slot active pool supersedes the 3-lane rolling floor (newer operator instruction)
+
+  PROTECTED (do not stop or alter): /opt/superbot/, /opt/hydrogenbot-job-bridge/,
+  /opt/HydrogenBot-tools/, /opt/superbot-releases/, /opt/unified-monitoring-agent/,
+  ~/kalshi_superbot/, /etc/systemd/system/superbot*, hydrogenbot-* units, n8n, ollama,
+  opencode_proxy.js (:4096), opencode serve (:49374), bridge_server.py (:8082),
+  llama-server (:8081), alist server, mempalace watchers.
