@@ -7446,3 +7446,118 @@ CORRECTION TO THE LANE-D BRIEF: it was told to join settlement_data; that table 
 re-tasked to fetch outcomes from the public API instead (verified working on 23 tickers), cache them, and
 replay the gate scenarios against real settlements. No conclusion about gate relaxation can be drawn until
 that replay exists.
+
+## 228. GATE2 CLOSES THE SAME DOOR AS GATE3, AND ON A QUANTITY THE RECORDED TAPE SHOWS IS BIASED LOW BY 19 POINTS AT THIS BAND
+
+GATE3 alone was not the whole story, and this entry measures the second lock. Over the same 404 rows that are
+BOTH in the 70-85 ask band AND inside the 6.0-11.0 minute window, read from the 1,019-row gates log:
+
+| field | mean | n |
+|---|---|---|
+| q (model probability) | 0.6967 | 403 |
+| entry_price_cents (ask) | 77.3564 | 404 |
+| q - ask/100, in cents | -7.68 | 403 |
+| net_ev | -0.0768 | 403 |
+| cushion_z | 0.5244 | 403 |
+| fee | 0.0 | 403 |
+
+Share of rows with q > ask: 0.087. Share with net_ev >= 0.005: 0.077. So even if gate3's 1.80 floor were
+removed entirely, gate2 would still reject 91.3 pct of the band+window population. The two gates are
+independent locks on the same door, and any relaxation proposal that touches only one of them is measurably
+inert. That is a fact about the code path, not a preference: 100 of the 404 rows reached decision='block',
+914 are shadow_mode='would_block' (gates.py:986-989), and the log only writes on a decision CHANGE
+(gates.py:543-546), so the 404 is a floor on candidates, not a count of cycles.
+
+THE MODEL'S q IS BIASED LOW AT THESE PRICES, measured against real settlements, not against the market:
+- 69 of the 118 settled tickers carry a gates-log row with q. Their mean q is 0.682; their realized win rate
+  is 0.873. The model understates the win probability by 19.1 points at this band.
+- LIMITATION, stated so the number is not over-read: the sample is 69 of 118. The 49 missing settled tickers
+  are the 2026-12-08 NO-side batch at 90-97c, whose entry pathway is still unattributed (Epsilon's scope),
+  so this calibration holds for the band population, not for the whole account.
+- This is the same defect class as gate3, arriving from the other side: gate3 applies a threshold calibrated
+  on the 92-99c population; gate2 applies a q produced by a zero-drift GBM that, at the band, sits ~7.7c
+  below the ask AND ~19 points below realized outcomes. config.py:456-460 already contains the remedy shape
+  (GATES_MEASURED_Q=0.9928 floors q with the measured band win rate); it is scoped to the tail band and does
+  nothing at 70-85c.
+
+THE SETTLED SUBSET'S PER-CONTRACT ECONOMICS, and why it must NOT be quoted as the strategy's edge:
+- 118 settled orders, 184 contracts, 103 wins: gross +$5.8120, fees $0.4798, net +$5.1772. That is +3.16c
+  gross, 0.26c fee, +2.82c net per contract, and the fee line empirically confirms the zero maker fee for
+  KXBTC15M/KXETH15M that AGENTS.md records from the fee schedule.
+- The settled subset is the trades that were HELD. It by construction excludes the 23 exited positions, which
+  lost -$7.22 (-31.4c per position). The account total is -$2.0428. +2.82c/contract on 184 contracts is
+  consistent with the negative account because the exits are 152 contracts' worth of opposite sign.
+- Therefore: the band's settled behaviour is positive after fees on this sample, the exit path is the
+  negative component, and holding the exited positions would have been worse still (entry 227). Both halves
+  are losses of a different shape, not one good half and one bad one.
+
+A WEAK DISCRIMINATOR, RECORDED AS A LEAD AND NOT AS A RULE: first gates-log row per ticker, settled vs exited:
+
+| group | n | mean price | mean q | mean cushion_z | mean net_ev | mean spot_age |
+|---|---|---|---|---|---|---|
+| settled (held) | 69/118 | 69.97c | 0.684 | 0.490 | -0.016 | 11.37s |
+| exited (cut) | 23/23 | 74.65c | 0.696 | 0.518 | -0.050 | 15.16s |
+
+The exited positions were entered HIGHER (74.65c vs 69.97c), on WORSE modelled EV (-0.050 vs -0.016), with a
+STALER spot (15.16s vs 11.37s). Three features point the same way, which is why it is recorded. It is NOT a
+rule: the row used is the first log line for the ticker, not necessarily the entry decision, and n=23. The
+test that would promote it is the same counterfactual replay (Delta) split by these three features.
+
+DISK, unchanged and still inside the failing band's edge: 94 pct used, 6.0 GiB free. Nothing reclaimed this
+round because nothing was proven superseded; the two refused levers from entry 225 stay refused.
+
+## 229. OPERATOR DIRECTIVE: `ALLOW_NO_BUYS=true` - IT RESOLVES A DEAD CONFIGURATION THAT PERMITTED ZERO ENTRY PATHS, INDEPENDENT OF THE GATES
+
+THE DIRECTIVE (operator, 2026-12-13): set ALLOW_NO_BUYS=True. Landed in `/tmp/opencode/HydrogenBot/.env` line
+14 with the surrounding approval comment updated to name this directive. `.env` is GITIGNORED (.gitignore:26),
+so this entry is the durable record; a fresh clone gets the old value.
+
+WHY IT MATTERED, measured by direct import rather than read from a lane report:
+- `.env:13` sets NO_ONLY=true. signals.py:79 makes NO_ONLY drop every YES signal, so YES entries were closed.
+- config.py:982 resolves ALLOW_NO_BUYS through `_default_allow_no_buys(NO_ONLY, DRY_RUN, env)`, and that
+  function returns `not no_only` when the env value is unset. With NO_ONLY=true it returned **False**, so NO
+  entries were closed as well.
+- The two together are a DEAD CONFIGURATION: every entry path was closed before any gate ran. This is why
+  "0 tradeable" survived nine days of gate analysis - it was never only a gate problem.
+- After the directive: `import config` gives ALLOW_NO_BUYS=True, NO_ONLY=True, NO band 70-85,
+  GATES_MIN_CUSHION_Z=1.8. NO-only trading is now a coherent mode. The dry unit was restarted through the
+  documented path (systemctl restart hydrogenbot-kalshi-dry.service), PID 358125, active.
+
+IT IS NECESSARY AND NOT YET SUFFICIENT - stated because the temptation is to declare the flow fixed:
+- The cycle immediately after the restart still logged "No tradeable markets. (consecutive no-tradeable
+  cycles: 219)". The finder admits nothing in the current market sample, and on the NO side the same gate3
+  floor of 1.80 applies. The measured binding constraint from entry 226 stands.
+
+TWO PIECES OF EVIDENCE THAT CHANGED THE GATE PICTURE, both read from the recorded log, neither from a lane:
+1. GATE3 HAS RAN AT TWO DIFFERENT THRESHOLDS and its reason strings carry the value:
+   `cushion_z < min 1.80` appears in 653 rows (2026-12-03 to 2026-12-12) and `cushion_z < min 0.50` in 193
+   rows (2026-12-05 to 2026-12-08) - the exact window in which all 141 trades were placed. So the trading
+   period did NOT run at the code default of 1.80; it ran at 0.50, which ~half the recorded candidates meet
+   (p50 cushion_z is 0.45). Today's effective value is 1.80 and NO env file sets it: neither
+   /etc/hydrogenbot/kalshi.env nor /etc/hydrogenbot/llm.env contains GATES_MIN_CUSHION_Z, so it comes from
+   config.py:455. The 0.50 that produced the trades is no longer configured anywhere on this host. That is
+   the single largest measured difference between the configuration that traded and the configuration that
+   does not.
+2. THE 49 NO ORDERS AT 90-97c BYPASSED THE GATE LAYER ENTIRELY. 2026-12-08 has 6 gates-log rows, four of them
+   NO-side, at 71/78/79/82c - none above 82, and none matching any of the 49 order prices (90,91,92x6,93x6,
+   94x10,95x7,96x3,97x15). `gates.py:543` writes a row per (ticker, side, price) decision change, so an order
+   at 94c produced by the gated path would leave a trace. It left none. Those 49 orders are 145.28 of the
+   184 settled contracts, i.e. they dominate the realised P&L, and their provenance is still unidentified.
+   - Epsilon's hedge-path attribution is REFUTED: the hedge band is HEDGE_MIN/MAX_NO_ENTRY_CENTS=82/88
+     (config.py:773-774), it enforces that band at signals.py:886, and a maker buy in it cannot be a 94c limit.
+     Epsilon also reported ALLOW_NO_BUYS=True and NO_ONLY=False; the direct import shows the opposite, which
+     is exactly the "verify before you believe" failure the runbook warns about.
+   - The closest surviving lead is the FOREGONE tree: /opt/superbot/.env sets MIN_NO_ENTRY_CENTS=95 and
+     MAX_NO_ENTRY_CENTS=99, and the installed unit file is dated 2026-12-10 02:36, AFTER the trades. That is
+     consistent with the unit having run that tree's trader and config on Dec 8, but 90-94c is outside 95-99,
+     so the lead is recorded as a lead, not a conclusion. The test that would settle it is the ExecStart the
+     unit carried on Dec 8, which is not in journald's default retention.
+
+WHAT THIS MEANS FOR THE NEXT MEASUREMENT, plainly: the gate3 threshold is the one number that distinguishes
+the era that traded from the era that does not, it was changed by something no longer present on the host, and
+it is now 3.6x the value the trading period used. Any proposal to restore flow must therefore be expressed as
+a measured comparison of 0.50 vs 1.80 on the recorded tape - admitted count, realised hold-to-expiry P&L after
+fees, worst single loss - and it still needs the different-identity review a risk-cap change requires. The
+directive above changes permissions, not thresholds, and the thresholds stay closed until that evidence exists.
+
+DISK: 94 pct used, 6.0 GiB free, unchanged this round.
