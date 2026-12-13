@@ -22,21 +22,40 @@ binding-constraint distribution), and REVERT any change whose realized net P&L
 does not improve. A negative result is a complete deliverable.
 
 THE MEASURED ORDER OF CONSTRAINTS (2026-12-13, direct reads of the running
-unit, not lane reports), so no turn tunes a knob that cannot matter:
-  1. THE WS TICKER FEED IS DEAD. "Kalshi WebSocket connected" last appears at
-     17:44:09; "Stopping ... stopped" at 19:00:54/19:01:04; three systemd
-     restarts since (19:43:40, 19:51:51, 19:57:14) logged no reconnect, and every
-     cycle logs "Stability check: only 0.0min history". Without the feed the
-     stability history never accumulates and the maker criteria reject on
-     staleness before economics are reached. FIRST LEVER: the feed, including a
-     RESTART PATH for a WS that dies mid-run (the current code has none, so the
-     unit depends on an external restart).
-  2. DATA FRESHNESS: with candidates flowing, gate5 book/spot age carried 48.6
-     pct of gate reasons; spot age p50 7.04s against the 1.0s no-trade line.
-  3. THE ECONOMIC GATES: net EV 26.6 pct, cushion z 24.8 pct of rejections.
-  4. THE BAND: 88.0 pct of the 1,019 recorded candidates were priced 70-85c, and
-     zero of nine live markets were, so the current quiet is also a market
-     regime. Band widening is NOT justified by any measured source.
+unit, not lane reports; item 1 CORRECTED the same day by measurement), so no
+turn tunes a knob that cannot matter:
+  1. signals.evaluate DECLINES THE CANDIDATES. With logging restored (the repo
+     .env sets LOG_LEVEL=WARNING, which had suppressed every INFO line and
+     produced a false "dead WS" diagnosis), market_finder reports
+     "Tradable brackets: 1" on a live market (KXBNB15M, ask 78c, bid 44c,
+     mid 61c, skew -11c) and the same cycle logs "No actionable trade signals";
+     the gates log gains no new line, so the rejection is inside signals.py,
+     one layer earlier than gates.py. That is the first measurement to make.
+     The WS is NOT dead: the process holds an ESTABLISHED TLS connection to
+     external-api-ws.kalshi.com and DEBUG shows live {"channel":"ticker"}
+     frames arriving.
+  2. THE BAND'S REFERENCE PRICE IS AMBIGUOUS AND MATTERS MORE THAN ITS WIDTH:
+     market_finder qualifies on the ASK (70-85c) while a maker quote rests at
+     bid+1, 33c lower on the measured example. Applying the band to the ask
+     admits markets whose own-side quote is nowhere near it.
+  3. DATA FRESHNESS: when candidates reached the gates, gate5 book/spot age
+     carried 48.6 pct of reasons; spot age p50 7.04s against the 1.0s line.
+  4. THE ECONOMIC GATES: net EV 26.6 pct, cushion z 24.8 pct of rejections.
+  5. THE MARKET REGIME: 88.0 pct of recorded candidates were priced 70-85c and
+     most live markets were not, so quiet periods are partly a regime. Band
+     widening is NOT justified by any measured source.
+
+OPERATIONAL FACTS MEASURED 2026-12-13, each with its defect recorded:
+  - The dry unit is pinned to LOG_LEVEL=INFO by the drop-in
+    /etc/systemd/system/hydrogenbot-kalshi-dry.service.d/log-level.conf.
+    DEBUG is for single cycles only: it logs every WS frame and the disk is at
+    96 pct.
+  - The unit's WorkingDirectory is /opt/superbot, the FOREGONE tree, while
+    ExecStart runs /tmp/opencode/HydrogenBot. No env contamination (config.py
+    resolves .env from the script's directory) but relative paths are wrong.
+  - reported_state:kalshi stopped updating while the trader kept cycling.
+  - The config hash still mismatches (expected 0126957d08a132ec, actual
+    dcc9e61cf9ad44bb): G10 drift is open and visible on every start.
 
 DRY PAPER BASELINE (measured, the goal's real starting point): balance $97.9572,
 total P&L -$2.0428 on a $100 start (settlement +$5.1772, exit -$7.22), 141 trades,

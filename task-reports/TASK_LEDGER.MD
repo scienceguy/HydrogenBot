@@ -7146,3 +7146,68 @@ path and verify the WS reconnects and history accumulates (the smallest action t
 feed); (2) name the survivorship defect - a WS that stops mid-run has no restart path in the trader,
 so the unit depends on an external restart to recover, which is why three restarts happened and none
 logged a reconnect; (3) the named leads above, each with its own measurement requirement.
+
+## 223. CORRECTION: THE WEBSOCKET WAS NEVER DEAD - THE LOG LEVEL HID IT - AND WITH THE LOGGING RESTORED A TRADEABLE MARKET APPEARS AND THE SIGNAL LAYER DECLINES IT
+
+WHY THIS ENTRY EXISTS: 222 asserted, from the absence of connect lines in the log, that the WS never
+reconnected after 19:01. That assertion was WRONG, and this entry retracts it with the measurement that
+refutes it. The discipline that produced the error is the exact one this repo keeps warning about:
+absence of evidence in a log is not evidence of absence when the log level can suppress the evidence.
+
+THE REFUTATION, three independent measurements:
+- THE SOCKET: the unit's MainPID (322333 at the time) held an ESTABLISHED TLS connection to
+  77.112.119.254, which resolves to external-api-ws-nlb.elections.kalshi.com /
+  external-api-ws.kalshi.com. A dead feed does not hold that socket.
+- THE FRAMES: at LOG_LEVEL=DEBUG the websockets client logs the inbound stream, and the live unit
+  printed `{"channel":"ticker","timestamp":"2026-12-13T01:...}` frames at 01:39:20 - real ticker
+  messages arriving, roughly 440-460 bytes each.
+- THE CONSEQUENCE: `market_finder` reported `Available markets: 9 | Tradable brackets: 1` at 01:39:25,
+  i.e. at least one market passed the maker criteria, which cannot happen on a stale feed.
+
+THE ROOT CAUSE OF THE FALSE DIAGNOSIS, now measured and fixed: the repo `.env` sets LOG_LEVEL=WARNING,
+and trader.py wires the root logger to config.LOG_LEVEL. Every INFO line - the startup banner, "Kalshi
+WebSocket thread started", "Kalshi WebSocket connected", the per-cycle banner, the market_finder
+criteria line - was therefore suppressed for the whole run. config.LOG_LEVEL evaluated to WARNING in
+this very checkout. Two readers (an earlier lane and this Orchestrator) read that silence as a dead
+connection. THE FIX, applied and recorded as an install decision: a drop-in
+/etc/systemd/system/hydrogenbot-kalshi-dry.service.d/log-level.conf with Environment=LOG_LEVEL=INFO.
+Measured effect: the same log immediately carried 12,935 INFO lines and the market_finder/cycle lines
+returned. DEBUG was then used for one cycle to read the per-market decision lines and REVERTED to INFO
+within ~90 seconds, because at DEBUG every WS frame is logged (the file grew ~300 KB in that window)
+and the disk is at 96 pct / 4.2 GiB free - a DEBUG soak is a disk risk, not a diagnosis.
+
+WHAT THE RESTORED LOGGING REVEALS, and it reorders the levers again:
+- A TRADEABLE MARKET EXISTS: `MAIN  KXBNB15M-26DEC122045-45  5.6min  YES ask=78c  mid=61c  bid=44c
+  skew=-11c` and `Available markets: 9 | Tradable brackets: 1`.
+- AND THE SIGNAL LAYER DECLINES IT: the same cycle logs `No actionable trade signals this cycle` and
+  the gates log has NO new line - its newest entry is 2026-12-12T18:52:29. So the candidate never
+  reaches gates.py; signals.evaluate returns no tradeable signal, and the predicate it failed is not
+  logged at INFO (nor by default at DEBUG for this path). The 48.6 pct gate5 distribution therefore
+  describes a window in which candidates DID reach the gates; today's constraint is one layer earlier.
+- THE MICROSTRUCTURE IS EXTREME: ask 78c against bid 44c is a 34c spread with a 61c mid. A maker quote
+  rests at bid+1 = 45c, which is 33c below the ask the band qualifies on. Whether the band should be
+  applied to the ASK (as market_finder does) or to the OWN-SIDE QUOTE (which is what would actually be
+  paid) is now the sharpest open question in the flow path, because the two differ by the whole spread.
+
+NAMED NEXT MEASUREMENT, smallest complete form: a read-only probe that calls signals.evaluate on the
+current live market and prints which predicate returned empty, without editing signals.py (money path)
+and without a DEBUG soak. The alternative - an INFO line per rejected candidate - is a money-path edit
+and therefore needs the 5-alt self-review, the approval record and the different-identity review, so
+the probe comes first and the logging change is justified only if the probe cannot answer it.
+
+TWO FURTHER DEFECTS MEASURED WHILE READING THE UNIT, recorded because both distort conclusions:
+- THE UNIT'S WorkingDirectory IS THE FOREGONE TREE: WorkingDirectory=/opt/superbot while ExecStart is
+  /tmp/opencode/HydrogenBot/.venv/bin/python. AGENTS.md records /opt/superbot as FOREGONE. No env
+  contamination occurs (config.py resolves .env from Path(__file__).parent, i.e. the live tree, and
+  /opt/superbot/.env dated Nov 24 is therefore unread), but every relative path resolves into the
+  foregone tree. Recorded as a deployment defect with its blast radius bounded.
+- reported_state:kalshi STOPPED UPDATING while the trader kept cycling: ts frozen at
+  2026-12-13T01:32:24 with heartbeat=0 across 15+ later cycles. The trader is alive and the monitor is
+  blind, which is how a healthy process gets declared dead.
+- The config hash still mismatches: "expected 0126957d08a132ec, actual dcc9e61cf9ad44bb" - G10's drift
+  is open and visible on every start, and that warning is the one INFO-adjacent line the WARNING level
+  let through.
+
+THE HONEST STATE OF THE GOAL AFTER THIS CORRECTION: balance $97.9572, P&L -$2.0428, 141 trades, and the
+flow path is blocked at signals.evaluate on a market the finder accepts. The WS, the band regime and
+the gates are all downstream of that one measurement now.
