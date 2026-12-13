@@ -7003,3 +7003,41 @@ WHAT WOULD MAKE THIS ENTRY WRONG, recorded in advance: a market fetch that succe
 but whose "tradeable" filter (minutes-left window, min depth, status handling) legitimately excludes
 the single near-expiry market per series - which would be a timing-window defect rather than a parse
 defect, and would still be ours, but a different one.
+
+## 221. THE ZERO-FLOW CAUSE IS A MARKET REGIME, NOT A BUG - AND THE WS LEVER WOULD NOT HAVE RESTORED FLOW BY ITSELF
+
+THE LANE'S ROOT CAUSE, PARTLY CONFIRMED AND PARTLY CORRECTED. The zero-candidates lane reported the
+Kalshi WebSocket died at 18:59:21 yesterday ("0.0min history" for all nine tickers, the transition at
+18:59:36 from "Tradable brackets: 1" to 18:59:39 "Tradable brackets: 0"), and proposed restoring the
+WS connection as the lever. Confirmed: 85 "0.0min history" warnings in the log, and the last in-band
+candidate is 18:59:36 yesterday. CORRECTED: restoring the WS would not restore flow, because the
+markets are not in the band.
+
+THE MEASUREMENT THAT CORRECTS IT. The live venue asks across the nine target series, fetched minutes
+ago: KXBTC15M 0.1800, KXETH15M 0.6800, KXSOL15M 0.0180, KXXRP15M 0.0290, KXDOGE15M 0.8800, KXBNB15M
+0.6000, KXHYPE15M 0.0050, KXZEC15M 0.9990, KXNEAR15M 0.9980. ZERO of nine sit in the 70-85c maker
+band, and the maker criteria (ask 70-85c, liquidity >= 5, minutes_in 6.0-11.0) therefore reject all of
+them - with or without a working WS, because the /markets prices the trader falls back to are the live
+ones and they are the same prices I just fetched.
+
+WHAT THE TAPE SAYS ABOUT THE BAND, measured over the same 1,019-line gates log: 897 of 1,019
+candidates (88.0 pct) had entry_price_cents inside 70-85 (606 at 70-79, 291 at 80-89), against 62 at
+60-69, 37 at 10-19, 22 at 20-29 and 1 at 90-99; minutes_left p50 8.6 with 51.7 pct inside the 6-11
+minute window. So the band was historically the productive region and the current prices are simply
+not in it - the 15-minute markets are decisively priced this hour (0.005 to 0.999), which is a market
+regime, and a maker strategy that needs contested 70-85c markets correctly waits.
+
+THE CONSEQUENCE FOR THE GOAL, and it is the honest one: "get trades flowing" has no bug to fix right
+now. The WS restoration is still worth doing (fresh prices matter for fill realism the moment a
+market IS in band, and its death is real and unexplained), but it is a DATA-PLANE task, not a flow
+task. The flow question is a CALIBRATION question the tape can answer: is the 70-85c band the right
+region, or does the tape show tradeable flow outside it? The measured inputs for that question now
+exist - the entry-price histogram above, the gate-reason distribution from 218, and the fee-inclusive
+breakeven from the research round - and the next lane must use them rather than a widened band
+asserted without evidence.
+
+WHAT WOULD MAKE THIS ENTRY WRONG, recorded in advance: a demonstration that the trader's view of the
+ask differs from the venue's live ask (a stale-snapshot defect rather than a regime), or an in-band
+market that the trader rejected for a second reason. The first is checkable by logging the trader's
+per-market ask beside the venue's; the second is checkable per rejection reason in the gates log,
+which already shows gate2/gate3 as the next constraints after gate5.
