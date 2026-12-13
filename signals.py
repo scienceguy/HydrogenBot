@@ -694,6 +694,30 @@ def _classify_regime(market: MarketInfo, now: float) -> str:
     return regime
 
 
+def _apply_momentum_boost(trade_prob: float, mom: dict, bullish: bool) -> float:
+    """Apply momentum EV boost when aligned with trade direction.
+    
+    Extracted from duplicated block in _evaluate_common taker/maker paths.
+    Returns the (possibly boosted) trade_prob.
+    """
+    change_5m = mom.get("change_5m", 0.0)
+    velocity_1m = mom.get("velocity_1m", 0.0)
+    aligned = mom.get("aligned", False)
+    mom_direction = mom.get("direction", "NEUTRAL")
+    min_change = config.GATES_MOMENTUM_MIN_CHANGE_5M
+    min_vel = config.GATES_MOMENTUM_MIN_VELOCITY_1M
+    meets_thresholds = (
+        abs(change_5m) >= min_change and abs(velocity_1m) >= min_vel
+    )
+    side_matches = (
+        (mom_direction == "UP" and bullish)
+        or (mom_direction == "DOWN" and not bullish)
+    )
+    if aligned and meets_thresholds and side_matches:
+        return min(0.999, trade_prob + config.GATES_MOMENTUM_BOOST_Q)
+    return trade_prob
+
+
 def _evaluate_common(
     market: MarketInfo,
     max_dollars: float,
@@ -1070,12 +1094,33 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                 _pass("Final-minute pricer: no model probability")
                 return results
             trade_prob = model_prob if direction == "YES" else (1.0 - model_prob)
+            # Momentum adjustment: Coinbase spot leads Kalshi pricing.
+            # When momentum is aligned with our trade direction, boost
+            # trade_prob to reflect the lead/lag edge (candidate quality
+            # improvement, not a threshold relaxation).
+            if not config.GATES_MOMENTUM_ENABLED:
+                pass  # momentum boost disabled by kill switch
+            else:
+                mom = gates.momentum_signal(asset)
+                if mom is not None:
+                    trade_prob = _apply_momentum_boost(trade_prob, mom, bullish)
             ev_cents = trade_prob * 100 - entry_c - fee_cents
         else:
             # Maker: edge from time decay, use base prob from mid
             mid = market.mid_yes or entry_c
             trade_prob = (mid / 100.0) if direction == "YES" else (1.0 - mid / 100.0)
             fee_cents = fees.maker_fee_dollars(1.0, entry_c / 100.0, series=fees.series_from_ticker(market.ticker)) * 100.0
+            # Momentum adjustment: Coinbase spot leads Kalshi pricing.
+            # When momentum is aligned with our trade direction, boost
+            # trade_prob to reflect the lead/lag edge (candidate quality
+            # improvement, not a threshold relaxation).
+            if not config.GATES_MOMENTUM_ENABLED:
+                pass  # momentum boost disabled by kill switch
+            else:
+                asset = series[2:] if series.startswith("KX") else series
+                mom = gates.momentum_signal(asset)
+                if mom is not None:
+                    trade_prob = _apply_momentum_boost(trade_prob, mom, bullish)
             ev_cents = trade_prob * 100 - entry_c - fee_cents
         # A favourite and its mirror underdog reading of the same book can score
         # an identical net EV (mid - ask == (100-mid) - no_ask), so the winner

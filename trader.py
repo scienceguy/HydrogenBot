@@ -108,6 +108,7 @@ import paper_mode  # noqa: E402
 import gates  # noqa: E402
 import report_state  # noqa: E402  — B19 operator visibility hook
 import binance_feed  # noqa: E402  — WebSocket spot streams (start_ws_streams)
+import tick_bus  # noqa: E402  — T15-10 tick bus for subsecond spot in entry gates
 import crossvenue_edge  # noqa: E402  - cache-only spot and real feed age for the resting guard
 # mempalace_bridge's dependency (mempalace.logstream) mutates sys.path,
 # removing the repo dir. Save/restore so later imports (e.g. poly_us_trader
@@ -4876,6 +4877,14 @@ def _run_loop(args) -> None:
         binance_feed.start_ws_streams(sorted(binance_feed._KNOWN_BASES))
     except Exception as e:
         log.warning("WebSocket spot streams failed to start: %s - using REST only", type(e).__name__)
+
+    # Start the T15-10 tick bus for subsecond spot/ATR/sigma in the entry gates.
+    # The tick bus is the primary spot source for gate5 (spot freshness); without
+    # it spot age p50 was 7.0s vs the 1.0s max, blocking nearly every candidate.
+    try:
+        tick_bus.start_tick_bus(sorted(binance_feed._KNOWN_BASES))
+    except Exception as e:
+        log.warning("Tick bus failed to start: %s - gates fall back to binance_feed", type(e).__name__)
 
     client = KalshiClient()
     try:

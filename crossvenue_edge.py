@@ -19,7 +19,12 @@ from datetime import datetime, timezone
 from typing import Dict, Any, Optional, Sequence, Tuple
 
 import binance_feed
-from model import gbm_probability_yes_wins
+try:
+    import tick_bus
+    TICK_BUS_AVAILABLE = True
+except ImportError:
+    tick_bus = None
+    TICK_BUS_AVAILABLE = False
 
 log = logging.getLogger("crossvenue_edge")
 
@@ -64,11 +69,22 @@ def get_cached_spot(symbol: str) -> Optional[float]:
 def get_spot_with_age(symbol: str, max_age_s: float = 1.5) -> tuple[Optional[float], Optional[float]]:
     """H6: sub-second spot for the resting-order guard.
 
-    Prefers the live WebSocket tick. Returns (price, age_seconds) when the
-    tick is fresher than `max_age_s`, else (None, age) so the caller can
-    report `feed_stale`. Never falls back to a REST call here: a guard tick
-    must not block on the network (H7).
+    Prefers the live tick bus (Binance WS + Coinbase WS) for sub-second spot.
+    Returns (price, age_seconds) when the tick is fresher than `max_age_s`,
+    else (None, age) so the caller can report `feed_stale`. Falls back to
+    binance_feed if the tick bus is unavailable.
     """
+    if TICK_BUS_AVAILABLE:
+        try:
+            price = tick_bus.spot_price(symbol)
+            ts = tick_bus.last_update_ts(symbol)
+            if price is not None:
+                age = max(0.0, time.monotonic() - ts) if ts is not None else None
+                if age is not None and age > max_age_s:
+                    return None, age
+                return price, age
+        except Exception:
+            pass
     price, age = binance_feed.spot_with_age(f"{symbol}USDT")
     if price is None:
         return None, age

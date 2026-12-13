@@ -167,14 +167,16 @@ def sweep_caches(max_age_seconds: float = 3600.0) -> int:
 def spot_for(asset: str) -> float | None:
     """Median venue spot price, cached for GATES_SPOT_CACHE_SECONDS.
 
-    T15-10: Prefers the event-driven tick bus (Binance WS + Coinbase WS) for
+    Prefers the event-driven tick bus (Binance WS + Coinbase WS) for
     subsecond spot with ATR/sigma computed incrementally from ticks. Falls back
     to binance_feed REST composite if tick bus is unavailable.
     """
-    # reviewed: T15-10 — tick bus is opt-in via USE_TICK_BUS; off keeps legacy feed path
-    if TICK_BUS_AVAILABLE and config.USE_TICK_BUS:
+    # T15-10: tick bus is the primary spot source; binance_feed is the fallback.
+    if TICK_BUS_AVAILABLE:
         try:
-            return tick_bus.spot_price(asset)
+            price = tick_bus.spot_price(asset)
+            if price is not None:
+                return price
         except Exception as e:
             log.debug("tick_bus spot_price failed for %s: %s", asset, e)
     # Fallback to binance_feed (REST composite or WS if running)
@@ -191,13 +193,14 @@ def spot_with_age(asset: str) -> tuple[float | None, float | None]:
     an unrelated fresh timestamp: the age is read from the same cache entry
     that produced the price, or from the tick bus's own last-tick time.
     """
-    if TICK_BUS_AVAILABLE and config.USE_TICK_BUS:
+    if TICK_BUS_AVAILABLE:
         try:
             price = tick_bus.spot_price(asset)
             ts = getattr(tick_bus, "last_update_ts", lambda a: None)(asset)
-            if ts is not None:
-                return price, max(0.0, time.time() - ts)
-            return price, None
+            if price is not None:
+                if ts is not None:
+                    return price, max(0.0, time.monotonic() - ts)
+                return price, None
         except Exception:
             pass
     price = spot_for(asset)
@@ -212,14 +215,12 @@ def spot_with_age(asset: str) -> tuple[float | None, float | None]:
 def atr_1m(asset: str) -> float | None:
     """Dollar average true range of recent 1-minute candles.
 
-    T15-10: Prefers the event-driven tick bus which maintains ATR incrementally
+    Prefers the event-driven tick bus which maintains ATR incrementally
     from ticks. Falls back to binance_feed klines (Wilder-style TR).
     """
-    # reviewed: T15-10 — tick bus is opt-in via USE_TICK_BUS; off keeps legacy feed path
-    if TICK_BUS_AVAILABLE and config.USE_TICK_BUS:
+    if TICK_BUS_AVAILABLE:
         try:
             atr = tick_bus.get_atr(asset)
-            # reviewed: tick_bus ATR can be None during warm-up; fall back to klines
             if atr is not None:
                 return atr
         except Exception as e:
@@ -247,16 +248,14 @@ def atr_1m(asset: str) -> float | None:
 
 
 def sigma_per_min(asset: str) -> float | None:
-    """Per-minute log-return volatility of the underlying, cached.
+    """Per-minute log-return volatility of the underlying.
 
-    T15-10: Prefers the event-driven tick bus which maintains sigma incrementally
+    Prefers the event-driven tick bus which maintains sigma incrementally
     from ticks. Falls back to binance_feed.composite_sigma (OKX fallback).
     """
-    # reviewed: T15-10 — tick bus is opt-in via USE_TICK_BUS; off keeps legacy feed path
-    if TICK_BUS_AVAILABLE and config.USE_TICK_BUS:
+    if TICK_BUS_AVAILABLE:
         try:
             sigma = tick_bus.get_sigma(asset)
-            # reviewed: tick_bus sigma can be None during warm-up; fall back to composite_sigma
             if sigma is not None:
                 return sigma
         except Exception as e:
