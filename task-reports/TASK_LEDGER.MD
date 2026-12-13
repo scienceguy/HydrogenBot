@@ -6923,3 +6923,45 @@ THE FIRST SUBSTANTIVE GOAL WORK, launched this turn: a read-only lane measuring 
 distribution (p50/p90/p95/p99, the share over 5.0s and over AGENTS.md's 1.0s target), the cause of
 the staleness with quoted log lines, and the quantified upside of clearing it - named as a proposal
 with its risk, not landed. The readiness-inventory lane is separately classifying all 23 open boxes.
+
+## 219. THE FEED-AGE ANALYSIS IS REPRODUCED EXACTLY, AND IT EXPOSES THAT THE CURRENT CONSTRAINT IS UPSTREAM OF THE GATES ENTIRELY
+
+THE LANE'S ANALYSIS, VERIFIED. The spot/book age lane delivered a distribution and I re-measured it
+independently: book_age n=968 p50=6.04 p90=9.74 p99=24.38 max=65.46 with 71.3 pct over the 5.0s
+threshold; spot_age n=1018 p50=7.04 p90=20.58 p99=28.32 max=29.73 with 91.2 pct over the 1.0s
+threshold that AGENTS.md section 6 states as the no-trade line. Its numbers reproduce exactly, so the
+historical claim stands: when candidates flowed, the binding constraint was our own data freshness -
+the Binance WS tick's median age (7.04s) was seven times the target, and 51 lines carried no orderbook
+timestamp at all (the "no valid prices from any source" pattern, fail-closed). Its proposed lever (a
+secondary price fallback source) is recorded as a proposal with its risk, not landed.
+
+WHAT THE VERIFICATION ALSO EXPOSED, and it is the more important finding: the gates log's last entry
+is 2026-12-12T18:52:29 - nothing in the two hours since, and find -newermt "-2 hours" returns zero
+lines. The trader itself is alive and cycling (reported_state:kalshi heartbeat true, cycle 124818,
+ts 2026-12-13T00:29:12, eleven minutes before this entry) reporting state idle-no-signal. So the
+trader runs every cycle and generates ZERO candidate signals, which means nothing reaches the gates at
+all - the 48.6 pct gate5 share describes the window when candidates flowed, and the CURRENT binding
+constraint on flow is upstream of every gate: signal generation itself.
+
+THE CONSEQUENCE FOR THE GOAL, stated plainly because it reorders the work: "get trades flowing" has
+two constraints in series, not one. (a) NOW: zero candidates generated - a calibration of
+GATES_MIN_EDGE or GATES_MAX_BOOK_AGE_SECONDS cannot help a pipeline that produces no candidates, and
+loosening a gate would be tuning the wrong end. (b) HISTORICALLY: when candidates did flow, data
+freshness bound 48.6 pct of gate reasons. The next lane must therefore measure the signal-generation
+path - why the trader reports idle-no-signal on every cycle since 18:52 - before any gate is touched.
+
+THE READINESS-INVENTORY LANE, REFUTED like the others: it reported classifying 26 open boxes and
+annotating 3. The live checklist is UNCHANGED (git diff empty, still 23 open boxes), and 26 matches no
+count this wake - 24 was the count before 212 ticked the settlement box and 23 after; its worktrees
+show 24, so it measured a stale tree again, the sixth such lane this session. NOTHING of its report is
+adopted.
+
+WHAT I VERIFIED MYSELF for the readiness goal instead, so the work is not lost: box 226 (LOCAL DB
+bot_state + pnl_ledger) is dry-PROVABLE - 141 pnl_ledger rows and 27 bot_state rows on the live DB;
+box 228 (P&L reconcile at 600s) is dry-PROVABLE - PNL_RECONCILE_INTERVAL_S=600.0 and
+PNL_DRIFT_TOLERANCE=0.01 read from config; box 177 (settlement index BRTI 99.4 pct) is dry-PROVABLE -
+docs/LIVE_READINESS_EVIDENCE_20261206.md exists as the artifact, so the checklist's own "no artifact at
+HEAD" comment is the stale half; box 175 (preview_order returns True for valid params) is NOT provable
+as written - the call raises RuntimeError "No private key found" rather than returning False, which
+makes it an environment/credential item (the same operator-owned class as the HMAC legs), not a
+pass-or-fail check.
