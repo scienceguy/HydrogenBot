@@ -1,0 +1,21 @@
+[Unit]
+Description=HydrogenBot Discord Control Plane bridge
+After=network.target hydrogenbot-kalshi-dry.service
+Wants=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/tmp/opencode/HydrogenBot
+EnvironmentFile=/etc/hydrogenbot/llm.env
+ExecStart=/tmp/opencode/HydrogenBot/.venv/bin/python /tmp/opencode/HydrogenBot/scripts/discord_opencode_bridge.py
+Restart=always
+RestartSec=5
+# Read-only control plane: no write access to secrets beyond token read
+ReadWritePaths=/var/lib/hydrogenbot /tmp/opencode/HydrogenBot/logs
+ProtectSystem=full
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
