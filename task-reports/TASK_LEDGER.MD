@@ -7803,3 +7803,54 @@ fees in the queue_front and queue_back variants both; (ii) a candidate source ou
 where kalshiview's own band table shows a positive band (Lambda is scanning for one now, and the abhaymettu
 finding says any apparent edge there must beat last-trade-vs-mid by 1.17 points before it is real). The band
 itself is not a flip condition any more: it is measured negative by a market-wide sample.
+
+## 235. THE 49 UNGATED NO ORDERS: THETA'S PROVENANCE IS REFUTED, THE REAL CANDIDATE IS AN IN-PROCESS LADDER STRATEGY, AND THE SPLIT CHANGES WHAT THE "SETTLED SUBSET" NUMBER MEANS
+
+THETA (lane) returned "path identified": it cited signals.py:990-1007 underdog path with ALLOW_NO_BUYS=True and
+/opt/superbot/.env ENTRY_BAND 95-99. DIRECT READS REFUTE ALL THREE LINKS:
+- /opt/superbot at its 2026-12-08 HEAD (c337e841, from `git log --before 2026-12-09 -1`) has NO underdog block:
+  `git show c337e841:signals.py | grep -n underdog` returns nothing. The file:line Theta quoted is the CURRENT
+  tree's code, which did not exist in the tree running that day.
+- That commit's config.py:164-169 says "NO buys are off unless explicitly configured ... NO_ONLY and dry_run
+  must not turn ALLOW_NO_BUYS on by default" and returns _env_bool("ALLOW_NO_BUYS", False); /opt/superbot/.env
+  sets ALLOW_NO_BUYS=false. So NO entries were CLOSED in that tree, not open.
+- That tree's gates log resolves to SUPERBOT_DATA_DIR/gates_log.jsonl (config.py:676-679), and
+  /opt/superbot/local_data/gates_log.jsonl contains 387 rows, ALL dated 2026-12-10. It holds no Dec-8 trace.
+Theta's verdict is therefore NOT ADOPTED. Its commands were real; its conclusion attached current-tree line
+numbers to a different tree's runtime - the same defect class as earlier lanes.
+
+WHAT THE RECORD ACTUALLY SHOWS (database reads, DB copied read-only to /tmp/opencode/dry_ro.db):
+- The 49 rows are 49 DISTINCT second-level timestamps spread 07:41:11 to 21:40:23 on Dec 8, not a backfill.
+- Their `cycles` counter rises monotonically with time (103763 at 07:41 to 105468 at 21:40) and matches the
+  trader loop's own counter, so the SAME PROCESS placed them. They are not another host's sync.
+- They have NO signals row (the signals table has 8 rows for Dec 8, all 71-79c) and NO gate_log row (the DB's
+  gate_log table is EMPTY, 0 rows; the gates trace lives only in kalshi-gates.jsonl). So they bypassed both
+  recorders.
+- The DB also carries an `event_outbox`, `pending_send`, `control_inbox` and `positions` table, which is how a
+  second strategy can place an order without the signal/gate writers.
+
+THE IN-PROCESS CANDIDATE, identified by design rather than by a captured trace: trader.py:2496-2530 loads
+ladder_strategy.py in the same process and calls plan_orders(...) with min_minutes=1.0, max_minutes=15.5. The
+module's own comments describe exactly this population: line 84, "at the tails (<20c / >80c) the NO side is
+structurally ..." and its entry rule is fair - price > required_edge(price, volatility), i.e. a resting maker
+bid at the tail, not the 70-85c taker band. A NO buy at 90-97c IS the ladder's tail trade (equivalently a cheap
+YES at 3-10c). This is identification by (i) same process, (ii) only in-process strategy whose stated design
+trades that tail, (iii) both recorders bypassed. It is NOT a captured trace, and the test that would close it
+completely is a log line or a `strategy` column on the order; neither exists today.
+
+WHY IT MATTERS MORE THAN THE PROVENANCE: the 49 are 145.28 of the 183.71 settled contracts (79 pct), so they
+dominate the "+2.82c/contract" figure the ledger has been quoting. Split measured:
+- ladder tail: 49 orders, 145.28 contracts, 139.28 won, pnl +$0.3272, fees $0.4512 -> +0.23c/contract net.
+  A 96 pct win rate that nets almost nothing: at 93c a win pays 7c, and two losses cost $5.75. This is a
+  lottery-ticket-seller profile and its fees eat 58 pct of its gross.
+- everything else (the band strategy): 69 orders, 38.43 contracts, pnl +$4.85, fees $0.0286 -> +12.6c/contract.
+THE BAND STRATEGY IS THE BETTER MEASURED POPULATION AND IT IS TINY: 38 contracts is far too few to distinguish
++12.6c from zero, and its fees were near-zero because those were maker fills. So the honest statement is: the
+settled subset's headline is a mixture of a break-even tail ladder and a small maker-filled band sample, and
+NEITHER is evidence about the taker band the gates are calibrated for. The number must always be reported by
+population, never pooled.
+
+SAFEGUARD ADOPTED FROM THE QUESTION (a recorded field, not a behaviour change): every order row should carry the
+strategy/planner that produced it and the effective config hash at placement. That is a schema + writer change,
+so it is proposed here with its evidence and NOT applied in this entry; applying it needs the money-path review
+path because record_order_intent is on the order path.
