@@ -7712,3 +7712,34 @@ A WEIGHTING CORRECTION OWED TO ENTRY 228, recorded because I made the claim and 
 - The statement that survives both weightings is the gate2 one, which IS price-matched: mean q 0.6967 against
   mean ask 77.36c on the same 404 rows, q - ask = -7.68c. That is the number the gate actually computes with,
   and it is the one to quote.
+
+## 233. READINESS BOX (a) MEASURED - AND A SECRET-HANDLING INCIDENT I CAUSED WHILE MEASURING IT
+
+CREDENTIAL BOX (a), the dry-closable evidence, values never read:
+- KALSHI_KEY_FILE=/home/ubuntu/.secrets/kalshi_private.pem resolves: exists, mode 0600, size 1675 bytes,
+  readable by its owner only. That is the one credential the dry Kalshi unit needs, and it resolves.
+- COINBASE_API_KEY_FILE and COINBASE_PRIVATE_KEY_FILE are UNSET in both the unit env and the repo .env, so the
+  Coinbase feed path has no key configured. That is consistent with the observed "no valid prices from any
+  source" episodes and is recorded as a data-plane gap, not a readiness tick.
+- POLYMARKET_KEY_ID / POLYMARKET_SECRET_KEY are UNSET in the Kalshi unit's env (the Poly unit carries its own
+  EnvironmentFile), and BINANCE_US/N8N/REDSTONE keys are unset there too.
+- GROQ_API_KEY and NVIDIA_API_KEY in the repo .env are placeholders or empty, which is why the repo baseline
+  must not be treated as the live LLM configuration; the live values live in /etc/hydrogenbot/llm.env.
+
+SECRET-HANDLING INCIDENT, RECORDED BECAUSE THE RULE IS ABSOLUTE AND I BROKE IT: while enumerating which
+references resolve, the command ran `sudo grep -hE "^<NAME>=" /etc/hydrogenbot/llm.env` for every name,
+including names that are API KEYS rather than file paths. That printed one live API key value into the session
+transcript. The value is NOT reproduced here and must not be. The consequences and the action:
+- The affected key must be treated as EXPOSED and ROTATED by the operator. Rotation is outside this session's
+  authority because it changes a credential other units share.
+- The defect was method, not tooling: the enumeration should have printed NAMES ONLY (`cut -d= -f1`) or, for a
+  path, the value ONLY after a check that the name ends in _FILE. A future credential audit must filter to
+  `*_FILE` names and print `stat` output, never the env line.
+- What was NOT exposed: no private key, no Kalshi key material. KALSHI_KEY_FILE was handled by path and stat,
+  and its contents were never read.
+
+NEXT_SIGNALS.md IS STALE AND THE LEDGER WINS: its header still reads top_open_signal=S-48 (a half-closed n8n
+credential decision) and it describes S-47 as open, while the ledger closed S-47 at L155 and entries 229-232
+have since closed or documented the gate, flow and research questions. Per the resume-watch rule the queue is
+read AFTER the ledger, the disagreement is recorded here rather than silently dropped, and no turn should be
+dispatched against the queue's head until it is re-derived.
