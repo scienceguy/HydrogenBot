@@ -44,8 +44,19 @@ signal treated as a loop failure; one recorded retry on a transient cause before
 diagnosing. Verify before believing - re-read the system rather than adopting a
 lane's report. Twelve sequential searches per research round with failover
 across tools, each finding landing a change, a documented rejection with its
-flip condition, a consolidation commit, or a new named signal. Store actionable
-findings in MemPalace every round. Disk: df every wake; below 2.0 GiB free or
+flip condition, a consolidation commit, or a new named signal.
+
+MEMPALACE STORAGE IS MANDATORY EVERY ROUND (operator-added 2026-12-13): every
+actionable finding is stored in ALL relevant MemPalace locations - drawers,
+wings, rooms, tunnels and hallways - using ALL relevant MemPalace MCP and CLI
+tools, not one path. A finding that lives only in the ledger is NOT stored; the
+ledger is the project record and the palace is the shared memory, and both are
+written in the same turn. Measured this wake: the palace hub's KG writes land in
+/var/lib/superbot/mempalace/knowledge_graph.sqlite3 (read by other agents) while
+`mempalace kg query` reads a different DB, so a write's success must be verified
+in the SERVED database rather than by the CLI's silence; the diary write has
+been hub-locked by PID 3397012 all wake, so KG triples carry the durable facts
+and the ledger carries the narrative. Disk: df every wake; below 2.0 GiB free or
 above 90% used is a failing signal; reclaim only verified-superseded data with
 compress-verify-prune, never delete on trust. The ledger
 (task-reports/TASK_LEDGER.MD) wins over the queue when they disagree.

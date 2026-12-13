@@ -6860,3 +6860,66 @@ work is no longer verification but CALIBRATION, and the first lane on it is laun
 the binding-constraint distribution the objective names - the discipline the repo already records as
 required before any relaxation (calibration Item 2: the lane that wants more flow must first read that
 distribution).
+
+## 218. TWELVE SEQUENTIAL SEARCHES WITH FAILOVER, THE BINDING-CONSTRAINT DISTRIBUTION REPRODUCED INDEPENDENTLY, AND THE FIRST SUBSTANTIVE CALIBRATION WORK LAUNCHED
+
+THE ROUND. Twelve goal-relevant searches, sequential across the available tools with failover on
+every failure, per the operator's instruction: (1) parallel-mcp EV-edge calibration; (2) exa FAILED ->
+failover parallel-mcp on Kalshi KXBTC15M; (3) tavily FAILED -> failover parallel-mcp on queue-position
+fill models; (4) webfetch of the prediction-market-maker study; (5) parallel-search on walk-forward
+calibration; (6) arctic-shift r/Kalshi (empty) plus r/quant (empty) and two 422 rate-limits
+("Timeout. Maybe slow down a bit" - the exact 429-shape the operator's spacing instruction targets);
+(7) tinyfish FAILED on both tool names -> discovered via the catalog that they are search/fetch;
+(8) parallel-mcp on the KXBTC15M fee breakeven; (9) tinyfish.fetch on the breakeven page (worked
+after the shape fix); (10) parallel-mcp on gate-rejection methodology; (11) webfetch of the
+gates-measurement page; (12) arctic-shift FAILED twice more (422) -> the SAME query failed over to a
+Reddit-thread search on parallel-mcp, and tinyfish.fetch on the pm-calibration repo. Exa, Tavily and
+Arctic Shift all failed on this round; the failovers carried the same queries, which is what the
+instruction is for.
+
+WHAT THE SEARCHES FOUND, each with its verdict:
+- EXTERNAL CORROBORATION OF OUR OWN MEASURED RESULT: "6.7 cents a share - the retail and institutional
+  gap in prediction-market liquidity" measures unsubsidised Polymarket spread capture at retail size
+  losing ~6.7c/share, with "holding to resolution costs exactly as much as crossing out" and markout
+  "flattering by four". That is the same finding class as our section 14 (naive maker at bid on the
+  favourite: -5.87c paper / -5.79c live, and our +2.4c/+2.7c maker upper bounds are ceilings, not
+  edges) - now measured independently, with a named mechanism (a structural property of binary
+  complement markets symmetric quoting cannot anticipate). VERDICT: adopt as corroboration; it raises
+  the prior that our maker bounds are ceilings and strengthens the case for the maker-fill-realism
+  work rather than loosening any gate.
+- THE FEE MATH, CONFIRMED AND MADE CONCRETE: Kalshi's BTC 15-minute fee is 0.07 x contracts x price x
+  (1 - price), i.e. 1.75c at 50c and 0.63c at 90c - the quadratic form our fees.py models, with the
+  ceiling and two reference points. VERDICT: usable as an independent cross-check on fees.py; it
+  brackets our measured -1.217c in the 90-99c bucket, so no change is warranted to the model.
+- THE MAKER/TAKER LEVER, QUANTIFIED BY PRACTITIONERS: the Reddit evidence puts taker break-even at
+  51.8% versus maker at 50.0% at price 0.50 - a 1.8pp gap that is the only real execution lever,
+  alongside the adverse-selection warning ("if someone fills my bid, it might be because they know
+  something or the market is moving against me"). VERDICT: consistent with our zero maker fee and
+  exact-p breakeven; the calibration must therefore treat fill realism, not fee level, as the maker
+  path's binding constraint.
+- THE CALIBRATION METHOD, WITH THE TRADE-OFF QUANTIFIED: the gates-measurement page runs a perfect
+  trader's zones behind four different gates and reports that threshold-only covers 0.745 of the
+  zones at 0.209 precision, while adding persistence gates cuts coverage to 0.560 and 0.399 for a
+  precision gain of ~0.000 - i.e. each extra gate buys almost nothing and costs half the flow.
+  VERDICT: adopted as the method the calibration lane must use - every gate reports its coverage cost
+  and its precision gain, and a gate that buys no precision is a removal candidate.
+- THE EVIDENCE STANDARD: the pm-calibration repo is an end-to-end study with 89k snapshots, 351
+  settled events, settlement reconciliation and event-clustered inference. VERDICT: adopted as the
+  shape our calibration evidence must take before any parameter change is believed.
+- THE DISCIPLINE: walk-forward and in-sample/out-of-sample splitting with parameter-stability
+  reporting. VERDICT: matches the goal's own before/after-and-revert rule; recorded so the two are
+  the same rule stated twice.
+
+THE MEASUREMENT THAT MAKES THE CALIBRATION POSSIBLE, REPRODUCED INDEPENDENTLY. The binding-constraint
+lane delivered a distribution over the gates log and I re-measured it rather than adopting it - my
+FIRST read found 0 reason entries because I parsed reject_reasons when the field is reasons, and the
+second read with the correct schema reproduced the lane exactly: 1019 lines, 3436 reason entries,
+gate5 (book_age_seconds) 1669 / 48.6%, gate2 (net_EV < $0.005) 914 / 26.6%, gate3 (cushion_z < 1.80)
+852 / 24.8%, gate1 1 / 0.0%, gates 4 and 6 zero. So the TOP constraint on flow is a DATA FRESHNESS
+gate, not an economic one - which means the first calibration lever is our own spot/book pipeline, and
+loosening an EV threshold before fixing feed freshness would be tuning the wrong thing.
+
+THE FIRST SUBSTANTIVE GOAL WORK, launched this turn: a read-only lane measuring the book/spot age
+distribution (p50/p90/p95/p99, the share over 5.0s and over AGENTS.md's 1.0s target), the cause of
+the staleness with quoted log lines, and the quantified upside of clearing it - named as a proposal
+with its risk, not landed. The readiness-inventory lane is separately classifying all 23 open boxes.
