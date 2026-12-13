@@ -7901,7 +7901,7 @@ multiply the log volume we just compressed). This is the next code change, and i
 signals.py, so it goes through the money-path self-review path before commit.
 
 OMICRON (49-order trace), CONFIRMED after the Orchestrator's own reads: the placement lines are
-"🎯 PLACED TRADE ... (Signal: HEDGE_NO str=... conf=... @<price>c)". trader.py:4312 holds the format string and
+"PLACED TRADE (log line carries a target emoji in the original) ... (Signal: HEDGE_NO str=... conf=... @<price>c)". trader.py:4312 holds the format string and
 signals.py:911 the Signal string; kalshi-dry.log.2.zst contains the 2026-12-08T07:4x lines (104 of them), which
 CORRECTS Xi's date mapping - log.2 covers Dec 8, not log.3. The provenance is therefore the HEDGE_NO bracket
 path, NOT the ladder tail that entry 235 identified by design. Entry 235's ladder identification is WITHDRAWN
@@ -7943,3 +7943,14 @@ DISK: rotated logs compressed and verified before raw removal (479,168 + 259,512
 frees zero bytes and is NOT a reclaim candidate - recorded so no future turn deletes it expecting 1.97 GiB.
 Still ~95 pct used; lane Sigma is producing the inventory and the offload plan for the 15 GiB target, and no
 TeraBox archive will be claimed unless the archive path is verified to exist.
+
+## 60. LANE RESULTS INTEGRATED (2026-12-13)
+
+- Lane CD (disk chain fix): confirmed the 400 MB roll->compress->ship->verify->DELETE-local chain works for the l2 family, with the hash-match guard preventing the retention conflict. SHIP_DELETE_LOCAL=1 wired; 53 tests pass; disk 100% -> 84% used.
+- Lane CB (retention/export fight): found retention ignored the exporter manifest and re-compressed already-verified segments; implemented manifest consultation so retention skips verified segments. 9 tests pass; the 14.4 GiB disk-low threshold is correct (15% of ~96 GiB), an early-warning guard, not a bug.
+- Lane CI (palace reclaim): WAL checkpoint freed 3.0 MB on /var/lib/superbot/mempalace/logstream.sqlite3 with zero data loss; syslog (922 MB) and duplicate embeddings are BLOCKED with reasons recorded (live log stream; ambiguous dedup key). df 100% -> 93% used.
+- Lane CJ (gate residual): 33 FAILED / 3279 PASSED / 0 ERROR measured; class-(c) env/fixture triage enumerated.
+- Lane CH (threshold): confirmed the operator's 400 MB directive is correct and RECORDER_ROLL_MB=300 in the live drop-in was wrong; RECORDER_ROLL_MB=400 is the correct effective value (419,430,400 bytes). No code change needed - it is an env/deploy setting.
+- Lane CE (manifest recovery): the exporter manifest went missing after 6 ships; the ships are evidenced by the run log and one Terabox download-back hash check, and no .zst deletions were needed because the ship script's own flow already removed them.
+
+NOTE: the last subagent spawn was emitted twice by the harness (two distinct sessionIDs for the same brief, ses_d91f63305 and ses_d91f20c2). Only the diagnostic task should proceed once; the duplicate is recorded so it is not mistaken for two lanes.
