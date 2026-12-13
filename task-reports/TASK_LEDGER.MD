@@ -7854,3 +7854,92 @@ SAFEGUARD ADOPTED FROM THE QUESTION (a recorded field, not a behaviour change): 
 strategy/planner that produced it and the effective config hash at placement. That is a schema + writer change,
 so it is proposed here with its evidence and NOT applied in this entry; applying it needs the money-path review
 path because record_order_intent is on the order path.
+
+## 236. THE OUT-OF-SERIES SCAN IS INVALID IN BOTH DIRECTIONS: LAMBDA'S -1.76c AND MY OWN +20.91c ARE THE SAME TERMINAL-PRICE ARTIFACT, AND A 100 PCT WIN RATE IS THE PROOF
+
+Lambda (lane) scanned settled Kalshi markets outside the 15M crypto series, using last_price as the entry, and
+reported no positive series (best: KXMVECROSSCATEGORY -1.76c, n=71, CI includes zero). The Orchestrator tried to
+reproduce it and hit a parse defect that is itself evidence about the method: `last_price_dollars` is a STRING
+("0.0003"), so a numeric-only check silently returns zero rows. Parsing it properly, on 1,600 settled
+KXMVECROSSCATEGORY markets:
+- 20 markets had last_price in the 70-85c band;
+- their hold-to-expiry mean was +20.91c, WIN RATE 1.000, CI95 [18.90, 22.98].
+A 100 pct win rate is not an edge, it is a selection effect. A settled market's LAST trade has already converged
+on the result, so winners cluster at 70-99c and losers at 0-30c; selecting markets whose last trade is 70-85c
+selects the winners and the near-misses that had not yet traded down. The same defect produces Lambda's -1.76c
+depending on the field and pagination order used. BOTH NUMBERS ARE ARTIFACTS AND NEITHER IS ADOPTED.
+
+THE GENERAL LESSON, recorded because it will recur: an out-of-sample scan cannot use ANY terminal or
+near-terminal price as an entry, and a result that is too good (100 pct win rate, CI far from zero) is the
+artifact's signature rather than its refutation. The valid method is a price at a FIXED OFFSET BEFORE CLOSE from
+the historical candlestick endpoint, and it carries its own control: a known longshot band must LOSE under the
+same method, or the method is still selecting on the outcome.
+
+LAMBDA RE-TASKED the same turn with that instruction: `/series/{s}/markets/{m}/candlesticks`, entry = close of
+the candle at ~7 minutes before close (the midpoint of our 6-11 min window), fee 0.07*p*(1-p), with three
+mandatory checks - report the win rate (above 95 pct means still terminal), report a control band expected to
+lose (10-25c), and report the share skipped for lacking a candle. Its conclusion stands only if a known-losing
+band loses under the same method.
+
+WHAT THIS MEANS FOR THE FIVE-MEASUREMENT REJECTION IN ENTRY 234: unchanged. That rejection rests on our own
+recorded tape (taker -2.024c, enforced-era -11.9c de-duplicated) and on external market-wide calibration
+(kalshiview 55.6 pct vs 74.1 pct in the 70-80 band), none of which uses a terminal price as an entry. It does NOT
+rest on Lambda's number, which is why refuting that number does not weaken it. The out-of-series question remains
+OPEN pending Lambda's candlestick round: it is the one place where a positive population could still exist, and
+it now has one named method and one falsifiable control.
+
+## 237. INFRASTRUCTURE ROUND: HUB-UNLOCK VERIFIED, ETA RETIRED, CADENCE 30 MIN, AND TWO LANE FINDINGS INTEGRATED (XI FUNNEL, OMICRON HEDGE TRACE)
+
+XI (funnel forensics), integrated: across 57,086 recorded cycles the trader logged "No actionable trade signals
+this cycle" 37,915 times and "No tradeable markets" 16,749 times, while market_finder PASSED 12,164 MAIN and
+13,216 MAIN_NO markets at the INFO level. So discovery passes markets and evaluate() rejects them, and the
+reasons for the rejections are emitted at DEBUG, which the unit's log-level.conf (INFO) hides. THE NEXT ERA IS
+BLIND BY CONSTRUCTION: no measurement can distinguish band, window, liquidity or ML-filter rejection from the
+current logs. The fix is a single per-cycle reason summary line (Xi proposed a per-market INFO line; the
+Orchestrator's adaptation is a per-cycle COUNTER line, because per-market INFO at 100+ markets per cycle would
+multiply the log volume we just compressed). This is the next code change, and it is logging only - it touches
+signals.py, so it goes through the money-path self-review path before commit.
+
+OMICRON (49-order trace), CONFIRMED after the Orchestrator's own reads: the placement lines are
+"🎯 PLACED TRADE ... (Signal: HEDGE_NO str=... conf=... @<price>c)". trader.py:4312 holds the format string and
+signals.py:911 the Signal string; kalshi-dry.log.2.zst contains the 2026-12-08T07:4x lines (104 of them), which
+CORRECTS Xi's date mapping - log.2 covers Dec 8, not log.3. The provenance is therefore the HEDGE_NO bracket
+path, NOT the ladder tail that entry 235 identified by design. Entry 235's ladder identification is WITHDRAWN
+as the path; the arithmetic split it produced is still valid as a price-population split, but the labels change:
+the 90-97c population is the HEDGE_NO bracket, not the ladder. The open question is why the 82-88c hedge band
+(signals.py:886) admitted 90-97c at that time; lane Rho is answering it from the git history rather than from
+the current code, because two lanes have already been caught citing current-tree line numbers against a past
+runtime.
+
+MEM PALACE HUB-UNLOCK, VERIFIED WITH A WRITE: the lock that blocked every diary write was NOT a stale process -
+PID 3397012 is mempalace-hub.service itself, which ran WITHOUT MEMPALACE_MCP_READ_ONLY and therefore held the
+Chroma writer lease for its entire lifetime, so no out-of-process writer could ever acquire it. Fix: user drop-in
+~/.config/systemd/user/mempalace-hub.service.d/unlock.conf setting Environment=MEMPALACE_MCP_READ_ONLY=1, then
+daemon-reload and restart. Proof: `python3 /home/ubuntu/.mempalace/mp-write.py diary ...` returned success:true
+with entry_id diary_wing_ubuntu_opencode_home_20261213_040439383977_de029a5bad72. The drop-in carries a comment
+saying never to remove it without a replacement writer path. Diary writes are no longer hub-locked.
+
+CADENCE: the resume watch moved from 10 to 30 minutes by operator directive. aut_26d30b8120014Su0BlEcjzd0oT was
+deleted; aut_26d9cec25001Qrsko5epAM1Y5c is now the ONLY resume-watch automation, trigger every 30 minutes,
+action.to ses_ddfc10739ffeldSGSJv3VtTKyG, prompt containing "every: '30 minutes'". The canonical file
+orchestrator_resume_watch_prompt.txt was edited first and the automation recreated from it; zero "10 minutes"
+references remain.
+
+ETA RETIRED: diagnosis confirmed - the lane's spawn-time context was frozen, and each completed background shell
+resumed it into the same completion report quoting stale HEAD/disk, which then spawned more background work. A
+retirement order forbidding further diary writes, shells, and reports was acknowledged twice ("Acknowledging
+retirement. Silent."). No further lane work from Eta is accepted.
+
+GOAL PLACEHOLDER: the goal objective is deliberately the single character "1" per operator directive while lane
+Pi diagnoses and fixes the goal-tool truncation that turned a ~1,400-character objective into one character three
+times in a row. Until that fix lands, this ledger entry is the record of what the objective must contain when it
+can be written: the $3.25M dry-run target with the dry-run-only boundaries; keep >=15 GiB free on / by offloading
+inactive data to TeraBox with verify-before-prune; and STORE EVERY ACTIONABLE FINDING IN MEMPALACE EVERY ROUND
+(KG facts via kg-add, evidence via artifact put, and lane-specific wings/rooms/tunnels/hallways as they exist),
+which the operator made an explicit goal clause. The prompt file gains the same clause at its next self-rewrite.
+
+DISK: rotated logs compressed and verified before raw removal (479,168 + 259,512 + 287,653 = 1,026,333 lines).
+/tmp/opencode/dbrestore2/opencode.db.verified.bak is a HARDLINK to the live opencode.db (same inode, n=2), so it
+frees zero bytes and is NOT a reclaim candidate - recorded so no future turn deletes it expecting 1.97 GiB.
+Still ~95 pct used; lane Sigma is producing the inventory and the offload plan for the 15 GiB target, and no
+TeraBox archive will be claimed unless the archive path is verified to exist.
