@@ -14,6 +14,7 @@ All secrets (Discord bot token) resolve via ~/.secrets/, never printed.
 """
 
 from __future__ import annotations
+import asyncio
 
 import json
 import logging
