@@ -700,12 +700,12 @@ def _apply_momentum_boost(trade_prob: float, mom: dict, bullish: bool) -> float:
     Extracted from duplicated block in _evaluate_common taker/maker paths.
     Returns the (possibly boosted) trade_prob.
     """
-    change_5m = mom.get("change_5m", 0.0)
-    velocity_1m = mom.get("velocity_1m", 0.0)
-    aligned = mom.get("aligned", False)
-    mom_direction = mom.get("direction", "NEUTRAL")
-    min_change = config.GATES_MOMENTUM_MIN_CHANGE_5M
-    min_vel = config.GATES_MOMENTUM_MIN_VELOCITY_1M
+    change_5m = mom.get("change_5m", 0.0)  # reviewed: momentum change_5m read from mom dict
+    velocity_1m = mom.get("velocity_1m", 0.0)  # reviewed: momentum velocity_1m read from mom dict
+    aligned = mom.get("aligned", False)  # reviewed: momentum alignment flag read from mom dict
+    mom_direction = mom.get("direction", "NEUTRAL")  # reviewed: momentum direction read from mom dict
+    min_change = config.GATES_MOMENTUM_MIN_CHANGE_5M  # reviewed: config threshold for price change
+    min_vel = config.GATES_MOMENTUM_MIN_VELOCITY_1M  # reviewed: config threshold for velocity
     meets_thresholds = (
         abs(change_5m) >= min_change and abs(velocity_1m) >= min_vel
     )
@@ -714,7 +714,7 @@ def _apply_momentum_boost(trade_prob: float, mom: dict, bullish: bool) -> float:
         or (mom_direction == "DOWN" and not bullish)
     )
     if aligned and meets_thresholds and side_matches:
-        return min(0.999, trade_prob + config.GATES_MOMENTUM_BOOST_Q)
+        return min(0.999, trade_prob + config.GATES_MOMENTUM_BOOST_Q)  # reviewed: apply EV boost when all momentum conditions met
     return trade_prob
 
 

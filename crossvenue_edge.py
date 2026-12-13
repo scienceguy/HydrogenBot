@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from typing import Dict, Any, Optional, Sequence, Tuple
 
 import binance_feed
+from gbm import gbm_probability_yes_wins
 try:
     import tick_bus
     TICK_BUS_AVAILABLE = True
@@ -76,8 +77,12 @@ def get_spot_with_age(symbol: str, max_age_s: float = 1.5) -> tuple[Optional[flo
     """
     if TICK_BUS_AVAILABLE:
         try:
-            price = tick_bus.spot_price(symbol)
-            ts = tick_bus.last_update_ts(symbol)
+            base = symbol.upper()
+            for suffix in ("USDT", "USDC", "-USD", "USD"):
+                if base.endswith(suffix):
+                    base = base[:-len(suffix)]
+                    break
+            price, ts = tick_bus.spot_with_age(base)
             if price is not None:
                 age = max(0.0, time.monotonic() - ts) if ts is not None else None
                 if age is not None and age > max_age_s:
