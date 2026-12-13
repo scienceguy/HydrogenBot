@@ -7561,3 +7561,49 @@ fees, worst single loss - and it still needs the different-identity review a ris
 directive above changes permissions, not thresholds, and the thresholds stay closed until that evidence exists.
 
 DISK: 94 pct used, 6.0 GiB free, unchanged this round.
+
+## 230. OPERATOR DIRECTIVE: THE RESUME-WATCH AUTOMATION IS NOW SELF-REWRITING, AND ITS PROMPT CARRIES NO STATIC STATE
+
+THE DEFECT THIS FIXES, measured: the live automation `aut_25f2dc9ef001AZP4g1X24JRnd5` carried a hardcoded
+CURRENT STATE block reading "re-derived 2026-12-10, HEAD 9d3bdd1, disk 77 pct free, lanes 3/3, top signal
+S-47, last event id evt_20261201T043346". Every field in it was stale: HEAD had moved through 0b23588e,
+3d99af0b, 3e6190cf and 771c4613; disk was 94 pct used with ~6 GiB free, not 77 pct free; S-47 had long been
+closed. A recurring prompt that asserts state it cannot read is a mechanism for re-injecting stale facts into
+every wake, and this session demonstrated exactly that failure repeatedly.
+
+THE REPLACEMENT, measured after the change:
+- New automation `aut_26d30b8120014Su0BlEcjzd0oT`, name "Orchestrator Resume Watch (self-rewriting prompt,
+  10-minute cadence)", trigger every 10 minutes, status active, next due 2026-12-13T02:27:19Z, action.to the
+  same parent session ses_ddfc10739ffeldSGSJv3VtTKyG.
+- The old id was deleted and `tools.automation.list` now returns EXACTLY ONE resume-watch automation.
+- Verified programmatically: prompt length 7551, contains the SELF-REWRITE clause, and contains NO constant
+  HEAD/disk/lane/signal value (regex for a static short HEAD returns false).
+- The canonical text lives at `orchestrator_resume_watch_prompt.txt` in the repo, so a lane can read it
+  without parsing the automation object.
+
+WHAT THE PROMPT NOW SAYS about state: "CURRENT STATE - DERIVE IT, NEVER QUOTE IT. This block deliberately
+carries NO constant HEAD, disk figure, lane count or signal id, because each one is stale by the next fire."
+The run must derive HEAD and remote equality, disk, the lane census via tools.subagent_status({}), the top
+open signal (ledger first, queue second - the ledger wins), and its last processed event id, and re-measure
+any figure older than the run before acting on it.
+
+THE SELF-REWRITE GRANT, with its guardrails, because the grant is what the operator asked for and the
+guardrails are what make it safe:
+- tools.automation has NO update call. A rewrite is therefore: read the live automation, write the corrected
+  text to the repo file, create the replacement with the SAME name label and 10-minute cadence and the SAME
+  action.to session copied verbatim, delete the old id, verify exactly one active resume-watch remains with
+  the corrected text, and append one ledger line naming what changed and why. That procedure is written into
+  the prompt itself, so the agent that fires the rewrite does not have to infer it.
+- A rewrite MAY change: the state-derivation instructions, step wording, tool names, the census and search
+  floor numbers, and the Greek nickname roster.
+- A rewrite MAY NEVER change without explicit operator approval: the NEVER list, the STEP 8 boundary, the
+  ledger-wins rule in STEP 6, the verify-before-you-believe rule, the dry-run-only scope, and the action.to
+  session. A rewrite that weakens any of those is a defect, not an improvement.
+- This authority applies equally to a lane tasked with recreating the automation. Such a lane must treat
+  `orchestrator_resume_watch_prompt.txt` as the source of truth and carry the same guardrails.
+
+GREEK ROSTER (operator directive, same session): every subagent lane is nicknamed with the next Greek letter
+and the nickname is used in reports and this ledger. Current roster: Alpha, Beta, Gamma, Delta (counterfactual
+gate replay), Epsilon (NO-side attribution, completed and refuted on its hedge claim), Zeta (hourly-series
+maker book quality, running), Eta (continuity automation repair, retired - superseded by this entry). Next:
+Theta, Iota, Kappa.

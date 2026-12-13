@@ -54,6 +54,14 @@ turn tunes a knob that cannot matter:
      That is a calibration error, not risk appetite. The fix must be MEASURED:
      counterfactual hold-to-expiry P&L of the blocked candidates on the recorded
      tape, and a different-identity review because it moves a risk cap.
+  3b. GATE2 CLOSES THE SAME DOOR INDEPENDENTLY, so relaxing gate3 alone buys
+     nothing: over the same 404 band+window rows the model mean q is 0.6967
+     against a mean ask of 77.36c, i.e. q - ask = -7.68c, and only 8.7 pct of
+     rows have q > ask (mean net_ev -0.0768). Yet on the 69 settled tickers
+     that carry a model q, realized win rate is 0.873 against mean q 0.682 -
+     the model understates wins by ~19 points at these prices. Gate2 is
+     therefore rejecting candidates on a quantity already measured as
+     biased-low at this band, which is the same class of defect as gate3.
   4. DATA FRESHNESS is the next constraint behind gate3: gate5 book/spot age
      carried 48.6 pct of reasons; spot age p50 7.04s against the 1.0s line.
   5. THE BOOK IS OFTEN ONE TICK WIDE: 11 of 12 band observations in a 10-minute
