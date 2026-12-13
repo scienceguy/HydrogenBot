@@ -8011,3 +8011,10 @@ consolidated). No new signal unfixed that a lane could take. Scheduler active, d
 No-op warranted: the floor is empty because all delivered work is consolidated, the disk is inside
 thresholds, and the remaining open items (Discord bridge, Hermes session, S-48 credential) each need
 either infrastructure this session did not cover or an operator decision. Published at cd854f09.
+
+## 62. THE ORCHESTRATOR RESUME WATCH AUTOMATION IS PAUSED (operator directive 2026-12-13)
+
+Both instances - aut_25f2dc9ef001AZP4g1X24JRnd5 and aut_25f2c7598001lZWsshRDchr66f - are now paused
+("paused", not deleted) so they can be re-armed by re-enabling when needed. The continuity automation
+lane (ses_da36dfe4affe4p60xAJVNU9VOv) that repeatedly fired the same stale report has completed and its
+session is idle. The automated wake loop is off until the operator re-enables it.
