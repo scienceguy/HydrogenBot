@@ -167,3 +167,83 @@ def test_prune_script_runs_and_reports(tmp_path, monkeypatch):
     assert result["alert"] is False
     assert result["outbox_deleted"] == 2
     assert result["quarantine_deleted"] == 1
+
+
+def test_retention_skips_verified_segments(tmp_path, monkeypatch):
+    """Retention must not re-compress a raw segment that already has a
+    'verified' row in the exporter's manifest, and must delete the raw
+    file rather than rewrite it.
+
+    This closes the defect where retention re-compressed segments already
+    shipped and verified by the L2 exporter, changing their sha256 and
+    breaking the operator's hash-match delete-after-ship rule."""
+    import recorder_retention
+    from pathlib import Path
+    import json
+
+    # Create a temporary manifest with a verified row for a known path
+    manifest_dir = tmp_path / "terabox_stage"
+    manifest_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = manifest_dir / "manifest.jsonl"
+
+    # Write a verified row (JSONL format: one JSON object per line)
+    # The "local" field must match os.path.abspath(raw_path) which is the
+    # absolute path of the cold raw segment.
+    test_family = tmp_path / "test_family"
+    with open(manifest_path, "w") as f:
+        f.write(json.dumps({
+            "status": "verified",
+            "local": str(test_family / "kxbtc15m.jsonl.1"),
+            "remote": "l2_data/kalshi/kxbtc15m/2026-12-10/kxbtc15m.jsonl.zst",
+            "snap_bytes": 123456,
+            "bytes": 9876,
+            "sha256": "a" * 64,
+            "zst_sha256": "b" * 64,
+            "lines": 1000,
+            "ts": 1234567890,
+        }) + "\n")
+
+    # Create a proper recorder family structure:
+    # /tmp/test_family/kxbtc15m.jsonl (active), /tmp/test_family/kxbtc15m.jsonl.1 (raw cold)
+    # family_segments looks at os.path.dirname(path) and finds names starting
+    # with <basename_of_path>.. The path arg is the active file.
+    # kxbtc15m.jsonl.1 matches (rest = "1", no .zst), and rest.isdigit() is True.
+
+    test_family.mkdir(parents=True, exist_ok=True)
+
+    # Active file
+    active = test_family / "kxbtc15m.jsonl"
+    with open(active, "w") as f:
+        for i in range(100):
+            f.write('{"price": %d, "side": "yes"}\n' % i)
+
+    # Cold raw segment (the one retention would try to compress)
+    cold_raw = test_family / "kxbtc15m.jsonl.1"
+    with open(cold_raw, "w") as f:
+        for i in range(100, 200):
+            f.write('{"price": %d, "side": "yes"}\n' % i)
+
+    # Now call retain on the active file path - it will find the .1 raw segment
+    recorder_retention.retain(str(active), log=None)
+
+    # Verify: the raw .1 file should have been DELETED (not re-compressed)
+    # because it has a verified row in the manifest
+    raw_exists = cold_raw.exists()
+    assert not raw_exists, (
+        "FAIL: verified segment raw file was re-compressed/deleted instead of "
+        "being skipped. raw path exists: %s" % cold_raw
+    )
+
+    # Also verify the .1.zst was NOT created (we skipped compression)
+    zst_path = test_family / "kxbtc15m.jsonl.1.zst"
+    assert not zst_path.exists(), (
+        "FAIL: verified segment .zst was created despite manifest verified row"
+    )
+
+    # Verify the manifest still exists and is readable
+    assert manifest_path.exists(), "Manifest should still exist"
+    with open(manifest_path) as f:
+        lines = f.readlines()
+    assert len(lines) >= 1, "Manifest should have at least the verified row"
+
+    print("PASS: test_retention_skips_verified_segments")

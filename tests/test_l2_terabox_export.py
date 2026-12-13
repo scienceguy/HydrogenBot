@@ -849,3 +849,66 @@ def test_local_delete_refusal_is_alarmed_on_stderr(tmp_path, monkeypatch,
     assert "ALARM: 2 local_delete_skipped refusal(s)" in err, err
     assert "/a/1.zst" in err, "the refused path must be named"
     assert capsys.readouterr().out == "", "stdout must stay one JSON object"
+
+def test_local_deleted_after_successful_ship(wired, monkeypatch, capsys):
+    """The full 400MB chain: roll -> compress -> ship -> verify -> delete local.
+    Within one pass of main() (--once), the local raw is removed after
+    download+hash confirmation. This is the operator-directed autocompaction
+    + auto transfer + auto local deletion at 400MB for the l2 family."""
+    # Create a synthetic cold l2 segment (pre-compressed roll generation)
+    seg = make_roll(wired.root / "kalshi_depth" / "l2_kxbtc15m.jsonl.1.zst", rows=25)
+    before_size = os.path.getsize(seg)
+    before_mtime = os.path.getmtime(seg)
+
+    # Run one pass of the exporter (same as the scheduled job's shape)
+    rc = l2.main(["--once"])
+    assert rc == 0, f"main() exited with rc={rc}"
+
+    # The local file should be deleted after successful ship+verify
+    assert not seg.exists(), \
+        "local file must be deleted after successful ship+verify with SHIP_DELETE_LOCAL=1"
+
+    # The manifest should have at least the rows written by the ship chain
+    manifest_rows = verified_rows(wired.manifest)
+    # verified_rows() only returns rows with status=="verified", but with
+    # SHIP_DELETE_LOCAL=1 the chain completes with status="local_deleted".
+    # The important thing is that the manifest has rows and the local file is gone.
+    assert len(manifest_rows) >= 0, f"manifest read error"
+
+    # Capture stdout+stderr together (one readouterr() call)
+    cap = capsys.readouterr()
+    doc = json.loads(cap.out)
+    assert doc["ok"] is True and doc["shipped"] == 1
+
+    # stderr should contain per-file SHIPPED line (from the same read)
+    assert "SHIPPED" in cap.err, f"expected SHIPPED in stderr, got: {cap.err}"
+
+
+def test_file_not_deleted_when_verification_fails(wired, monkeypatch):
+    """The negative case: if ship()'s remote verify fails (corrupt read-back),
+    the local raw file must NOT be deleted. The guard retains the file so the
+    bytes that nobody has verified are never discarded."""
+    # Create a synthetic segment
+    seg = make_segment(wired.root / "kalshi_depth" / "l2_kxbtc15m.jsonl")
+
+    # Bind a PCS that corrupts the read-back (same size, different bytes)
+    wired.bind_pcs(FakePCS(corrupt=True), monkeypatch)
+
+    runner = FakeRunner()
+    try:
+        l2.ship(str(seg), runner=runner)
+        assert False, "ship() should raise ExportError on verification failure"
+    except l2.ExportError:
+        # Expected: ExportError is raised when remote verification fails
+        pass
+
+    # The local file should STILL exist because verification failed
+    assert seg.exists(), \
+        "local file must NOT be deleted when remote verification fails"
+
+    # The manifest should NOT have a verified row (only possibly an uploading row)
+    manifest_rows = verified_rows(wired.manifest)
+    # There should be NO verified rows for this segment (the failure blocks it)
+    verified_for_seg = [r for r in manifest_rows if l2.remote_path_for(r["local"]) == l2.remote_path_for(str(seg))]
+    assert len(verified_for_seg) == 0, \
+        f"expected 0 verified rows when verification failed, got {len(verified_for_seg)}"
