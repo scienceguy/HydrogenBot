@@ -13,6 +13,36 @@ _FINDER_POOL = None
 _FINDER_LOCK = threading.Lock()
 
 
+@dataclass
+class FinderCounters:
+    """Per-filter rejection counts for the market finder funnel.
+
+    Addresses B5's funnel blocker: "Available markets: N | Tradable brackets: 0"
+    over tens of thousands of cycles with no per-filter rejection counts.
+    These counters make the top blocker measurable per cycle.
+    """
+    fetched: int = 0
+    passed_fetch_band: int = 0
+    orderbook_fetched: int = 0
+    orderbook_fetch_failed: int = 0
+    passed_liquidity_ge5: int = 0
+    passed_price_band_yes: int = 0
+    passed_price_band_no: int = 0
+    series_cap_deduped: int = 0
+    tradeable: int = 0
+
+    def log_summary(self, criteria_type: str) -> None:
+        """Log the funnel breakdown so the top blocker is visible."""
+        log.info(
+            "FINDER FUNNEL: fetched=%d passed_fetch_band=%d ob_fetched=%d ob_failed=%d "
+            "liq_ge5=%d price_band_yes=%d price_band_no=%d series_dedup=%d tradeable=%d (%s)",
+            self.fetched, self.passed_fetch_band, self.orderbook_fetched,
+            self.orderbook_fetch_failed, self.passed_liquidity_ge5,
+            self.passed_price_band_yes, self.passed_price_band_no,
+            self.series_cap_deduped, self.tradeable, criteria_type,
+        )
+
+
 def _get_finder_pool() -> ThreadPoolExecutor:
     global _FINDER_POOL
     # reviewed: lazy initialize singleton thread pool for market discovery
@@ -247,8 +277,13 @@ def _fetch_orderbook(client: KalshiClient, ticker: str) -> dict:
 def _fetch_series_markets(client: KalshiClient, series: str, now: datetime,
                           MIN_P: int, MAX_P: int, HMAX: int,
                           FETCH_MIN_P: int, FETCH_MAX_P: int,
-                          seen: set, seen_lock: threading.Lock) -> tuple:
-    """Fetch and filter markets for a single series."""
+                          seen: set, seen_lock: threading.Lock,
+                          counters: FinderCounters | None = None) -> tuple:
+    """Fetch and filter markets for a single series.
+
+    `counters` records per-filter rejection counts so the finder's funnel
+    blocker is measurable per cycle (B5).
+    """
     markets = None
     for attempt in range(3):
         try:
@@ -265,6 +300,9 @@ def _fetch_series_markets(client: KalshiClient, series: str, now: datetime,
 
     if not markets:
         return [], [], 0
+
+    if counters is not None:
+        counters.fetched += len(markets)
 
     log.debug("Series %s: %d markets returned", series, len(markets))
 
@@ -292,21 +330,29 @@ def _fetch_series_markets(client: KalshiClient, series: str, now: datetime,
         log.debug("  %s ml=%.1f mid=%.1fc ya=%dc yb=%dc", ticker, ml, mid, ya, yb)
 
         # S9 fix: add ALL active markets to mains so they get an orderbook fetch.
-        # The real entry band filter is applied after fresh orderbook prices (lines 404-443).
+        # The real entry band filter is applied after fresh orderbook prices (lines 457-495).
         # Use a permissive fetch band (FETCH_MIN_P/FETCH_MAX_P) to limit orderbook fetches
         # while still catching markets the stale summary prices mis-filter.
+        passed_band = False
         if mid is not None and FETCH_MIN_P <= mid <= FETCH_MAX_P:  # reviewed: permissive mid filter ensures orderbook fetch for markets near entry band
             mains.append((mkt, ct, ml, mid))
+            passed_band = True
         elif yb is not None and yb <= 100 - FETCH_MIN_P:  # reviewed: NO side favourite via YES bid low -> NO ask high
             mains.append((mkt, ct, ml, mid))
+            passed_band = True
         elif nb is not None and FETCH_MIN_P <= nb <= FETCH_MAX_P:  # reviewed: NO bid in fetch band
             mains.append((mkt, ct, ml, mid))
+            passed_band = True
         elif na is not None and FETCH_MIN_P <= na <= FETCH_MAX_P:  # reviewed: NO ask in fetch band
             mains.append((mkt, ct, ml, mid))
+            passed_band = True
         elif yb is None and ya is None:  # reviewed: unquoted summary markets need orderbook for real prices
             # Prices not populated in summary; fetch orderbook to determine real prices
             mains.append((mkt, ct, ml, 50.0))
-        
+            passed_band = True
+        if counters is not None and passed_band:
+            counters.passed_fetch_band += 1
+
         # Hedge check is independent of main check
         # Skip if yes_ask is 0 or missing (no liquidity to hedge against)
         if ya <= 0:
@@ -334,6 +380,19 @@ class _MarketResult(list):
         self.extra = list(extra)
 
 
+def _maker_entry_price(bid, ask):
+    """Maker entry price = bid+1 (resting below ask), clamped to ask-1.
+    Returns None for locked/crossed/non-finite books — no honest maker quote."""
+    try:
+        bid, ask = float(bid), float(ask)
+    except (TypeError, ValueError):
+        return None
+    if not (1 <= bid <= 99 and 1 <= ask <= 99 and bid < ask):
+        return None
+    target = int(bid) + 1 if ask - bid > 1 else int(bid)
+    return min(target, int(ask) - 1)
+
+
 def find_active_markets(client: KalshiClient, extra_band=None, target_series=None):
     now = datetime.now(timezone.utc)
     result = []
@@ -356,11 +415,14 @@ def find_active_markets(client: KalshiClient, extra_band=None, target_series=Non
     all_mains = []; all_hedges = []; seen = set()
     seen_lock = threading.Lock()
 
+    counters = FinderCounters()
+
     def _fetch_one(series: str):
         mains, hedges, n = _fetch_series_markets(client, series, now,
                                                   MIN_P, MAX_P, HMAX,
                                                   FETCH_MIN_P, FETCH_MAX_P,
-                                                  seen, seen_lock)
+                                                  seen, seen_lock,
+                                                  counters)
         return mains, hedges, n
 
     # Fetch markets for all series concurrently using persistent pool, then
@@ -400,13 +462,16 @@ def find_active_markets(client: KalshiClient, extra_band=None, target_series=Non
             try:
                 ob_map[m["ticker"]] = (fut.result(), ya)
             except Exception:
+                counters.orderbook_fetch_failed += 1
                 ob_map[m["ticker"]] = ({}, ya)
 
     extra = []
     # Process ALL mains passing the REAL entry band (using fresh orderbook prices).
-    # A market is tradeable if YES ask is in band OR NO ask is in band
-    # (final-minute taker pays the ask on the favourite side).
+    # A market is tradeable if YES maker price is in band OR NO maker price is in band
+    # (final-minute taker pays the ask on the favourite side; maker orders rest at bid+1).
     # SF3: Cap mains per series at 1 to avoid over-concentration
+    # reviewed: entry band applied to maker price (price actually paid), not the ask,
+    # per measured order constraint #2 (band on the price paid, not the ask)
     seen_main_series = set()
     for mkt, ct, ml, mid in all_mains:
         ob = ob_map.get(mkt["ticker"], ({}, None))[0]
@@ -414,35 +479,41 @@ def find_active_markets(client: KalshiClient, extra_band=None, target_series=Non
         # Cap at 1 main per series
         # reviewed: prevents duplicate MAIN entries per series (each 15m window has a unique ticker)
         if series in seen_main_series:
+            counters.series_cap_deduped += 1
             continue
         info = _build(mkt, series, ct, ml, ob, "MAIN")
-        yes_ask = info.yes_ask
-        no_ask = info.no_ask
+        counters.orderbook_fetched += 1
+        yes_maker = _maker_entry_price(info.yes_bid, info.yes_ask)
+        no_maker = _maker_entry_price(info.no_bid, info.no_ask)
 
         # Minimum liquidity / size guard: skip markets with very low orderbook depth
         # The bot should not chase 1-2 contract books; require at least 5 contracts
+        if info.yes_liquidity >= 5:
+            counters.passed_liquidity_ge5 += 1
         if extra_band and info.mid_yes is not None \
                 and extra_band[0] <= info.mid_yes <= extra_band[1]:
             extra.append(info)
-        yes_tradeable = yes_ask and MIN_P <= yes_ask <= MAX_P and info.yes_liquidity >= 5  # reviewed: only YES ask in band with >=5 contracts liquidity
-        no_tradeable = getattr(config, "ALLOW_NO_BUYS", False) and no_ask and MIN_P <= no_ask <= MAX_P and info.no_liquidity >= 5  # reviewed: allow NO favourite in band when NO liquidity >=5 contracts and ALLOW_NO_BUYS is enabled
+        yes_tradeable = yes_maker is not None and MIN_P <= yes_maker <= MAX_P and info.yes_liquidity >= 5  # reviewed: only YES maker price in band with >=5 contracts liquidity
+        no_tradeable = getattr(config, "ALLOW_NO_BUYS", False) and no_maker is not None and MIN_P <= no_maker <= MAX_P and info.no_liquidity >= 5  # reviewed: allow NO favourite maker price in band when NO liquidity >=5 contracts and ALLOW_NO_BUYS is enabled
         if yes_tradeable:
+            counters.passed_price_band_yes += 1
             result.append(info)
             seen_main_series.add(series)
             side = "YES"
-            price = yes_ask
+            price = yes_maker
             log.info("✓ MAIN  %s %.1fmin %s ask=%dc mid=%.0fc bid=%dc skew=%+dc",
                      info.ticker, ml, side, price, info.mid_yes or 0, info.yes_bid, info.skew)
         elif no_tradeable:  # reviewed: elif prevents duplicate ticker when both sides match band
+            counters.passed_price_band_no += 1
             result.append(info)
             seen_main_series.add(series)
             side = "NO"
-            price = no_ask
+            price = no_maker
             log.info("✓ MAIN_NO %s %.1fmin %s ask=%dc mid=%.0fc bid=%dc skew=%+dc",
                      info.ticker, ml, side, price, info.mid_no or 0, info.no_bid, -info.skew)
         else:
-            log.debug("MAIN/MAIN_NO failed real-price/liquidity check yes_ask=%dc (liq=%d) no_ask=%dc (liq=%d): %s",
-                      yes_ask or 0, info.yes_liquidity, no_ask or 0, info.no_liquidity, mkt["ticker"])
+            log.debug("MAIN/MAIN_NO failed real-price/liquidity check yes_maker=%dc (liq=%d) no_maker=%dc (liq=%d): %s",
+                      yes_maker or 0, info.yes_liquidity, no_maker or 0, info.no_liquidity, mkt["ticker"])
 
     # Process HEDGE_NO
     for mkt, ct, ml, ya in all_hedges[:config.MAX_HEDGE_PER_SERIES * len(series_list)]:
@@ -460,9 +531,11 @@ def find_active_markets(client: KalshiClient, extra_band=None, target_series=Non
             log.debug("Hedge filtered hedge_ya=%s: %s", hedge_ya, mkt["ticker"])
 
     tradable_count = len(result)
+    counters.tradeable = tradable_count
     criteria_type = "Taker criteria" if config.AGGRESSIVE_FILL else "Maker-only criteria"
     # The entry window is enforced by signals.evaluate, not here; claiming it as a
     # finder criterion overstated this count and caused a false "flow exists" read.
+    counters.log_summary(criteria_type)
     log.info("Available markets: %d | In-band brackets: %d (%s: ask %d-%dc, liq>=5; window %.1f-%.1fmin applied later by signals)",
              total_available, tradable_count, criteria_type, MIN_P, MAX_P, config.ENTRY_WINDOW_START_MIN, config.ENTRY_WINDOW_END_MIN)
     try:

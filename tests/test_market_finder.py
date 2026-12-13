@@ -41,7 +41,7 @@ class MockKalshiClient:
     def get_orderbook(self, ticker, depth=5):
         """Return mock orderbook for a ticker."""
         return {
-            "yes": [[77, 50], [78, 30]],  # [price, size]
+            "yes": [[75, 50], [78, 30]],  # [price, size] - bid below ask for valid maker price
             "no": [[23, 50], [22, 30]],
         }
     
@@ -383,7 +383,7 @@ class TestMarketFinderSignalQuality:
         
         # Mock orderbook with sufficient YES liquidity
         client.get_orderbook = lambda ticker, depth=5: {
-            "yes": [[77, 10]],  # 10 contracts in orderbook
+            "yes": [[75, 10]],  # bid below ask for valid maker price
             "no": [[23, 50]],
         }
         
