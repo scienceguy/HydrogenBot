@@ -351,6 +351,20 @@ The two rules that cost the most cycles to learn, written down here so they are 
        do, it only publishes what it already delivered.
 5. Every money-path diff: independent review by a different identity plus
    explicit Orchestrator approval, bound to the diff hash and base HEAD.
+5-hermes. **HERMES META-ORCHESTRATOR IS THE DESIGNATED REVIEW/APPROVAL PATH,
+   IN PERPETUITY (operator directive 2026-12-13).** For every review the rules
+   above assign to "a different identity" - money-path diffs (5, 4a(d), 4c(c)),
+   risk-cap / sizing-bound / LLM-consensus-gating changes (5a(e), 11b(d)), and
+   git-auth (13.7) - the designated independent reviewer is the **Hermes
+   Meta-Orchestrator** session. The review is requested and returned over
+   MemPalace logstream coordination (stream `project/opencode-mesh` / `chat`,
+   room `coordination`, correlation id + diff sha256 + base HEAD in the
+   request) or directly through the OpenCode API when logstream is down. A
+   recorded Hermes verdict satisfies the different-identity requirement
+   completely; the Orchestrator approval record then binds the Hermes verdict
+   id alongside the diff hash. Self-review (5-alt/5c) remains the FALLBACK only
+   for when Hermes is unreachable, and each fallback use says why Hermes was
+   not available. Never widen a Hermes approval's scope by inference.
 5-alt. **SELF-REVIEW IS THE OPERATOR-GRANTED ALTERNATE PATH, AND IT NOW COVERS
    PUBLICATION AS WELL AS EDITING (operator directive 2026-12-06, amending 5a).**
    5a's bar (a)-(f) is unchanged; what is added is that the Orchestrator may

@@ -20,6 +20,6 @@ STEP 9 OTHERWISE RECORD A NO-OP AND STOP: append one line to the queue journal o
 
 NEVER list: spawn a seventh concurrent subagent; stage or commit a STILL-RUNNING lane's files; sweep an orphaned lane's files without the orphan clause's three gates; print/echo/store a secret; tick a LIVE-ONLY box; hand a turn a top-open-signal the ledger has already closed; delete data that is not verified-superseded; make a gate count honest by retrying until green.
 
-CURRENT STATE: base HEAD a17c24a3; model route nvidia/nvidia/nemotron-3.5-lightning-30b-a3b; three-lane floor UNMET — only Beta and Gamma survived; top open signal unavailable (S-47 never measured); disk reading /dev/sda1 96G 82G 15G 85% free; lanes 2/3 (floor unmet); last recorded event id ECONNRESET mid-run BE and BC
+CURRENT STATE: base HEAD adb608e2; model route nvidia/nvidia/nemotron-3.5-lightning-30b-a3b; three-lane floor UNMET — only Beta and Gamma survived; top open signal unavailable (S-47 never measured); disk reading /dev/sda1 96G 80G 17G 83% free; lanes 2/3 (floor unmet); last recorded event id ECONNRESET mid-run BE and BC
 
 NEVER list: spawn a seventh concurrent subagent; stage or commit a STILL-RUNNING lane's files; sweep an orphaned lane's files without the orphan clause's three gates; print/echo/store a secret; tick a LIVE-ONLY box; hand a turn a top-open-signal the ledger has already closed; delete data that is not verified-superseded; make a gate count honest by retrying until green.

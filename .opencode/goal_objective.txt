@@ -196,3 +196,29 @@ Infrastructure LANDED on this host (superbot-trader, ~ = /home/ubuntu):
   ~/kalshi_superbot/, /etc/systemd/system/superbot*, hydrogenbot-* units, n8n, ollama,
   opencode_proxy.js (:4096), opencode serve (:49374), bridge_server.py (:8082),
   llama-server (:8081), alist server, mempalace watchers.
+
+  OPERATOR DIRECTIVE 2026-12-13 (research round + MemPalace storage mandate):
+  (a) 12 goal-relevant websearches per research round, spread across tools with
+      cross-tool failover (Exa, Tavily, webfetch, websearch, TinyFish, Parallel,
+      Arctic Shift); integrate findings into TASK_LEDGER.MD and MemPalace
+      EVERY round.
+  (b) Actively store all actionable information in all relevant MemPalace
+      locations (drawers, rooms, tunnels, hallways) using both MCP tools and
+      the CLI every round.
+  (c) KG improvement facts carry predicted-outcome-BEFORE-evaluation and
+      observed-outcome-AFTER records per arXiv 2611.18856 (SIM).
+  (d) The goal object's objective field is subject to a harness truncation
+      defect (long tool params truncate in transit); this file is the
+      authoritative full text.
+
+DESIGNATED REVIEW/APPROVAL PATH (operator directive 2026-12-13, in perpetuity):
+the Hermes Meta-Orchestrator (active session) is the designated independent
+review/approval authority for every review this goal's rules assign to a
+different identity - money-path diffs, risk-cap/sizing-bound/LLM-consensus-gating
+changes, and git-auth. Requests and verdicts travel over MemPalace logstream
+coordination (project/opencode-mesh / chat, room coordination, carrying
+correlation id + diff sha256 + base HEAD) or directly through the OpenCode API
+when logstream is down. A recorded Hermes verdict satisfies the
+different-identity requirement; the Orchestrator approval record binds the
+Hermes verdict id. Self-review remains fallback only for when Hermes is
+unreachable, with the reason recorded per use.
