@@ -21,6 +21,49 @@ frictions on the executed cent-grid fee model, max drawdown, and the
 binding-constraint distribution), and REVERT any change whose realized net P&L
 does not improve. A negative result is a complete deliverable.
 
+THE MEASURED ORDER OF CONSTRAINTS (2026-12-13, direct reads of the running
+unit, not lane reports), so no turn tunes a knob that cannot matter:
+  1. THE WS TICKER FEED IS DEAD. "Kalshi WebSocket connected" last appears at
+     17:44:09; "Stopping ... stopped" at 19:00:54/19:01:04; three systemd
+     restarts since (19:43:40, 19:51:51, 19:57:14) logged no reconnect, and every
+     cycle logs "Stability check: only 0.0min history". Without the feed the
+     stability history never accumulates and the maker criteria reject on
+     staleness before economics are reached. FIRST LEVER: the feed, including a
+     RESTART PATH for a WS that dies mid-run (the current code has none, so the
+     unit depends on an external restart).
+  2. DATA FRESHNESS: with candidates flowing, gate5 book/spot age carried 48.6
+     pct of gate reasons; spot age p50 7.04s against the 1.0s no-trade line.
+  3. THE ECONOMIC GATES: net EV 26.6 pct, cushion z 24.8 pct of rejections.
+  4. THE BAND: 88.0 pct of the 1,019 recorded candidates were priced 70-85c, and
+     zero of nine live markets were, so the current quiet is also a market
+     regime. Band widening is NOT justified by any measured source.
+
+DRY PAPER BASELINE (measured, the goal's real starting point): balance $97.9572,
+total P&L -$2.0428 on a $100 start (settlement +$5.1772, exit -$7.22), 141 trades,
+3346 consecutive zero-tradeable cycles. The $3.25M target is measured FROM THIS
+NEGATIVE STATE, and no forecast of it is ever an input to sizing or tuning.
+
+NAMED LEADS FROM THE 2026-12-13 TWELVE-SEARCH ROUND (each landed only with its
+own measured before/after, and any size/strategy change keeps its
+different-identity review):
+  - Maker-only resting orders: practitioner evidence (+1c ETH / +2c BTC at a
+    volatility-model quote) and the theoretical condition s > 2*phi*alpha both
+    say the edge lives in resting orders and model calibration, while crossing
+    the spread lost ~6c a trade.
+  - Cross-venue lag: >4c Polymarket-over-Kalshi divergence in 52.25 pct of
+    paired snapshots, +10.56c taker / +12.38c maker EV on the lagging side;
+    crossvenue_edge.py already exists and is wired only for spot.
+  - Multi-venue 60s BRTI composite: cut tracking-error MAE from $12.72 to $3.29
+    and outcome flips from 10.87 pct to 2.17 pct - the named fix for our stale
+    spot feed.
+  - Late-window settlement lock-in: strike and settlement are both 60-second
+    BRTI means, so the last minute is largely determined; our 6-11 minute entry
+    window excludes it by construction.
+  - Hourly crypto series: less chaotic, cleaner fills, per practitioner evidence.
+  - Sample-size honesty: a 1-2c edge is not separable from luck in tens of
+    trades, so the 100-trade gate detects only large edges and every claim must
+    state which side of that line it sits on.
+
 STANDING BOUNDARIES - this objective does not widen them:
   - Dry-run only, as before: no live order, no larger live position size, no
     relaxed live risk cap, no DRY_RUN=false, no CONFIRM_LIVE, no funding of a

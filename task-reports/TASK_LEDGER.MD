@@ -7041,3 +7041,108 @@ ask differs from the venue's live ask (a stale-snapshot defect rather than a reg
 market that the trader rejected for a second reason. The first is checkable by logging the trader's
 per-market ask beside the venue's; the second is checkable per rejection reason in the gates log,
 which already shows gate2/gate3 as the next constraints after gate5.
+
+## 222. TWELVE-SEARCH ROUND ON THE ZERO-FLOW QUESTION, AND THE CURRENT BINDING CONSTRAINT IS PROVEN TO BE A DEAD WEBSOCKET FEED (NOT THE BAND)
+
+THE ROUND, with the tool and the outcome of every search, in order. Three tools failed and each query
+was re-run on a different platform, per the operator's failover instruction:
+1. exa - 15-minute crypto prediction market pricing efficiency: the GWU Kalshi microstructure study
+   (300,000+ contracts).
+2. exa - maker spread decomposition and adverse selection in binary markets: "Calibrated agents as
+   market makers" (Shah 2026).
+3. webfetch - Kalshi's own orderbook_delta documentation (recovery semantics).
+4. tavily - favourite-band empirical backtest (one argument error first: max_results must be >= 5, then
+   retried with 5 and it succeeded).
+5. parallel-search - how 15-minute crypto markets price near expiry (Public/Kalshi settlement FAQ).
+6. parallel-search - empirical win rate and edge of high-probability favourites after fees (Strike15
+   micro structure working paper, which included its own execution-architecture table).
+7. arctic-shift search_submissions FAILED (422 "Timeout. Maybe slow down a bit") -> tinyfish.search
+   carried the same query: the r/Kalshi and r/algotrading 15-minute threads.
+8. webfetch old.reddit FAILED (403) -> arctic-shift get_post_comments carried the same content (the
+   "40 automated trading experiments" thread), proving the failover path both ways.
+9. websearch FAILED (HTTP 402, quota) -> tavily carried the same query: cross-venue lag between Kalshi
+   and Polymarket on the same 15-minute window.
+10. exa - BRTI 60-second settlement lock-in and the strike/settlement identity (Kalshi contract terms
+    plus the same Strike15 paper).
+11. parallel-search - digital-option pricing framework for short-dated binaries (Springer, Financial
+    Innovation, December 2026).
+12. tavily - how many trades are needed before a small edge is separable from luck (statistical power).
+
+WHAT THE ROUND FOUND, each with its verdict:
+- FAVOURITE-LONGSHOT BIAS IS MEASURED, NOT FOLKLORE: low-price contracts win far less often than their
+  price implies after fees, high-price contracts win slightly more, and makers outperform takers on
+  both sides. VERDICT: our 70-85c band is on the right side of the bias; our measured taker-at-ask
+  -2.024c/contract is the same phenomenon from the other direction. No band widening is justified by
+  any source found.
+- THE BAND HAS NO PROVABLE TAKER EDGE, MEASURED ON 17,000 POLYMARKET TRADES: the 80-90c band returned
+  +0.22 pct ROI over 2,469 trades at z=0.26 (noise), 90-97c was significantly NEGATIVE at -2.56 pct
+  (z=-5.09), 70-80c was +1.99 pct at z=1.49 (noise). VERDICT: a 70-85c taker strategy cannot be
+  justified by band selection alone; the edge must come from timing, model disagreement, or maker
+  execution. That is consistent with our own -1.217c in the 90-99c bucket.
+- MAKER PROFITABILITY HAS A CONDITION, AND IT IS CALIBRATION: the optimal spread decomposes into a
+  microstructure term plus an adverse-selection term proportional to mean absolute estimation error,
+  with the condition s > 2*phi*alpha holding for any fill-rate function. VERDICT: adopt as the formal
+  statement of why a wider maker quote is not automatically safer - the term that decides is our
+  model's error, so calibration beats spread width.
+- THE DOCUMENTED WS RECOVERY SEMANTICS, which is what the live defect needed: a snapshot replaces the
+  local book, deltas carry seq and clock, a seq gap must be repaired with get_snapshot for all
+  subscribed markets or by unsubscribe/resubscribe, and a repeated subscribe alone does NOT
+  resynchronise. A first subscribe without a market is an error (code 2), and a determined market
+  sends an empty snapshot and stops streaming. VERDICT: adopted as the spec for the WS repair the
+  goal now needs.
+- SETTLEMENT IS A 60-SECOND AVERAGE ON BOTH ENDS: the strike is the mean BRTI over the 60 seconds
+  before open and the settlement value is the mean over the 60 seconds before close. VERDICT: our
+  cushion_z and pin-risk gates are conceptually right, and there is a measurable late-window
+  information advantage (the settlement average is largely determined in the last minute) that our
+  6-11 minute entry window excludes by construction - recorded as a NAMED LEAD, not landed, because
+  it moves a strategy bound and needs its own measured before/after.
+- HOLDING BEATS EXITING, MEASURED BY AN INDEPENDENT OPERATOR: the same signals that lost -3.43 pct
+  with mid-candle auto-exit lost -2.08 pct held to expiration, a +1.35 pct ROI swing, and a 70.66-75.48
+  pct win rate still lost money net of fees. VERDICT: corroborates the hold-to-expiry rule already in
+  this repo, and corroborates that win rate is not the objective.
+- CROSS-VENUE DIVERGENCE IS FREQUENT AND MEASURABLY PROFITABLE WHEN POLYMARKET LEADS KALSHI: >4c
+  divergence in 52.25 pct of paired snapshots, +10.56c taker EV and +12.38c maker bid EV on the n=757
+  lagging-Kalshi side, and negative EV on the other side. VERDICT: a NAMED LEAD for crossvenue_edge.py,
+  which already exists in this repo and is wired only for spot - measured as a proposal, not landed,
+  because a cross-venue entry changes a strategy bound and needs the before/after on the recorded tape
+  plus the different-identity review that a sizing/strategy change requires.
+- BRTI TRACKING ERROR IS THE OUTCOME-FLIP LEVER: a 1s multi-venue 60s composite cut MAE from $12.72
+  (single-venue spot) to $3.29 and cut outcome flips from 10.87 pct to 2.17 pct. VERDICT: directly
+  relevant to our measured stale spot feed (p50 7.04s, 91.2 pct over the 1.0s no-trade line) - the
+  composite is the named fix shape, and it is a data-plane change, not a gate change.
+- PRACTITIONER EVIDENCE THAT MATCHES OUR OWN NUMBERS: resting maker orders made money at +1c (ETH,
+  ~700 fills) and +2c (BTC, 92 fills) with a volatility-model quote, while crossing the spread lost
+  ~6c a trade and directional bets "never worked"; hourly markets are less chaotic and fill cleaner
+  than the 15-minute ones; hedging the big coins is "one bet wearing two" because they settle the same
+  direction 74-84 pct of the time. VERDICT: supports maker-only resting orders, supports considering
+  the hourly series, and is the same order of magnitude as our own maker ceilings.
+- SMALL EDGES NEED HUNDREDS OF TRADES: the uncertainty of an average shrinks with the square root of
+  the sample size, so a 1-2c edge is not separable from luck in tens of trades; edges must be tested
+  after costs and out of sample. VERDICT: governs the goal's own 100-trade gate - 100 trades can
+  detect a large edge, not a 1c one, and every claim in this repo must say which side of that line it
+  sits on.
+
+THE MEASURED STATE THIS ROUND EXAMINED, and it reorders the work again. Direct reads of the running
+unit, not the lane's report:
+- DRY PAPER BALANCE: $97.9572, total P&L -$2.0428 on a $100 start (settlement +$5.1772, exit -$7.22),
+  141 trades. This answers the earlier open question and it is the goal's real baseline: the $3.25M
+  target is $3.25M away from a NEGATIVE current state, not from zero.
+- 3346 consecutive cycles with 0 tradeable markets (the trader's own alert), rising ~1 per 20s.
+- THE WEBSOCKET IS DEAD AND THE PROCESS NEVER RECONNECTED IT: "Kalshi WebSocket connected" appears at
+  17:44:09, "Stopping Kalshi WebSocket" at 19:00:54, "stopped" at 19:01:04 - and NO connect line since,
+  across three unit restarts logged by systemd at 19:43:40, 19:51:51 and 19:57:14. Every cycle since
+  logs "Stability check: only 0.0min history ... allowing trade" for the current tickers, which is the
+  signature of no ticker feed at all.
+- The "Subscribed to None: None" log line is a LOGGING artefact, not the defect: kalshi_ws.py:645 reads
+  data["channel"] and data["market_tickers"] at the top level of the ack, while the server nests them
+  under msg. Recorded so no future lane chases it as the cause.
+CONCLUSION: the current binding constraint on flow is the missing WS ticker feed, not the price band.
+Without fresh BBO, the stability history never accumulates, gates see stale books, and the maker
+criteria reject on staleness before economics are ever reached. The band measurement from 221 stands
+as the SECOND constraint, behind the feed.
+
+SUBSTANTIVE WORK STARTED THIS ROUND, in goal order: (1) restart the dry unit through the documented
+path and verify the WS reconnects and history accumulates (the smallest action that can restore the
+feed); (2) name the survivorship defect - a WS that stops mid-run has no restart path in the trader,
+so the unit depends on an external restart to recover, which is why three restarts happened and none
+logged a reconnect; (3) the named leads above, each with its own measurement requirement.
