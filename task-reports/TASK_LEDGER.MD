@@ -10031,3 +10031,37 @@ or .opencode code - safe to remove. hf_cache_backup.tar.zst (4.6G) +
 parts are at /tmp/opencode - an operator decision on whether the
 regenerable cache backup is needed. Qwen2.5-3B-Instruct is public on HF
 (7.6M downloads).
+
+## 159. Ranking-market guard landed (b404e7dc) + disk parts reclaimed + Rho report integrated (2026-12-14)
+
+RANKING GUARD (money-path, commit b404e7dc, base 24469e1c, diff sha256
+5c50b7aa...aa7811e): gates.evaluate_entry now denies any market whose
+custom_strike is categorical (strike_type=custom, no numeric strike
+value) with 'gate0: ranking market (categorical custom_strike): binary
+GBM inapplicable'. Makes the CRYPTOLEAD named signal's protection
+EXPLICIT instead of accidental. Tightening only; tests 4/4 new + 90
+gates tests pass; self-review approval recorded (.opencode/approvals/
+money-path.b404e7dc...json); Hermes independent review requested
+(corr v22-ranking-market-guard).
+
+RHO REPORT (late delivery, ses_d8b1bd8b): structural verdict confirms
+ledger 153 - Coin Race is argmax relative return, not P(S_T>=K); tie
+payout \$1/n rounded down; CF Benchmarks settlement. CORRECTION: Rho
+read a STALE worktree (HEAD 02863a36) and claimed SERIES_ASSET lacks
+CRYPTOLEAD - the mission tree maps it (gates.py:65 since d2b3e28d).
+Its recommendation (explicit structural rejection, never synthesize a
+strike) is now IMPLEMENTED as the guard above. Ranking-model path
+remains a named signal, dry-run-only until calibrated with tie counts.
+
+DISK: the 71 split parts of hf_cache_backup.tar.zst were verified
+byte-identical to the kept .zst (sha256 66d29791 both, zstd -t OK) and
+deleted - disk 97% -> 93% (7.4G free). The single 4.6G backup remains
+pending the operator decision (regenerable public model).
+
+SEARCHES (tenth turn, Tavily): PredictEngine market-making tutorial
+(probability anchoring); KXCRYPTOLEAD15M live tracker (HYPE won 35/96
+windows - confirms ranking structure and tie/argmax behavior); rjav1
+prediction-market-microstructure repo (passive MM on 5-min ETH binaries
+structurally unprofitable - honest negative result matching our taker
+measurements); PillarLab Kelly math (raw Kelly is a ceiling not a
+target - matches 11b sizing discipline).

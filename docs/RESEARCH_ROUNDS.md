@@ -4184,3 +4184,26 @@ queries=10 served=10 failures=12
 - FAILED duckduckgo: degraded to tavily
 !! ALARM: arctic-shift consecutive_failures=9
 !! ALARM: duckduckgo consecutive_failures=8
+
+### RESEARCH ROUND (research_round.py, 2026-12-14T17:05:00Z)
+queries=10 served=10 failures=12
+- [tavily] maker fill realism limit order book queue model prediction market :: https://marketmaker.cc/blog/fill-simulation-partial-fills-backtest
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: https://marketmath.io/blog/prediction-market-fees-comparison
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: https://polymarket-kalshi.com/kalshi-fees-explained
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: https://vultax.com/research/polymarket-kalshi-liquidity-rewards
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: https://chudi.dev/blog/polymarket-fees
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: https://johal.in/benchmarking-python-313-asyncio-vs-uvloop-019-websocket
+- [tavily] chrony NTP offset low latency trading host tuning :: https://chrony-project.org/examples.html
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: https://johal.in/python-web-performance-asyncio-and-uvloop-for-high-throughput-servers-2026
+- [tavily] queue position depth short term alpha crypto prediction market :: https://navnoorbawa.substack.com/p/the-mathematical-execution-behind
+- [tavily] funding rate carry basis perpetual futures strategy :: https://www.typingmind.com/skills/hkuds-perp-funding-basis
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED arctic-shift: degraded to tavily
+- FAILED duckduckgo: duckduckgo_web_search: Error: DDG detected an anomaly in the request, you are likely making requests too quickly.
+- FAILED duckduckgo: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED arctic-shift: degraded to tavily
+- FAILED duckduckgo: duckduckgo_web_search: Error: DDG detected an anomaly in the request, you are likely making requests too quickly.
+- FAILED duckduckgo: degraded to tavily
+!! ALARM: arctic-shift consecutive_failures=10
+!! ALARM: duckduckgo consecutive_failures=9
