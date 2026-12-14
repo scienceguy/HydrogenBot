@@ -10118,3 +10118,60 @@ n>=100 net of ALL frictions; the study raises the bar further - any
 candidate edge must first clear the 1.75c fee hump, and maker fills
 carry adverse selection our fill model must reproduce as a
 loser/winner asymmetry before its P&L is believed.
+
+## 161. Phi lane dispatched (calibrated ranking model) + dry unit restarted on bdc3166c + Mettu adverse-selection study (2026-12-14)
+
+OPERATOR DIRECTIVE: delegate a subagent to build a fully calibrated
+ranking model. Phi lane dispatched (developer agent, session
+ses_d8a4518dfffeNDPg80EFnpxvNt): measure per-coin 15m sigmas + pairwise
+correlations from Binance candles, pull settled KXCRYPTOLEAD15M from the
+public API, bucketed q-decile vs realized-win calibration + Brier vs
+uniform baseline, tie frequency, parameter update only with measured
+evidence. WIRING EXPLICITLY OUT OF SCOPE (stays behind the Orchestrator
+tape + Hermes review). Report to /tmp/opencode/phi_ranking_calibration.md.
+
+DRY UNIT RESTART: the kalshi dry unit had started 12:07 - it predated
+the ranking guard (b404e7dc) and ranking module (b716cc27). Restarted
+via the documented path at 17:59:44Z (new PID 2521269); WS reconnects
+clean (Kalshi + Binance connected, 1 benign tick gap warning). The
+guard is now live in the dry path.
+
+METTU ADVERSE-SELECTION STUDY (abhaymettu.com/research/kalshi-edge,
+6,240 markets / 2,622 events / 23,000 live observations - fetched full
+text this turn):
+- Resting bid fills 99% of losers vs 31% of winners in the 0.96-1.00
+  band; breakeven needs 63% winner fills. Passive maker STRUCTURALLY
+  DEAD at high prices; cancellation does not help (loser fill 0.95
+  even with a 30-min cancel - the path passes through your price).
+- THE COHORT TEST IS INVALID AS AN EDGE TEST: filled-vs-unfilled reads
+  -7 to -83 points on a PROVABLY FAIR market (Bayesian martingale,
+  mean 0.4996 vs 0.4978 realized). Its null is not zero - it measures
+  path geometry. Any cohort-based adverse-selection measurement is a
+  hazard, including ours.
+- The estimator that works decomposes: value = pi*fy*(1-B) -
+  (1-pi)*fn*B, each term separately measurable.
+- Favourite pricing edge at 0.98: +0.42 pts (CI [-0.08,+0.82] at 2,622
+  events - touches zero). Maker per filled contract: -2.86 pts (CI
+  clears zero, negative). Taker: -0.30 pts.
+- Funding bar proposed by the author: taker edge >= 1.5 pts in ONE
+  series, >= 400 independent events, >= 15 observed losses in the
+  traded band, held out 30 days.
+
+VERDICT: no code change warranted. This quantifies the repo's own
+maker rule ("any fill model must reproduce a loser/winner asymmetry
+before its P&L is reported") with concrete numbers: 99/31 fill
+asymmetry, 63% breakeven bar, and it NAMES the cohort-test hazard our
+own tape analyses must avoid. Our maker upper bounds (+2.4c/+2.7c)
+remain ceilings; the maker path's revival condition is "not resting
+at all" (quote-and-pull on a model of the underlying - different
+infrastructure, per the author). Flip condition unchanged; the
+decomposed estimator (pi*fy*fn form) is the correct template for any
+future maker tape analysis.
+
+SEARCHES (twelfth turn, Tavily x4 + two full-text fetches): Mettu
+study (above); prediction-market-twins preprint (cross-venue price
+comparison is mostly measurement error - corroborates the stale-quote
+fat-tail finding and our freshness-on-both-books rule); Kalshi fee
+formula pages (0.07*C*(1-C) confirmed, maker ~0 in quadratic series);
+MC seed-determinism practice (lock seed + baseline - matches the
+ranking module's fixed seed).
