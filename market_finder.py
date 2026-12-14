@@ -490,6 +490,12 @@ def find_active_markets(client: KalshiClient, extra_band=None, target_series=Non
         # The bot should not chase 1-2 contract books; require at least 5 contracts
         if info.yes_liquidity >= 5:
             counters.passed_liquidity_ge5 += 1
+        # Depth recording for MIN_DEPTH_CONTRACTS tuning (named prerequisite,
+        # ledger 139 NEXT): depth is captured on MarketInfo but was only logged
+        # at DEBUG (unit runs at INFO). Record it per candidate at INFO so the
+        # depth distribution is measurable on the tape before any depth tuning.
+        log.info("DEPTH %s yes_liq=%d no_liq=%d yes_maker=%s no_maker=%s",
+                 info.ticker, info.yes_liquidity, info.no_liquidity, yes_maker, no_maker)
         if extra_band and info.mid_yes is not None \
                 and extra_band[0] <= info.mid_yes <= extra_band[1]:
             extra.append(info)
