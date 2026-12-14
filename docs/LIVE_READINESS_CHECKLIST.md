@@ -34,12 +34,12 @@ plus ALL AGENT_TASKSv15 pillars (T15-60 through T15-71) **COMPLETE**
 
 ### 1.1 Account & Credentials
 
-- [ ] **Kalshi**: Live account funded with meaningful capital (recommend ≥$1,000) — PARTIAL: credentials verified but real balance $9.82 (2026-12-13) is below the recommendation; the child box below is the authoritative funding state
+- [ ] **Kalshi**: Live account funded with meaningful capital (recommend >= $1,000) - PARTIAL: credentials verified but real balance $9.82 (2026-12-13) is below the recommendation; the child box below is the authoritative funding state
   - [x] `KALSHI_KEY_ID` and `~/.secrets/kalshi_private.pem` match live account (verified 2026-12-06: read-only authenticated GET succeeded)
   - [x] Verify via `python -c "from kalshi_client import KalshiClient; print(KalshiClient().get_balance())"` (verified 2026-12-06)
   - [ ] **OPERATOR ACTION**: Fund account with ≥$1,000 real capital — this is the ONLY account-level blocker
 
-- [ ] **Polymarket US**: Live account funded with meaningful capital (recommend ≥$500) — PARTIAL: credentials verified but ~$34 cash / ~$35 equity is below the recommendation; the child box below is the authoritative funding state
+- [ ] **Polymarket US**: Live account funded with meaningful capital (recommend >= $500) - PARTIAL: credentials verified but ~$34 cash / ~$35 equity is below the recommendation; the child box below is the authoritative funding state
   - [x] `polymarket_us` SDK credentials in Bitwarden: `polymarket_api_key` + `polymarket_secret_key` (Ed25519, no passphrase) — PRESENCE RECORDED 2026-12-12
   - [x] Verify via `python -c "from polymarket_us_client import health_check; print(health_check())"` (verified 2026-12-06: health_check() returned True)
   - [ ] **OPERATOR ACTION**: Fund account with ≥$500 real capital — this is the ONLY account-level blocker
@@ -58,7 +58,7 @@ plus ALL AGENT_TASKSv15 pillars (T15-60 through T15-71) **COMPLETE**
 - [x] `SUPERBOT_LOCAL_DB_PATH` set, DB is reconciliation reference (verified 2026-12-07: 21 tables, 77 pnl_ledger rows)
 - [x] All `*_FILE` credential references resolve (10 names: 3 resolving, 1 missing KALSHI_KEY_FILE fixed to `/home/ubuntu/.secrets/kalshi_private.pem`, 6 unset optional)
 - [x] `SUPERBOT_ALERT_WEBHOOK_URL` — removed (no external alerting required; n8n webhook used instead)
-- [x] `DRY_REFERENCE_HASH` per-env pins (kalshi-dry 88141fd8d6e53c45, poly-us-dry 67ff8f5e15a80544, bridge 0ae4a6ad7ae1c8c9) — `ops_env_hash_repro.py --check` (sudo) → drift [], 4/4 match (re-verified 2026-12-14 after the 53-series re-pin f62b34bd)
+- [x] `DRY_REFERENCE_HASH` per-env pins (kalshi-dry 88141fd8d6e53c45, poly-us-dry 67ff8f5e15a80544, bridge 0ae4a6ad7ae1c8c9) - via ops_env_hash_repro.py --check (sudo): drift [], 4/4 match (re-verified 2026-12-14 after the 53-series re-pin f62b34bd)
 
 ### 1.3 Risk Parameters — Review & Approve Each
 
