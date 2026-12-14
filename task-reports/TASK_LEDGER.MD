@@ -9870,3 +9870,35 @@ single search is in the cycle). Sixth Hermes sweep: no verdicts.
 Subagent pool 1/4 - all three casualties are OpenRouter daily quota;
 direct completion remains the working pattern. Next letters: Phi, Chi,
 Psi, Omega (dispatch when quota resets or provider changes).
+
+## 154. CRYPTOLEAD custom_strike confirmed + sixth turn routine (2026-12-14)
+
+SEARCH CORROBORATION of ledger 153: the Kalshi/Dune schema documents
+strike_type="custom" with a custom_strike JSON blob (competitor/team IDs) -
+exactly the multi-way ranking structure measured live. The CRYPTOLEAD
+contracts are per-coin (BTC/XRP/HYPE/ETH/SOL each a separate market within
+the event), settling on which coin has the highest 15m return. The GBM
+P(S_T >= K) binary model is inapplicable (no K exists). External Kalshi
+research (CESifo WP 12122) also measured average post-fee Kalshi returns
+at -22% - relevant context for any new-series expansion.
+
+GOAL-RELEVANT DISCOVERY (search 4): EloEdge publishes live calibrated
+probabilities for Kalshi 15m crypto windows (BTC/ETH/SOL/XRP/DOGE/HYPE/
+BNB/NEAR/ZEC) via a free API (GET /api/v1/windows, SSE stream, MCP server)
+- model_p per window with strike, live spot, settlement-average progress,
+and freshness. CANDIDATE measured variant: compare our GBM q against
+EloEdge's calibrated model_p on the recorded tape - if EloEdge's q is
+better calibrated than ours (the 3b bias), it is an external reference
+for gate2, requiring measured before/after plus Hermes review. Flip
+condition: a tape comparison showing EloEdge's calibration beats ours on
+n>=100. NOT acted on this turn.
+
+Kalshi's own category page also shows the 15m crypto lineup including
+HYPE at 99% and ZEC at 1% - the extreme-probability bands the entry
+band [70,85] correctly excludes.
+
+SIXTH TURN ROUTINE: four searches via Tavily (Firecrawl 402 sixth turn);
+both streams swept earlier this turn (no verdicts, no pending replies);
+ledger 153 committed as 01bd142e; plan revision 9 recorded the
+CRYPTOLEAD named signal. Poly unit journal shows the new scan live
+(SOL/XRP searches visible).
