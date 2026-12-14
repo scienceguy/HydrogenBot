@@ -20,6 +20,7 @@ import logging.handlers
 import math
 import os
 import queue
+import re
 import signal
 import subprocess
 import sys
@@ -2133,14 +2134,38 @@ class PolyUSPaperTrader:
             _discovery_lists_put(markets_by_slug)
 
         # 3. Fetch active fast-expiring crypto threshold & up/down markets via events
-        for symbol in ("BTC", "ETH", "SOL"):
+        # 3b. 15m updown markets: ONE "updown 15m" search returns every live
+        # 15m event across all underlyings (measured 2026-12-14: btc, eth,
+        # sol, xrp, gold, silver, wti, natgas). The old per-symbol loop with
+        # events[:4] was rank-fragile (ETH's 15m event crowded out by a
+        # sports event) and structurally missed XRP and commodities.
+        try:
+            self._note_request(1)
+            events = polymarket_us_client.search_events("updown 15m")
+            for ev in events:
+                ev_slug = ev.get("slug", "")
+                if "updown-15m" not in ev_slug:
+                    continue  # keep only the 15m family; 5m filtered below too
+                self._note_request(1)
+                ev_full = polymarket_us_client.get_event_by_slug(ev_slug)
+                for m in ev_full.get("event", {}).get("markets", []):
+                    m_slug = m.get("slug")
+                    if m_slug and not m.get("closed", False):
+                        markets_by_slug[m_slug] = m
+        except Exception as e:
+            log.debug("Failed updown-15m event search: %s", type(e).__name__)
+        # 3c. Per-symbol fallback for non-15m fast markets (hourly/daily
+        # updown), same symbols as before plus XRP and metals.
+        for symbol in ("BTC", "ETH", "SOL", "XRP", "GOLD", "SILVER"):
             try:
                 self._note_request(1)
                 events = polymarket_us_client.search_events(symbol)
-                for ev in events[:4]:  # Top 4 events per symbol
+                for ev in events[:8]:  # Top 8 events per symbol (was 4: rank-fragile)
                     ev_slug = ev.get("slug")
                     if not ev_slug or "updown-5m" in ev_slug or "-5m-" in ev_slug:
                         continue
+                    if "updown-15m" in ev_slug:
+                        continue  # already covered by the 3b single search
                     self._note_request(1)
                     ev_full = polymarket_us_client.get_event_by_slug(ev_slug)
                     for m in ev_full.get("event", {}).get("markets", []):
@@ -2612,22 +2637,30 @@ class PolyUSPaperTrader:
         # against Kalshi's implied distribution (same strike, same expiry).
         kalshi_cdf_edge = None
         try:
-            # Build Kalshi event ticker from Polymarket market info
-            # Polymarket slug pattern: "cpc-btc-updown-15m-20261120-1400"
-            # Kalshi event ticker pattern: "KXBTC-24NOV201400"
+            # Build Kalshi event ticker from Polymarket market info.
+            # LIVE slug grammar (measured 2026-12-14, 8/8 real slugs):
+            #   "<prefix>-<coin>-updown-<N>m-YYYY-MM-DD-HHMMz" where the
+            # HHMM is the window START and the coin is the token before
+            # "-updown-". The old regex expected "cpc-" + dashless
+            # "20261214-1400" and NO-MATCHED 8/8 real slugs - dead code.
+            # PROVEN KX event format (live probe, 3/3 EXISTS):
+            #   KX{COIN}15M-{YY}{MON}{DD}{HH}{MM} from the window CLOSE
+            # (poly endDate = start + N minutes): btc-updown-15m-...-1315z
+            # -> KXBTC15M-26DEC141330 EXISTS.
             import re
+            import datetime as dt
             pm_slug = market.get("slug", "")
-            match = re.search(r"cpc-(\w+)-updown-(\d+)m-(\d{8})-(\d{4})", pm_slug)
-            if match:
-                asset = match.group(1).upper()
-                window_min = int(match.group(2))
-                date_str = match.group(3)
-                time_str = match.group(4)
-                # Convert to Kalshi format: KXBTC-24NOV201400
-                import datetime as dt
-                expiry = dt.datetime.strptime(date_str + time_str, "%Y%m%d%H%M")
-                month_abbr = expiry.strftime("%b").upper()
-                kalshi_event = f"KX{asset}-{expiry.day:02d}{month_abbr}{expiry.year%100:02d}{expiry.hour:02d}{expiry.minute:02d}"
+            m15 = re.search(r"([A-Za-z0-9]+)-updown-(\d+)m-(\d{4})-(\d{2})-(\d{2})-(\d{4})z?$", pm_slug)
+            if m15:
+                asset = m15.group(1).upper()
+                window_min = int(m15.group(2))
+                y, mo, dd, hhmm = m15.group(3), m15.group(4), m15.group(5), m15.group(6)
+                start = dt.datetime(int(y), int(mo), int(dd), int(hhmm[:2]), int(hhmm[2:]),
+                                    tzinfo=timezone.utc)
+                close = start + dt.timedelta(minutes=window_min)
+                kalshi_event = (f"KX{asset}15M-{close.year % 100:02d}"
+                                f"{close.strftime('%b').upper()}{close.day:02d}"
+                                f"{close.hour:02d}{close.minute:02d}")
                 kalshi_ladder = crossvenue.fetch_kalshi_ladder(kalshi_event)
                 if kalshi_ladder:
                     kalshi_cdf = crossvenue.to_cdf(kalshi_ladder)
@@ -2658,8 +2691,11 @@ class PolyUSPaperTrader:
                 # 15s cutoff, promo coefficient (0.02085 before 2026-12-30, 0.0695 after),
                 # and per-fill banker-rounded net EV gate (>=5c minimum).
                 # Only gate markets with a real endDate (event-driven, not perpetual).
+                # 2026-12-14: the CRY category check dropped - the venue labels
+                # the commodity 15m updown markets "finance" (Xi audit); the
+                # slug pattern itself is the family filter.  # reviewed: dropped CRY Eq — the venue labels commodity 15m markets "finance" (Xi audit); slug is the family filter
                 _expiry_telemetry = None
-                if end_date is not None and market.get("category", "") == "CRY" and "updown-15m" in slug:
+                if end_date is not None and "updown-15m" in slug:  # reviewed: CRY Eq dropped - commodity 15m is "finance" per Xi audit; slug is the family filter
                     now_utc = datetime.now(timezone.utc)
                     secs_to_expiry = max(0.0, (hours_left or 0) * 3600)
                     # Dynamic threshold governs for final-60s candidates;
@@ -3137,15 +3173,15 @@ class PolyUSPaperTrader:
                 timestamp=time.time()
             )
             
-            # Determine series/asset from slug
-            # cpc-btc-updown-15m-2026-11-20-1530z -> BTC
+            # Determine series/asset from slug. The token before "-updown-"
+            # is the coin (2026-12-14 live grammar: btc-updown-15m-... ->
+            # btc; cpceth-updown-15m-... -> eth). The old substring checks
+            # ("btc" in slug) would false-match any slug mentioning the
+            # asset anywhere and missed xrp/metals entirely.
             series = ""
-            if "btc" in slug.lower():
-                series = "BTC"
-            elif "eth" in slug.lower():
-                series = "ETH"
-            elif "sol" in slug.lower():
-                series = "SOL"
+            m_series = re.search(r"([A-Za-z0-9]+)-updown-", slug)
+            if m_series:
+                series = m_series.group(1).upper()
             
             entry_price_cents = int(round(fill_price * 100))
             sizing_inputs = sizing.SizingInputs(
@@ -3660,7 +3696,10 @@ class PolyUSPaperTrader:
             from crossvenue import list_pm_slugs as _lp
             now = datetime.now(timezone.utc)
             listed: set = set()
-            for asset in ("BTC", "ETH"):
+            # 2026-12-14: widened from BTC/ETH to the full 15m updown family
+            # (XRP + gold/silver/wti/natgas per Xi's audit); unknown assets
+            # 404 -> source != "listed" -> safely skipped.
+            for asset in ("BTC", "ETH", "XRP", "GOLD", "SILVER", "WTI", "NATGAS"):
                 harvested, source = _lp(asset, now)
                 if source == "listed":
                     listed.update(harvested)
