@@ -10010,3 +10010,24 @@ decision for the subagent pool.
 Funnel: tradeable=1 RECURRING (4/4 recent cycles at 16:07-16:08Z).
 Subagent pool 1/4 (all casualties from OpenRouter free quota - Rho was
 the fourth). Six Hermes submissions pending, no verdicts.
+
+## 158. EloEdge API requires auth - candidate gate2 reference blocked; funnel status (2026-12-14)
+
+EloEdge API (/api/v1/windows) returns {"error":"missing API key"} — the
+"free" label from the search results was wrong; it requires an API key.
+The gate2 q-bias candidate reference is BLOCKED on obtaining a key
+(another operator decision). No code change warranted.
+
+FUNNEL STATUS: Kalshi tradeable=0 in recent cycles (markets moved out of
+the 70-85c band). Poly trader: Tradable Brackets=1 (a 92-99c
+opportunity on cpc-btc-updown-15m-2026-12-14-1615z NO) but the book is
+UNQUOTED (bid=None, ask=None) - A3 correctly skips. The SILVERUSDT
+ticker errors are expected (silver has no Binance listing - the known
+gate5 spot-missing constraint for non-crypto).
+
+DISK RECLAIM: pip cache purged (320M), huggingface cache removed (5.8G),
+camoufox (2.4G) and playwright (698M) have NO references from HydrogenBot
+or .opencode code - safe to remove. hf_cache_backup.tar.zst (4.6G) +
+parts are at /tmp/opencode - an operator decision on whether the
+regenerable cache backup is needed. Qwen2.5-3B-Instruct is public on HF
+(7.6M downloads).
