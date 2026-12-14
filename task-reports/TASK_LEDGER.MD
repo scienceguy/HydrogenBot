@@ -9496,3 +9496,51 @@ The band fix (c9c65624, maker not ask) is already live and correct. Zero trades 
 because the market regime produces no unlocked-book, fresh-spot, in-band candidates —
 that's regime, not band width, and Mu's tape confirms it (0 admitted on the 70-85 band
 even though 31.9% of band-pass rows are unlocked).
+
+## 143. Goal replacement + L5 fix + first end-of-turn routine (2026-12-14, Orchestrator)
+
+GOAL: operator directed a standing end-of-turn routine: exactly four directly
+goal-relevant websearches, MemPalace logstream sweeps, replies to pending
+messages, a goal-plan update, and ledger/MemPalace storage at every turn close.
+The previous goal was cancelled, so it was replaced (operator explicitly allowed
+update-or-replace) as ACTIVE goal c1ec2809-e5b0-4baf-8cef-e9cac12ede37 with the
+full objective preserved and the routine appended to .opencode/goal_objective.txt.
+Plan revision 1 created with the three real completion criteria and current L5
+task. This routine does not widen dry-run or approval boundaries.
+
+L5 FIXED: commit 1286b8de8b7441484e4442753a4d0f266db79068, base 68b9b03a,
+diff sha256 9c6575357ca5fe9ceab30aa14df76b3884cc224418540417b6b4ad50d89d4080.
+crossvenue_edge.py now constructs GBMParams for gbm_probability_yes_wins
+(sigma_per_min=vol/sqrt(525600), annualized vol separate); the sigma-floor
+regression test uses the same API. Lambda's three L5-red files
+(test_crossvenue_edge.py, test_poly_ladder_cushion.py, test_x1_e2e_smoke.py)
+now pass 30/30. Money-path approval record money-path.1286b8de valid (24h).
+Hermes submission v22-crossvenue-gbm-l5 = evt_20261214T051645_bf4655764d97.
+Both dry units restarted and active: kalshi config hash a1507490c1b5b23b
+matches dry reference; poly-us 695ac0e9c8d8db2e matches dry reference.
+
+LAMBDA FINAL SUITE INTEGRATED: 3352 passed / 19 failed / 25 skipped /
+42 deselected across 35 load-attributed batches. L1/L2/L3/L4 already handled
+(L1/L2 = 6ee21ff7, L3 = 435fba46, L4 = documented wont-fix). L5 fixed above.
+Residual host-state items fixed in f3ef2c16: added the missing kalshi
+log-level.conf deploy template and re-baselined the readiness census from a
+stale 23 to the measured 5 operator-only boxes (two funding, two CONFIRM_LIVE,
+DRY_RUN=false); test_hydrogenbot_units + test_condition2_census = 24/24 pass.
+The order-dependent residual passed in isolation. The remaining MemPalace
+event-fallback failure is environment-only: server reports read-only mode,
+not a code defect. Lambda report artifact art_20261214T060943_dc6b5da7ba24.
+
+FIRST END-OF-TURN ROUTINE COMPLETE:
+1. Four searches completed and recorded in /tmp/opencode/turn_20261214_searches.md.
+   Firecrawl HTTP 402 on all four; built-in websearch HTTP 402 on all four;
+   Tavily served all four (cross-tool failover proven). Topics: GBM annualized/
+   per-minute units (validates L5), Kalshi depth and queue-aware fills (supports
+   depth recording, no tuning yet), pin risk near strike (supports not blindly
+   relaxing cushion_z), Polymarket outcomePrices parsing/resolution lag (already
+   correct in crossvenue_edge). Search artifact art_20261214T060943_1a40d970d34f.
+2. Swept project/opencode-mesh/coordination and project/hydrogenbot/coordination.
+   No new Hermes verdicts on v22-gate5-spot-age-fix, v22-gate2-price-band,
+   v22-tick-bus-gap-l3, or the new v22-crossvenue-gbm-l5. No pending messages
+   requiring an Orchestrator reply: "no pending replies".
+3. Goal plan updated to revision 1; L5 evidence recorded.
+4. This ledger section and the two MemPalace artifacts stored in the same turn.

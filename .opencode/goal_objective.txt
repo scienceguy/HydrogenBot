@@ -270,3 +270,23 @@ constraint text above is changed, these are measured-variant candidates only):
      a sizing input.
   7. Gate5 spot age 1.0s validated: external freshness guidance puts crypto
      quotes in the 200-1000ms class; 1.0s is the conservative top edge. Keep it.
+
+END-OF-TURN ORCHESTRATOR ROUTINE (operator directive 2026-12-14, in perpetuity):
+At the END of every turn, before yielding, the HydrogenBot Orchestrator MUST complete
+ALL of the following, in this order:
+  1. Conduct exactly FOUR directly task- and goal-relevant websearches using the
+     available search tools with cross-tool failover. These four are the per-turn
+     minimum and are separate from the 12-search formal research rounds. Record each
+     query, its source, and any actionable finding; if there is no actionable finding,
+     record "no change warranted" and the condition that would change it.
+  2. Sweep MemPalace logstreams for new events and pending messages, including
+     project/opencode-mesh / coordination and project/hydrogenbot / coordination.
+  3. Reply to every pending message addressed to the Orchestrator that requires a
+     response; if none, record "no pending replies".
+  4. Update the OpenCode goal plan with the current state, the next action, and the
+     blockers using update_goal_plan.
+  5. Store actionable results in TASK_LEDGER.MD and MemPalace in the same turn.
+
+This routine does NOT widen the dry-run-only boundary or any review/approval gate.
+A turn may not end with the four searches unrun, the logstreams unswept, a required
+reply unanswered, or the goal plan stale.
