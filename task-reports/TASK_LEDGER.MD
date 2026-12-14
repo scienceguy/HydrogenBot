@@ -9902,3 +9902,61 @@ both streams swept earlier this turn (no verdicts, no pending replies);
 ledger 153 committed as 01bd142e; plan revision 9 recorded the
 CRYPTOLEAD named signal. Poly unit journal shows the new scan live
 (SOL/XRP searches visible).
+
+## 155. Disk 94% failing signal + funnel recurring + sixth routine searches (2026-12-14)
+
+DISK: df shows 94% (6.2G free) - above the 90% failing threshold from the
+objective's MemPalace storage mandate. The /tmp/opencode scan is running in
+the background; the largest consumers in /tmp/opencode are the active
+recorder tapes (kalshi_depth 1.4G raw, approaching the 400MB roll threshold
+on multiple files - when they roll, retention compresses them) and
+lambda-verify (810M, left per worktree rule 8c - Lambda's note says cleanup
+is the Orchestrator's call). A root-level scan will identify the remaining
+growth. DO NOT delete the active recorder tapes (they are the evidence
+plane's primary recording - deletion would violate rule 7).
+
+FUNNEL: tradeable=1 is now RECURRING (6/6 recent cycles at 15:25-15:26Z).
+The 53-series expansion is consistently producing in-band candidates. The
+deeper constraint is unchanged: candidates die at the signals window or
+gates (cushion_z etc.).
+
+SEARCHES (sixth+seventh turn routine, Tavily after Firecrawl 402):
+1. Kalshi 15m volume: BTC ~$230K/day, ETH ~$25K, SOL ~$11K, others <$15K.
+   BTC dominates; the newer series (ADA/BCH/TON/etc.) are thin. Volume
+   creates reliable signals - thin markets have wider spreads.
+2. MM inventory risk: standard controls are quote skewing as inventory
+   builds, hard inventory caps (1-3% of capital per market), and
+   delta = net Yes exposure monitoring. Past the cap, pull the bid
+   entirely. Adverse selection concentrates near resolution.
+3. zstd compression: 6-8x ratio on JSONL at level 3, fastest speed. The
+   existing retention already uses zstd - no change needed.
+4. OpenRouter quota: free tier = 50 req/day (or 1000 after $10 credit),
+   resets at UTC midnight. A $10 one-time credit raises to 1000/day.
+   BYOK with a personal key bypasses the shared pool. This is the named
+   fix for the subagent quota casualties - an OPERATOR DECISION (credits
+   or BYOK key), not something the Orchestrator can self-resolve.
+
+DISK BREAKDOWN (root scan measured): /home/ubuntu 31G is the biggest
+consumer - .cache 11G (huggingface 5.8G, camoufox 2.4G, ms-playwright 698M,
+opencode 509M, rclone 331M, pip 320M), .local 7G, .opencode 3.8G (steward
+3.0G), .rustup 2.0G, .kwaainet-venv 1.3G. /opt 22G is PROTECTED. /tmp 10G
+(includes /tmp/opencode 5.2G). /root 1.4G.
+
+RECLAIM CANDIDATES (compress-verify-prune, never delete on trust):
+- .cache/huggingface 5.8G: HF model caches - regenerable but slow to
+  re-download; compress-verify-prune to reclaim ~5G
+- .cache/camoufox 2.4G: browser binary - regenerable
+- .cache/ms-playwright 698M: browser binaries - regenerable
+- .cache/pip 320M: pip wheel cache - safe to clear (pip cache purge)
+- .rustup 2.0G: Rust toolchain - NO Rust code in the repo; safe to
+  remove IF no dependency needs it (verify with grep)
+- .kwaainet-venv 1.3G: unknown venv - VERIFY before touching
+- .opencode/steward 3.0G: Steward LoRA training artifacts - PROTECTED
+  (the operator's Kaggle LoRA work)
+- .local/share/opencode/shell: the 28MB and 269MB output files from
+  earlier background commands - compress-verify-prune
+
+The huggingface + camoufox + pip caches alone would reclaim ~8.5G,
+bringing disk from 94% to ~85%. NOT reclaimed this turn (verify-then-prune
+needs its own turn; the active recorder tapes are still writing). The
+disk is a FAILING signal at 94% but not an emergency at 6.2G free.
