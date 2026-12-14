@@ -10259,3 +10259,19 @@ playwright MCP binaries live in ms-playwright cache and reinstall via
 'playwright install'; no new market-structure findings - PredictEngine
 market-making mistakes article corroborates known inventory/quote
 discipline; no change warranted.
+
+## 165. Sixteenth-turn searches: MC estimator design corroborated (2026-12-14)
+
+SEARCHES (Tavily x4): (1) max of a multivariate normal has NO general
+closed form beyond the bivariate case - confirms the ranking module's
+fixed-seed Monte Carlo is the correct estimator for 5 coins, not a
+shortcut. (2) Crypto cross-sectional momentum research uses shrinkage
+covariance - a candidate upgrade path for Phi's correlation estimate
+if the measured matrix is noisy (recorded, not applied). (3) Binance
+historical klines pagination gotchas documented (useful reference for
+Phi's candle pulls). (4) Cholesky on PSD matrices returns NaN (jax
+#13293) - eigh is the robust sampler choice; ranking_model.py already
+passes method='eigh'. No change warranted on all four.
+
+Phi lane still running (verified alive last turn via subagent_status).
+No Hermes verdicts (7 pending). Units active; disk 92%; tree clean.
