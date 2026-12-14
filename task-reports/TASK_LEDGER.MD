@@ -10065,3 +10065,56 @@ prediction-market-microstructure repo (passive MM on 5-min ETH binaries
 structurally unprofitable - honest negative result matching our taker
 measurements); PillarLab Kelly math (raw Kelly is a ceiling not a
 target - matches 11b sizing discipline).
+
+## 160. Ranking model module (default-off) + external negative-result replication (GTM Doom) (2026-12-14)
+
+RANKING MODEL (ranking_model.py, NEW, DEFAULT-OFF - no wiring, no
+behavior change): argmax ranking probabilities for Coin Race markets
+per Rho's spec (ledger 159). q_i = P(R_i > R_j for all j) via
+fixed-seed Monte Carlo (numpy default_rng(261118856), 20k draws,
+vectorized), tie-aware payout splitting $1/n within a sign-safe
+rtol=1e-12 isclose (measured defect fixed: a multiplicative epsilon on
+a NEGATIVE row max excludes the max itself - top*(1-e) > top when
+top<0 - which ZeroDivisionError'd; np.isclose(rtol) is symmetric).
+Single scalar rho=0.80 default covariance; per-coin sigma dict
+supported. Tests 6/6 (sum-to-1, determinism, symmetry, sigma-sensitivity,
+invalid inputs, binary near-half), 4.4s after vectorization (was 91s
+python-loop). This is the named signal's incremental step: the module
+exists and is tested; WIRING + enablement stays behind a measured
+before/after tape and Hermes review.
+
+EXTERNAL REPLICATION (GTM Doom substack, Sep 2026, ~12,500 settled
+windows + 237 live read-only trades on KXBTC15M/KXHYPE15M - fetched
+full text this turn):
+- Strike rule EXACT: strike(N) = TWAP60(final minute of window N-1),
+  100.0000% of adjacent pairs on both assets. (Refines our lock-in
+  lead: the strike IS the previous settlement.)
+- Stale-strike gap DEAD: market prices the open correctly (max
+  calibration error 0.030 at T-14min, every bucket negative EV after
+  fees).
+- Last-minute longshot bias (15-35c contracts at T-60s): FAILED to
+  replicate - sign flip on re-pull, cells n=28-56. 237 live trades of
+  the contrarian rule realized -1.21 points (wrong sign).
+- Fills effectively FREE: 86.9% of live trades filled at exact top of
+  book; BTC median depth 212,689 contracts. So historical EV was
+  computed against genuinely available prices: there was simply NO
+  EDGE.
+- Taker fee 0.07*C*(1-C) peaks 1.75c at 50c; "the fee is larger than
+  most mispricings". Break-even at 50c: 51.75% taking, 50.44% making.
+- MAKING IS WORSE: resting bids get hit precisely when the market
+  moves against them (adverse selection; magnitude caveat: no queue
+  model, overstates damage).
+- HYPE at-the-money was genuinely mispriced +0.6 points (n~1,962, CI
+  excludes market price) and STILL lost money after the toll.
+- Sample-size honesty: 237 trades cannot resolve a 1-4c edge (needs
+  900-3,700) - matches our 100-trade gate note.
+
+VERDICT: no code change warranted. This is an independent external
+confirmation of our own measured constraint list: zero flow is CORRECT
+behavior, not a bug to tune away; the enforced-era blocked candidates
+averaging -14.71c matches "honestly priced + toll". Flip condition
+unchanged: a measured single-blocker population with positive mean
+n>=100 net of ALL frictions; the study raises the bar further - any
+candidate edge must first clear the 1.75c fee hump, and maker fills
+carry adverse selection our fill model must reproduce as a
+loser/winner asymmetry before its P&L is believed.
