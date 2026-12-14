@@ -290,3 +290,19 @@ ALL of the following, in this order:
 This routine does NOT widen the dry-run-only boundary or any review/approval gate.
 A turn may not end with the four searches unrun, the logstreams unswept, a required
 reply unanswered, or the goal plan stale.
+
+SESSION STATE ADDENDUM (2026-12-14T08:30Z, measured; no boundary text above changes):
+- Money-path fixes landed: gate5 spot-age passthrough 6ee21ff7; tick-bus L3
+  435fba46; L5 GBMParams 1286b8de; depth recording 56628198; G10 closure
+  8b681269. Four Hermes submissions pending: v22-gate5-spot-age-fix,
+  v22-gate2-price-band (patch NOT applied), v22-tick-bus-gap-l3,
+  v22-crossvenue-gbm-l5.
+- Post-L5 full suite measured 3358 passed / 19 failed / 24 skipped at cba54516
+  (load 7.74). Reproducible so far: the book-age fallback test contract and the
+  sigma ATR V2 repo-.env overlay versus code-default test. Environment-only:
+  MemPalace read-only event fallback. Trader LLM failures under classification
+  this turn; no trading-code change until each failure is classified.
+- Band [85,98] REJECTED on the recorded tape (Mu); cushion_z remains the
+  binding constraint. Disk failing signal 92% was addressed by
+  compress-verify-prune to 88% and the snapshot pack() tar leak was fixed
+  (selftest passed); the daily 2GB leak will not recur.

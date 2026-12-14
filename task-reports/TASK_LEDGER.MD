@@ -9544,3 +9544,40 @@ FIRST END-OF-TURN ROUTINE COMPLETE:
    requiring an Orchestrator reply: "no pending replies".
 3. Goal plan updated to revision 1; L5 evidence recorded.
 4. This ledger section and the two MemPalace artifacts stored in the same turn.
+
+## 144. Suite-failure classification closed + second turn routine (2026-12-14, Orchestrator)
+
+Goal replaced twice more after upstream cancellations (6961df88 cancelled,
+then ACTIVE bce99b71-7346-497d-93b3-595b95fe11b0) with the objective file
+unchanged plus the session-state addendum. Plan revision 1 created with the
+suite-failure classification as the current task.
+
+CLASSIFICATION CLOSED (commit 61fbe278, tests only): post-L5 suite
+3358/19/24 at cba54516 classified by isolation runs:
+- LLM-veto class 8/8 passed in isolation (order/environment, not code).
+- trader cycle/p3/p4/paper-exit 5/5 passed in isolation.
+- n3 daily summary, risk replay clock, momentum e2e drawdown: passed.
+- MemPalace event fallback: environment-only (read-only server mode).
+- Three real TEST-CONTRACT updates landed in 61fbe278: gates book-age
+  two-case contract (fresh spot-age proxy acceptable, fail closed without
+  one), gates sigma code-default guard asserted from the config.py literal
+  with the .env overlay pinned explicitly, continuity fail-soft cause-
+  agnostic assertion (a stale key yields HTTP 401, not key-unresolved).
+- Validation: TestBookAgeGate + TestGatesMath + continuity = 28 passed.
+- NET: zero production/trading-code defects in the 19; no money-path change.
+
+SECOND TURN ROUTINE:
+1. Four searches completed (Firecrawl 402 on all four; Tavily served all
+   four). Record: /tmp/opencode/turn_20261214b_searches.md. One NAMED SIGNAL
+   opened, not acted on: Polymarket US tiered taker fees (2026-11-06) may
+   make the flat 0.0695-base fee model understate taker costs for a sub-$10k
+   account; resolution requires an authenticated schedule/API read plus a
+   measured poly-tape before/after and Hermes review before any fees.py
+   change. Kalshi fee_type/multiplier API check matches the repo's own
+   authenticated measurement (KXBTC15M maker zero). No other change
+   warranted; flip conditions recorded in the file.
+2. Swept both coordination streams: no new Hermes verdicts on the four open
+   submissions; "no pending replies".
+3. Plan updated: classification completed, Hermes-verdicts task becomes the
+   current task (four submissions still awaiting verdicts).
+4. Artifacts stored in MemPalace in the same turn as this commit.
