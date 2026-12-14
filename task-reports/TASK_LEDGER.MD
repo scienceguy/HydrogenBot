@@ -9834,3 +9834,39 @@ XI CORRECTION FULFILLED: all four poly changes from ledger 150 landed.
 The poly 15m universe now covers all 8 underlyings the venue offers;
 XRP is the only immediately flow-relevant one (commodities lack spot
 feeds - gate5 fails closed, recorded constraint).
+
+## 153. Rho quota failure + CRYPTOLEAD structure measured directly (2026-12-14)
+
+Rho subagent died on the same OpenRouter daily quota (third subagent
+casualty; pool 1/4). Orchestrator completed Rho's scope directly:
+
+CRYPTOLEAD STRUCTURE MEASURED (live Kalshi API, event
+KXCRYPTOLEAD15M-26DEC141515): the event carries FIVE separate markets, one
+per coin (BTC/XRP/HYPE/ETH/SOL), each with strike_type="custom",
+floor=None, cap=None, title="Which of these cryptocurrencies will have the
+highest return from [window]?" - a RELATIVE-RETURN RANKING, not a binary
+strike threshold. The GBM P(S_T >= K) model has no meaningful K for such a
+contract: the "strike" is not a price level but the condition "this coin's
+15m return exceeds the other four's". VERDICT: the binary pipeline is
+STRUCTURALLY INAPPLICABLE to CRYPTOLEAD (and CRYPTOCOMP); the finder
+admits these markets because SERIES_ASSET maps them, but any q/cushion_z
+the gates compute for them is a model-category error. The current
+protection is accidental (gate5 spot-missing on the CRYPTOLEAD asset
+bucket) - it holds, but by accident, not by design.
+
+NAMED SIGNAL OPENED (no code change this turn): CRYPTOLEAD/CRYPTOCOMP
+need either (a) a ranking-model pricing path (the 5 spot feeds for
+BTC/ETH/SOL/XRP/HYPE all exist - the relative-return computation is
+feasible), or (b) removal from SERIES_ASSET/TARGET_SERIES until such a
+model exists (honest: these series are not binary markets and the binary
+pipeline cannot price them). The (b) option is a config revert of two
+lines; the (a) option is a new model. Neither is urgent while gate5 holds
+them closed, but the accidental-protection observation must not be
+mistaken for correctness.
+
+Also measured: the poly unit's new scan is live and hitting the venue
+(search queries for SOL/XRP visible in its journal; the "updown 15m"
+single search is in the cycle). Sixth Hermes sweep: no verdicts.
+Subagent pool 1/4 - all three casualties are OpenRouter daily quota;
+direct completion remains the working pattern. Next letters: Phi, Chi,
+Psi, Omega (dispatch when quota resets or provider changes).
