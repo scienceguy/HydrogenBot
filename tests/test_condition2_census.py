@@ -63,10 +63,16 @@ def test_the_counts_reproduce_the_census_that_motivated_the_tool():
     readiness commits (9507a1c's re-measured credential annotation,
     dac9ffe's MemPalace-bridge tick, caef7ed's rewording) account for the
     rest. The new number is measured, and the next move must be measured the
-    same way."""
+    same way.
+
+    RE-MEASURED 2026-12-14 at 1286b8de with the tool's own derivation -> 5.
+    The five remaining boxes are operator-only: two account-funding actions,
+    two CONFIRM_LIVE actions, and DRY_RUN=false. Every other box is closed
+    with its recorded command/test/commit; this is a measured re-baseline,
+    not an edit to make the counts agree."""
     obj = json.loads(run().stdout)
     got = {i["input"]: i.get("open") for i in obj["inputs"]}
-    assert got["docs/LIVE_READINESS_CHECKLIST.md"] == 23, got
+    assert got["docs/LIVE_READINESS_CHECKLIST.md"] == 5, got
     assert got["docs/CURRENT_STATUS.md"] == 27, got
     assert got["docs/CURRENT_STATUS.md"] == 27  # the register reproduces exactly
 
