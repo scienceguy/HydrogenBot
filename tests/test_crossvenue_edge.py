@@ -161,8 +161,10 @@ def test_sigma_floor_unifies_edge_and_cushion():
     assert res is not None
     assert res["vol"] == 0.80
     expected_ref = crossvenue_edge.gbm_probability_yes_wins(
-        spot_price=67000.0, strike=200000.0,
-        minutes_left=res["minutes_left"], volatility_annualized=0.80)
+        crossvenue_edge.GBMParams(
+            spot=67000.0, strike=200000.0, minutes_left=res["minutes_left"],
+            sigma_per_min=0.80 / math.sqrt(525600.0)),
+        volatility_annualized=0.80)
     assert res["ref_prob"] == pytest.approx(expected_ref, abs=1e-3)
     sigma_per_sqrt_min = 0.80 / math.sqrt(525600.0)
     expected_z = abs(math.log(67000.0 / 200000.0)) / (

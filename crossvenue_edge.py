@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from typing import Dict, Any, Optional, Sequence, Tuple
 
 import binance_feed
-from gbm import gbm_probability_yes_wins
+from gbm import GBMParams, gbm_probability_yes_wins
 try:
     import tick_bus
     TICK_BUS_AVAILABLE = True
@@ -207,13 +207,15 @@ def evaluate_crossvenue_edge(market: dict, spot_override: Optional[float] = None
         vol = float(sigma_floor)
     _log_resolution_source(symbol, market.get("assetPriceTerms") or {})
 
-    # Reference Black-Scholes lognormal probability P(S_T >= K)
-    ref_prob = gbm_probability_yes_wins(
-        spot_price=spot,
+    # Reference Black-Scholes lognormal probability P(S_T >= K).
+    # gbm.py takes GBMParams; volatility_annualized stays a separate argument.
+    params = GBMParams(
+        spot=spot,
         strike=strike,
         minutes_left=minutes_left,
-        volatility_annualized=vol,
+        sigma_per_min=vol / math.sqrt(365.0 * 24.0 * 60.0),
     )
+    ref_prob = gbm_probability_yes_wins(params, volatility_annualized=vol)
 
     # Extract Polymarket outcome prices
     outcome_raw = market.get("outcomePrices") or []
