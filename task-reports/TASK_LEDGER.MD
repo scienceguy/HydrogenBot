@@ -10207,3 +10207,27 @@ Coin Race history; wiring out of scope). No Hermes verdicts (7
 pending). Disk 92% (8.5G free) - still a failing signal but stable;
 camoufox/playwright reclamation needs a host-wide reference check
 first (deferred).
+
+## 163. Phi still calibrating; fourteenth-turn searches - no change warranted (2026-12-14)
+
+SEARCHES (fourteenth turn, Tavily x4): (1) Darsh Shah's SSRN paper
+"Why the Last Trade Is the Wrong Price: Measuring Favorite-Longshot
+Bias on Kalshi" - the same Shah 2026 already cited in the goal's
+constraint list; corroborates, no new number extracted. (2) Kelly
+fractional sizing practice - already covered by 11b (quarter-to-half
+Kelly, per-event cap ~5%); no change. (3) arXiv 2403.02572 "Fill
+Probabilities in a Limit Order Book with State-Dependent Stochastic
+Order Flows" - the queue-model reference for any future maker fill
+model; stored as a reference, no code change. (4) CF Benchmarks BRTI
+methodology article - confirms the settlement index is a delayed
+composite read; consistent with our stale-spot constraint; no change.
+
+Flip conditions: Shah paper - extract and compare its measured bias
+curve against our 92-99c band calibration if the full text becomes
+freely reachable (currently SSRN paywall); arXiv 2403.02572 - becomes
+actionable only if the maker path is revived (Mettu says passive is
+structurally dead; quote-and-pull is the revival condition).
+
+PHI LANE: still running (no report file yet at /tmp/opencode/
+phi_ranking_calibration.md). No Hermes verdicts (7 pending). Units
+active; funnel tradeable=1 recurring; disk 92%.
