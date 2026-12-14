@@ -20,7 +20,21 @@ from market_finder import _parse_api_time
 log = logging.getLogger(__name__)
 
 # Known assets from the 9 supported series (must match gates.SERIES_ASSET)
-_KNOWN_ASSETS = {"BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC", "NEAR"}
+_KNOWN_ASSETS = {
+    "BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC", "NEAR",
+    # 2026-12-14 universe expansion (all 15m series). Rate series bucket
+    # under 'KX': market_asset's leading-digit regex parses KX10YRRATE15M
+    # as 'KX' - a measured caveat; the four rate series share one exposure
+    # bucket until that regex is fixed (no trades: gate5 spot-missing).
+    "ADA", "BCH", "TON", "CRYPTOCOMP", "CRYPTOLEAD",
+    "WTI", "BRENT", "NATGAS", "GOLD", "SILVER", "PALLADIUM", "PLATINUM",
+    "COFFEE", "COPPER",
+    "EURUSD", "GBPUSD", "AUDUSD", "USDCAD", "USDCNH", "USDCNY", "USDCZK",
+    "USDHKD", "USDHUF", "USDIDR", "USDINR", "USDJPY", "USDKRW", "USDMXN",
+    "USDMYR", "USDPHP", "USDPLN", "USDSGD", "USDTHB", "USDTRY", "USDTWD",
+    "USDZAR",
+    "INX", "NDQ", "DJIA", "KPOWMID", "KX",
+}
 
 _ASSET_RE = re.compile(r"(?:KX)?([A-Z]{2,})")
 
