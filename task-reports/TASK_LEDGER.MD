@@ -9673,3 +9673,36 @@ COMMITS THIS TURN: d2b3e28d (53-series expansion), f62b34bd (G10 re-pin,
 drift [] 4/4), f7f7a8e1 (ledger 146), this ledger. Both dry units active
 on the new code with matching pins. Greek lanes Nu/Xi/Omicron/Pi running
 (read-only, disjoint). Five Hermes submissions pending.
+
+## 148. FIRST TRADEABLE BRACKET SINCE THE SHADOW ERA (2026-12-14, measured)
+
+The 53-series expansion (d2b3e28d) is live on kalshi-dry and PRODUCING:
+unit journal 12:30:49Z, cycle 136703 - first tradeable=1 after ~33,000
+consecutive zero-tradeable cycles.
+
+  DEPTH KXCRYPTOLEAD15M-26DEC140745-XRP yes_liq=3 no_liq=31 yes_maker=11 no_maker=86
+  DEPTH KXCRYPTOLEAD15M-26DEC140745-SOL yes_liq=13 no_liq=16 yes_maker=14 no_maker=82
+  OK MAIN_NO KXCRYPTOLEAD15M-26DEC140745-SOL 14.2min NO ask=82c mid=84c bid=81c skew=+68c
+  FINDER FUNNEL: fetched=32 passed_fetch_band=8 ob_fetched=2 liq_ge5=1
+  price_band_no=1 series_dedup=6 tradeable=1
+
+- The bracket is from KXCRYPTOLEAD15M (Coin Race) - a NEW series. External
+  reference: CF Benchmarks settlement, 24/7, 902K trades / $9.6M turnover
+  over 110 captured days (CryptoStruct archive) - real liquidity.
+- DEPTH lines (56628198) logging real per-candidate depth data.
+- Multi-series candidates: CRYPTOLEAD, ZEC, BRENT, BTC, AUDUSD, USDJPY,
+  USDCAD, 5YRRATE.
+- The bracket died at signals.evaluate: 14.2min > 11.0min window ("Late") -
+  goal Item 1's phenomenon on a new series. NOTE: CRYPTOLEAD settles on the
+  same CF Benchmarks crypto prices the existing spot feeds cover - its
+  candidates CAN flow once window/price conditions are met. PolyTest's
+  backtest found later entry dramatically better for confirmed spot-move
+  signals (+17.48% at 30s) but negative for no-edge strategies - consistent
+  with the goal's hold that any window change needs the measured
+  single-blocker population first.
+- Kalshi request budget 63 > 40: WARNING only (by design).
+
+Hermes sweep: no new verdicts on the five open submissions; no pending
+replies. Lanes Nu/Xi/Omicron/Pi running. Fifth turn routine: four searches
+via Tavily (Firecrawl 402 fifth turn); record
+/tmp/opencode/turn_20261214e_first_bracket.md (artifact stored same turn).
