@@ -673,6 +673,17 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
                            spot_state.get("sigma_per_min"))
     metrics["sigma_source"] = "spot_state" if sigma is not None else None  # reviewed: composite_sigma from the feed is preferred; ATR-derived sigma is the fallback (B11)
     atr = spot_state.get("atr_1m")
+    # Ranking markets (Coin Race) settle on argmax relative return with tie
+    # payouts, not P(S_T >= K); the scalar GBM path would emit false EV on
+    # them, so they are denied by structure before any model runs.
+    _raw = getattr(market, "raw", None) or {}
+    _cstrike = _raw.get("custom_strike")
+    if (getattr(market, "strike_type", "") == "custom"  # reviewed: ranking markets settle on argmax relative return, not P(S_T>=K); GBM would emit false EV
+            and isinstance(_cstrike, dict)
+            and not any(isinstance(v, (int, float)) for v in _cstrike.values())):
+        block_reasons.append(
+            "gate0: ranking market (categorical custom_strike): "
+            "binary GBM inapplicable")
     if asset is None:
         block_reasons.append("gate0: unsupported underlying")
     else:
