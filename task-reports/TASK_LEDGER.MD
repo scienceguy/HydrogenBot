@@ -9651,3 +9651,25 @@ All read-only/analysis, disjoint scopes, reports to /tmp/opencode/
 
 OPEN: five Hermes submissions (four prior + d2b3e28d); four lane reports
 due; flow measurement when in-band candidates appear.
+
+## 147. Perps answer + fourth turn routine + lane dispatch confirmation (2026-12-14)
+
+PERPS FUNDING SCHEDULES (authoritative, venue + multiple sources): crypto
+perps 8h (12am/8am/4pm ET, 2% cap/interval), stocks/indices/metals/energy
+daily 4pm ET, gold/silver daily 10am ET. NO 15-minute perps exist on Kalshi
+- "15m perps" is not a product. 150 active perps (12 crypto, 138 other).
+The expiry-based trader pipeline cannot price them (no expiry, funding-
+settled, mark-price). The measured candidate is the carry strategy; Nu and
+Pi lanes measuring feasibility and current carry vs the 5.0% line.
+
+FEED LANDSCAPE (fourth turn routine, searches via Tavily after Firecrawl
+402 fourth turn): CommodityPriceAPI per-second metals+oil on paid plans
+(free tiers minutes-stale) - Omicron evaluating gate5 viability. Free FX
+feeds 15-30min lag - FX 15m series likely permanently blocked without paid
+data. Realistic perps carry externally 8-25% ann net of fees, bracketing
+our +9.3% and the 5.0% line. Record: /tmp/opencode/turn_20261214d_perps_universe.md.
+
+COMMITS THIS TURN: d2b3e28d (53-series expansion), f62b34bd (G10 re-pin,
+drift [] 4/4), f7f7a8e1 (ledger 146), this ledger. Both dry units active
+on the new code with matching pins. Greek lanes Nu/Xi/Omicron/Pi running
+(read-only, disjoint). Five Hermes submissions pending.
