@@ -9706,3 +9706,67 @@ Hermes sweep: no new verdicts on the five open submissions; no pending
 replies. Lanes Nu/Xi/Omicron/Pi running. Fifth turn routine: four searches
 via Tavily (Firecrawl 402 fifth turn); record
 /tmp/opencode/turn_20261214e_first_bracket.md (artifact stored same turn).
+
+## 149. Nu perps feasibility: DEFINITIVE no-15m-perps + carry-below-line (2026-12-14)
+
+Nu (ses_d8b8a8560ffe) delivered /tmp/opencode/nu_perps_feasibility.md
+(ASCII-clean, HEAD d2b3e28):
+1. FUNDING INTERVAL DEFINITIVE: 150 perps enumerated (Crypto 19, Equities
+   108, Metals 6, FX 6, Energy 6, Indices 5); the API carries no interval
+   field, so Nu MEASURED it from funding_rates/historical timestamps across
+   all 6 classes: BTC = 8h (579/580 gaps at 28800s), every other class =
+   24h. NO 15m funding interval exists anywhere. "15m perps" conflates the
+   KX*15M binaries (already traded) with KX*PERP margin markets.
+2. ARCHITECTURE: the binary pipeline is undefined at three hard points
+   (trader.py:1756 returns None with no close_time; asset_for cannot map
+   BTCPERP; gate3's cushion/EV needs strike+expiry). Minimal path is a
+   SEPARATE carry module - spec in the report (signed positions, funding
+   accrual, mark-price P&L, margin awareness, perps fee schedule).
+3. CARRY vs the 5.0% line: probe exit 0 on the live tape - 8 funding
+   periods, 0 positive, net -0.24%/-0.10%, below the line on every method.
+   n far too small for a 30-day trailing rule; verdict KEEP RECORDING.
+4. Smallest next step: recorder accumulates; re-run the probe on cadence.
+   Flip conditions: venue-side (900s gap measured), carry-side (trailing
+   >=5.0% net with adequate n), or a pipeline-compatible dated-perp listing
+   (none exist).
+Artifact art stored same turn. Corroborates ledger 147/148: no 15m perps
+exist; the binary pipeline and the perps carry module are separate.
+
+## 150. CORRECTION: poly 15m universe is NOT complete - Xi audit refutes d2b3e28d claim (2026-12-14)
+
+Xi (ses_d8b8a859cffe) delivered /tmp/opencode/xi_poly_15m_audit.md. The
+d2b3e28d commit message and ledger 146 claimed "the poly universe is
+already complete for 15m" - FALSE as written. Xi's live enumeration:
+
+1. VENUE UNIVERSE: 15m updown markets exist for EIGHT underlyings - btc,
+   eth, sol, xrp (crypto) PLUS gold, silver, wti, natgas (category
+   finance). No FX/index 15m exists (indices 1d-only). The first pass
+   missed the commodities because crypto-only queries never surface
+   finance events.
+2. TRADER RESTRICTED AT FOUR SITES (poly_us_trader.py):
+   (a) search path hard-coded ("BTC","ETH","SOL") with events[:4] cap
+       (2136-2140); measured: BTC's 15m event sat at rank 4, ETH crowded
+       out by a sports event, SOL not in the top 6 - cap-fragile;
+   (b) B6 real-slug harvest loops BTC/ETH only (3664);
+   (c) CRY-only expiry gate (2662);
+   (d) sizing series map (3141-3147) doesn't know xrp/metals.
+3. DEAD CODE: the Kalshi-CDF regex (2620) NO-MATCHES 8/8 real slugs - it
+   expects "cpc-" + dashless "20261214-1215"; the venue emits
+   "cpceth-"/"cpausp-" + "2026-12-14-1215z". The cross-venue comparison
+   never fires for ANY underlying, crypto included. All 8 poly
+   underlyings have Kalshi 15M counterparts in the 53; regex fix is
+   viable but the KX ticker output format is unproven (needs one live
+   probe).
+4. VERDICT: four changes needed (widen events tuple + fix top-4 cap,
+   widen B6 harvest, fix regex, downstream parity) - nothing on fees,
+   sizing bounds, risk caps, or safety gates. Flow constraint from
+   d2b3e28d stands: non-crypto has no spot feed, gate5 fails closed, so
+   XRP is the only immediately flow-relevant poly expansion.
+
+This correction is recorded per the evidence-before-claims rule: the
+d2b3e28d commit message's universe claim is superseded by this section.
+The four poly changes are the next work item (money-path: poly_us_trader
+is rule-5 listed; 5-alt self-review + Hermes sought). Xi's artifact
+stored same turn. Search-ranking evidence is one ~20-minute snapshot;
+venue ordering may shift - which argues for removing the cap rather
+than trusting it.
