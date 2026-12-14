@@ -9192,3 +9192,193 @@ Report: /tmp/opencode/discord_bridge_verify.md (6761 bytes, ASCII-clean).
 ## 135. ALL 5 MONEY-PATH FIXES NOW COMMITTED (2026-12-13)
 1. f72ae770: market_finder.py band applied to maker price - Hermes APPROVED
 2. a3075629: crossvenue_edge/gates/signals/trader fixes - Self-approved (valid)
+
+## 136. V22 WEB RESEARCH ROUND (Kappa, 2026-12-13): 12 SEQUENTIAL SEARCHES, ZERO FAILOVERS NEEDED, SEVEN FINDINGS THAT TOUCH LIVE CONSTRAINTS
+- Method: 12 searches, one at a time (sequential, no parallelism), cross-tool failover chain
+  websearch -> tavily -> exa -> webfetch -> tinyfish -> parallel-search -> arctic-shift.
+  RESULT: websearch succeeded 12/12; no 429s; the failover chain stayed unused. Full per-topic
+  findings, sources, and recommended actions: /tmp/opencode/hermes_search_results.md (166 lines).
+- Constraint correlations (goal's measured order of constraints):
+  (1) SIGNALS WINDOW (the "Late (12.4min)" decline): Topic 12's "explainable zeros" pattern
+      endorses the per-decline reason recording already in place; a WINDOW decline (6.0-11.0min
+      enforced at signals.py:729) is a design parameter, not a quality decline. Measured next
+      step: the +/-20% perturbation test on the window bounds (5.4/6.6 vs 9.9/12.1 style
+      variants) against the recorded tape - what did 11-15min candidates actually do? Gate
+      literature: a well-tuned gate cutting 40-70% of candidates while IMPROVING win rate is
+      healthy; the target is the operating point, never zero declines.
+  (2) BAND REFERENCE PRICE (f72ae770, Hermes-approved): Topic 6 confirms the 70-85c NO band sits
+      where the favorite-longshot literature places favorites (win rate above implied,
+      friction-eaten): repo measured 78.43% win vs 79.0% breakeven, net -1.615c. The 85-95c
+      sub-band is documented as where favorites' underpricing is strongest, but one loss wipes
+      nine wins - a measured variant only, never a silent band move.
+  (3) GATE3/GATE2 CUSHION Z: Topic 7 - literature entry thresholds cluster at 1.5-2.0 SD with
+      ~30-obs lookbacks; sustained extreme z is a REGIME SHIFT, not noise, so the lookback must
+      separate regime from spike. Any 11b-authorized z relaxation records the admitted-vs-declined
+      z distribution beside the tape (calibration Item 2).
+  (4) GATE5 SPOT AGE: Topic 8 - crypto quote freshness class is 200-1000ms, so the 1.0s gate sits
+      at the conservative top edge: validated. The a3075629 monotonic-clock fixes match the
+      two-clock best practice (receive_age monotonic + price_age engine time). Composite feed
+      should be book-mid based, never last-trade (Topic 4: BRTI is quote-based, 200ms cadence,
+      top-of-book exponential weighting, crossed-book removal).
+  (5) MAKER PATH (fees/fill realism): Topic 1 - maker fee $0 on most markets, 0.0175 coefficient
+      on ~100 named series (NFL/NBA, Fed, CPI); KXBTC15M/KXETH15M zero-maker model is consistent,
+      but fee_type is PER-MARKET: confirm at order time, not per venue constant. Topic 3 - the
+      measured fill-realism targets: ~6.8% adverse fills baseline, 20-21% inside CPI/FOMC
+      windows, and P&L leaks through INVENTORY (realized fills +0.42-0.48c but mark-to-mid only
+      +0.20-0.23c; 22% of volume still held at end) - the same shape as hold-to-expiry. A fill
+      model that fills 98-100% remains a price-touch model, not a queue model.
+  (6) CROSSVENUE_EDGE: Topic 2 - the one measured audit (341 events, 186 pairs) puts the median
+      real cross-venue gap at 0.78c vs ~3c break-even after 2026 fees, and the fat tail is
+      almost entirely STALE QUOTES. Supports requiring freshness on BOTH books before believing
+      any gap, and logging gap-episode persistence.
+  (7) SIZING: Topic 10 - quarter-to-half Kelly is the universal practice; full Kelly has ~33%
+      probability of halving before doubling, and if real edge is half the estimate, full Kelly
+      wipes a third of the account in a bad month. Any 11b sizing relaxation records its implied
+      Kelly multiple beside the before/after tape. The $3.25M forecast remains a forecast OUTPUT
+      and is never a sizing input.
+  (8) MOMENTUM BOOST (a3075629): Topic 9 - an uncalibrated EV multiplier is a RANKING, not a
+      probability; bucket admitted trades by momentum score vs realized outcome before trusting
+      it, else disable via GATES_MOMENTUM_ENABLED=false. Same defect class as the measured
+      probability_of_net_profit gap (LOW by 41.3 points on 49 settled windows).
+  (9) EVENT-WINDOW PICK-OFF (Topics 3+5): the adverse-selection window after an economic print is
+      30-60s; institutional Kalshi MMs withdraw ~10s before and return ~2min after; measured
+      adverse fills jump 6.8% -> 20-21% inside CPI/FOMC windows. Candidate gate variant (measured
+      only): wider cushion or blackout in the 30-60s post-release window on macro markets.
+- Provenance: sources recorded per topic in the results file (kalshifees.com, predictreport.io,
+  predictionmarketnetwork.com, predictmarketcap.com measured audit, Darson2004/
+  prediction-market-microstructure GitHub tick replay, Federal Register 2026-10537 BRTI text,
+  APEX-Standard freshness classes, arXiv 2605.04004 falsification study, arXiv 2502.18625
+  maker's dilemma, NYU Stern 2025 RL queue study, disciplineaiapp calibration guide,
+  navnoorbawa Kelly substack, pillarlabai binary Kelly, Antei zero-trade diagnosis,
+  MarketTrace failure modes). Web data, not repo measurements: every number above is an
+  EXTERNAL finding to be confirmed on the recorded tape before it changes any gate.
+- Verdict: NO repo change warranted from this round alone (research-to-implementation clause 2:
+  these are candidate measured variants; the condition that would change the verdict is a
+  before/after tape run of any listed variant). Read-only on trading code was honored - no
+  money-path file touched. Coordination logstream entry filed (see .opencode coordination,
+  correlation id in logstream record).
+
+## 137. Tau round (2026-12-13) - Hermes sweep, G10 resolution, infra corrections; Orchestrator workdir fix
+
+Tau report: /tmp/opencode/tau_report.md (ASCII-clean).
+
+VERDICT SWEEP: no APPROVE/BLOCK on v22-crossvenue-edge-fix-v2 / v22-gates-fix /
+v22-signals-fix. Hermes DID approve the fixes' substance inside consolidation
+commit a3075629 (evt_20261213T202909_9495cb65d4ae); the three standalone
+resubmissions postdate it and sit unanswered. One re-ping sent:
+evt_20261213T222605_f102c3135621 (v22-verdict-reping-20261213). Base adb608e2
+verified as ancestor of HEAD. DEFECT: submitted crossvenue sha 2d3a847b... !=
+on-disk artifact 6bf5d95e... (mtime 20:19:11Z unchanged); gates/signals hashes
+verify exactly. Tau round 2 re-tasked: regenerate v3 diff from current repo
+state, corrected sha to Hermes, ask whether a3075629 approval covers all three.
+
+G10 RESOLUTION (was either/or in the goal, now measured): 0126957d08a132ec =
+authoritative kalshi-dry UNIT pin (drop-in + references row);
+1934d57199a5f425 = authoritative repo .env baseline pin (fresh 12-13 re-pin);
+dcc9e61cf9ad44bb = STALE unit actual; unit restarted 02:13:25Z, current actual
+a1507490c1b5b23b. All four rows in drift per root --check. Seven hash-relevant
+keys differ unit-vs-baseline, including a SILENT REVERT: the 12-13 .env rewrite
+dropped LATENCY_REGRESSION_GATE=true (the 12-12 S-41(b) change) while the unit
+still runs True. Restore-or-record decision pending with Orchestrator; Tau
+round 2 preparing /tmp/opencode/g10_remediation.md (assumes RESTORE, re-pin
+both pins exactly once, per docs/OPS_CONFIG_HASH.md section 7).
+
+INFRA CORRECTIONS: disk is 86% (82G/96G, 15G free) - the 96% failing-signal
+reading in the goal was stale. reported_state:kalshi is FRESH (126s old,
+heartbeat=true, cycle 133210) - the section-223 freeze recovered on its own.
+WorkingDirectory=/opt/superbot defect CONFIRMED and FIXED by Orchestrator this
+turn: drop-in /etc/systemd/system/hydrogenbot-kalshi-dry.service.d/
+working-directory.conf ([Service] WorkingDirectory=/tmp/opencode/HydrogenBot),
+daemon-reload + restart, verified `systemctl is-active` = active and
+`systemctl show -p WorkingDirectory` = /tmp/opencode/HydrogenBot. Log-level
+drop-in untouched. Binance WS sequence gaps persist post-restart (known host
+issue, unrelated to the drop-in).
+
+OPEN: Hermes verdicts (or coverage confirmation) on the 3 submissions;
+LATENCY_REGRESSION_GATE restore-or-record; Sigma variant table; Upsilon
+entry-price mismatch proposal; Lambda full suite.
+
+MemPalace: Tau report stored as art_20261213T224833_ecce42612cfc (wing HydrogenBot, room technical, verified retrievable).
+
+## 138. Gate5 spot-age fix + G10 closure + WorkingDirectory fixes (2026-12-13/14, Orchestrator)
+
+MONEY-PATH FIX COMMIT 6ee21ff7b697f81971febcbaed55fc6f115ae1e4 (base c9c65624,
+self-reviewed per 5-alt with the recorded Hermes-backlog reason; different-
+identity review still sought - four submissions now pending). Root cause of
+the 91 pct gate5 denial wall, confirmed independently by Lambda (L1/L2) and by
+static read: tick_bus.spot_with_age returns (price, age_seconds); both
+callers subtracted the AGE from time.monotonic() as if it were a TIMESTAMP
+-> perpetual stale; gates.spot_with_age additionally referenced an UNDEFINED
+max_age_s inside its try block - a swallowed NameError made the entire
+tick-bus branch dead code (silent fallback to the REST cache). Fix: direct
+age passthrough at both call sites; staleness thresholds unchanged
+(crossvenue max_age_s -> (None, age); evaluate_entry 1.0s spot line; NEW
+book-age fallback to the spot-age proxy, fail-closed when neither exists).
+Tests: tests/test_spot_age_passthrough.py 4/4; test_maker_signals_safety
+updated to the two-case no-book contract, 40/40; preflight CLEAN. Approval
+record money-path.6ee21ff7 (24h). Upsilon correction on the entry-price
+claim: production callers pass sig.entry_price from _maker_price - the
+"trader feeds gates the ASK" defect was MY MOCK ARTIFACT, retracted; the real
+gate2 risk is the dollar-vs-cent fail-open shape (0.76 scores fantasy
++0.742 net_ev while 7700 is rejected) - Upsilon's 1-99c band patch
+(sha 255bbfcf03635e6d325bd649cfed3f83e19c0de8dec39d44d6a4dd5cd2fa4c57) is
+submitted for Hermes review, NOT applied.
+
+G10 CLOSED (commit 8b6812694f9a95e90c15651b72f044cda25521a1, strategy-gate
+approval record, 48h): RESTORE decision on LATENCY_REGRESSION_GATE=true (the
+12-12 S-41(b) change the 12-13 .env rewrite silently dropped; measured
+asymmetry made the restore correct - unit ran True, tree said False).
+Baseline moved exactly once: 1934d57199a5f425 -> fa024d22e2a48ca0 (recompute
+returned fa024d22, NOT the 12-12 63a9ee565dfdc9b9 - at least one further
+unrecoverable .env mover exists; only the recompute was pinned). All four
+rows re-pinned to recomputed-at-re-pin-time values: kalshi-dry
+a1507490c1b5b23b (unmoved by the restore), poly-us-dry 695ac0e9c8d8db2e
+(MOVED by the restore - Tau's predicted risk, caught by measuring instead of
+trusting), bridge fa024d22e2a48ca0, bridge-unit fa024d22e2a48ca0.
+ops_env_hash_repro.py --check: drift [], alert false, 4/4 match. Startup
+journal: "Config hash a1507490c1b5b23b matches dry reference".
+
+WORKINGDIRECTORY DEFECT FIXED ON BOTH DRY UNITS: the foregone /opt/superbot
+tree replaced by the live repo tree via working-directory.conf drop-ins
+(kalshi-dry installed 22:46Z, poly-us 23:57Z; repo templates shipped in
+8b681269; ProtectSystem=strict bounded the blast radius to cwd-relative
+reads). Bridge unit re-pinned at its restart (pid 1568835 resolves
+fa024d22e2a48ca0). Both dry units now run the FIXED spot-age code:
+kalshi-dry restarted 23:55:33Z (pid 1558575), poly-us 23:57Z (pid 1560446).
+
+LANE RESULTS INTEGRATED: Sigma (variant table) - every swept knob variant
+admits ZERO trades; cushion_z max 1.21 never reaches the sweep range;
+80/84 positive-EV candidates die on gate5 feed freshness (median spot age
+7.04s on the tape vs the 1.0s contract, fresh only 8.8 pct); candidate rate
+caps flow at 4.54/hour; MIN_DEPTH_CONTRACTS unmeasurable (depth recorded on
+no tape - recording it is the named prerequisite); KEEP baselines, REJECT
+all perturbations; THE named change is the spot-feed fix, evidence
+requirement fresh-fraction >0.9 on n>=200 then n>=30 positive realized mean
+via stat_significance_gate before any gate promotion. Report
+/tmp/opencode/sigma_report.md, tape sha256 dfa4296b. Upsilon (retry 1 after
+a headers timeout, recorded) - entry-price caller inventory: production
+passes sig.entry_price; gate2 contract 0<p<1; momentum boost verdict
+INSUFFICIENT-DATA (n=69 joined settled fills < the 100-trade line;
+aligned-integrity 53.2 pct on n=47 = coin flip; buckets track fill price,
+not momentum) -> defensive disable is the recommendation, DEFERRED as its
+own measured change after G10 to keep the baseline moving exactly once;
+flip conditions: >=100 joined settled trades, >=10-point bucket separation,
+>=2c/contract edge, >=1 boost-necessary admit. Tau rounds 1-3: verdict
+sweep (no Hermes verdicts on the three resubmissions; a3075629 substance
+approval evt_20261213T202909_9495cb65d4ae predates them; re-ping
+evt_20261213T222605 + v3 follow-up evt_202613T225115_6bde41c9f5dd, no reply
+as of 23:16:36Z, expiry 2026-12-14T00:00Z); crossvenue submission sha
+mismatch (2d3a847b submitted vs 6bf5d95e on disk) resolved by v3
+(589bac34d328cf62fc98ac86f5066516b00b08aa77d82bec8b550f0e09e812cc =
+git show c9c65624); poly-us audit (workdir defect, hash 8720c8b pre-restore);
+infra corrections (disk 86 pct not 96; reported_state fresh both units;
+jobs.service not-found recorded). Lambda: L1/L2 empirically confirmed on
+c9c65624 (spot_with_age age semantics; getattr last_update_ts -> None ->
+fail closed), full suite pending; its early "wrong tree" probe self-corrected.
+
+NEXT: Lambda full-suite integration; Hermes verdicts on four submissions
+(gate5 fix + the three prior + Upsilon gate2 band); momentum-disable
+decision (deferred, own measured change); depth recording prerequisite
+before MIN_DEPTH_CONTRACTS is ever tuned; kalshi-dry flow watch with fixed
+spot age (expect sub-second ages when the bus is healthy; then Sigma's
+fresh-fraction measurement on n>=200).

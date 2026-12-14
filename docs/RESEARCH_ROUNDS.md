@@ -3731,3 +3731,95 @@ queries=10 served=10 failures=12
 - FAILED duckduckgo: degraded to tavily
 !! ALARM: arctic-shift consecutive_failures=15
 !! ALARM: duckduckgo consecutive_failures=14
+
+### RESEARCH ROUND (research_round.py, 2026-12-13T21:05:00Z)
+queries=10 served=10 failures=12
+- [tavily] maker fill realism limit order book queue model prediction market :: https://benjamincup.substack.com/p/the-advantage-of-queue-position-in
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: https://marketmath.io/blog/prediction-market-fees-comparison
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: https://www.coinrithm.com/en/blog/kalshi-fees-explained
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] chrony NTP offset low latency trading host tuning :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] queue position depth short term alpha crypto prediction market :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] funding rate carry basis perpetual futures strategy :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED arctic-shift: degraded to tavily
+- FAILED duckduckgo: duckduckgo_web_search: Error: DDG detected an anomaly in the request, you are likely making requests too quickly.
+- FAILED duckduckgo: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED arctic-shift: degraded to tavily
+- FAILED duckduckgo: duckduckgo_web_search: Error: DDG detected an anomaly in the request, you are likely making requests too quickly.
+- FAILED duckduckgo: degraded to tavily
+!! ALARM: arctic-shift consecutive_failures=16
+!! ALARM: duckduckgo consecutive_failures=15
+
+### RESEARCH ROUND (research_round.py, 2026-12-13T22:05:00Z)
+queries=10 served=10 failures=12
+- [tavily] maker fill realism limit order book queue model prediction market :: https://benjamincup.substack.com/p/the-advantage-of-queue-position-in
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: https://marketmath.io/blog/prediction-market-fees-comparison
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: https://www.coinrithm.com/en/blog/kalshi-fees-explained
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] chrony NTP offset low latency trading host tuning :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] queue position depth short term alpha crypto prediction market :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] funding rate carry basis perpetual futures strategy :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED arctic-shift: degraded to tavily
+- FAILED duckduckgo: duckduckgo_web_search: Error: DDG detected an anomaly in the request, you are likely making requests too quickly.
+- FAILED duckduckgo: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED arctic-shift: degraded to tavily
+- FAILED duckduckgo: duckduckgo_web_search: Error: DDG detected an anomaly in the request, you are likely making requests too quickly.
+- FAILED duckduckgo: degraded to tavily
+!! ALARM: arctic-shift consecutive_failures=17
+!! ALARM: duckduckgo consecutive_failures=16
+
+### RESEARCH ROUND (research_round.py, 2026-12-13T23:05:00Z)
+queries=10 served=10 failures=12
+- [tavily] maker fill realism limit order book queue model prediction market :: https://marketmaker.cc/blog/fill-simulation-partial-fills-backtest
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: https://marketmath.io/blog/prediction-market-fees-comparison
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: https://www.coinrithm.com/en/blog/kalshi-fees-explained
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] chrony NTP offset low latency trading host tuning :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] queue position depth short term alpha crypto prediction market :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- [tavily] funding rate carry basis perpetual futures strategy :: You reached the daily keyless Tavily limit. To continue immediately, pay via x402 agentic payment (h
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED arctic-shift: degraded to tavily
+- FAILED duckduckgo: duckduckgo_web_search: Error: DDG detected an anomaly in the request, you are likely making requests too quickly.
+- FAILED duckduckgo: degraded to tavily
+- FAILED arctic-shift: arctic-shift: no results for 'Polymarket US fee schedule maker rebate 2026'
+- FAILED arctic-shift: degraded to tavily
+- FAILED duckduckgo: duckduckgo_web_search: Error: DDG detected an anomaly in the request, you are likely making requests too quickly.
+- FAILED duckduckgo: degraded to tavily
+!! ALARM: arctic-shift consecutive_failures=18
+!! ALARM: duckduckgo consecutive_failures=17
+
+### RESEARCH ROUND (research_round.py, 2026-12-14T00:05:00Z)
+queries=10 served=10 failures=12
+- [tavily] maker fill realism limit order book queue model prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] prediction market maker taker fee schedule comparison 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi trading fee formula taker fee cents per contract :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Kalshi 15 minute crypto market liquidity rewards program :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] Polymarket US fee schedule maker rebate 2026 :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] websockets asyncio TCP_NODELAY latency benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] chrony NTP offset low latency trading host tuning :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] asyncio uvloop orjson json parsing throughput benchmark :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] queue position depth short term alpha crypto prediction market :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- [tavily] funding rate carry basis perpetual futures strategy :: Too many keyless requests from this IP address. Retry after the time given in the Retry-After header
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED arctic-shift: degraded to tavily
+- FAILED duckduckgo: duckduckgo_web_search: Error: DDG detected an anomaly in the request, you are likely making requests too quickly.
+- FAILED duckduckgo: degraded to tavily
+- FAILED arctic-shift: search_submissions: Error: Arctic Shift API 422: {"data":null,"error":"Timeout. Maybe slow down a bit"}
+- FAILED arctic-shift: degraded to tavily
+- FAILED duckduckgo: duckduckgo_web_search: Error: DDG detected an anomaly in the request, you are likely making requests too quickly.
+- FAILED duckduckgo: degraded to tavily
+!! ALARM: arctic-shift consecutive_failures=19
+!! ALARM: duckduckgo consecutive_failures=18

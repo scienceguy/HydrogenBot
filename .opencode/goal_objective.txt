@@ -124,6 +124,22 @@ different-identity review):
     trades, so the 100-trade gate detects only large edges and every claim must
     state which side of that line it sits on.
 
+
+## 12-WAY WEBSEARCH ROUND (operator directive 2026-12-13, in perpetuity)
+Every research round MUST complete 12 goal-relevant websearches spread across tools with cross-tool failover:
+    (a) Exa websearch
+    (b) Tavily search
+    (c) webfetch direct URL fetch
+    (d) websearch
+    (e) TinyFish search
+    (f) Parallel web search
+    (g) Arctic Shift Reddit posts and comments
+    (h) Repeat cycle as needed to reach 12 searches
+
+Each search must be goal-relevant (market structure, calibration, sizing, gate parameters, prediction markets, etc.). Each finding must land as: a change, a documented rejection with flip condition, a consolidation commit, or a new named signal. Integrate findings into TASK_LEDGER.MD and MemPalace EVERY round.
+
+This is added to the PROCESS DISCIPLINE section - it is mandatory every round.
+
 STANDING BOUNDARIES - this objective does not widen them:
   - Dry-run only, as before: no live order, no larger live position size, no
     relaxed live risk cap, no DRY_RUN=false, no CONFIRM_LIVE, no funding of a
@@ -222,3 +238,35 @@ when logstream is down. A recorded Hermes verdict satisfies the
 different-identity requirement; the Orchestrator approval record binds the
 Hermes verdict id. Self-review remains fallback only for when Hermes is
 unreachable, with the reason recorded per use.
+
+RESEARCH ADDENDUM (Kappa v22 web round, 2026-12-13, ledger section 136; no
+constraint text above is changed, these are measured-variant candidates only):
+  1. The 6.0-11.0min entry window is a design parameter, not a quality decline:
+     "Late (12.4min)" is a WINDOW cause. The measured relaxation path is a
+     +/-20% perturbation of the window bounds against the recorded tape (what
+     did 11-15min candidates actually do), per goal Item 2. Gate literature:
+     40-70% candidate decline while win rate improves is a HEALTHY operating
+     point - the target is never zero declines.
+  2. Fill-realism calibration targets from external tick-replay measurement
+     (98,225 trades): ~6.8% adverse fills baseline, 20-21% inside CPI/FOMC
+     windows; P&L leaks through inventory (22% of volume still held at end),
+     not through bad fills. Any fill model that fills 98-100% remains a
+     price-touch model, not a queue model (existing rule confirmed).
+  3. Cross-venue taker arb: external measured audit puts the median real
+     Polymarket-Kalshi gap at 0.78c vs ~3c break-even after 2026 fees, with the
+     fat tail almost entirely STALE QUOTES. Require freshness on BOTH books
+     before believing any gap; log gap-episode persistence.
+  4. Event-window pick-off: the adverse-selection window after an economic
+     print is 30-60s (institutional MMs withdraw ~10s before, return ~2min
+     after). Candidate measured variant: wider cushion or blackout in that
+     window on macro markets.
+  5. The momentum EV boost (GATES_MOMENTUM_ENABLED, a3075629) needs a bucketed
+     score-vs-outcome calibration before its multiplier is read as EV, same
+     defect class as probability_of_net_profit (LOW by 41.3 points); else
+     disable via GATES_MOMENTUM_ENABLED=false.
+  6. Sizing relaxations (11b): record the implied Kelly multiple beside the
+     before/after tape - quarter-to-half Kelly is the practice norm, full Kelly
+     carries ~33% halving risk, per-event cap ~5%. The $3.25M forecast is never
+     a sizing input.
+  7. Gate5 spot age 1.0s validated: external freshness guidance puts crypto
+     quotes in the 200-1000ms class; 1.0s is the conservative top edge. Keep it.
