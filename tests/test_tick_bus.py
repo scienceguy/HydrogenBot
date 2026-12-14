@@ -214,23 +214,26 @@ class TestTickBusGapDetection:
         set_test_mode(False)
 
     def test_binance_gap_detection(self):
-        """Test Binance sequence gap detection."""
+        """Test per-symbol Binance sequence gap detection (L3)."""
         bus = TickBus(symbols=["BTC"])
         venue_state = bus._venue_states["binance"]
-        venue_state.last_sequence = 100
-        bus._check_gap(venue_state, 105)  # Gap of 4
+        bus._check_gap(venue_state, "BTC", 105)  # first sighting, no gap
+        assert venue_state.gaps_detected == 0
+        bus._check_gap(venue_state, "BTC", 100)  # backwards reset -> silent
+        assert venue_state.gaps_detected == 0
+        bus._check_gap(venue_state, "BTC", 105)  # Gap of 4
         assert venue_state.gaps_detected == 4
-        assert venue_state.last_sequence == 105
+        assert venue_state.last_sequence_by_symbol["BTC"] == 105
         bus.stop()
 
     def test_coinbase_gap_detection(self):
-        """Test Coinbase sequence gap detection."""
+        """Test per-symbol Coinbase sequence gap detection (L3)."""
         bus = TickBus(symbols=["BTC"])
         venue_state = bus._venue_states["coinbase"]
-        venue_state.last_sequence = 200
-        bus._check_gap(venue_state, 201)  # No gap
+        bus._check_gap(venue_state, "BTC", 200)  # first sighting
+        bus._check_gap(venue_state, "BTC", 201)  # No gap
         assert venue_state.gaps_detected == 0
-        assert venue_state.last_sequence == 201
+        assert venue_state.last_sequence_by_symbol["BTC"] == 201
         bus.stop()
 
 

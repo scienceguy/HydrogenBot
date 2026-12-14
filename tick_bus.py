@@ -98,10 +98,15 @@ class VenueState:
     """Per-venue connection state."""
     name: str
     connected: bool = False
-    last_sequence: Optional[int] = None
+    # Sequence domains are PER SYMBOL on a combined stream (Binance bookTicker
+    # 'u' is an update id per market): one venue-level counter interleaved
+    # unrelated domains and produced nonsense gaps (L3, ledger 139).
+    last_sequence_by_symbol: dict = field(default_factory=dict)
     gaps_detected: int = 0
     last_message_at: float = 0.0
     reconnect_count: int = 0
+    last_gap_log_at: float = 0.0
+    gaps_since_log: int = 0
 
 
 # ── Tick Bus (core) ────────────────────────────────────────────────────────
@@ -328,7 +333,7 @@ class TickBus:
                                 sequence=seq if isinstance(seq, int) else None,
                             )
                             await self._publish_tick(tick)
-                            self._check_gap(venue_state, seq)
+                            self._check_gap(venue_state, sym, seq)
 
                     elif "@aggTrade" in stream:
                         # aggTrade: {'e': 'aggTrade', 'E': 123456789, 'a': 12345, 's': 'BTCUSDT', 'p': '50000.00', 'q': '1.5', 'f': 123, 'l': 456, 'T': 123456789, 'm': True, 'M': True}
@@ -425,26 +430,36 @@ class TickBus:
                                         sequence=seq if isinstance(seq, int) else None,
                                     )
                                     await self._publish_tick(tick)
-                                    self._check_gap(venue_state, seq)
+                                    self._check_gap(venue_state, sym, seq)
                 except Exception:
                     continue
             venue_state.connected = False
 
     # ── Gap Detection ──────────────────────────────────────────────────────
 
-    def _check_gap(self, venue_state: VenueState, sequence: Optional[int]) -> None:
-        """Detect sequence gaps in venue feed."""
-        if sequence is None or venue_state.last_sequence is None:
-            venue_state.last_sequence = sequence
+    def _check_gap(self, venue_state: VenueState, symbol: str, sequence: Optional[int]) -> None:
+        """Detect sequence gaps per symbol (sequence domains are per market)."""
+        last = venue_state.last_sequence_by_symbol.get(symbol)
+        if sequence is None or last is None:
+            if sequence is not None:
+                venue_state.last_sequence_by_symbol[symbol] = sequence
             return
-        if sequence != venue_state.last_sequence + 1:
-            gap = sequence - venue_state.last_sequence - 1
-            venue_state.gaps_detected += gap
-            log.warning(
-                "%s WS gap detected: expected %d, got %d (gap=%d, total gaps=%d)",
-                venue_state.name, venue_state.last_sequence + 1, sequence, gap, venue_state.gaps_detected
-            )
-        venue_state.last_sequence = sequence
+        if sequence != last + 1:
+            gap = sequence - last - 1
+            if gap > 0:
+                venue_state.gaps_detected += gap
+                venue_state.gaps_since_log += gap
+                now = time.monotonic()
+                if now - venue_state.last_gap_log_at >= 60.0:  # reviewed: one aggregate line per window keeps the log readable (L3)
+                    log.warning(
+                        "%s WS gaps: %d missed updates across symbols in last window (total %d)",
+                        venue_state.name, venue_state.gaps_since_log, venue_state.gaps_detected
+                    )
+                    venue_state.last_gap_log_at = now
+                    venue_state.gaps_since_log = 0
+            # gap <= 0: sequence moved backwards within one symbol's domain -
+            # a venue-side reset; resync silently rather than log a negative.
+        venue_state.last_sequence_by_symbol[symbol] = sequence
 
     # ── Tick Publishing ────────────────────────────────────────────────────
 
