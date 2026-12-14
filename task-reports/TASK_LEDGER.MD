@@ -9407,3 +9407,92 @@ v22-gate2-price-band (evt_20261214T002726_770cd40438c9, patch sha
 255bbfcf...). MemPalace: tau/sigma/upsilon reports stored as
 art_20261213T224833_ecce42612cfc, art_20261214T004541_bb6b02ab04c0,
 art_20261214T004541_2715285b1d5f.
+
+## 140. Trader state post-gate5-fix: market regime is the blocker (2026-12-14, Orchestrator)
+
+kalshi-dry running cycle 133931+ with the FIXED spot-age code (6ee21ff7, restarted 23:55:33Z).
+FINDER FUNNEL every cycle: fetched=9 passed_fetch_band=2 ob_fetched=2 liq_ge5=2
+price_band_yes=0 price_band_no=0 tradeable=0 — 353+ consecutive no-tradeable cycles.
+
+Root cause (confirmed, NOT a new code defect): the band-on-maker-price fix was ALREADY in
+c9c65624 (market_finder.py:486-499 applies band to yes_maker/no_maker = bid+1 clamped, not ask).
+Zero markets currently have maker price in [70,85]c AND an unlocked book. Mid prices pass the
+fetch band (2 markets) but maker=bid+1 falls below 70c (wide spreads) or the book is locked
+(_maker_price returns None when bid+1==ask, constraint #5). This matches Sigma's measurement:
+11 of 12 band observations were locked; candidate rate caps flow at 4.54/hour.
+
+Per the measured constraint order, the NEXT knob to touch would be gate3/data freshness, but
+Sigma verified every swept knob variant admits ZERO trades on the recorded tape — the named
+change is the spot-feed fix (now live), with evidence requirement fresh-fraction >0.9 on n>=200
+then n>=30 positive realized mean via stat_significance_gate BEFORE any gate promotion. Band
+widening is NOT justified (constraint #6).
+
+NO CODE CHANGE this turn for the band — the trader is correctly declining out-of-band
+candidates. Wait for market regime to produce in-band, unlocked-book, fresh-spot candidates,
+then measure admitted trades/hour before/after per Sigma's methodology.
+
+Open Hermes submissions (all open, no verdict yet): v22-gate5-spot-age-fix (evt_20261214T002725,
+diff 571e8de6..., commit 6ee21ff7 LIVE on kalshi-dry), v22-gate2-price-band (evt_20261214T002726,
+patch 255bbfcf..., NOT applied), v22-tick-bus-gap-l3 (evt_20261214T013334_06ec55af1886,
+diff ecbbd754..., commit 435fba46). Prior 3 APPROVED by Hermes (crossvenue with hash correction
+acknowledged, signals, gates). gates-fix NOTE: c9c65624 follow-on needs separate submission —
+that's what v22-gate5-spot-age-fix covers.
+
+## 141. Operator request: backtest both price bands on tape (2026-12-14, Orchestrator)
+
+Operator asked to widen the price band to [85,98] and to backtest both bands. Per
+constraint #6 (band widening NOT justified without measured source) and constraint #2
+(the band's reference price is the real defect, fixed in c9c65624 to maker bid+1),
+I did NOT apply a band change. Instead delegated a MEASURED backtest of both variants
+{[70,85] baseline, [85,98]} on the recorded tape to lane Mu
+(ses_d8dc7d734ffehkFh423KBI9xeE), deliverable /tmp/opencode/mu_band_backtest.md.
+
+The backtest measures admitted trades/hour, net P&L after frictions, drawdown, and
+specifically the unlocked-book population in each band — the flip condition for whether
+85-98 admits a positive-mean population the 70-85 band cannot reach. Sigma already
+showed every knob variant admits ZERO trades on the tape (candidate rate caps flow at
+4.54/hour, median spot age 7.04s on the stale tape); the binding constraint is the
+unlocked-book + fresh-spot regime, not band width. If the tape has no 85-98 coverage,
+the report records n=0 (absence of evidence) rather than inventing a population.
+
+Current kalshi-dry state: still 0 tradeable markets (price_band_yes=0, price_band_no=0,
+353+ consecutive no-tradeable cycles) — band-on-maker is correct code, zero live in-band
+unlocked-book candidates right now. Awaiting Mu's verdict and Hermes verdicts on the
+3 open money-path submissions (v22-gate5-spot-age-fix, v22-gate2-price-band,
+v22-tick-bus-gap-l3). No code change for the band pending measured evidence.
+
+## 142. Band backtest verdict: REJECT widening to [85,98] (2026-12-14, Mu backtest, measured)
+
+Mu ran the measured backtest of both bands on the recorded tape (sigma_gates_tape.jsonl,
+1019 rows, sha256 dfa4296b, 618/618 settled-outcome coverage, span 224.38h):
+
+| Metric | [70,85] baseline | [85,98] widened |
+|---|---|---|
+| Rows in band price range | 897 (88.0%) | 1 (0.1%) |
+| Admitted trades (all gates) | 0 | 0 |
+| Trades/hour | 0.0 | 0.0 |
+| Unlocked book fraction | 31.9% (286/897) | 0.0% (0/1) |
+| Pass cushion_z >= 1.80 | 0% | 0% |
+| Pass net_EV >= 0.05 | 1.4% | 0% |
+
+**Verdict: REJECT widening.** Direct answer to "does 85-98 admit a positive-mean
+unlocked-book population the 70-85 band cannot reach": NO. Widening REDUCES band-pass
+rows 99.9% (897→1) because the 85-98 regime simply isn't in the tape. Both bands have 0
+admitted trades because the binding constraint is cushion_z >= 1.80 (gate3 blocks 100%),
+not the price band.
+
+**Flip condition** (what measured result changes the verdict): lowering cushion_z
+threshold (e.g. to 1.2 admits 1 row at +4.76c shadow mean per sigma_report.md), or
+relaxing net_EV floor. NOT band widening. Per constraint #6, widening without measured
+justification is a scope violation; the measured justification is absent.
+
+Artifact: mempalace artifact put in progress (/tmp/opencode/mu_band_backtest.md).
+This formally closes the band-widening question with evidence — constraint #6's flip
+condition is measured and failed for [85,98]. The path to flow remains: fix cushion_z
+measurement (Sigma's recommendation: the shadow-era traded population averaged +4.76c,
+so calibration matters) while keeping the band on maker price.
+
+The band fix (c9c65624, maker not ask) is already live and correct. Zero trades today
+because the market regime produces no unlocked-book, fresh-spot, in-band candidates —
+that's regime, not band width, and Mu's tape confirms it (0 admitted on the 70-85 band
+even though 31.9% of band-pass rows are unlocked).
