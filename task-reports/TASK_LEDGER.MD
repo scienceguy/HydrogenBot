@@ -9610,3 +9610,44 @@ Record: /tmp/opencode/turn_20261214c_fee_verification.md (MemPalace artifact
 stored same turn). Both streams swept at open and close: no new verdicts on
 the four open submissions; "no pending replies". Goal bce99b71 plan updated
 same turn.
+
+## 146. 15m universe expansion + perps answer + Greek lanes Nu/Xi/Omicron/Pi (2026-12-14)
+
+UNIVERSE EXPANSION LANDED (operator directive "enable all 15m Kalshi and
+Polymarket US markets, not just crypto"): commit d2b3e28d expands
+TARGET_SERIES_DEFAULT to all 53 live Kalshi 15M series (14 crypto, 9
+commodities, 21 FX, 3 indices, 4 rates, 1 special, per the public series
+API), maps all of them in gates.SERIES_ASSET (gate0), and adds every parsed
+asset to risk._KNOWN_ASSETS (bookkeeping). Tests tests/test_universe_15m.py
+3/3. Money-path approval money-path.d2b3e28d valid (24h); Hermes submission
+pending (queue with the other four). G10 re-pinned in f62b34bd: baseline
+fa024d22 -> 0ae4a6ad, all 4 rows match, drift [] alert false, both dry
+units restarted active.
+
+MEASURED NEXT CONSTRAINT (recorded, not bypassed): 39 of 53 series are
+non-crypto with NO spot feed - gate5 fails closed on them (spot missing)
+until a feed exists. The 5 new crypto series (ADA, BCH, TON, CRYPTOCOMP,
+CRYPTOLEAD) DO have live spot feeds and are the immediately flow-relevant
+expansion. Polymarket US side: no non-crypto 15m updown markets exist on
+the venue (15m updown is crypto-only per the public catalog) - the poly
+universe is already complete for 15m; Xi lane verifying thoroughly.
+
+PERPS ANSWER (operator asked "enable all 15m perps"): Kalshi has 150 active
+perps markets (12 crypto, 138 stocks/commodities/FX), KXBTCPERP live with
+8h funding (3/day, x1095 annualization), NOT 15m. Perps are a DIFFERENT
+instrument class: no expiry, funding-settled, 1 contract = 0.0001 BTC -
+the expiry-based pipeline (entry window, settlement strike, BRTI window)
+cannot price them. The measured candidate is the carry strategy
+(+9.3% ann short-carry historically, pre-registered 5.0% promotion line,
+watch-only). Nu lane analyzing the minimal measured path; Pi lane measuring
+current carry vs the promotion line from the live recorder tape.
+
+GREEK LANES DISPATCHED (rolling pool at 4, next letters after Kappa/
+Lambda/Mu/Sigma/Tau/Upsilon): Nu (perps feasibility, ses_d8b8a8560ffe),
+Xi (poly 15m audit, ses_d8b8a859cffe), Omicron (non-crypto spot-feed
+survey, ses_d8b8a84e8ffe), Pi (perps carry measurement, ses_d8b8a8525ffe).
+All read-only/analysis, disjoint scopes, reports to /tmp/opencode/
+{nu_perps_feasibility,xi_poly_15m_audit,omicron_spot_feeds,pi_perps_carry}.md.
+
+OPEN: five Hermes submissions (four prior + d2b3e28d); four lane reports
+due; flow measurement when in-band candidates appear.
