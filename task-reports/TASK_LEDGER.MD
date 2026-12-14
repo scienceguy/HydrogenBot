@@ -10175,3 +10175,35 @@ fat-tail finding and our freshness-on-both-books rule); Kalshi fee
 formula pages (0.07*C*(1-C) confirmed, maker ~0 in quadratic series);
 MC seed-determinism practice (lock seed + baseline - matches the
 ranking module's fixed seed).
+
+## 162. Finder overstatement verified remediated + Phi calibration lane running (2026-12-14)
+
+FINDER OVERSTATEMENT (goal Item 1's defect): ALREADY FIXED in the tree.
+market_finder.py:542-545 now says "The entry window is enforced by
+signals.evaluate, not here; claiming it as a finder criterion
+overstated this count and caused a false 'flow exists' read", and the
+Available-markets line reads "window %.1f-%.1fmin applied later by
+signals". The goal text is stale on this point; no change warranted.
+
+GUARD IN PRODUCTION: the restarted dry unit (PID 2521269, since
+17:59:44Z) logged ZERO 'GATE ' lines in 25 min - candidates die at
+signals.evaluate's window check BEFORE gates.evaluate_entry, so the
+ranking guard (b404e7dc) has not yet fired via the normal path. Its
+proof remains the 4/4 unit tests until a Coin Race candidate lands
+in-window. Coin Race DEPTH lines confirm the finder still fetches
+those orderbooks (yes_liq 0-5, no_liq 19-65).
+
+SEARCHES (thirteenth turn, Tavily x4 + 1 fetch): moltbook post
+"Trading Kalshi 15-min crypto full plan" is client-rendered -
+unreachable without JS (flip condition: a text mirror or API of
+moltbook posts); crypto log-return dependence literature (HMM
+structure confirms correlated returns need more than scalar rho - a
+note for Phi's calibration); Brier decile methodology confirmed;
+Kalshi public settled-markets API reference confirmed (no auth for
+market data - supports Phi's data pull).
+
+PHI LANE: still running (calibrating ranking_model against settled
+Coin Race history; wiring out of scope). No Hermes verdicts (7
+pending). Disk 92% (8.5G free) - still a failing signal but stable;
+camoufox/playwright reclamation needs a host-wide reference check
+first (deferred).
