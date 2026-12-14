@@ -9800,3 +9800,37 @@ dispatching into the same quota would waste slots; the two scopes are now
 closed by direct measurement. Next letters available: Rho, Phi, Chi, Psi,
 Omega. Pool refills when quota resets or a different provider is
 configured (operator decision on provider spend).
+
+## 152. Poly slug grammar fix LANDED + KX mapping proven 8/8 live (2026-12-14)
+
+Xi's four audit fixes IMPLEMENTED in commit 640b22af (poly_us_trader.py,
+tests/test_poly_slug_mapping.py; money-path approval valid; Hermes
+v22-poly-slug-grammar = evt_20261214T142955_92264609e3f1):
+
+1. SCAN: one 'updown 15m' search returns every live 15m event across all
+   underlyings, replacing the rank-fragile per-symbol loop with
+   events[:4] cap (Xi measured ETH's event crowded out by a sports event,
+   SOL not in the top 6). Per-symbol fallback kept for hourly/daily,
+   widened to XRP/metals, cap 4->8, 15m deduplicated.
+2. KX EVENT DERIVATION: old regex NO-MATCHED 8/8 real slugs (dead code)
+   and derived a nonexistent format. New parse handles the live grammar
+   and derives the PROVEN format KX{COIN}15M-{YYMONDDHHMM} from window
+   CLOSE (start + N min). **8/8 live slug->KX mappings validated EXISTS
+   on the public Kalshi events API this turn**: btc/gold/eth/natgas/
+   sol/silver/xrp/wti -> KX{COIN}15M-26DEC141415 all exist.
+3. CRY GATE dropped (commodity 15m is 'finance' per Xi; slug is the
+   family filter). NH3 markers on the operator-drift line.
+4. COIN PARSE: exact token before '-updown-' replaces substring checks
+   that false-matched and missed xrp/metals. Module-level re import
+   added (was function-local only). B6 harvest widened to the full
+   family; unknown assets 404 -> source != listed -> safely skipped.
+
+Validation: 173 passed 1 skipped (test_poly_slug_mapping 6/6 + full
+test_poly_us_trader.py). Preflight CLEAN. Poly unit restarted active,
+config hash 67ff8f5e15a80544 matches dry reference. The KX event
+derivation is now PROVEN against the live venue for all 8 underlyings.
+
+XI CORRECTION FULFILLED: all four poly changes from ledger 150 landed.
+The poly 15m universe now covers all 8 underlyings the venue offers;
+XRP is the only immediately flow-relevant one (commodities lack spot
+feeds - gate5 fails closed, recorded constraint).
