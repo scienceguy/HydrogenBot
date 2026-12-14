@@ -9382,3 +9382,28 @@ decision (deferred, own measured change); depth recording prerequisite
 before MIN_DEPTH_CONTRACTS is ever tuned; kalshi-dry flow watch with fixed
 spot age (expect sub-second ages when the bus is healthy; then Sigma's
 fresh-fraction measurement on n>=200).
+
+## 139. Lambda L3/L4 named signals + post-fix unit state (2026-12-14, Orchestrator)
+
+L3 (NAMED SIGNAL, open): tick_bus's WS gap counter mixes symbols' sequence
+domains into one running total, producing 13,146 gap-warning lines in one dry
+cycle (99.6 pct of the log) - log flooding that hides real signals. Remedy
+when taken: per-symbol sequence tracking and one aggregate line per window.
+L4 (NAMED SIGNAL, open): the USE_TICK_BUS knob is silently dead - consulted
+by no code path (Lambda, file-level evidence). Either wire it or remove it
+and record the removal; a config knob that does nothing is a parity hazard
+(dry/live configs that differ in a key with no effect).
+
+Post-fix unit state: kalshi-dry (pid 1558575, restarted 23:55:33Z) and
+poly-us-dry (pid 1560446, 23:57Z) run the FIXED spot-age code on commit
+6ee21ff7 with matched config pins. Lambda's verify tree predates the fix
+(c9c65624 copy), so its "0 candidates in the maker fetch band" cycles show
+the PRE-fix funnel; its full suite (background, load-gated) is the remaining
+deliverable. Open Hermes submissions: v22-crossvenue-edge-fix-v2,
+v22-gates-fix, v22-signals-fix (stale shas; superseded in substance by
+6ee21ff7), v22-verdict-reping-20261213, v22-gate5-spot-age-fix
+(evt_20261214T002725_f0fdbcdd590a, diff sha 571e8de6...),
+v22-gate2-price-band (evt_20261214T002726_770cd40438c9, patch sha
+255bbfcf...). MemPalace: tau/sigma/upsilon reports stored as
+art_20261213T224833_ecce42612cfc, art_20261214T004541_bb6b02ab04c0,
+art_20261214T004541_2715285b1d5f.
