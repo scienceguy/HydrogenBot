@@ -10231,3 +10231,31 @@ structurally dead; quote-and-pull is the revival condition).
 PHI LANE: still running (no report file yet at /tmp/opencode/
 phi_ranking_calibration.md). No Hermes verdicts (7 pending). Units
 active; funnel tradeable=1 recurring; disk 92%.
+
+## 164. Cache reclamation audit: playwright ACTIVE (protected), camoufox regenerable candidate (2026-12-14)
+
+HOST-WIDE REFERENCE CHECK (the deferred verify step from ledgers
+158/162): ms-playwright cache (698M) is REQUIRED - four live
+@playwright/mcp server processes are running (one spawned 18:34
+today); deleting the browser binaries would break the browser MCP
+tooling on next launch. DO NOT TOUCH. camoufox cache (2.4G): zero
+references in the CURRENT opencode.json (only stale .bak configs),
+no running process, ~/.local/bin/camoufox launcher re-fetches the
+build via 'camoufox fetch' (~2 min). Verified regenerable.
+
+DEFERRAL DECISION (recorded, not silent): the compress-verify-prune
+shuffle for camoufox nets only ~1.4G on a 96G disk (92% -> ~90.5%)
+because the backup lands on the same filesystem and Terabox shipping
+is broken this wake. The disk is stable at 92% (failing but not
+degrading). Reclamation CONDITION: run the camoufox
+compress-verify-prune when disk reaches >= 94% again or the operator
+requests it; also prune the 4.6G hf_cache_backup.tar.zst at the same
+time if the operator confirms it is unnecessary (regenerable public
+model, decision still open).
+
+SEARCHES (fifteenth turn, Tavily x4): camoufox reinstall confirmed
+one-command ('camoufox fetch', pip camoufox 0.4.11 / browser v135);
+playwright MCP binaries live in ms-playwright cache and reinstall via
+'playwright install'; no new market-structure findings - PredictEngine
+market-making mistakes article corroborates known inventory/quote
+discipline; no change warranted.
