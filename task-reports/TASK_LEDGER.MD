@@ -9770,3 +9770,33 @@ is rule-5 listed; 5-alt self-review + Hermes sought). Xi's artifact
 stored same turn. Search-ranking evidence is one ~20-minute snapshot;
 venue ordering may shift - which argues for removing the cap rather
 than trusting it.
+
+## 151. Omicron/Pi quota failures + Orchestrator direct completion (2026-12-14)
+
+Omicron and Pi subagents died on "free-models-per-day" OpenRouter quota
+(provider-side, not task failure). Per the recorded-retry rule: quota is
+daily and does not clear on immediate retry, so the Orchestrator completed
+both scopes DIRECTLY (read-only measurements, no subagent needed):
+
+1. PAXG GOLD-FEED CHECK (Omicron scope, partial): Binance main API returns
+   HTTP 451 on this host (known geo-block) - PAXGUSDT unavailable there.
+   Binance.US (which the repo's WS already uses) may list PAXG - next
+   check. Free XAU/USD feed MEASURED: gold-api.com returned 3713.63 USD/oz
+   with updatedAt 2026-12-14T13:03:30Z (fresh at read time); cadence
+   unknown from one sample - needs a timed series before gate5 viability.
+   FX feeds (from turn D searches): free tiers 15-30min lag, NOT
+   gate5-viable; sub-second FX is paid-only. CommodityPriceAPI per-second
+   metals+oil is paid-tier.
+2. PERPS CARRY (Pi scope, corroborates Nu): probe rc=0 on the live tape -
+   3458 cycles, 9 funding periods, 0 positive, net -0.240% taker /
+   -0.100% maker, below the 5.0% promotion line on every method (matches
+   Nu's independent run within one funding period). Verdict unchanged:
+   KEEP RECORDING, re-run on cadence; promotion is an operator decision
+   behind its own approval gate.
+
+SUBAGENT POOL: 2/4 active (Nu, Xi completed; Omicron, Pi quota-failed).
+Pool below the MIN 4 floor due to provider quota, not lane idleness -
+dispatching into the same quota would waste slots; the two scopes are now
+closed by direct measurement. Next letters available: Rho, Phi, Chi, Psi,
+Omega. Pool refills when quota resets or a different provider is
+configured (operator decision on provider spend).
