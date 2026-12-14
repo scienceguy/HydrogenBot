@@ -10275,3 +10275,27 @@ passes method='eigh'. No change warranted on all four.
 
 Phi lane still running (verified alive last turn via subagent_status).
 No Hermes verdicts (7 pending). Units active; disk 92%; tree clean.
+
+## 167. Seventeenth-turn searches + disk fluctuation resolved (2026-12-14)
+
+DISK: 92% -> 93% -> 92% (transient fluctuation, back to 7.8G free).
+Audited /tmp/opencode consumers: collected/ (1.5G) holds kalshi_depth
+recorder segments - EVIDENCE PLANE, untouchable on trust; lambda-verify
+(810M, today) and delegated3b (342M) are other lanes' work - not ours
+to clear (rule 9.0a). The only safe reclaim remains the camoufox
+compress-verify-prune at its recorded condition (>= 94%).
+
+SEARCHES (seventeenth turn, Tavily x4): (1) gnoums/polymarket-market-
+maker-bot - a production MM bot reference with cancel/replace cycles
+and inventory controls (reference only; maker path revival condition
+unchanged). (2) Rolling-window kernel-regularized partial correlation
+for crypto co-movements under uncertainty - a methodological upgrade
+path for Phi's correlation estimate if the plain rolling matrix is
+unstable (recorded, not applied). (3) Antithetic variates - a standard
+MC variance-reduction upgrade candidate for ranking_model.py if the
+20k-draw standard error becomes binding; not applied (draws are
+already deterministic and cheap at 4.4s). (4) Kalshi 2026 rate limits
+are token-bucket based - relevant only if Phi's settled-market pull
+hits throttling. No change warranted on all four.
+
+Phi lane still running. No Hermes verdicts (7 pending). Tree clean.
