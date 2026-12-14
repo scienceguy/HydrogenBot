@@ -3,6 +3,7 @@
 import pytest
 import math
 import time
+from pathlib import Path
 from contextlib import contextmanager
 from unittest.mock import Mock, patch
 from dataclasses import dataclass
@@ -368,17 +369,27 @@ class TestGatesMath:
         assert abs(sigma - 125.33) < 0.01
 
     def test_sigma_from_atr_v2_is_opt_in_pending_per_asset_validation(self):
-        """F-05/T16-03: the global default stays V1 pending promotion evidence.
+        """F-05/T16-03: the CODE default stays V1 pending promotion evidence.
 
-        V2 remains explicitly selectable, but BTC regressed on the independent
-        chronological evaluation and several configured assets were unmeasured.
+        V2 remains explicitly selectable. The repo's .env baseline may pin the
+        operating overlay to V2 (measured operating config, G10-pinned), so the
+        overlay flag is pinned explicitly here for both behaviors; the guard
+        this test keeps is the CODE-level default in config.py, which must stay
+        False until promotion evidence exists.
         """
+        import re
         atr, spot = 100.0, 60000.0
-        # Behavior first: the unpinned default must BEHAVE as V1. Asserting
+        code_default = re.search(
+            r'GATES_SIGMA_FROM_ATR_V2\s*=\s*_env_bool\("GATES_SIGMA_FROM_ATR_V2",\s*(\w+)\)',
+            (Path(__file__).resolve().parents[1] / "config.py").read_text(),
+        )
+        assert code_default is not None
+        assert code_default.group(1) == "False"
+        # Behavior with the overlay pinned off must BEHAVE as V1; asserting
         # only the flag would let a flipped default hide behind a formula change.
-        default_unpinned = gates.sigma_from_atr(atr, spot)
-        assert abs(default_unpinned - (atr / spot) * math.sqrt(math.pi / 2)) < 1e-12
-        assert config.GATES_SIGMA_FROM_ATR_V2 is False
+        with patch.object(config, "GATES_SIGMA_FROM_ATR_V2", False):
+            default_unpinned = gates.sigma_from_atr(atr, spot)
+            assert abs(default_unpinned - (atr / spot) * math.sqrt(math.pi / 2)) < 1e-12
         with patch.object(config, "GATES_SIGMA_FROM_ATR_V2", True):
             v2 = gates.sigma_from_atr(atr, spot)
             assert abs(v2 - (atr / spot) / 1.6) < 1e-12
@@ -1008,20 +1019,30 @@ class TestBookAgeGate:
         assert res.metrics["book_age_seconds"] > 5.0
 
     def test_book_age_gate_missing_timestamp_blocks(self):
-        """Orderbook without valid timestamp fails closed."""
+        """Orderbook without valid timestamp fails closed when the spot-age
+        proxy is also unavailable; a fresh spot age from the same feed cycle
+        is an acceptable proxy (the 2026-12-14 gate5 repair contract)."""
         market = MockMarket(strike=95000.0, minutes_left=8.0)
-        spot_state = {"spot": 100000.0, "timestamp": time.time(),
-                      "sigma_per_min": 0.001, "atr_1m": 10.0}
         book_no_ts = Mock()
-        # No timestamp attribute
+        # No timestamp attribute and no spot-age proxy at all: fail closed.
         with patch.object(config, "GATES_BOOK_AGE_ENABLED", True), \
              patch.object(config, "GATES_ATR_ENABLED", False), \
-             patch.object(config, "GATES_SHADOW_MODE", False):
+             patch.object(config, "GATES_SHADOW_MODE", False), \
+             patch.object(gates, "spot_with_age", lambda asset: (None, None)):
             res = gates.evaluate_entry(
-                market, spot_state=spot_state, orderbook=book_no_ts,
+                market, spot_state={}, orderbook=book_no_ts,
                 side="yes", entry_price_cents=95)
         assert res.allowed is False
         assert any("gate5" in r and "missing valid timestamp" in r for r in res.reasons)
+        # Fresh spot-age proxy from the same cycle: gate5 must not block.
+        with patch.object(config, "GATES_BOOK_AGE_ENABLED", True), \
+             patch.object(config, "GATES_ATR_ENABLED", False), \
+             patch.object(config, "GATES_SHADOW_MODE", False), \
+             patch.object(gates, "spot_with_age", lambda asset: (100000.0, 0.2)):
+            res = gates.evaluate_entry(
+                market, spot_state={}, orderbook=book_no_ts,
+                side="yes", entry_price_cents=95)
+        assert not any(str(r).startswith("gate5") for r in res.reasons)
 
     def test_book_age_gate_dict_with_updated_at(self):
         """Orderbook dict with 'updated_at' key is supported."""
