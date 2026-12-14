@@ -9581,3 +9581,32 @@ SECOND TURN ROUTINE:
 3. Plan updated: classification completed, Hermes-verdicts task becomes the
    current task (four submissions still awaiting verdicts).
 4. Artifacts stored in MemPalace in the same turn as this commit.
+
+## 145. Polymarket fee signal RESOLVED by authenticated preview + third turn routine (2026-12-14)
+
+NAMED SIGNAL RESOLVED (no code change): the Polymarket US fee question from
+ledger 144 was settled with the venue's own authenticated order-preview API
+(read-only, quantity 1, nothing placed) on live market
+cpc-btc-updown-15m-2026-12-14-1030z:
+- TAKER-style crossing preview (PDI=false, price 0.99):
+  commissionsBasisPoints="0", makerCommissionsBasisPoints="0"
+- MAKER resting preview (PDI=true, price 0.50):
+  commissionsBasisPoints="0", makerCommissionsBasisPoints="0"
+The account's current effective commission is ZERO bps on both sides. The
+repo's fee model (0.0695 x (1-0.70) = 0.02085 effective) is therefore
+CONSERVATIVE - it overstates taker cost, which is the safe direction for
+entries. fees.py stays unchanged. Flip conditions: any preview returning
+nonzero bps, or the 2026-12-30 promo expiry moving the effective coefficient;
+either requires a measured poly-tape before/after plus Hermes review.
+
+THIRD TURN ROUTINE: four searches completed (Firecrawl 402 third turn in a
+row; Tavily served all four). Third-party fee schedules CONFLICT with each
+other and are outranked by the authenticated preview for this account. The
+rjav1 external negative result (5m ETH passive MM structurally unprofitable,
+adverse selection ~46-48 pct, WIDER spreads make it worse) independently
+supports the goal's maker-band discipline and no-spread-widening stance; the
+0.78c median fresh gap vs ~3c breakeven reconfirms the cross-venue lead.
+Record: /tmp/opencode/turn_20261214c_fee_verification.md (MemPalace artifact
+stored same turn). Both streams swept at open and close: no new verdicts on
+the four open submissions; "no pending replies". Goal bce99b71 plan updated
+same turn.
