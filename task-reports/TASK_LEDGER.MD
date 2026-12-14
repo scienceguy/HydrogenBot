@@ -9988,3 +9988,25 @@ SEARCHES (eighth turn, Tavily after Firecrawl 402):
 Funnel: tradeable=1 RECURRING. Disk reclaim in progress. No pending
 replies. Subagent pool 1/4 (quota - an operator decision on credits/BYOK
 is needed to refill).
+
+## 157. Terabox split-upload in progress + ninth routine (2026-12-14)
+
+TERABOX SHIP: single-file upload of hf_cache_backup.tar.zst (4.6G) FAILED
+with "precreate errno 58: upload single file vip limit" - Terabox free tier
+rejects files >64MB. Split into 64MB parts (split -b 67108864) and uploading
+each part with per-part verify_remote, following the same pattern as
+snapshot_backup.py's ship(). If all parts verify, local backup+parts are
+cleaned up (reclaiming 4.6G + 4.6G = ~9.2G from /tmp/opencode, bringing
+disk to ~83%). Running in background.
+
+SEARCHES (ninth turn, Tavily after Firecrawl 402): Qwen2.5-3B-Instruct is
+a generic 3.1B model (7.6M downloads); pip cache purge is safe/standard;
+CryptoStruct measured Kalshi median spread 0.82c vs Poly 1.02c, Kalshi
+depth 3244/3400 vs Poly 277/255 (12x depth, 24x tape - Kalshi is deeper
+and tighter); Strike15 confirms min-14 lock-in +10.34% net ROI, maker WR
+90.59%. OpenRouter quota: $10 credit (50->1000/day) or BYOK - an operator
+decision for the subagent pool.
+
+Funnel: tradeable=1 RECURRING (4/4 recent cycles at 16:07-16:08Z).
+Subagent pool 1/4 (all casualties from OpenRouter free quota - Rho was
+the fourth). Six Hermes submissions pending, no verdicts.
