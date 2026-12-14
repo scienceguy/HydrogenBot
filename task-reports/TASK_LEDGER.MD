@@ -9960,3 +9960,31 @@ The huggingface + camoufox + pip caches alone would reclaim ~8.5G,
 bringing disk from 94% to ~85%. NOT reclaimed this turn (verify-then-prune
 needs its own turn; the active recorder tapes are still writing). The
 disk is a FAILING signal at 94% but not an emergency at 6.2G free.
+
+## 156. Disk reclaim in progress + eighth turn routine (2026-12-14)
+
+DISK RECLAIM: pip cache purged (711 files removed). Huggingface cache
+(5.8G, entirely one Qwen2.5-3B-Instruct model) backed up to
+/tmp/opencode/hf_cache_backup.tar.zst with zstd compress + file-count
+verify, then removed. The backup at /tmp/opencode is itself a disk
+consumer - it should ship to Terabox via the existing export path or be
+pruned after the removal is confirmed stable. Rho subagent also died on
+OpenRouter quota (fourth casualty) - CRYPTOLEAD structure scope was
+already completed directly (ledger 153).
+
+SEARCHES (eighth turn, Tavily after Firecrawl 402):
+1. Qwen2.5-3B-Instruct is a 3.1B chat model, 7.6M downloads - a generic
+   HF cache from past experiments, not repo-critical.
+2. pip cache purge is safe and standard; packages re-download on demand.
+3. Kalshi 15m crypto: CryptoStruct measured Kalshi median spread 0.82c
+   (BTC 15m) vs Polymarket 1.02c, Kalshi depth 3,244/3,400 vs Poly
+   277/255 - Kalshi is the deeper, tighter book. Strike15 research:
+   min-14 lock-in +10.34% net ROI, maker WR 90.59% - matches the goal's
+   lock-in lead. Adverse selection concentrates in the last 5 minutes.
+4. OpenRouter free quota: 50/day base, 1000/day after $10 credit,
+   resets UTC midnight, BYOK bypasses the shared pool. An OPERATOR
+   DECISION is needed to fix the subagent pool.
+
+Funnel: tradeable=1 RECURRING. Disk reclaim in progress. No pending
+replies. Subagent pool 1/4 (quota - an operator decision on credits/BYOK
+is needed to refill).
