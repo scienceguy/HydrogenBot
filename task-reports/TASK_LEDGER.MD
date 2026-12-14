@@ -10013,7 +10013,7 @@ the fourth). Six Hermes submissions pending, no verdicts.
 
 ## 158. EloEdge API requires auth - candidate gate2 reference blocked; funnel status (2026-12-14)
 
-EloEdge API (/api/v1/windows) returns {"error":"missing API key"} — the
+EloEdge API (/api/v1/windows) returns {"error":"missing API key"} - the
 "free" label from the search results was wrong; it requires an API key.
 The gate2 q-bias candidate reference is BLOCKED on obtaining a key
 (another operator decision). No code change warranted.
