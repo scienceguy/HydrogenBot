@@ -77,7 +77,7 @@
 # 0126957d08a132ec from the live pid. Measured chain (live pid 4068056):
 # cafd73b 01a762145471eb32 -> 801d716 1713b46d65e3401c -> 963462f
 # 73aede28e2e354b6 -> a047a7a..c546ead 0126957d08a132ec.
-kalshi-dry   0126957d08a132ec    pid:hydrogenbot-kalshi-dry.service
+kalshi-dry   a1507490c1b5b23b    pid:hydrogenbot-kalshi-dry.service
 
 # The live poly-us dry unit's environment (its POLYMARKET_* credentials are
 # hash-neutral: config_hash() drops key/secret-bearing names).
@@ -86,7 +86,7 @@ kalshi-dry   0126957d08a132ec    pid:hydrogenbot-kalshi-dry.service
 # c61df7bccade233a -> a047a7a..c546ead 5d0a1fa795160086, so the attributed
 # commit is again a047a7a (2026-12-06 10:53:56). The old pin 81414270acb78495
 # was the /etc control.conf value installed 2026-12-05 02:30:54.
-poly-us-dry   5d0a1fa795160086    pid:hydrogenbot-poly-us-dry.service
+poly-us-dry   695ac0e9c8d8db2e    pid:hydrogenbot-poly-us-dry.service
 
 # The pin shipped in deploy/dropins/hydrogenbot-job-bridge.service/
 # zz-config-hash.conf, equal to the pure repo .env baseline. This is the only
@@ -97,8 +97,8 @@ poly-us-dry   5d0a1fa795160086    pid:hydrogenbot-poly-us-dry.service
 # 63a9ee565dfdc9b9 when S-41(b) enabled LATENCY_REGRESSION_GATE=true (the gate's baseline is
 # recorded in docs/LIVE_READINESS_CHECKLIST.md; ledger 115 names the move). Recomputed with the
 # repo's own tool: scripts/ops_env_hash_repro.py --from-env .env -> 63a9ee565dfdc9b9.
-bridge        63a9ee565dfdc9b9    env:.env
+bridge        fa024d22e2a48ca0    env:.env
 
 # The same pin measured against the live bridge unit's environment, which adds
 # nothing hash-relevant over the repo .env.
-bridge-unit   afe3150c706df75e    pid:hydrogenbot-job-bridge.service
+bridge-unit   fa024d22e2a48ca0    pid:hydrogenbot-job-bridge.service
