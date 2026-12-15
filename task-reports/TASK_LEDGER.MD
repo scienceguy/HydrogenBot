@@ -10615,3 +10615,24 @@ confirmatory; (3) CF index vs exchange basis discussion - corroborates
 Rho's index-basis risk note for the ranking model; (4) static-prior
 baseline failures in predictive models - mirrors Phi's no-information
 ceiling finding. No change warranted on all four.
+
+## 179. Goal re-established ACTIVE (4dca076b, plan rev 1) + twenty-fourth-turn routine (2026-12-15)
+
+GOAL: /goal set re-created the goal (4dca076b) with the operator's
+2026-12-15 objective INCLUDING the end-of-turn routine as goal-level
+text (the operator's repeat directive is already satisfied by that
+text - no further replacement needed). Plan rev 1 carries the
+completed tasks (depth-distribution) and the open Hermes verdicts.
+The cancellation-loop fault did NOT fire on this goal.
+
+SEARCHES (twenty-fourth turn, Tavily x4): (1) OpenClaw goal-mode
+safety checklist - confirmatory of goal-mode limits; (2) prediction
+market maker basics (price-paid band semantics) - matches the goal's
+Item 2 band-reference-price defect (apply the band to the price
+actually paid, not the ask); (3) model recalibration vs redevelopment -
+the correct distinction for any gate2 change: recalibrate (measured)
+rather than rebuild; (4) crypto composite-price API divergence -
+corroborates the composite/stale-feed lead. No change warranted.
+
+State: disk 79% healthy; units active; funnel tradeable=1 recurring;
+no Hermes verdicts (7 pending); no pending replies; tree clean.
