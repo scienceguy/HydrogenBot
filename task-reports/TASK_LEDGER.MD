@@ -10703,3 +10703,20 @@ calibration; (3) optimal binary trade timing primer - confirmatory of
 the entry-window leads; (4) Kalshi fee calculator - maker breakeven =
 entry price at zero fee (fees.py model reconfirmed). No change
 warranted on all four.
+
+## 184. Twenty-ninth-turn routine (2026-12-15)
+
+State: disk 78% healthy; units active; goal 4dca076b ACTIVE rev 4;
+funnel tradeable=1 recurring. No Hermes verdicts (7 pending); no
+pending replies; tree clean.
+
+SEARCHES (twenty-ninth turn, Tavily x4, fresh distinct phrasing after
+two repeated query sets in this turn - recorded honestly): (1) crypto
+market-maker handling of one-tick wide spreads - corroborates the
+locked-book _maker_price=None case; (2) realized win rate vs model
+probability significance in settled markets - matches the gate2
+calibration question; (3) arXiv 2410.07607 staleness factors in
+high-frequency volatility estimation - formal reference for gate5's
+1.0s spot-age line; (4) 'The Loop Is a Ledger, Not an Orchestrator' -
+direct architectural parallel to why TASK_LEDGER is the authoritative
+progress log. No change warranted on all four.
