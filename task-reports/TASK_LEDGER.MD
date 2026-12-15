@@ -10636,3 +10636,21 @@ corroborates the composite/stale-feed lead. No change warranted.
 
 State: disk 79% healthy; units active; funnel tradeable=1 recurring;
 no Hermes verdicts (7 pending); no pending replies; tree clean.
+
+## 180. Twenty-fifth-turn routine (goal 4dca076b ACTIVE, rev 1) (2026-12-15)
+
+State: disk 78% healthy; units active; funnel tradeable=1 recurring;
+no Hermes verdicts (7 pending); no pending replies. Goal 4dca076b
+remains ACTIVE with the end-of-turn routine as goal-level text.
+
+SEARCHES (twenty-fifth turn, Tavily x4): (1) real market-maker fair
+value anchoring (McCuaig) - corroborates the goal's two-anchor quote
+lead; (2) sample-size guidance for validation buckets - confirms the
+100-trade gate's limitation already recorded; (3) order-flow
+microstructure analysis - confirmatory of the adverse-selection leads;
+(4) durable checkpoints vs in-memory plan (LangGraph memory docs) -
+mirrors why the ledger is the authoritative progress log when the
+goal tool faults. No change warranted on all four.
+
+Palace note: the ledger-179 diary write hit a hub lock (another mine
+in progress, migrate-wings --dry-run by PID 3989831); retried this turn.
