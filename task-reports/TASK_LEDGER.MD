@@ -10411,3 +10411,45 @@ series, ~14h tape since 56628198; report inline, note at
 Phi postscript: quota-died after delivery (fifth casualty); its
 calibration was already integrated (ledger 168). Omega retry is the
 pool's fourth slot; Chi is the third.
+
+## 171. Chi gate2 calibration DELIVERED: the market is calibrated, q-bias is ~5-11 pts not 19 (2026-12-15)
+
+Chi DELIVERED (report /tmp/opencode/chi_gate2_calibration.md, 212
+lines, sha 21f819a8...; raw pull chi_gate2_data.json 2.5MB, 1,328
+rows; the ORIGINAL Chi lane is still running its own candle fetch -
+its output supersedes if it completes). Method: 664+664 settled
+KXBTC15M/KXETH15M over 7 days, public candlesticks at fixed lead
+times (T-1m..T-5m) because Finding 0: last_price is DEGENERATE
+(1,326/1,328 at 0.001/0.999 - 'last trade price' carries zero
+calibration information; Shah 2026's point literally).
+
+MEASURED (Tier 2 evidence for a Tier 1 gate2 decision):
+- Pooled full-range YES logit slope at T-5m: 1.0241 (1.0 =
+  calibrated); 1.09/1.08/1.04 at T-3m/T-2m/T-1m. The MARKET is
+  essentially calibrated on this population.
+- 70-80c at T-5m: implied 0.7456 vs realized 0.8104 (+6.5 pts,
+  z=2.40) - but does NOT replicate at T-3m (-4.8) or T-2m (-0.7):
+  treat as noise. Pooled 70-85c band: +0.5 pts (SE 0.016).
+- Against the repo's model q=0.6967: realized is higher by
+  +11.5/+5.1/+4.7 pts across leads - corroborates 'q biased low'
+  at ~1/2 to 1/4 of the claimed 19.1 pts.
+- Cross-check: Chi's mean band price 77.26c vs the repo's recorded
+  77.36c on 404 rows - independent pipelines agree.
+- CESifo -22% post-fee: sign matches, magnitude does not (measured
+  -0.21% to -6.58% of stake on this 15m population; the 0.07*C*(1-C)
+  fee peaks at 1.75c near 50c where these contracts do not sit).
+- Fee hurdle, not calibration, binds at 80-99c (margin short
+  2.6-0.8 pts after the hurdle).
+
+IMPLICATION for the gate2 q-bias named signal (no code change; Tier 1
+decision): the measured q-bias magnitude is SMALLER than the goal's
+3b claim and the market's own prices are near-calibrated - a gate2 q
+adjustment would have to beat a calibrated market price, which per
+GTM Doom/Mettu cannot clear the fee hurdle. Strengthens the
+no-threshold-change stance; the 19.1-pt figure in goal 3b should be
+read as population-specific (shadow-era traded set), not general.
+
+Also: Chi documented the working candlestick route (full ticker with
+-00/-15/-45 suffix; the repo's kalshi_client.py:1056 path and
+/markets/<ticker>/candlesticks both 404) - a kalshi_client fix
+candidate recorded for future work, not applied (money-path file).
