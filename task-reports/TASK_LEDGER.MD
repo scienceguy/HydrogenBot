@@ -10299,3 +10299,47 @@ are token-bucket based - relevant only if Phi's settled-market pull
 hits throttling. No change warranted on all four.
 
 Phi lane still running. No Hermes verdicts (7 pending). Tree clean.
+
+## 168. Phi calibration INTEGRATED (55029714): ranking model NOT-CALIBRATED, defaults stand, wiring declined (2026-12-15)
+
+Phi DELIVERED (report /tmp/opencode/phi_ranking_calibration.md, 303
+lines, then quota-died post-delivery - fifth quota casualty). Its
+files landed in the stale activation-fixes worktree; this turn copied
+them into the mission repo, re-ran the tests here (13/13, 8.6s),
+pre-flighted, and committed as one swept commit per 4c (55029714,
+diff sha c76cb387...0140; Phi's worktree staged set was 386897e32
+pre-docstring-note).
+
+CALIBRATION MEASURED (all 2,400 settled events, 12,000 markets,
+2026-11-19 to 2026-12-14T19:00Z, zero excluded, nothing interpolated):
+- Winners HYPE 33.03% / XRP 18.62% / BTC 16.91% / SOL 16.41% /
+  ETH 15.03%; 5 two-way ties (0.21%), all \$0.50 (tie assumption OK).
+- Module default (rho=0.80 + measured sigmas): Brier 0.15724 vs
+  uniform 0.15979 (+1.60%), slope 2.68, HYPE under-predicted 8.1 pts
+  -> NOT-CALIBRATED.
+- Measured rho 0.8040 (window) / 0.7600 (7d) straddles 0.80 with
+  dBrier 0.00002 -> DEFAULTS UNCHANGED (recorded rejection). Per-pair
+  dispersion 0.70-0.89 = correlation-MATRIX proposal, signature
+  cannot express it.
+- Full measured matrix: Brier 0.15552 (+2.67%), slope 1.03, bias
+  <= 1.2 pts - meets the bar BUT ties the no-information constant
+  model (0.15566): the module is a STATIC PRIOR (spots never enter
+  q). XRP's 18.62% win rate despite the lowest sigma = zero-drift
+  Gaussian misspecification evidence.
+
+ORCHESTRATOR DECISION (recorded this turn): DO NOT WIRE the ranking
+model in its current form. The static-prior ceiling means ~0.4 pct
+Brier over uniform at best - complexity without edge. Flip conditions
+(either): (a) a DYNAMIC model where within-window relative return
+movement enters q, or (b) matrix parameter + drift correction, each
+then requiring its own shadow tape + Hermes review. The b404e7dc
+structural guard remains the only live Coin Race behavior. The
+CRYPTOLEAD named signal closes its pricing branch as: guard-only,
+ranking model built + calibrated + found insufficient - a complete
+negative deliverable.
+
+XRP ANOMALY NAMED (new signal): XRP wins 18.62% of Coin Race events
+against a 20% uniform prior and the LOWEST measured sigma - the
+zero-drift Gaussian return model cannot express cross-sectional
+drift. Any future ranking model needs drift (or a momentum term),
+not just a better covariance.
