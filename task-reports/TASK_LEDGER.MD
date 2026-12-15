@@ -10453,3 +10453,39 @@ Also: Chi documented the working candlestick route (full ticker with
 -00/-15/-45 suffix; the repo's kalshi_client.py:1056 path and
 /markets/<ticker>/candlesticks both 404) - a kalshi_client fix
 candidate recorded for future work, not applied (money-path file).
+
+## 172. Omega DELIVERED: XRP poly path clear except crossvenue.py:53 - lane pool complete (2026-12-15)
+
+Omega DELIVERED (retry; report inline, read-only audit of mission
+HEAD dc0e813f; poly journal 202,888 lines since 2026-12-14 12:00):
+- XRP flows END-TO-END in the live dry unit: slug grammar (1,182
+  'updown 15m' searches all 200; cpcxrp- prefix parses correctly),
+  KX event derivation (correct), coin-parse, spot feed (XRPUSDT in
+  _KNOWN_BASES), sizing map (the pre-fix 4-underlying restriction is
+  GONE - line 3141 is now depth extraction), B6 harvest (7-coin loop
+  includes XRP), exposure buckets. Journal: 5,880 xrp-updown lines,
+  40 BBO fetches 200, 20 NO_ONLY refusals, 67 unquoted-book skips -
+  XRP is blocked by NO_ONLY and book state, NOT by any whitelist.
+- THE ONE FUNCTIONAL REMAINING EXCLUSION: crossvenue.py:53
+  _KALSHI_EVENT regex 'KX(BTC|ETH)' silently rejects KXXRP15M-
+  (parse returns None before the HTTP call; journal: 30 KXBTC15M
+  ladder attempts all 429, ZERO KXXRP15M attempts) - XRP runs on
+  GBM edge only, the Kalshi CDF leg is dead for XRP. Secondary:
+  crossvenue.py:51/59 block the PM-ladder parse for XRP on the
+  signals/forecast14/ladder_strategy paths (not the poly entry
+  path); poly_us_trader.py:2455-2460 fallback list lacks XRP
+  (latent only - fires only if the venue omits asset.symbol).
+- 429 CAVEAT for any future fix: Kalshi ladder fetches already fail
+  30/30 with 429 for BTC - an XRP CDF-parity claim needs the ladder
+  cache/timeout budgeted first.
+- kalshi_client.py:1056 candlestick route is also 404 (Chi found the
+  working full-ticker route) - same family of API-path defects.
+
+LANE POOL FINAL STATE (all four scopes closed): Chi DELIVERED (x2 -
+retry's 212-line report integrated at ledger 171; original still
+running, output supersedes), Psi DELIVERED (x2, identical scope),
+Omega DELIVERED, Phi quota-died post-delivery (integrated, ledger
+168). Zero lane scope is idle. NOTE: the OpenCode goal object now
+shows status 'cancelled' (not cancelled by me) - goal-tracked
+continuation requires an explicit operator /resume_goal; ledger and
+lane bookkeeping continue regardless.
