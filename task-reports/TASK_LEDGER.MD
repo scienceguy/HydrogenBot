@@ -10343,3 +10343,19 @@ against a 20% uniform prior and the LOWEST measured sigma - the
 zero-drift Gaussian return model cannot express cross-sectional
 drift. Any future ranking model needs drift (or a momentum term),
 not just a better covariance.
+
+## 169. Eighteenth-turn searches: XRP anomaly externally corroborated (2026-12-15)
+
+SEARCHES (Tavily x4): (1) Fracassi/Lee/Kogan 2025 "Pure Momentum in
+Cryptocurrency Markets" - supports the dynamic-momentum flip condition
+for the ranking model (within-window relative return entering q).
+(2) Short-horizon drift estimation literature (Black-Litterman in
+Continuous Time, arXiv 2301.06847) - drift is poorly identified at
+short horizons, explaining why zero-drift was the honest default and
+why a drift term needs a momentum SIGNAL, not an estimated parameter.
+(3) Brier skill score methodology - confirms Phi's uniform-baseline
+comparison was the right no-information reference. (4) XRP December
+2026 bullish-momentum commentary - external corroboration that the
+XRP Coin Race overperformance is a DRIFT REGIME, not noise. No code
+change warranted on all four. Tree clean 0f45f497; no Hermes verdicts
+(7 pending); units active; disk 92%.
