@@ -10687,3 +10687,19 @@ confirmatory; (3) calibration vs discrimination in trading models -
 corroborates the gate2 focus on calibrated q over raw model
 discrimination; (4) bid-ask spread cost primer - corroborates the
 locked-book _maker_price=None case. No change warranted on all four.
+
+## 183. Twenty-eighth-turn routine (2026-12-15)
+
+State: disk 79% healthy; units active; goal 4dca076b ACTIVE rev 3;
+funnel tradeable=1 recurring. No Hermes verdicts (7 pending); no
+pending replies; tree clean.
+
+SEARCHES (twenty-eighth turn, Tavily x4, fresh set after an accidental
+repeat of a prior turn's queries - recorded as such): (1) arXiv
+2502.18625 order-book imbalance/adverse selection paper - third formal
+reference beside 2608.07690; (2) CASRAI calibration slope/intercept
+guide - matches the logit-slope methodology Chi used for the gate2
+calibration; (3) optimal binary trade timing primer - confirmatory of
+the entry-window leads; (4) Kalshi fee calculator - maker breakeven =
+entry price at zero fee (fees.py model reconfirmed). No change
+warranted on all four.
