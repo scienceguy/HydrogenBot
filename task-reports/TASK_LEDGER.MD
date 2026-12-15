@@ -10654,3 +10654,20 @@ goal tool faults. No change warranted on all four.
 
 Palace note: the ledger-179 diary write hit a hub lock (another mine
 in progress, migrate-wings --dry-run by PID 3989831); retried this turn.
+
+## 181. Twenty-sixth-turn routine (2026-12-15)
+
+State: disk 78% healthy; units active; goal 4dca076b ACTIVE rev 1.
+Funnel fetched=6 this cycle (vs 33 typical) - current market
+conditions filter the candidate set, not an outage (the finder still
+fetches and evaluates; nothing to fix).
+
+SEARCHES (twenty-sixth turn, Tavily x4): (1) best times to trade
+prediction markets - quiet-window cadence, confirmatory; (2) market
+risk model recalibration cadence - corroborates recalibrate-not-
+rebuild; (3) quadratic fee formula (rate * multiplier * C * P * (1-P))
+- the exact Kalshi 0.07*C*(1-C) fee model, confirmatory; (4) funnel
+signal-vs-volume discipline - corroborates the goal's finder's
+overstatement fix. No change warranted on all four.
+
+No Hermes verdicts (7 pending); no pending replies; tree clean.
