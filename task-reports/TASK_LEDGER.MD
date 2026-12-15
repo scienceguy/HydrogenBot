@@ -10489,3 +10489,30 @@ Omega DELIVERED, Phi quota-died post-delivery (integrated, ledger
 shows status 'cancelled' (not cancelled by me) - goal-tracked
 continuation requires an explicit operator /resume_goal; ledger and
 lane bookkeeping continue regardless.
+
+## 173. Camoufox reclaimed at its recorded condition + disk work DEFERRED to the VPS Storage Management session (2026-12-15)
+
+CAMOUFOX RECLAIM EXECUTED (the ledger-164 condition, disk 97% >= 94%,
+was met): 2.4G cache compress-verify-pruned - backup
+/tmp/opencode/camoufox_cache_backup.tar.zst (1.2G, zstd -t OK, 2,376
+entries), original removed. Disk 97% -> 96% (4.1G free). Restore:
+'camoufox fetch' or untar the backup (note at
+/tmp/opencode/camoufox_restore_note.txt). Playwright cache remains
+PROTECTED (live MCP processes).
+
+OPERATOR DIRECTIVE (2026-12-15): another session is working on VPS
+Storage Management; a good chunk of the growth is the VFS cache,
+which that session is monitoring. ALL further disk reclamation is
+DEFERRED to that session - the HydrogenBot Orchestrator stops the
+disk workstream (no more du/df reclamation cycles, no backup
+shuffles). The open operator decisions that remain recorded but now
+belong to that session's coordination: the 4.6G hf_cache_backup
+(prune iff confirmed unnecessary) and the camoufox backup (prune
+after the restore path is confirmed unneeded).
+
+ searches (nineteenth turn, Tavily x4): Kalshi token-bucket 429
+guides, cross-venue CDF arb primers, SATD detection limits (stale
+comments are a known detection gap - validates Omega's manual stale
+comment find), layered storage playbook. No change warranted; the
+crossvenue.py:53 and kalshi_client.py:1056 fix candidates remain
+recorded for Tier 1.
