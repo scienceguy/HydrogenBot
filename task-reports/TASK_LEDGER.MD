@@ -10573,3 +10573,23 @@ inventory-aversion spread optimization - the canonical reference for
 any maker revival via quote-and-pull; stored alongside arXiv
 2403.02572. (4) entry-timing warm-up - matches the PolyTest later-
 entry lead already recorded. No change warranted on all four.
+
+## 177. Twenty-second-turn routine: disk 78% - VPS session cleared ~15G (2026-12-15)
+
+DISK: 93% -> 78% (22G free) - the VPS Storage Management session
+cleared ~15G; the disk failing signal (above 90%) is CLEARED for the
+first time this wake. Orchestrator monitoring-only continues (the two
+backup archives remain gated on operator confirmation).
+
+SEARCHES (twenty-second turn, Tavily x4): (1) prediction-market
+liquidity depth/spread/slippage primer - confirmatory; (2) crypto
+weekend volatility lower than weekday - consistent with quiet-hours
+evidence; would only matter for a time-of-day gate variant (no repo
+wiring; recorded as a lead with the same gate discipline); (3) journald
+vacuum sizing - reference for the VPS session's journal management;
+(4) arXiv 2608.07690 order-imbalance/skew/width relationship in OTC
+trading - a second formal reference beside the order-book-imbalance
+lead. No change warranted on all four.
+
+Units active; no Hermes verdicts (7 pending); no pending replies;
+tree clean.
