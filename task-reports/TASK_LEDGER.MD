@@ -10555,3 +10555,21 @@ lead for macro markets. No change warranted on all four.
 
 Units active; funnel tradeable=1 recurring; no Hermes verdicts (7
 pending); no pending replies; tree clean.
+
+## 176. Twenty-first-turn routine - steady state (2026-12-15)
+
+DISK: 93% (7.5G free) - continuing to improve under the VPS session.
+Units active; funnel tradeable=1 recurring; no Hermes verdicts (7
+pending); no pending replies.
+
+SEARCHES (twenty-first turn, Tavily x4): (1) implied-vol extraction
+from binary prices - the theoretical inverse of our GBM q; a candidate
+future gate2 upgrade path (derive sigma from the market price instead
+of estimating it from candles), recorded as a lead only (would need
+its own measured calibration + Hermes review like any gate2 change).
+(2) crypto intraday seasonality exists but at hour-scale granularity -
+our 15m windows average across it; no change. (3) Avellaneda-Stoikov
+inventory-aversion spread optimization - the canonical reference for
+any maker revival via quote-and-pull; stored alongside arXiv
+2403.02572. (4) entry-timing warm-up - matches the PolyTest later-
+entry lead already recorded. No change warranted on all four.
