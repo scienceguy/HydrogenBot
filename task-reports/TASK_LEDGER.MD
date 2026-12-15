@@ -10516,3 +10516,22 @@ comments are a known detection gap - validates Omega's manual stale
 comment find), layered storage playbook. No change warranted; the
 crossvenue.py:53 and kalshi_client.py:1056 fix candidates remain
 recorded for Tier 1.
+
+## 174. Disk management REMAINS an Orchestrator role - VPS deferral was a one-time exception (2026-12-15)
+
+OPERATOR CLARIFICATION: disk management (camoufox reclaim, cache
+prunes, df monitoring) STAYS a HydrogenBot Orchestrator role. The
+ledger-173 deferral to the VPS Storage Management session was a
+ONE-TIME exception for that specific instance only, not a standing
+handoff. Amended standing behavior:
+- The Orchestrator resumes df/du monitoring every wake and reclaims
+  verified-regenerable data at its recorded conditions.
+- The two pending backup prunes (4.6G hf_cache_backup.tar.zst, 1.2G
+  camoufox_cache_backup.tar.zst) remain ON THE ORCHESTRATOR'S LIST,
+  each still gated on its recorded condition: the hf backup needs the
+  operator's no-backup-needed confirmation (regenerable public model)
+  and the camoufox backup needs confirmation that the one-command
+  refetch path is acceptable before its archive is dropped.
+- The VFS cache growth itself stays with the VPS Storage session for
+  this instance; the Orchestrator monitors df and re-engages its own
+  reclamation when its verified candidates are next actionable.
