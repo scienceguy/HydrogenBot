@@ -10593,3 +10593,25 @@ lead. No change warranted on all four.
 
 Units active; no Hermes verdicts (7 pending); no pending replies;
 tree clean.
+
+## 178. Twenty-third-turn routine (goal object closed by harness fault; ledger continues as the progress log) (2026-12-15)
+
+GOAL STATE: the replacement goal da5661d5 was also auto-cancelled
+within seconds of creation and update_goal_status refuses 'closed' -
+the harness goal-tool cancellation-loop defect. The operator said
+'Continue': normal-turn loop continues with TASK_LEDGER.MD as the
+durable progress log until a working goal object is re-established
+(operator /goal resume or /goal set).
+
+DISK: 78% -> 79% (21G free) - healthy. Units active; funnel steady
+(tradeable 0-1/cycle); no Hermes verdicts (7 pending); no pending
+replies.
+
+SEARCHES (twenty-third turn, Tavily x4): (1) meta-labeling/triple-
+barrier/embargoed walk-forward framework - the quality-over-quantity
+methodology; consistent with the goal's measured-single-blocker-
+population rule; (2) short-expiry binary time decay primer -
+confirmatory; (3) CF index vs exchange basis discussion - corroborates
+Rho's index-basis risk note for the ranking model; (4) static-prior
+baseline failures in predictive models - mirrors Phi's no-information
+ceiling finding. No change warranted on all four.
