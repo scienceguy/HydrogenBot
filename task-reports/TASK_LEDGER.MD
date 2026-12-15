@@ -10359,3 +10359,55 @@ comparison was the right no-information reference. (4) XRP December
 XRP Coin Race overperformance is a DRIFT REGIME, not noise. No code
 change warranted on all four. Tree clean 0f45f497; no Hermes verdicts
 (7 pending); units active; disk 92%.
+
+## 170. Lane pool restarted (operator directive) + Psi depth-distribution DELIVERED: depth knob is a non-lever (2026-12-15)
+
+OPERATOR POLICY (binding, 2026-12-15): do NOT treat a still-running
+lane as fully failed because the harness shows an "error" notification
+- only a CONFIRMED broken link in the tier-2 failover chain counts as
+a true lane failure. Verify actual state (progress reports,
+subagent_status, delivered artifacts) before re-dispatching. Measured
+this turn: the harness "error" notifications were wrong for BOTH Chi
+(alive, running a 1,328-market candle fetch) and Psi (delivered its
+full report); the timeout retries were redundant corpses, not failures.
+
+LANE POOL (4 slots, Tier 2 failover):
+- Chi (ses_d875ab06...): ALIVE - gate2 q-bias calibration. 1,328
+  settled markets (664+664, 7d) pulled; key preliminary finding: last
+  trade price carries NO calibration info (51% of markets never
+  traded, rest at 0.995-1.00 - Shah 2026's point literally); remedy in
+  flight: 1-min public candlesticks read at T-9min (the repo's own
+  window midpoint). Candle files verified valid JSON after the retry
+  collision (4.5MB each, no corruption).
+- Psi: DELIVERED - full depth-distribution report (below).
+- Omega: first dispatch timed out; fresh re-dispatch running
+  (ses_d871d42be..., poly XRP flow feasibility audit).
+
+PSI DEPTH-DISTRIBUTION (21,531 DEPTH observations, 1,517 tickers, 29
+series, ~14h tape since 56628198; report inline, note at
+/tmp/opencode/psi_depth_distribution_note.txt):
+- DEPTH KNOB IS A NON-LEVER: risk.py's MIN_DEPTH_CONTRACTS=10 gate
+  rejected ZERO candidates in 14h. In-band admission: T=5 93.9%,
+  T=10 90.8%, T=20 83.5%, T=50 68.8% - no cliff anywhere in 5-50.
+- The YES (favourite) side is the thin side: median yes_liq 35 vs
+  no_liq 91; 21.7% of candidates have an EMPTY yes book (the finder's
+  hardcoded >=5 removes them; joint both>=5 = 63.3%).
+- CRYPTOLEAD is 29.5% of the tape with mean yes_liq 15.7 - it drags
+  every global percentile down; ex-CRYPTOLEAD median yes_liq is 104.
+  A global threshold serves crypto well and FX/CRYPTOLEAD poorly;
+  only a per-series shape fits the distribution.
+- THE REAL BINDING CONSTRAINTS (downstream of depth): (a) the 6-11min
+  window - only 36.68% of MAIN lines fall inside it (traced cycles at
+  4.1-4.8min); (b) the non-crypto spot feed - 370 outright
+  'composite_price: no valid prices' failures, symbol-specific
+  (PLATINUMUSDT, GBPUSDUSDT passed to Binance = category error).
+- Funnel cross-check: ob_fetched 21,774 matches the DEPTH-line count;
+  liq_ge5 70.68%; tradeable = 17.10% of liq_ge5 - 83% of depth-passing
+  candidates die on the price band, none on depth.
+- Flow-phase task depth-distribution: COMPLETED with the honest
+  verdict 'no change warranted on the depth knob'; the improvement
+  target is the time window and the spot feed.
+
+Phi postscript: quota-died after delivery (fifth casualty); its
+calibration was already integrated (ledger 168). Omega retry is the
+pool's fourth slot; Chi is the third.
