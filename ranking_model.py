@@ -19,6 +19,13 @@ structural guard (gate0 ranking-market deny, commit b404e7dc) stays the
 only live behavior for Coin Race until a measured before/after tape and
 an independent review land. shortcut: single scalar rho + zero drift,
 upgrade to measured pairwise correlations and drift when tape exists.
+
+Calibration 2026-12-14 (lane Phi, 2,400 settled events, Binance 1m vol):
+measured effective rho is 0.8040 over the calibration window and 0.7600
+over the trailing 7 days, so the 0.80 default stands. The measured
+per-pair dispersion (0.70-0.89) is a correlation-MATRIX proposal, which
+this signature cannot express, not a default change; see
+tests/test_ranking_calibration.py for the recorded metrics.
 """
 from dataclasses import dataclass
 
