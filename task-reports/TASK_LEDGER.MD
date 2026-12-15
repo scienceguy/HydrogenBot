@@ -10671,3 +10671,19 @@ signal-vs-volume discipline - corroborates the goal's finder's
 overstatement fix. No change warranted on all four.
 
 No Hermes verdicts (7 pending); no pending replies; tree clean.
+
+## 182. Twenty-seventh-turn routine (2026-12-15)
+
+State: disk 78% healthy; units active; goal 4dca076b ACTIVE rev 2;
+funnel tradeable=1 recurring (fetched=33 back to normal after the
+brief 6-market filter cycle). No Hermes verdicts (7 pending); no
+pending replies; tree clean.
+
+SEARCHES (twenty-seventh turn, Tavily x4): (1) Kalshi fee calculator
+- maker breakeven = entry price at zero fee (quadratic multiplier 1),
+exactly the repo's fees.py model, confirmatory; (2) expected-value
+calculator for prediction markets - same net-of-fee breakeven math,
+confirmatory; (3) calibration vs discrimination in trading models -
+corroborates the gate2 focus on calibrated q over raw model
+discrimination; (4) bid-ask spread cost primer - corroborates the
+locked-book _maker_price=None case. No change warranted on all four.
