@@ -10535,3 +10535,23 @@ handoff. Amended standing behavior:
 - The VFS cache growth itself stays with the VPS Storage session for
   this instance; the Orchestrator monitors df and re-engages its own
   reclamation when its verified candidates are next actionable.
+
+## 175. Twentieth-turn routine: disk improving under the VPS session (2026-12-15)
+
+DISK: 96% -> 94% (6.2G free) - the VPS Storage Management session's
+work is visibly paying off; the HydrogenBot Orchestrator's standing
+role (ledger 174) is monitoring only this turn, no reclamation
+actioned (its verified candidates - the two backup archives - remain
+gated on operator confirmation).
+
+SEARCHES (twentieth turn, Tavily x4): (1) order-book imbalance as a
+signal on Polymarket - a candidate future gate input; recorded as a
+lead only (no repo wiring; the depth tape now exists to test it
+against Psi's distribution). (2) Kelly drawbacks/simulation - matches
+11b's ceiling-not-target stance. (3) multi-exchange composite price
+methodology - corroborates the multi-venue BRTI composite lead.
+(4) central-bank blackout periods - matches the event-window pick-off
+lead for macro markets. No change warranted on all four.
+
+Units active; funnel tradeable=1 recurring; no Hermes verdicts (7
+pending); no pending replies; tree clean.
