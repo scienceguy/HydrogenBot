@@ -11030,3 +11030,14 @@ core goal plugin lifecycle source confirms interrupt/execution event handling
 is lifecycle-scoped; (4) disk cleanup guidance recommends risk tiers and
 regenerable-only deletion. No repo change warranted from searches 2-4; search 1
 supports the existing detector.
+### 190 addendum: MemPalace evidence ids (same turn)
+
+MemPalace artifacts for this harness/routine turn:
+- harness root-cause and guard report: `art_20261216T043420_6a6c23cd9732`
+  (sha256 `f1b7a03df13aa677fe4bffdbd26873de25ce9221964a24aec9c5903f58610b22`).
+- four-search record: `art_20261216T043420_b3e3213fcdbb`
+  (sha256 `21385d1b56397986648853032cad781e9acfb22af3e5b2cf773bb63277aae9b5`).
+Status event to Hermes: `evt_20261216T043415_e75173bb41e1`.
+Publication/remote equality after ledger 190: remote and local both
+`18ed849089f38743fcd1e32b1ecf9018df1266f8`; git-auth approval
+`git-auth.18ed849089f38743fcd1e32b1ecf9018df1266f8` valid.
