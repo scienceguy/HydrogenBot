@@ -1,0 +1,239 @@
+{
+ "series": [
+  {
+   "additional_prohibitions": [
+    "Persons who are employed by any of the Source Agencies are not permitted to trade on the Contract.",
+    "Persons who hold any material, non-public information on the Underlying are not permitted to trade on the Contract."
+   ],
+   "categories": [
+    "Financials",
+    "Companies"
+   ],
+   "category": "Financials",
+   "contract_terms_url": "https://assets.kalshi.com/contract_terms/QUARTERKPI.pdf",
+   "contract_url": "https://assets.kalshi.com/regulatory/product-certifications/QUARTERKPI.pdf",
+   "exchange_index": 0,
+   "fee_multiplier": 1,
+   "fee_type": "quadratic",
+   "frequency": "one_off",
+   "last_updated_ts": "2026-12-14T15:52:45.360007Z",
+   "settlement_sources": [
+    {
+     "name": "Fiscal.ai",
+     "url": "https://fiscal.ai"
+    }
+   ],
+   "tags": [
+    "KPI metrics",
+    "Company metrics",
+    "Earnings & KPIs",
+    "Companies",
+    "KPIs"
+   ],
+   "ticker": "KXALK",
+   "title": "Alaska Airlines KPI"
+  },
+  {
+   "additional_prohibitions": [
+    "Persons who are employed by any of the Source Agencies are not permitted to trade on the Contract.",
+    "Persons who hold any material, non-public information on the Underlying are not permitted to trade on the Contract."
+   ],
+   "categories": [
+    "Politics"
+   ],
+   "category": "Politics",
+   "contract_terms_url": "https://assets.kalshi.com/contract_terms/MEET.pdf",
+   "contract_url": "https://assets.kalshi.com/regulatory/product-certifications/MEET.pdf",
+   "exchange_index": 0,
+   "fee_multiplier": 1,
+   "fee_type": "quadratic",
+   "frequency": "one_off",
+   "last_updated_ts": "2026-12-04T01:25:46.324301Z",
+   "settlement_sources": [
+    {
+     "name": "ABC",
+     "url": "https://abcnews.go.com/"
+    },
+    {
+     "name": "official social media accounts verified by the platform",
+     "url": "https://kalshi.com/"
+    },
+    {
+     "name": "official press release distribution services",
+     "url": "https://kalshi.com/"
+    },
+    {
+     "name": "Fox News",
+     "url": "https://www.foxnews.com/"
+    },
+    {
+     "name": "MSNBC",
+     "url": "https://www.msnbc.com/"
+    },
+    {
+     "name": "The Wall Street Journal",
+     "url": "https://www.wsj.com/"
+    },
+    {
+     "name": "Semafor",
+     "url": "https://www.semafor.com/"
+    },
+    {
+     "name": "Bloomberg News",
+     "url": "https://www.bloomberg.com/news"
+    },
+    {
+     "name": "The Information",
+     "url": "https://www.theinformation.com/"
+    },
+    {
+     "name": "CBS",
+     "url": "https://www.cbsnews.com/"
+    },
+    {
+     "name": "NBC",
+     "url": "https://www.nbcnews.com/"
+    },
+    {
+     "name": "The Washington Post",
+     "url": "https://www.washingtonpost.com/"
+    },
+    {
+     "name": "photographic or video evidence from accredited media organizations",
+     "url": "https://kalshi.com/"
+    },
+    {
+     "name": "Axios",
+     "url": "https://www.axios.com/"
+    },
+    {
+     "name": "official government websites",
+     "url": "https://kalshi.com/"
+    },
+    {
+     "name": "CNN",
+     "url": "https://www.cnn.com"
+    },
+    {
+     "name": "The New York Times",
+     "url": "https://www.nytimes.com/"
+    },
+    {
+     "name": "Politico",
+     "url": "https://www.politico.com"
+    },
+    {
+     "name": "the Associated Press",
+     "url": "https://apnews.com/"
+    },
+    {
+     "name": "official readouts from relevant governments or organizations",
+     "url": "https://kalshi.com/"
+    },
+    {
+     "name": "Reuters",
+     "url": "https://www.reuters.com"
+    }
+   ],
+   "tags": null,
+   "ticker": "KXNETANYAHUALSHARAAMEET",
+   "title": "Will Netanyahu meet with Ahmed al-Sharaa before August?"
+  },
+  {
+   "additional_prohibitions": [
+    "Current players, coaches, and staff of the league, association, or organization(s) governing the event. For college leagues/associations specifically, or where otherwise appropriate (as identified by the Exchange), this applies to current players/coaches/staff of the specific sport in <event> rather than the league/association as a whole (e.g., if the Division I Gonzaga Men\u2019s Basketball Team is playing in <event>, this prohibition will restrict trades by current players/coaches/staff on NCAA Basketball, rather than all current players/coaches/staff in any NCAA sport).",
+    "Paid employees of the league and league participants",
+    "Owners of teams and the league",
+    "and household members and immediate family of all above",
+    "Persons who are employed by any of the Source Agencies are not permitted to trade on the Contract.",
+    "Persons who hold any material, non-public information on the Underlying are not permitted to trade on the Contract."
+   ],
+   "categories": [
+    "Entertainment"
+   ],
+   "category": "Entertainment",
+   "contract_terms_url": "https://assets.kalshi.com/contract_terms/RANKLIST.pdf",
+   "contract_url": "https://assets.kalshi.com/regulatory/product-certifications/RANKLIST.pdf",
+   "exchange_index": 0,
+   "fee_multiplier": 1,
+   "fee_type": "quadratic",
+   "frequency": "weekly",
+   "last_updated_ts": "2026-11-27T21:17:47.857967Z",
+   "settlement_sources": [
+    {
+     "name": "Luminate",
+     "url": "https://luminatedata.com/"
+    }
+   ],
+   "tags": [
+    "Television"
+   ],
+   "ticker": "KXTOPSEASONPEA",
+   "title": "Top media by platform?"
+  },
+  {
+   "additional_prohibitions": [
+    "Current players, coaches, and staff of the league, association, or organization(s) governing the event. For college leagues/associations specifically, or where otherwise appropriate (as identified by the Exchange), this applies to current players/coaches/staff of the specific sport in <event> rather than the league/association as a whole (e.g., if the Division I Gonzaga Men\u2019s Basketball Team is playing in <event>, this prohibition will restrict trades by current players/coaches/staff on NCAA Basketball, rather than all current players/coaches/staff in any NCAA sport).",
+    "Paid employees of the league and league participants",
+    "Owners of teams and the league",
+    "and household members and immediate family of all above",
+    "Persons who are employed by any of the Source Agencies are not permitted to trade on the Contract.",
+    "Persons who hold any material, non-public information on the Underlying are not permitted to trade on the Contract."
+   ],
+   "categories": [
+    "Sports"
+   ],
+   "category": "Sports",
+   "contract_terms_url": "https://assets.kalshi.com/contract_terms/SOCCERGAMEWIN.pdf",
+   "contract_url": "https://assets.kalshi.com/regulatory/product-certifications/SOCCERGAMEWIN.pdf",
+   "exchange_index": 0,
+   "fee_multiplier": 1,
+   "fee_type": "quadratic",
+   "frequency": "custom",
+   "last_updated_ts": "2026-12-09T20:04:48.853189Z",
+   "settlement_sources": [
+    {
+     "name": "ESPN",
+     "url": "https://www.espn.com/"
+    },
+    {
+     "name": "Fox Sports",
+     "url": "https://www.foxsports.com/"
+    }
+   ],
+   "tags": [
+    "Soccer"
+   ],
+   "ticker": "KXFACUPADVANCE",
+   "title": "FA Cup Advance"
+  },
+  {
+   "additional_prohibitions": [
+    "Persons who are employed by any of the Source Agencies are not permitted to trade on the Contract.",
+    "Persons who hold any material, non-public information on the Underlying are not permitted to trade on the Contract."
+   ],
+   "categories": [
+    "Financials"
+   ],
+   "category": "Financials",
+   "contract_terms_url": "https://assets.kalshi.com/contract_terms/INDEXVALUEMINMAX.pdf",
+   "contract_url": "https://assets.kalshi.com/regulatory/product-certifications/INDEXVALUEMINMAX.pdf",
+   "exchange_index": 0,
+   "fee_multiplier": 1,
+   "fee_type": "quadratic",
+   "frequency": "annual",
+   "last_updated_ts": "2026-10-23T17:58:08.935357Z",
+   "settlement_sources": [
+    {
+     "name": "Trading View",
+     "url": "https://www.tradingview.com/symbols/HSI-HSI/"
+    }
+   ],
+   "tags": [
+    "Indices"
+   ],
+   "ticker": "KXHSIH",
+   "title": "Hang Seng Index annual high"
+  }
+ ]
+}

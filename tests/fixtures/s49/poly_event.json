@@ -1,0 +1,1034 @@
+{
+ "event": {
+  "active": true,
+  "archived": false,
+  "category": "crypto",
+  "chatChannel": {
+   "chatMemberCount": 497065,
+   "id": "crypto-updown-btc-15m",
+   "type": "CHAT_CHANNEL_TYPE_MESSAGING"
+  },
+  "closed": true,
+  "combos": {
+   "enabled": true,
+   "numMarkets": 0,
+   "numSpreadsAndTotalsMarkets": 0
+  },
+  "createdAt": "2026-12-16T06:52:18Z",
+  "description": "BTC Up or Down 15m",
+  "endDate": "2026-12-16T18:30:00Z",
+  "ended": true,
+  "finishedTimestamp": "2026-12-16T18:30:00Z",
+  "fixtureId": "",
+  "hidden": false,
+  "id": "396293",
+  "image": "https://polymarket-upload.s3.us-east-2.amazonaws.com/us-logos/crypto/btc-8f449c2d62321b959ef864abc8701e411fe174534a01cd7710f7e4fc546f3deb.png",
+  "imageDisplayType": "IMAGE_DISPLAY_TYPE_LOGO",
+  "insiderTradingRules": null,
+  "live": false,
+  "liveEndTime": "",
+  "liveStartTime": "",
+  "marketCounts": {
+   "numMarkets": 0,
+   "numSpreadsAndTotalsMarkets": 0
+  },
+  "marketGroups": [],
+  "markets": [
+   {
+    "active": true,
+    "archived": false,
+    "assetPriceTerms": {
+     "asset": {
+      "assetClass": "ASSET_CLASS_CRYPTO",
+      "symbol": "btc"
+     },
+     "assetName": "",
+     "chart": {
+      "axis": {
+       "contractRate": 0.03,
+       "expandRate": 0.22,
+       "headroom": 0.15,
+       "minSpan": null,
+       "snap": 0.001,
+       "tickCount": 5
+      },
+      "color": {
+       "dark": "#F7931A",
+       "light": "#F7931A"
+      },
+      "ranges": [
+       {
+        "bucket": "ASSET_PRICE_BUCKET_1S",
+        "kind": "ASSET_PRICE_CHART_KIND_LIVE",
+        "span": "30s"
+       },
+       {
+        "bucket": "ASSET_PRICE_BUCKET_1S",
+        "kind": "ASSET_PRICE_CHART_KIND_WINDOW",
+        "span": "900s"
+       },
+       {
+        "bucket": "ASSET_PRICE_BUCKET_5S",
+        "kind": "ASSET_PRICE_CHART_KIND_LOOKBACK",
+        "span": "3600s"
+       }
+      ],
+      "resolved": {
+       "bucket": "ASSET_PRICE_BUCKET_1S",
+       "kind": "ASSET_PRICE_CHART_KIND_WINDOW",
+       "span": "900s"
+      }
+     },
+     "contractMonth": "",
+     "direction": "ASSET_PRICE_DIRECTION_UNSPECIFIED",
+     "horizon": "15m",
+     "indexSymbol": "BRTI",
+     "marketType": "ASSET_PRICE_MARKET_TYPE_UP_DOWN",
+     "nextWindowStart": "2026-12-16T18:30:00Z",
+     "pendingPriceToBeat": null,
+     "priceDecimals": 2,
+     "priceToBeat": {
+      "currency": "USD",
+      "value": "42581.95"
+     },
+     "priceUnit": "",
+     "rangeKind": "ASSET_PRICE_RANGE_KIND_UNSPECIFIED",
+     "rangeLower": null,
+     "rangeUpper": null,
+     "settlementPrice": {
+      "currency": "USD",
+      "value": "42684.41"
+     },
+     "strike": null,
+     "windowEnd": "2026-12-16T18:30:00Z",
+     "windowStart": "2026-12-16T18:15:00Z"
+    },
+    "category": "crypto",
+    "closed": true,
+    "comboEnabled": true,
+    "contractTermsUrl": "https://www.polymarketexchange.com/files/product-terms/CPC.pdf",
+    "createdAt": "2026-12-16T06:52:18Z",
+    "description": "This market will settle to Up if the Bitcoin price at 1:30PM ET on Dec 16, 2026 is greater than or equal to the price at 1:15PM ET on Dec 16, 2026. Otherwise, this market will settle to Down. Outcome sourced from CF Benchmarks' Bitcoin Real-Time Index (BRTI), available at https://www.cfbenchmarks.com/data/indices/BRTI. The price at the beginning and at the end of the time range is determined the same way: in the last minute before each of those two times, 60 BRTI prices are collected. The official value for that time is the simple average of these prices, rounded to the nearest 2 decimal places. Please note that this market is about the price according to CF Benchmarks' BRTI, not according to other sources or spot markets.",
+    "endDate": "2026-12-16T18:30:13Z",
+    "ep3Status": "EXPIRED",
+    "ep3SyncedAt": "2026-12-16T18:30:15Z",
+    "eventSubcategory": "BTC",
+    "feeCoefficient": 0.11,
+    "gameStartTime": "2026-12-16T18:15:00Z",
+    "hidden": false,
+    "id": "3570153",
+    "manualActivation": false,
+    "marketSides": [
+     {
+      "createdAt": "2026-12-16T06:52:18Z",
+      "description": "Yes",
+      "id": "7139332",
+      "identifier": "cpc-btc-updown-15m-2026-12-16-1815z",
+      "long": true,
+      "marketId": 3570153,
+      "marketSideType": "MARKET_SIDE_TYPE_INSTRUMENT",
+      "price": "1",
+      "tradable": true,
+      "updatedAt": "2026-12-16T06:52:18Z"
+     },
+     {
+      "createdAt": "2026-12-16T06:52:18Z",
+      "description": "No",
+      "id": "7139333",
+      "identifier": "cpc-btc-updown-15m-2026-12-16-1815z",
+      "long": false,
+      "marketId": 3570153,
+      "marketSideType": "MARKET_SIDE_TYPE_INSTRUMENT",
+      "price": "0",
+      "tradable": true,
+      "updatedAt": "2026-12-16T06:52:18Z"
+     }
+    ],
+    "marketType": "",
+    "minimumTradeQty": 0.01,
+    "orderPriceMinTickSize": 0.01,
+    "outcomePrices": "[\"1\",\"0\"]",
+    "outcomes": "[\"Yes\",\"No\"]",
+    "politics": null,
+    "protectedMarketAvailable": false,
+    "question": "BTC Up or Down 15m",
+    "singlesRfqConfig": {
+     "enabled": true,
+     "maxQuoteAgeSeconds": 30,
+     "midpointDeviation": 0.2,
+     "minOrderValueUsd": 500,
+     "quoteWindows": [
+      {
+       "windowMs": "400"
+      }
+     ],
+     "ruleName": "singles-rfq-half-markets",
+     "version": "singles-half-markets-v3"
+    },
+    "slug": "cpc-btc-updown-15m-2026-12-16-1815z",
+    "sportsMarketType": "",
+    "sportsMarketTypeV2": "SPORTS_MARKET_TYPE_UNSPECIFIED",
+    "startDate": "2026-12-16T06:15:17Z",
+    "status": "MARKET_STATUS_RESOLVED",
+    "subtitle": "Dec 16, 1:15PM - 1:30PM",
+    "tags": [],
+    "title": "BTC Up or Down 15m",
+    "titleShort": "BTC Up or Down 15m",
+    "updatedAt": "2026-12-16T18:30:23Z"
+   }
+  ],
+  "participants": [],
+  "payoutEstimateMessage": "",
+  "payoutEstimateTime": "",
+  "period": "NS",
+  "seriesSlug": "btc-updown-15m",
+  "slug": "btc-updown-15m-2026-12-16-1815z",
+  "sortType": "manual",
+  "startDate": "2026-12-16T18:15:00Z",
+  "startTime": "2026-12-16T18:15:00Z",
+  "streamProvider": "",
+  "streamRequiresAuth": false,
+  "tags": [
+   {
+    "featuredEventIds": [],
+    "hub": null,
+    "id": "629",
+    "image": "https://static.polymarket.us/images/category-icons/noah/2026-10-26/color/bitcoin-4370304da367.png",
+    "label": "BTC",
+    "slug": "btc",
+    "subtags": [],
+    "templateImage": "https://static.polymarket.us/images/category-icons/noah/2026-10-26/templates/bitcoin-80560b1de40d.png",
+    "tradable": false,
+    "updatedAt": "2026-12-16T18:15:39Z"
+   },
+   {
+    "featuredEventIds": [],
+    "hub": {
+     "icon": "",
+     "id": "kQ0Wpad6jaSJ8P2YBtZT",
+     "image": "https://static.polymarket.us/images/hubs/crypto-commodities/entry-point-feed-3x.png",
+     "slug": "crypto-commodities",
+     "startTime": null,
+     "status": "HUB_STATUS_ACTIVE",
+     "subtitle": "Polymarket Prediction Hub",
+     "title": "Crypto & Commodities"
+    },
+    "id": "634",
+    "image": "https://static.polymarket.us/images/new-category-icons/Icon-Bitcoin.png",
+    "label": "Crypto",
+    "slug": "crypto",
+    "subtags": [
+     {
+      "featuredEventIds": [],
+      "hub": null,
+      "id": "1443",
+      "image": "https://static.polymarket.us/images/category-icons/noah/2026-10-26/color/bitcoin-4370304da367.png",
+      "label": "BTC",
+      "parentId": 634,
+      "slug": "bitcoin",
+      "subtags": [
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1852",
+        "label": "Up or Down",
+        "parentId": 1443,
+        "slug": "bitcoin-up-or-down",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1853",
+        "label": "15 min",
+        "parentId": 1443,
+        "slug": "bitcoin-15m",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1854",
+        "label": "1 hour",
+        "parentId": 1443,
+        "slug": "bitcoin-1h",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1855",
+        "label": "Daily",
+        "parentId": 1443,
+        "slug": "bitcoin-daily",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1872",
+        "label": "Above or Below",
+        "parentId": 1443,
+        "slug": "bitcoin-multi-strikes",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1873",
+        "label": "Price Range",
+        "parentId": 1443,
+        "slug": "bitcoin-neg-risk",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1880",
+        "label": "5 min",
+        "parentId": 1443,
+        "slug": "bitcoin-5m",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1881",
+        "label": "4 hours",
+        "parentId": 1443,
+        "slug": "bitcoin-4h",
+        "subtags": [],
+        "updatedAt": "2026-10-27T00:08:34Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1882",
+        "label": "Weekly",
+        "parentId": 1443,
+        "slug": "bitcoin-weekly",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1883",
+        "label": "Hit Price",
+        "parentId": 1443,
+        "slug": "bitcoin-hit-price",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1884",
+        "label": "Monthly",
+        "parentId": 1443,
+        "slug": "bitcoin-monthly",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1885",
+        "label": "Hit High",
+        "parentId": 1443,
+        "slug": "bitcoin-hit-high",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1886",
+        "label": "Hit Low",
+        "parentId": 1443,
+        "slug": "bitcoin-hit-low",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1984",
+        "label": "Bitcoin 1M",
+        "parentId": 1443,
+        "slug": "bitcoin-1m",
+        "subtags": []
+       }
+      ],
+      "templateImage": "https://static.polymarket.us/images/category-icons/noah/2026-10-26/templates/bitcoin-80560b1de40d.png",
+      "tradable": false,
+      "updatedAt": "2026-12-16T18:15:39Z"
+     },
+     {
+      "featuredEventIds": [],
+      "hub": null,
+      "id": "1778",
+      "image": "https://static.polymarket.us/images/category-icons/noah/2026-10-26/color/eth-c4af75c8a121.png",
+      "label": "ETH",
+      "parentId": 634,
+      "slug": "ethereum",
+      "subtags": [
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1856",
+        "label": "Up or Down",
+        "parentId": 1778,
+        "slug": "ethereum-up-or-down",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1857",
+        "label": "15 min",
+        "parentId": 1778,
+        "slug": "ethereum-15m",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1858",
+        "label": "Hit Price",
+        "parentId": 1778,
+        "slug": "ethereum-hit-price",
+        "subtags": [],
+        "updatedAt": "2026-12-16T17:58:01Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1859",
+        "label": "Monthly",
+        "parentId": 1778,
+        "slug": "ethereum-monthly",
+        "subtags": [],
+        "updatedAt": "2026-12-16T17:58:01Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1860",
+        "label": "Hit High",
+        "parentId": 1778,
+        "slug": "ethereum-hit-high",
+        "subtags": [],
+        "updatedAt": "2026-12-16T17:58:01Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1861",
+        "label": "Hit Low",
+        "parentId": 1778,
+        "slug": "ethereum-hit-low",
+        "subtags": [],
+        "updatedAt": "2026-12-16T16:42:37Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1862",
+        "label": "1 hour",
+        "parentId": 1778,
+        "slug": "ethereum-1h",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1863",
+        "label": "Daily",
+        "parentId": 1778,
+        "slug": "ethereum-daily",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1874",
+        "label": "Above or Below",
+        "parentId": 1778,
+        "slug": "ethereum-multi-strikes",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1875",
+        "label": "Price Range",
+        "parentId": 1778,
+        "slug": "ethereum-neg-risk",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1887",
+        "label": "5 min",
+        "parentId": 1778,
+        "slug": "ethereum-5m",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1888",
+        "label": "4 hours",
+        "parentId": 1778,
+        "slug": "ethereum-4h",
+        "subtags": [],
+        "updatedAt": "2026-10-27T00:08:43Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1889",
+        "label": "Weekly",
+        "parentId": 1778,
+        "slug": "ethereum-weekly",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       }
+      ],
+      "templateImage": "https://static.polymarket.us/images/category-icons/noah/2026-10-26/templates/eth-d006bc292251.png",
+      "tradable": false,
+      "updatedAt": "2026-12-16T18:15:39Z"
+     },
+     {
+      "featuredEventIds": [],
+      "hub": null,
+      "id": "1779",
+      "image": "https://static.polymarket.us/images/category-icons/noah/2026-10-26/color/sol-f217a218975c.png",
+      "label": "SOL",
+      "parentId": 634,
+      "slug": "solana",
+      "subtags": [
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1836",
+        "label": "Hit Price",
+        "parentId": 1779,
+        "slug": "solana-hit-price",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1837",
+        "label": "Monthly",
+        "parentId": 1779,
+        "slug": "solana-monthly",
+        "subtags": [],
+        "updatedAt": "2026-12-16T16:42:37Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1838",
+        "label": "Hit High",
+        "parentId": 1779,
+        "slug": "solana-hit-high",
+        "subtags": [],
+        "updatedAt": "2026-12-16T17:42:49Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1839",
+        "label": "Hit Low",
+        "parentId": 1779,
+        "slug": "solana-hit-low",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1840",
+        "label": "Up or Down",
+        "parentId": 1779,
+        "slug": "solana-up-or-down",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1841",
+        "label": "15 min",
+        "parentId": 1779,
+        "slug": "solana-15m",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1842",
+        "label": "1 hour",
+        "parentId": 1779,
+        "slug": "solana-1h",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1843",
+        "label": "Daily",
+        "parentId": 1779,
+        "slug": "solana-daily",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1876",
+        "label": "Above or Below",
+        "parentId": 1779,
+        "slug": "solana-multi-strikes",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1877",
+        "label": "Price Range",
+        "parentId": 1779,
+        "slug": "solana-neg-risk",
+        "subtags": [],
+        "updatedAt": "2026-12-16T16:42:37Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1890",
+        "label": "5 min",
+        "parentId": 1779,
+        "slug": "solana-5m",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1891",
+        "label": "4 hours",
+        "parentId": 1779,
+        "slug": "solana-4h",
+        "subtags": [],
+        "updatedAt": "2026-10-27T00:08:52Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1892",
+        "label": "Weekly",
+        "parentId": 1779,
+        "slug": "solana-weekly",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       }
+      ],
+      "templateImage": "https://static.polymarket.us/images/category-icons/noah/2026-10-29/templates/sol-32f759dbd25a.png",
+      "tradable": false,
+      "updatedAt": "2026-12-16T18:15:39Z"
+     },
+     {
+      "featuredEventIds": [],
+      "hub": null,
+      "id": "1780",
+      "image": "https://static.polymarket.us/images/category-icons/noah/2026-10-26/color/xrp-207abcf7bf8b.png",
+      "label": "XRP",
+      "parentId": 634,
+      "slug": "xrp",
+      "subtags": [
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1844",
+        "label": "Up or Down",
+        "parentId": 1780,
+        "slug": "xrp-up-or-down",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1845",
+        "label": "15 min",
+        "parentId": 1780,
+        "slug": "xrp-15m",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1846",
+        "label": "Hit Price",
+        "parentId": 1780,
+        "slug": "xrp-hit-price",
+        "subtags": [],
+        "updatedAt": "2026-12-16T17:42:49Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1847",
+        "label": "Monthly",
+        "parentId": 1780,
+        "slug": "xrp-monthly",
+        "subtags": [],
+        "updatedAt": "2026-12-16T17:42:49Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1848",
+        "label": "Hit High",
+        "parentId": 1780,
+        "slug": "xrp-hit-high",
+        "subtags": [],
+        "updatedAt": "2026-12-16T17:42:49Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1849",
+        "label": "Hit Low",
+        "parentId": 1780,
+        "slug": "xrp-hit-low",
+        "subtags": [],
+        "updatedAt": "2026-12-16T16:42:37Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1850",
+        "label": "1 hour",
+        "parentId": 1780,
+        "slug": "xrp-1h",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1851",
+        "label": "Daily",
+        "parentId": 1780,
+        "slug": "xrp-daily",
+        "subtags": [],
+        "updatedAt": "2026-12-16T17:42:49Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1878",
+        "label": "Above or Below",
+        "parentId": 1780,
+        "slug": "xrp-multi-strikes",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1879",
+        "label": "Price Range",
+        "parentId": 1780,
+        "slug": "xrp-neg-risk",
+        "subtags": [],
+        "updatedAt": "2026-12-16T16:27:08Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1893",
+        "label": "5 min",
+        "parentId": 1780,
+        "slug": "xrp-5m",
+        "subtags": [],
+        "updatedAt": "2026-12-16T18:15:39Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1894",
+        "label": "4 hours",
+        "parentId": 1780,
+        "slug": "xrp-4h",
+        "subtags": [],
+        "updatedAt": "2026-10-27T00:09:02Z"
+       },
+       {
+        "featuredEventIds": [],
+        "hub": null,
+        "id": "1895",
+        "label": "Weekly",
+        "parentId": 1780,
+        "slug": "xrp-weekly",
+        "subtags": [],
+        "updatedAt": "2026-12-16T17:42:49Z"
+       }
+      ],
+      "templateImage": "https://static.polymarket.us/images/category-icons/noah/2026-10-29/templates/xrp-d45cc6d83884.png",
+      "updatedAt": "2026-12-16T18:15:39Z"
+     }
+    ],
+    "templateImage": "https://static.polymarket.us/images/category-icons/templates/v1/crypto.png",
+    "tradable": false,
+    "updatedAt": "2026-12-16T18:15:39Z"
+   },
+   {
+    "featuredEventIds": [],
+    "hub": null,
+    "id": "1439",
+    "label": "Crypto Prices",
+    "slug": "crypto-prices",
+    "subtags": [],
+    "updatedAt": "2026-12-16T18:15:39Z"
+   },
+   {
+    "featuredEventIds": [],
+    "hub": null,
+    "id": "1440",
+    "label": "Recurring",
+    "slug": "recurring",
+    "subtags": [],
+    "updatedAt": "2026-12-16T18:15:39Z"
+   },
+   {
+    "featuredEventIds": [],
+    "hub": null,
+    "id": "1443",
+    "image": "https://static.polymarket.us/images/category-icons/noah/2026-10-26/color/bitcoin-4370304da367.png",
+    "label": "BTC",
+    "parentId": 634,
+    "slug": "bitcoin",
+    "subtags": [
+     {
+      "featuredEventIds": [],
+      "hub": null,
+      "id": "1852",
+      "label": "Up or Down",
+      "parentId": 1443,
+      "slug": "bitcoin-up-or-down",
+      "subtags": [],
+      "updatedAt": "2026-12-16T18:15:39Z"
+     },
+     {
+      "featuredEventIds": [],
+      "hub": null,
+      "id": "1853",
+      "label": "15 min",
+      "parentId": 1443,
+      "slug": "bitcoin-15m",
+      "subtags": [],
+      "updatedAt": "2026-12-16T18:15:39Z"
+     },
+     {
+      "featuredEventIds": [],
+      "hub": null,
+      "id": "1854",
+      "label": "1 hour",
+      "parentId": 1443,
+      "slug": "bitcoin-1h",
+      "subtags": [],
+      "updatedAt": "2026-12-16T18:15:39Z"
+     },
+     {
+      "featuredEventIds": [],
+      "hub": null,
+      "id": "1855",
+      "label": "Daily",
+      "parentId": 1443,
+      "slug": "bitcoin-daily",
+      "subtags": [],
+      "updatedAt": "2026-12-16T18:15:39Z"
+     },
+     {
+      "featuredEventIds": [],
+      "hub": null,
+      "id": "1872",
+      "label": "Above or Below",
+      "parentId": 1443,
+      "slug": "bitcoin-multi-strikes",
+      "subtags": [],
+      "updatedAt": "2026-12-16T18:15:39Z"
+     },
+     {
+      "featuredEventIds": [],
+      "hub": null,
+      "id": "1873",
+      "label": "Price Range",
+      "parentId": 1443,
+      "slug": "bitcoin-neg-risk",
+      "subtags": [],
+      "updatedAt": "2026-12-16T18:15:39Z"
+     },
+     {
+      "featuredEventIds": [],
+      "hub": null,
+      "id": "1880",
+      "label": "5 min",
+      "parentId": 1443,
+      "slug": "bitcoin-5m",
+      "subtags": [],
+      "updatedAt": "2026-12-16T18:15:39Z"
+     },
+     {
+      "featuredEventIds": [],
+      "hub": null,
+      "id": "1881",
+      "label": "4 hours",
+      "parentId": 1443,
+      "slug": "bitcoin-4h",
+      "subtags": [],
+      "updatedAt": "2026-10-27T00:08:34Z"
+     },
+     {
+      "featuredEventIds": [],
+      "hub": null,
+      "id": "1882",
+      "label": "Weekly",
+      "parentId": 1443,
+      "slug": "bitcoin-weekly",
+      "subtags": [],
+      "updatedAt": "2026-12-16T18:15:39Z"
+     },
+     {
+      "featuredEventIds": [],
+      "hub": null,
+      "id": "1883",
+      "label": "Hit Price",
+      "parentId": 1443,
+      "slug": "bitcoin-hit-price",
+      "subtags": [],
+      "updatedAt": "2026-12-16T18:15:39Z"
+     },
+     {
+      "featuredEventIds": [],
+      "hub": null,
+      "id": "1884",
+      "label": "Monthly",
+      "parentId": 1443,
+      "slug": "bitcoin-monthly",
+      "subtags": [],
+      "updatedAt": "2026-12-16T18:15:39Z"
+     },
+     {
+      "featuredEventIds": [],
+      "hub": null,
+      "id": "1885",
+      "label": "Hit High",
+      "parentId": 1443,
+      "slug": "bitcoin-hit-high",
+      "subtags": [],
+      "updatedAt": "2026-12-16T18:15:39Z"
+     },
+     {
+      "featuredEventIds": [],
+      "hub": null,
+      "id": "1886",
+      "label": "Hit Low",
+      "parentId": 1443,
+      "slug": "bitcoin-hit-low",
+      "subtags": [],
+      "updatedAt": "2026-12-16T18:15:39Z"
+     },
+     {
+      "featuredEventIds": [],
+      "hub": null,
+      "id": "1984",
+      "label": "Bitcoin 1M",
+      "parentId": 1443,
+      "slug": "bitcoin-1m",
+      "subtags": []
+     }
+    ],
+    "templateImage": "https://static.polymarket.us/images/category-icons/noah/2026-10-26/templates/bitcoin-80560b1de40d.png",
+    "tradable": false,
+    "updatedAt": "2026-12-16T18:15:39Z"
+   },
+   {
+    "featuredEventIds": [],
+    "hub": null,
+    "id": "1444",
+    "label": "Up or Down",
+    "slug": "up-or-down",
+    "subtags": [],
+    "updatedAt": "2026-12-16T18:15:39Z"
+   },
+   {
+    "featuredEventIds": [],
+    "hub": null,
+    "id": "1445",
+    "label": "15 Minutes",
+    "slug": "15M",
+    "subtags": [],
+    "updatedAt": "2026-12-16T18:15:39Z"
+   },
+   {
+    "featuredEventIds": [],
+    "hub": null,
+    "id": "1446",
+    "label": "Hide From New",
+    "slug": "hide-from-new",
+    "subtags": [],
+    "updatedAt": "2026-12-16T18:15:39Z"
+   },
+   {
+    "featuredEventIds": [],
+    "hub": null,
+    "id": "1852",
+    "label": "Up or Down",
+    "parentId": 1443,
+    "slug": "bitcoin-up-or-down",
+    "subtags": [],
+    "updatedAt": "2026-12-16T18:15:39Z"
+   },
+   {
+    "featuredEventIds": [],
+    "hub": null,
+    "id": "1853",
+    "label": "15 min",
+    "parentId": 1443,
+    "slug": "bitcoin-15m",
+    "subtags": [],
+    "updatedAt": "2026-12-16T18:15:39Z"
+   }
+  ],
+  "teams": [],
+  "ticker": "btc-updown-15m-2026-12-16-1815z",
+  "title": "BTC Up or Down 15m",
+  "updatedAt": "2026-12-16T18:30:00Z"
+ }
+}
