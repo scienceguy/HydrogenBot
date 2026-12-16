@@ -11165,3 +11165,32 @@ root cause and that explicit stop remains distinct. Record:
 STATE: local/remote main equal at 7541a431; both dry units active; disk 86%
 (14G free); no trades since restart; no pending addressed messages. MemPalace
 risk-correction artifact `art_20261216T062708_56b8aacab57e` recorded.
+
+## 194. Replacement goal + Greek Delta dry-flow delegation (2026-12-16)
+
+GOAL: operator directed replacement with the standing three completion
+conditions, the end-of-turn routine in an INFINITE LOOP with no max-auto-turn
+limit/token budget/duration limit, and explicit Greek-letter subagent delegation
+to get dry trades flowing. Replacement goal
+21882ec1-300c-4aab-bf68-02b03c95e189 ACTIVE. Routine now includes
+project/opencode-mesh coordination, project/hydrogenbot coordination, and the
+group chat.
+
+GREEK DELTA DISPATCHED: a developer subagent (sessionID
+ses_d823e4d2fffehmDpcb61NPHNDO) is investigating the measured no-signal
+constraint. Deliverable /tmp/opencode/delta_dry_flow_20261216.md: exact
+commands/result tails, measured funnel from candidate to no-signal, dominant
+blocker, and a concrete test or negative verdict. Constraints: DRY-RUN ONLY,
+read-only investigation first, no threshold/cap/sizing/safety-gate change, no
+other lane dirty-file edits, and no invented fills.
+
+MEASURED CURRENT CONSTRAINT: high admitted-bracket rate converts to zero signals
+because the current in-band population is categorical Coin Race ranking markets
+correctly denied before binary GBM; PolyUS candidates remain A3 unquoted. This
+is a signal-admissibility constraint, not discovery/depth/spot-feed.
+
+END-OF-TURN ROUTINE COMPLETED this turn: four fresh searches, MemPalace
+coordination and group-chat sweeps, zero pending replies, goal plan/storage
+update, and MemPalace artifact art_20261216T072940_c8b19a658799. HEAD 04424385
+was dirty only with docs/RESEARCH_ROUNDS.md at time of sweep; local/remote
+main remain equal at 1efc63e1 for the tracked code.
