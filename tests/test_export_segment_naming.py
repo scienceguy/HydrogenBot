@@ -72,6 +72,10 @@ def test_zero_segments_is_loud_exit_3(tmp_path, monkeypatch, capsys):
     # fixture note), so replace the function itself for this branch: the test
     # targets the NO_SEGMENTS guard, not the walk.
     monkeypatch.setattr(l2, "discover", lambda root=None: [])
+    # NO_SEGMENTS_MATCHED requires .zst files to exist but not match;
+    # any_zst_under_tree() checks the real filesystem, so we must also
+    # monkeypatch it to return True for this test case.
+    monkeypatch.setattr(l2, "any_zst_under_tree", lambda root=None: True)
     rc = l2.main([])
     out = capsys.readouterr().out
     assert rc == 3
