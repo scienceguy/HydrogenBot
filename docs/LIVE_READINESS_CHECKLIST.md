@@ -64,20 +64,22 @@ plus ALL AGENT_TASKSv15 pillars (T15-60 through T15-71) **COMPLETE**
 
 | Parameter | Current Value | Recommendation | Operator Approval |
 |-----------|---------------|----------------|-------------------|
-| `PER_TRADE_PCT` | 0.08 (8%) | Conservative; max 0.10 for live | ☐ Operator |
-| `BALANCE_PCT_PER_TRADE` | 0.08 | Same as above | ☐ Operator |
-| `CASH_FLOOR_PCT` | 0.70 | Keep ≥0.60 | ☐ Operator |
-| `EXPOSURE_CEILING_PCT` | 0.30 | Keep ≤0.40 | ☐ Operator |
-| `MAX_DRAWDOWN_PCT` | 0.08 (8%) | Live: 0.05-0.08; Paper: 0.12 | ☐ Operator |
-| `MAX_OPEN_POSITIONS` | 2 (Kalshi), 8 (Poly) | Kalshi: 2-3; Poly: 5-10 | ☐ Operator |
+| `PER_TRADE_PCT` | 0.0018 (0.18%) — measured DD<=4% bound (`config.py:852`; re-checked 2026-12-16 with `import config`) | Do not widen without a measured tape result and Tier-1 review | ☐ Operator |
+| `BALANCE_PCT_PER_TRADE` | 0.08 (`config.py:824`) | Keep unless measured and Tier-1 reviewed | ☐ Operator |
+| `CASH_FLOOR_PCT` | 0.70 (`config.py:856`) | Keep ≥0.60 | ☐ Operator |
+| `EXPOSURE_CEILING_PCT` | 0.30 (`config.py:860`) | Keep ≤0.40 | ☐ Operator |
+| `MAX_DRAWDOWN_PCT` | 0.12 (12%, dry default; `config.py:909`) | Live threshold remains an operator decision | ☐ Operator |
+| `MAX_OPEN_POSITIONS` | 2 venue-global; no separate Poly key at HEAD (`config.py:820`) | Kalshi 2-3; Poly 5-10 only after a venue-specific key and Tier-1 review | ☐ Operator |
 | `MIN_SKEW_CENTS` | 3 | Verified optimal | ☑ Orchestrator self-review |
 | `MIN_TREND_CENTS` | 8 | Verified optimal | ☑ Orchestrator self-review |
 | `ENTRY_WINDOW_START_MIN` | 6.0 | Early entry (6-11 min) | ☑ Orchestrator self-review |
 | `ENTRY_WINDOW_END_MIN` | 11.0 | | ☑ Orchestrator self-review |
-| `ENTRY_BAND_MIN` | 95 | **Do not widen** — 95-99c is only EV+ band | ☑ Orchestrator self-review |
-| `ENTRY_BAND_MAX` | 99 | | ☑ Orchestrator self-review |
-| `KALSHI_FEE_RATE` | 0.07 | Verified | ☑ Orchestrator self-review |
+| `ENTRY_BAND_MIN` | 70 (`config.py:690`; 2026-12-16) | Current measured production band is 70-85c, not 95-99c | ☑ Orchestrator self-review |
+| `ENTRY_BAND_MAX` | 85 (`config.py:691`; 2026-12-16) | | ☑ Orchestrator self-review |
+| `KALSHI_FEE_RATE` | fee engine constant in `fees.py`; no `config.KALSHI_FEE_RATE` at HEAD | Verified fee math, not a config key | ☑ Orchestrator self-review |
 | `GATES_SIGMA_FROM_ATR_V2` | true | V2 sigma conversion adopted; cushion_z max 2.44 vs 1.21 under V1 | ☑ Orchestrator self-review |
+
+**Stale-value correction (2026-12-16):** this table previously recorded `PER_TRADE_PCT=0.08`, `MAX_DRAWDOWN_PCT=0.08`, Poly `MAX_OPEN_POSITIONS=8`, and `ENTRY_BAND=95-99c`. Those values did not match the repository defaults and are superseded by the sourced values above. No runtime config changed.
 
 ---
 

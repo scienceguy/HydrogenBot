@@ -11099,3 +11099,22 @@ result rather than manufacturing trades.
 Artifact: `art_20261216T045301_ba4875755332`
 (sha256 `482ac2198ec7a694059195f6ec24c3cd1e67784df087c59dc1d0f4c12d5bf3d7`),
 stored at `/tmp/opencode/turn_20260716_flow_searches.md`.
+## 192. Checklist stale risk values corrected to sourced repo defaults (2026-12-16)
+
+DOC-ONLY correction, no runtime config change: `docs/LIVE_READINESS_CHECKLIST.md`
+recorded risk values that did not match the repository defaults. The indicators
+above are now sourced from `config.py` and re-checked 2026-12-16 with
+`.venv/bin/python -c "import config; print(config.PER_TRADE_PCT, ...)"`.
+
+Corrected values:
+- `PER_TRADE_PCT`: 0.0018 (0.18%), not 0.08 (config.py:852)
+- `BALANCE_PCT_PER_TRADE`: 0.08 (config.py:824)
+- `MAX_DRAWDOWN_PCT`: 0.12 (12%) dry default (config.py:909)
+- `MAX_OPEN_POSITIONS`: 2 venue-global; no separate Poly key at HEAD (config.py:820)
+- `ENTRY_BAND_MIN`/`ENTRY_BAND_MAX`: 70/85 (config.py:690-691), not 95/99
+- `KALSHI_FEE_RATE`: no config key; fee math is in `fees.py`
+
+This does not approve, relax, or change any parameter. The live-only operator
+boxes remain unticked. The stale band claim was especially material because the
+current measured production band is 70-85c and the post-reload flow measurement
+is recorded against that band.
