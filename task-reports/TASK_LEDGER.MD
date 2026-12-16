@@ -10963,3 +10963,70 @@ No live order, config value, risk cap, sizing bound, or LLM gate changed.
 Tree state after publication: only .opencode/memory/episodic.md (this lane's
 captures) and docs/RESEARCH_ROUNDS.md (another lane's continuing research
 writer) are dirty. The latter is deliberately not staged or touched.
+## 190. Harness non-user-interrupt cancellation fixed + goal resumed; post-fix live telemetry and flow state (2026-12-16)
+
+HARNESS ROOT CAUSE (not a HydrogenBot trade-path defect): the OpenCode goal
+plugin `@prevalentware/opencode-goal-plugin@0.1.106` registered a legacy
+`context.session.hook("interrupt")` callback that called `cancelActiveGoal`
+for EVERY session interrupt, while the plugin's own documented V2 lifecycle
+persists an interrupted/cancelled goal only for
+`session.execution.interrupted` with reason `user` (or a V1
+`MessageAbortedError`). Non-user shutdown/reload/admin interrupts therefore
+wrote the persisted `cancelled` state and forced explicit `/goal resume`.
+
+HARNESS FIX (persistent wrapper, not a cache edit):
+`/home/ubuntu/.config/opencode/plugins/goal-interrupt-guard/index.js`.
+It imports the upstream goal plugin, keeps its goal tools and setup behavior,
+and replaces only the interrupt registration with a no-op while still calling
+`goalServices.stopAutonomy`. Config backup
+`/home/ubuntu/.config/opencode/opencode.json.pre-goal-interrupt-guard.bak`;
+the direct plugin entry was replaced with the local guard. A direct npm-cache
+patch was tested, then reverted; the loadable fix is the wrapper.
+
+HARNESS VERIFICATION: `node --check` passed; fake-context import confirmed the
+required plugin object shape and no-op interrupt hook;
+`opencode-shared.service` restarted;
+`http://127.0.0.1:49374/health` returned 200; server log loaded the guard with
+no plugin-load failure; no goal in `goals.json` entered
+interrupted/cancelled state after 2026-12-16T04:00:00Z. The goal was then
+resumed explicitly with `/resume_goal`; get_goal and update_goal_status
+returned status active with lastStatus "Goal resumed."
+
+PUBLICATION/HEAD: local and remote main are equal at
+00728f9ac6c03103416e60f33b9c1271e87d54ef
+(`00728f9a docs: ledger 189 publication and runtime proof`).
+Current dirty tree is another lane's work and was not staged:
+`docs/RESEARCH_ROUNDS.md`, `tests/test_alpha_429_remedies.py`,
+`tests/test_condition2_census.py`, `tests/test_growth_sim_symbol_reads.py`,
+`tests/test_live_only_guard_divergence.py`,
+`tests/test_mempalace_event_fallback.py`, `tests/test_signals.py`.
+
+LIVE TICK-BUS EVIDENCE after the loaded semantic fix: the old false
+bookTicker "missed updates" telemetry did not return. The new aggTrade
+sequence detector emitted six real sequence-gap windows between 02:50:15Z and
+02:58:00Z with per-window missing aggregate trade ids
+131/2481/1366/1791/3165/1127, cumulative 10,061. This is the detector doing
+its intended job and is a live data-quality signal; it is NOT the previous
+false gate.
+
+FLOW STATE: Kalshi dry PID 331460 active, `tradeable=1` recurring,
+zero PAPER BUY/ORDER PLACED lines since restart, consecutive no-actionable
+cycles continue. PolyUS dry PID 332147 active, 0-5 high-certainty brackets,
+candidates still die at A3 unreadable/unquoted books. Net P&L remains zero;
+no live order, config change, risk-cap change, or sizing-bound change was made.
+
+DISK: 87% (13G free) at 04:18:21Z, up from 80% during the check; no reclaim
+action was taken in this turn. Search guidance recommends tiered, verified-
+regenerable cleanup and preserving worktrees/live project trees. This is an
+open monitored signal, not a silent failure.
+
+SEARCHES (thirty-third turn; failover Firecrawl -> Tavily ->
+parallel-search; Firecrawl 402 and Tavily plan-usage-limit, Parallel served
+all four): (1) Binance order-book gap capture guidance confirms holes must be
+logged and node-health warnings surfaced, matching the new aggTrade detector;
+(2) arXiv 2610.26789 prediction-market market-maker MARL corroborates adverse
+selection and thin books as the no-trade binding-constraint class; (3) OpenCode
+core goal plugin lifecycle source confirms interrupt/execution event handling
+is lifecycle-scoped; (4) disk cleanup guidance recommends risk tiers and
+regenerable-only deletion. No repo change warranted from searches 2-4; search 1
+supports the existing detector.
