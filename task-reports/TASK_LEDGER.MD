@@ -12196,3 +12196,42 @@ the same ledger with the command evidence, not silently edited. The
 S-49 and q-authority records are otherwise unchanged. Eta's independent
 review of the candidate and Chi's finder-band A/B remain in flight;
 published HEAD a7d7bc6. DRY-RUN only.
+## 213. S-50 identity check on the live unit: current code, no restart needed; G8 re-verified (2026-12-16)
+
+S-50 PROCESS-IDENTITY CHECK (the queue's discipline: every "the fix is
+live" claim carries the running process's identity, not a PID): the live
+kalshi-dry unit's MainPID is 560547, started 2026-12-16 14:52:35,
+/proc/560547/exe resolves to /usr/bin/python3.12 (not a deleted inode),
+and `git log fdaa7df..HEAD -- trader.py signals.py gates.py risk.py
+sizing.py fees.py poly_us_trader.py` counts ZERO production-code commits
+since the unit started (everything since fdaa7df is docs/tests: ledger
+entries, the S-49 test file, the continuity header). CONSEQUENCE: the
+live dry unit runs CURRENT production code - the 94ebdd5 15M-strip fix
+is on the live tape (restart at 14:52 was the vehicle) - and no restart
+is needed for tape validity. The dry/live parity caveat (the /etc
+drop-in pin still old) stands as recorded in ledger 203.
+
+G8 RE-VERIFIED WITH FRESH EVIDENCE (the runbook's risk-gates-all-pass
+box): pytest tests/ -k "risk or killswitch or kill_switch or parity" on
+HEAD a7242d9 -> 113 passed, 7 skipped, 3416 deselected, 64.7s wall. The
+kill-switch, dry/live-parity, risk and H10-wiring suites are green on
+today's HEAD - the first fresh re-verification since the recovery. The
+7 skips are benign and self-documenting: 3x torch not installed
+(test_ml_model, test_train_ml, test_train_ml_hf), 4x root-only live
+credentials (test_dry_live_parity.py:135/148/160/175 - "cannot validate
+live/mismatch guard without real credentials", /etc/hydrogenbot/
+kalshi.env root-only), which is itself part of the operator-gated parity
+story rather than a gap.
+
+LATENCY/ADMISSION reminder recorded for the tape: the G2/G6-class
+outcomes remain blocked on admission (0 fills), per ledger 209's
+blocked-on-admission record; today's fresh G8 evidence is about the
+safety gates, which are exactly the ones that must stay green while the
+flow knobs are measured.
+
+STATE: published HEAD a7242d9 (ledger 212 correction). Lanes in flight:
+Chi's corrected finder-band A/B (MIN/MAX_YES_PRICE_CENTS 70-85 vs 60-90)
+and Eta's independent review of the staged q-authority diff (staged diff
+sha256 803005bde98849f98d95f26faee1b2b1745b480e073d23877cc27e6b43d3843e).
+Search provider 402 persists (blocker recorded; direct evidence path).
+DRY-RUN only.
