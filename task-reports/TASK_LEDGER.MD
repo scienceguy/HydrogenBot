@@ -12381,3 +12381,49 @@ verified at equality). Lanes: all idle-and-complete (Chi, Zeta, Eta
 delivered; Hermes verdicts pending on the S-49 defects and the /etc
 drop-in pin). Search provider 402 persists (4 queries recorded this
 turn, all 402; direct evidence path used). DRY-RUN only.
+## 217. First edge-qualified candidate under the unified q: sign agreement validated; two measured blockers (2026-12-16)
+
+MILESTONE: the first edge-qualified candidate reached the gates under the
+single probability authority, and the fix is validated end-to-end on the
+live tape. KXDOGE15M YES 79c: P(win)=86.4%, edge +6.92c NET-POSITIVE
+(passed the +1.50c floor), then the gate line shows q=0.8642 (EXACTLY
+the signal's own probability), ev=+0.0742 POSITIVE (agrees in sign with
+the edge - the 16.8pp sign disagreement from ledger 208 is FIXED),
+breakeven 0.7900 = entry price exactly (maker fee 0). The candidate was
+blocked by two independent gates: gate3 cushion_z 0.3540 < 1.80 and
+gate5 book age 5.25s > 5.0s.
+
+THE TWO MEASURED BLOCKERS:
+1. gate3 cushion_z 0.354 < 1.80: the ATR-based cushion model says the
+   spot is 0.354 sigma from the strike (Phi(0.354)=0.638 implied win)
+   while the signal model says P(win)=0.864. This is the SAME class of
+   model disagreement that ledger 208 exposed for Gate 2 - but Gate 3
+   is a SEPARATE hard block that the unified q does not touch (by
+   design: it is a pin-risk control, not an EV scorer). GATES_MIN_
+   CUSHION_Z is in the goal's named knob list, so a dry-run A/B is a
+   legitimate next measurement under 11b (revert-if-unimproved,
+   Tier-1 before any commit). NOT dispatched yet - see the book-age
+   finding first.
+2. gate5 book age 5.25s > 5.0s max: the orderbook was fetched 5.25s
+   before the gate evaluated it. THIS IS THE FIRST MEASURED LATENCY
+   SEGMENT: book-fetch to gate-decision for a single market took 5.25s
+   - 5x the p99 <1s target and 10x the p95 <500ms target. Root cause is
+   architectural: the finder phase fetches all books, then signals
+   evaluates them sequentially; for the last market the book is stale
+   by the time the gate runs. This ALONE would block every candidate
+   whose book ages past 5s, independent of all other gates. A fix
+   requires a code change (per-market book fetch close to gate
+   evaluation, or a book-refresh before gate eval) - a money-path
+   change needing Tier-1 review.
+
+DISPATCHED: Greek Chi runs the GATES_MIN_CUSHION_Z A/B (control 1.80 vs
+treatment 0.50, >=15 cycles per arm, live defaults, revert-if-unimproved,
+Tier-1 before any commit) - the goal's named knob, now with a measured
+near-miss candidate (0.354) to test against. The book-age latency issue
+is RECORDED, NOT DISPATCHED: it needs a code change and should be
+batched with the next money-path submission after the cushion_z
+measurement, so the two changes do not entangle.
+
+STATE: published HEAD e338e18 (ledger 216). Both units active. The
+decisions array is full (rev 16); this ledger is the authoritative
+record. Search provider 402 persists. DRY-RUN only.
