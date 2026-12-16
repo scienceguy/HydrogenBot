@@ -12271,3 +12271,70 @@ the live unit (current code, no restart needed) and the fresh G8
 re-verification (113 passed / 7 benign skips). Lanes: Chi's
 finder-band A/B still running. Published HEAD e239bcd. Search provider
 402 persists. DRY-RUN only.
+## 215. Hermes landed the probability-authority fix (published + live); Chi's finder-band A/B negative; PolyUS blocked at A3 books (2026-12-16)
+
+Q-AUTHORITY FIX LANDED (fdbab01, published, remote/local equality
+verified; approval records bound: money-path.fdbab0117... and the
+git-auth for publication): gates.evaluate_entry now scores the signal
+engine's OWN probability in Gate 2 when the caller passes it
+(q_source=signal), the gate-4 momentum boost is skipped in that mode so
+it cannot double count, and the legacy cushion_z path is byte-identical
+when the parameter is absent. Independently verified by the
+Orchestrator on this exact tree: tests/test_gates.py 91 passed (88
+baseline + the 3 TestSingleProbabilityAuthority) and the focused bundle
+(test_ev_gate_roi_compare + test_gate_flake_classify +
+test_gates_ranking_market + test_paper_trades) 27 passed; the staged
+diff sha256 recomputes to
+803005bde98849f98d95f26faee1b2b1745b480e073d23877cc27e6b43d3843e (as
+quoted by Eta and Hermes). Eta's review was APPROVE-WITH-CONDITIONS and
+its condition (new TradeSignal construction sites must set win_prob
+explicitly - never the 0.5 default) is now a standing rule.
+The measured defect it closes: the same KXXRP bracket at 78c scored
++8.77c NET-POSITIVE by signals (its model prob 0.8677) and net_EV
+-0.0800 by gates (q=Phi(cushion_z 0.52)=0.6985) - a 16.8pp
+disagreement between two probability authorities, with the admitting
+gate using the more conservative model.
+
+LIVE DEPLOYMENT (S-50 precondition honored): the kalshi-dry unit had
+been running since 14:52:35 on pre-fix code (fdaa7df); it was restarted
+with the documented path (sudo -n systemctl restart
+hydrogenbot-kalshi-dry.service) onto fdbab01; verified active and
+cycling (new PID 1052130, cycles 151208+, tradeable=1, ob_failed=0),
+so the live dry tape exercises the single-authority q. The startup config-hash line still shows the
+old /etc drop-in pin (expected 88141fd8, actual 5d9f0db2) - that /etc
+drop-in update remains the Tier-1 item from ledger 203; the repo-side
+references are green.
+
+CHI FINDER-BAND A/B: NEGATIVE (deliverable
+scratch/chi_finderband_ab_20261216.md, ASCII, 168 lines; 30 dry cycles,
+ob_failed=0 everywhere, no voided cycles): Arm A (70-85c defaults) vs
+Arm B (60-90c) - passed_fetch_band +106 and price_band_yes +3, but
+tradeable brackets FLAT (14 -> 15, series_dedup's 1-main-per-series cap
+binds harder at +123) and placements 0/0 with realized net P&L $0.00
+vs $0.00. REVERT RULE: no improvement -> DO NOT COMMIT; KEEP 70-85.
+This closes the finder-band knob as a lever: the binding constraint is
+the signals stage (early-window / momentum / cycle-level no-actionable,
+per Xi's ledger 209 decomposition), not the price band - measured twice
+now, once via the wrong knob (ledger 211) and once via the right one
+(MIN/MAX_YES_PRICE_CENTS).
+
+ZETA POLYUS FUNNEL: the other venue's 0-orders is fully attributed
+(deliverable scratch/zeta_polyus_funnel_20261216.md, 8.295h, 562
+cycles, S-50-verified identity): 1221 brackets admitted at 147.2/hour,
+of which 1187 (97.2%) are skipped at the paper-maker step with A3
+book_unreadable ("skipping paper maker order") because the Polymarket
+US BBO for the opportunity brackets is unquoted (bid=None, ask=None,
+class=unquoted). The check returns BEFORE sizing, cash and placement,
+so cash $35.02 and the gates are never reached; A2 was reached only
+8x and 26 brackets were "no executable depth". VERDICT: a FEED/BOOK
+issue (venue-side quoting), not a dry-run knob and not a placement
+defect - consistent with the repo's own fail-closed philosophy (no
+manufactured price). PolyUS cannot produce trades until the venue
+quotes those brackets.
+
+CONSTRAINT CHAIN AS IT NOW STANDS (all measured): the probability
+authority is unified (landed); the finder band does not bind (twice
+measured); the edge floor admits nothing new at 0.5c (Chi); the edge
+pool is ~1/hr (Mu); the PolyUS side is venue-book-blocked (Zeta). The
+remaining Kalshi-side choke is the signals stage on the ~1/hr
+edge-qualified population. Search provider 402 persists. DRY-RUN only.
