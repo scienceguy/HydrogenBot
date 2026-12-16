@@ -58,7 +58,7 @@ plus ALL AGENT_TASKSv15 pillars (T15-60 through T15-71) **COMPLETE**
 - [x] `SUPERBOT_LOCAL_DB_PATH` set, DB is reconciliation reference (verified 2026-12-07: 21 tables, 77 pnl_ledger rows)
 - [x] All `*_FILE` credential references resolve (10 names: 3 resolving, 1 missing KALSHI_KEY_FILE fixed to `/home/ubuntu/.secrets/kalshi_private.pem`, 6 unset optional)
 - [x] `SUPERBOT_ALERT_WEBHOOK_URL` — removed (no external alerting required; n8n webhook used instead)
-- [x] `DRY_REFERENCE_HASH` per-env pins (kalshi-dry 88141fd8d6e53c45, poly-us-dry 67ff8f5e15a80544, bridge 0ae4a6ad7ae1c8c9) - via ops_env_hash_repro.py --check (sudo): drift [], 4/4 match (re-verified 2026-12-14 after the 53-series re-pin f62b34bd)
+- [x] `DRY_REFERENCE_HASH` per-env pins (kalshi-dry 5d9f0db24d8dbc8f, poly-us-dry 31464b9c04cb1641, bridge 41dd081bcb95cd82) - via ops_env_hash_repro.py --check (sudo root /proc reads of the live pids): drift [], 4/4 match (re-pinned 2026-12-16, commit 43405ff, after the post-wipe recovery; the 12-14 values 88141fd8d6e53c45/67ff8f5e15a80544/0ae4a6ad7ae1c8c9 are SUPERSEDED - the units' own restart outputs proved the new actuals, stably, across two restarts). NOTE: the /etc systemd drop-ins still carry the old pins, so each unit's startup still prints a loud mismatch until a Tier-1/operator drop-in update (docs/OPS_CONFIG_HASH.md section 7); the repo-side references and the hourly drift checker are green.
 
 ### 1.3 Risk Parameters — Review & Approve Each
 
