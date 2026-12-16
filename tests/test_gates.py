@@ -1419,3 +1419,59 @@ def test_caller_timestamp_cannot_freshen_a_cached_price(monkeypatch, clean_spot_
                                   spot_state={"timestamp": time.time()})
     assert result.allowed is False
     assert any("spot age" in r for r in result.reasons)
+
+
+class TestSingleProbabilityAuthority:
+    """Ledger 208: Gate 2 must score the SAME q that produced the signal's edge.
+
+    Before the fix the two probability authorities disagreed by 16.8pp on the
+    same bracket (measured KXXRP @78c: signals edge +8.77c NET-POSITIVE on
+    q=0.8677 while gates' net_EV=-0.0800 on q=Phi(cushion_z 0.52)=0.6985).
+    """
+
+    def _market(self):
+        return MockMarket(ticker="KXXRP15M-26DEC161230-30", series="KXXRP15M",
+                          strike=2.0, yes_ask=79, yes_bid=77, no_ask=25, no_bid=21)
+
+    def test_ev_gate_uses_signal_probability_when_passed(self):
+        with patch.object(config, "GATES_ENABLED", True), \
+             patch.object(config, "GATES_EV_ENABLED", True), \
+             patch.object(config, "GATES_TIME_DECAY_ENABLED", False), \
+             patch("gates.spot_for", return_value=2.0), \
+             patch("gates.atr_1m", return_value=None):
+            market = self._market()
+            sig_prob = 0.8677  # the probability signals.py scored the edge on
+            result = gates.evaluate_entry(
+                market, side="yes", entry_price_cents=78, signal_win_prob=sig_prob)
+            m = result.metrics
+            assert m["q_source"] == "signal"
+            assert abs(m["q"] - sig_prob) < 1e-9
+            net_ev = gates.net_ev(sig_prob, 0.78, 0.0)
+            assert net_ev > 0, "the signal's own probability must score positive EV at 78c"
+            assert "gate2" not in " ".join(result.reasons)
+
+    def test_ev_gate_legacy_unchanged_when_not_passed(self):
+        with patch.object(config, "GATES_ENABLED", True), \
+             patch.object(config, "GATES_EV_ENABLED", True), \
+             patch.object(config, "GATES_TIME_DECAY_ENABLED", False), \
+             patch("gates.spot_for", return_value=2.0), \
+             patch("gates.atr_1m", return_value=None):
+            market = self._market()
+            result = gates.evaluate_entry(market, side="yes", entry_price_cents=78)
+            assert result.metrics["q_source"] == "cushion_z"
+
+    def test_momentum_boost_not_double_counted(self):
+        # With signal q the momentum boost is skipped (the signal's q already
+        # carries it); without it the legacy boost path still runs.
+        with patch.object(config, "GATES_ENABLED", True), \
+             patch.object(config, "GATES_EV_ENABLED", True), \
+             patch.object(config, "GATES_TIME_DECAY_ENABLED", False), \
+             patch.object(config, "GATES_MOMENTUM_ENABLED", True), \
+             patch("gates.spot_for", return_value=2.0), \
+             patch("gates.atr_1m", return_value=None):
+            market = self._market()
+            r1 = gates.evaluate_entry(market, side="yes", entry_price_cents=78,
+                                      signal_win_prob=0.8677)
+            r2 = gates.evaluate_entry(market, side="yes", entry_price_cents=78)
+            assert r1.metrics.get("q_momentum_boost") is None
+            assert abs(r1.metrics["q"] - 0.8677) < 1e-9

@@ -2611,9 +2611,16 @@ def _evaluate_signal_gate(sig):
     kwargs = {
         "side": sig.side,
         "entry_price_cents": sig.entry_price,
+        # Single probability authority (ledger 208): Gate 2 must score the
+        # same win probability that produced this signal's admission edge,
+        # otherwise the gate re-derives q from Phi(cushion_z) and the two
+        # modules were measured disagreeing by 16.8pp on the same bracket.
+        "signal_win_prob": getattr(sig, "win_prob", None),
     }
     if "aggressive_fill" in inspect.signature(gates.evaluate_entry).parameters:
         kwargs["aggressive_fill"] = _aggressive_fill_for(sig)
+    if "signal_win_prob" not in inspect.signature(gates.evaluate_entry).parameters:
+        kwargs.pop("signal_win_prob", None)
     return gates.evaluate_entry(sig.market, spot_state, orderbook, **kwargs)
 
 

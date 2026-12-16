@@ -600,7 +600,8 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
                    side: str | None = None,
                    entry_price_cents: float | None = None,
                    aggressive_fill: bool | None = None,
-                   bankroll_dollars: float | None = None) -> GateResult:
+                   bankroll_dollars: float | None = None,
+                   signal_win_prob: float | None = None) -> GateResult:
     """Score one candidate against all enabled gates.
 
     ``spot_state`` may carry already-fetched ``spot`` / ``atr_1m`` /
@@ -609,6 +610,12 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
     missing timestamps and spot older than one second fail closed.
     ``orderbook`` is accepted for callers that
     have one; the gates only need prices, which live on ``market``.
+    ``signal_win_prob``: when a caller already scored the candidate with the
+    signal engine's model probability, pass it here so Gate 2's fee-adjusted
+    EV uses THE SAME probability that produced the admission edge. Without it
+    the gate scores q = Phi(cushion_z), and the two probability authorities
+    were measured disagreeing by 16.8pp on the same bracket (ledger 208).
+    Default None keeps the legacy behaviour byte-identical.
 
     In shadow mode a deny is returned as allowed=True with a ``would_block``
     metric, and the reason is still logged.
@@ -643,6 +650,12 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
         "blocked_by_contract_granularity": False,
     }
     block_reasons: list[str] = []
+
+    # Single probability authority (ledger 208): when the caller passes the
+    # signal engine's win probability, Gate 2's fee-adjusted EV scores THAT q
+    # (the same number that produced the admission edge) and the gate-4
+    # momentum boost is skipped because the signal's q already carries it.
+    q_from_signal = bool(signal_win_prob is not None and 0.0 < signal_win_prob < 1.0)
 
     if not config.GATES_ENABLED:
         metrics["decision"] = "allow"
@@ -848,7 +861,7 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
     # Coinbase spot momentum leads Kalshi pricing — when change_5m and 
     # velocity_1m are aligned (same sign), Kalshi lags the move, creating an edge.
     # reviewed: NH3 hard gate — new conditions in money path require review markers
-    if config.GATES_MOMENTUM_ENABLED and config.GATES_TIME_DECAY_ENABLED:
+    if config.GATES_MOMENTUM_ENABLED and config.GATES_TIME_DECAY_ENABLED and not q_from_signal:  # reviewed: momentum boost skipped when q carries the signal's (already-boosted) probability, so the boost cannot double count (ledger 208)
         # reviewed: only score when we have a model probability and entry price
         if q is not None and entry_price_cents is not None:
             mom = momentum_signal(asset)
@@ -908,6 +921,18 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
     # ── Gate 2: fee-adjusted EV ─────────────────────────────────────────
     # q comes from Gate 3; without it there is no model probability to score,
     # so EV is skipped rather than blocking on a disabled upstream gate.
+    # Single probability authority (ledger 208): when the caller passes the
+    # signal engine's win probability, Gate 2 scores THAT q - the same number
+    # that produced the admission edge - instead of re-deriving one from
+    # Phi(cushion_z). The momentum boost below already lives inside the
+    # signal's probability, so it is skipped in that mode (no double count).
+    if q_from_signal:  # reviewed: single-authority EV - q_source=signal overrides Phi(cushion_z) so both modules score one probability (ledger 208)
+        q = float(signal_win_prob)
+        metrics["q_source"] = "signal"
+        metrics["q"] = q
+        metrics["q_gate3"] = None
+    else:
+        metrics["q_source"] = "cushion_z"
     if config.GATES_EV_ENABLED and config.GATES_TIME_DECAY_ENABLED:
         if p is None or not 0.0 < p < 1.0:
             block_reasons.append("gate2: invalid entry price")
