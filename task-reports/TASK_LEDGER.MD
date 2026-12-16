@@ -12021,3 +12021,52 @@ AGENTS.md 11b.
 STATE: published HEAD a6e1f81; Xi's 25-cycle funnel decomposition and
 Epsilon's S-49 contract tests in flight. Search provider 402 persists.
 Goal plan 1ce9a80b revision 7. DRY-RUN only.
+## 209. Xi's funnel decomposition: price band is the choke (88%); latency leg blocked on arrival (2026-12-16)
+
+XI FUNNEL DECOMPOSITION (deliverable scratch/xi_funnel_20261216.md, sha256
+ee9fe53dbdc04d5f09c32b70f12be0c9f89bb0455a0d4de17947396baac86c8a -
+same hash as the MemPalace artifact Xi filed; 25 read-only dry cycles at
+HEAD 34abdea, detached scratch, ~10s spacing, DEBUG, all cycles exit 0,
+ob_failed=0):
+TOTAL FUNNEL: 350 fetched -> 175 passed_fetch_band -> 123 ob_fetched ->
+75 liq_ge5 -> 9 price_band_yes -> 9 tradeable -> 0 admitted.
+- Fetch-to-tradeable conversion 2.6%; tradeable-to-admitted 0.0%.
+- The 9 tradeable brackets (all YES ask 70-78c: XRP x3, ETH x2, SOL x2,
+  BTC, NEAR) all died at the signals stage: 4x "Early" (window), 1x
+  momentum +0.00 < +0.50c/min, 4x cycle-level "No actionable trade
+  signals" (no per-bracket line at DEBUG - a logging gap noted).
+- 8 of 13 supported crypto series (DOGE, BNB, HYPE, ZEC, ADA, BCH, TON,
+  CRYPTOCOMP) plus CRYPTOLEAD never reached tradeable.
+- VERDICT: the PRICE BAND is the dominant substantive filter (66 of 75
+  liquid brackets killed, 88%; liq_ge5 75 -> price_band_yes 9), and the
+  signals stage is a 100% choke at the end. Highest-leverage dry-run
+  lever named: widen/shift ENTRY_BAND (currently admits 0); secondary:
+  ENTRY_WINDOW vs the final-minute taker strategy. Note the arm ran
+  ALLOW_NO_BUYS=false (YES-only population) - the live defaults allow NO
+  buys, so the band A/B dispatched below covers the real population.
+
+DISPATCHED: Greek Chi runs the governed one-knob ENTRY_BAND A/B (control
+70-85c vs treatment 60-90c symmetric 10c widening, >=15 cycles/arm,
+live-default side config, admitted signals + paper fills + realized net
+P&L after ALL frictions on the executed cent-grid, revert-if-unimproved,
+Tier-1 before any commit) per AGENTS.md 11b.
+
+LATENCY LEG (goal target p95 tick-to-submit < 500ms, p99 < 1s): still
+UNMEASURABLE ON SUBMISSION - nothing submits (0 admitted in every arm
+recorded; live tape 40-min window: 175 FINDER FUNNEL lines, 1 Bracket
+eval, 0 GATE lines). The decision-path proxy measured on the live tape
+is seconds per cycle (fetch->funnel->eval timestamps), but the
+tick-to-submit number requires at least one submission and is therefore
+blocked on admission, recorded here rather than estimated. Flip
+condition: the first paper fill re-opens the measurement.
+
+ERRORS FIXED THIS TURN (routine clause b): (1) Xi's early checkpoint
+reported tradeable=0 at finder level on a single test cycle - resolved
+by the full 25-cycle run (9 tradeable in total; the single cycle was
+pre-window-warmup, not a defect); (2) the latency measurement returned
+exit-1 on its grep pipeline (0 GATE lines matched) - corrected to record
+the blocked measurement rather than treat it as an error.
+
+STATE: published HEAD f624a65; Xi and Epsilon lanes complete/in flight
+respectively (Epsilon S-49 tests), Chi band A/B now dispatched. Search
+provider 402 persists. DRY-RUN only.
