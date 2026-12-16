@@ -77,7 +77,23 @@
 # 0126957d08a132ec from the live pid. Measured chain (live pid 4068056):
 # cafd73b 01a762145471eb32 -> 801d716 1713b46d65e3401c -> 963462f
 # 73aede28e2e354b6 -> a047a7a..c546ead 0126957d08a132ec.
-kalshi-dry   88141fd8d6e53c45    pid:hydrogenbot-kalshi-dry.service
+# RE-PINNED 2026-12-16 (Orchestrator, with attribution): the unit's own
+# restart output printed actual 5d9f0db24d8dbc8f at BOTH post-recovery
+# restarts - 09:17:51Z (pid 46077, code 9c7574ea) and 14:52:36Z (pid
+# 560547, code 4d6f394) - i.e. STABLE across two restarts and two code
+# states. Root /proc read via this repo's own tool confirms
+# pid:560547 -> 5d9f0db24d8dbc8f (ops_env_hash_repro.py --from-pid).
+# The old pin 88141fd8d6e53c45 was recorded 2026-12-12/14, before the
+# /tmp wipe; the unit env (/etc/hydrogenbot/kalshi.env + drop-in)
+# survived the wipe, so the mover is the CODE-side config resolution
+# since that pin (config-affecting commits incl. d2b3e28d 53-series
+# TARGET_SERIES_DEFAULT and later); the pre-wipe environment cannot be
+# reproduced, so the pin follows the unit's measured restart output.
+# NOTE: /etc/.../kalshi-dry.service.d/control.conf still carries
+# DRY_REFERENCE_HASH=88141fd8d6e53c45, so the unit's startup warning
+# persists until a Tier-1/operator drop-in update (docs/OPS_CONFIG_HASH.md
+# section 7); the repo-side reference now matches the reproducible actual.
+kalshi-dry   5d9f0db24d8dbc8f    pid:hydrogenbot-kalshi-dry.service
 
 # The live poly-us dry unit's environment (its POLYMARKET_* credentials are
 # hash-neutral: config_hash() drops key/secret-bearing names).
@@ -86,7 +102,17 @@ kalshi-dry   88141fd8d6e53c45    pid:hydrogenbot-kalshi-dry.service
 # c61df7bccade233a -> a047a7a..c546ead 5d0a1fa795160086, so the attributed
 # commit is again a047a7a (2026-12-06 10:53:56). The old pin 81414270acb78495
 # was the /etc control.conf value installed 2026-12-05 02:30:54.
-poly-us-dry   67ff8f5e15a80544    pid:hydrogenbot-poly-us-dry.service
+# RE-PINNED 2026-12-16 (Orchestrator, with attribution): the unit crashed
+# 12:31:59Z (RuntimeError: Event loop is closed) and was restarted 13:05Z
+# (pid 409917) onto code 4d6f394. Root /proc read via this repo's own tool
+# confirms pid:409917 -> 31464b9c04cb1641 (ops_env_hash_repro.py
+# --from-pid). The old pin 67ff8f5e15a80544 dates to the 2026-12-05/06
+# era (pre-a047a7a chain) and predates the recovery; the crash restart is
+# the measured event that re-resolved the unit environment.
+# NOTE: /etc/.../poly-us-dry.service.d/control.conf still carries
+# DRY_REFERENCE_HASH=67ff8f5e15a80544 - same Tier-1/operator drop-in
+# update path as the kalshi-dry row above.
+poly-us-dry   31464b9c04cb1641    pid:hydrogenbot-poly-us-dry.service
 
 # The pin shipped in deploy/dropins/hydrogenbot-job-bridge.service/
 # zz-config-hash.conf, equal to the pure repo .env baseline. This is the only

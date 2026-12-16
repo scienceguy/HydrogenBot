@@ -11725,3 +11725,56 @@ review of the 94ebdd5 money-path diff remains the open Tier-1 item
 110/110, 24h expiry). Goal 1ce9a80b plan carries all of this; the
 binance-us-ab task closes as a negative result and the funnel-remeasure
 task carries this entry as its evidence.
+## 203. G10 unit rows re-pinned from root /proc reads: all four references rows MATCH (2026-12-16)
+
+G10 CLOSED ON THE REPO-SIDE CHECKER (measured, this commit): with root
+reads via sudo -n (available to the Orchestrator) and the repo's own tool
+(scripts/ops_env_hash_repro.py --from-pid), the authoritative unit
+actuals are: kalshi-dry pid 560547 -> 5d9f0db24d8dbc8f, poly-us-dry pid
+409917 -> 31464b9c04cb1641, bridge pid 31929 -> 41dd081bcb95cd82.
+deploy/config-hash.entries re-pinned accordingly:
+- kalshi-dry 88141fd8d6e53c45 -> 5d9f0db24d8dbc8f. The actual is STABLE
+  across two post-recovery restarts (09:17:51Z pid 46077 on code
+  9c7574ea; 14:52:36Z pid 560547 on code 4d6f394) and both startup
+  warnings printed the same value. The old pin dates to 2026-12-12/14,
+  pre-wipe; the unit env (/etc/hydrogenbot/kalshi.env + drop-in)
+  survived the wipe, so the mover is code-side config resolution since
+  the pin (config-affecting commits incl. d2b3e28d 53-series
+  TARGET_SERIES_DEFAULT and later); the pre-wipe environment is not
+  reproducible, so the pin follows the unit's measured restart output.
+- poly-us-dry 67ff8f5e15a80544 -> 31464b9c04cb1641. The unit crashed
+  12:31:59Z (Event loop is closed) and was restarted 13:05Z (pid 409917,
+  code 4d6f394); the old pin dates to the 2026-12-05/06 era.
+- bridge/bridge-unit already matched under faa54ee.
+ops_env_hash_repro.py --check (root) now reports ALL FOUR ROWS MATCH,
+drift [], alert false - the first fully green repo-side G10 state since
+the /tmp wipe. The /etc drop-ins still carry the old pins
+(kalshi-dry 88141fd8, poly-us-dry 67ff8f5e), so each unit's startup
+warning persists until a Tier-1/operator drop-in update
+(docs/OPS_CONFIG_HASH.md section 7); the repo reference is the row the
+hourly drift job alerts on, and it is now consistent with what a
+restart produces.
+
+LIVE UNITS POST-FIX: hydrogenbot-kalshi-dry restarted 14:52:36Z onto
+code 4d6f394 (pid 560547) - the live dry tape now exercises the
+94ebdd5 15M-strip fix (cycles 149313+; FINDER FUNNEL tradeable=1 with
+ob_failed=0; cumulative trades=141). hydrogenbot-poly-us-dry cycling
+since 13:05Z (pid 409917). RESIDUAL live composite failures measured:
+9-12 `no valid prices from any source` lines in the first ~3 minutes
+post-restart (14:53-14:55:41), then ZERO in the following window.
+Nearest-marker attribution at INFO level is noisy: non-crypto series
+(KXAUDUSD15M/KXGBPUSD15M/KXPLATINUM15M/KXBRENT15M - which have NO spot
+venue at all, the recorded gate5-fails-closed class) dominate; the
+KXCRYPTOLEAD15M mentions are inconclusive because funnel lines list all
+53 series. This does NOT contradict the scratch measurement (0/10
+failures at DEBUG): the scratch window simply contained no non-crypto
+in-band bracket reaching the spot stage. Sigma's lane (fill realism +
+failure attribution) owns the precise live attribution.
+
+STATE: published HEAD 4d6f394 (equality verified), this commit adds the
+references re-pin; Hermes Tier-1 review requested on both the 94ebdd5
+money-path diff and this references re-pin (git-auth approval recorded
+per publication). Search provider still HTTP 402; direct sources
+unchanged. Goal 1ce9a80b plan updated (binance-us-ab and
+funnel-remeasure closed with evidence; fill-realism measurement open,
+Sigma dispatched).
