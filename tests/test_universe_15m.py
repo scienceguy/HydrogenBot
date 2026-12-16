@@ -65,6 +65,18 @@ def test_risk_market_asset_buckets_every_enabled_series():
     assert not unknown, f"market_asset buckets outside _KNOWN_ASSETS: {unknown}"
 
 
+def test_risk_market_asset_uses_underlying_not_kx_prefix():
+    mismatches = {}
+    for s in config.TARGET_SERIES:
+        expected = gates.SERIES_ASSET[s]
+        if expected.endswith("YRRATE"):
+            expected = "KX"
+        actual = risk.market_asset(_market_for(s).ticker)
+        if actual != expected:
+            mismatches[s] = (expected, actual)
+    assert not mismatches, f"wrong exposure buckets: {mismatches}"
+
+
 def _market_for(series: str):
     return MarketInfo(
         ticker=f"{series}-26DEC140000-00", series=series,

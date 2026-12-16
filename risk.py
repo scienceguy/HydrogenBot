@@ -51,6 +51,8 @@ def market_asset(key: str) -> str:
     s = (key or "").upper()
     # First try to match a known asset explicitly (handles KXBTC15M, BTC-USD, etc.)
     for asset in _KNOWN_ASSETS:
+        if asset == "KX":  # reviewed: KX is the rate-series fallback; matching it here shadows every real underlying
+            continue
         if s.startswith(asset) or f"-{asset}" in s or f"_{asset}" in s:  # reviewed: M10 fix — explicit known-asset match before regex fallback
             return asset
     # Fallback to regex for unknown formats
