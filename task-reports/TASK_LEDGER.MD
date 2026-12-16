@@ -11383,3 +11383,101 @@ evt_20261216T102045_022e8c29ebcd; not applied by a Tier 2/Orchestrator
 lane. MEASURED SIDE EFFECT: identical alerts fire ~1-2min and autowake
 re-wakes lanes, producing repeated identical completion reports; the
 fix ends the storm.
+## 198. G10 bridge pin operator-blocked after recovery; Zeta re-orders the flow constraint (2026-12-16)
+
+G10 / CONFIG-HASH PARITY AFTER RECOVERY (measured): `ops_env_hash_repro.py
+--check` on the restored tree reports kalshi-dry, poly-us-dry and
+bridge-unit UNVERIFIABLE (non-dumpable /proc; the documented unblock is the
+sudo --from-pid read, a root read performed at re-verify time) and the
+bridge row in DRIFT (reference 0ae4a6ad7ae1c8c9, actual recomputed).
+ROOT CAUSE: the pure repo `.env` baseline is GITIGNORED, so the /tmp wipe
+destroyed it and the re-clone cannot restore it; the post-clone .env was a
+byte-exact copy of .env.example (4974B, placeholders - dated the recovery
+window) until this turn's restore. RECOVERY ATTEMPTS, all bounded, all
+measured with the repo's own tool (--from-env):
+(a) MODEL_MIN_EDGE_CENTS=1.5 alone (the 24-byte file the session worktree
+    preserved byte-exact; ledger L3355 records it as the baseline's floor)
+    -> 41dd081bcb95cd82
+(b) + LATENCY_REGRESSION_GATE=true (S-41(b), ledger L3322: the 12-12 line
+    that moved the fingerprint to 63a9ee565dfdc9b9)
+    -> b4226dc6c143e35b
+(c) + the 11 surviving `.env.momentum_maker` knobs (AGGRESSIVE_FILL=false,
+    NO_ONLY=false, ALLOW_NO_BUYS=true, ENTRY_WINDOW 2.0-14.8, EXIT_TAKE_
+    PROFIT_CENTS=4, EXIT_MAKER_TAKE_PROFIT=true, STALE_ORDER_MINS=0.5,
+    MAKER_MOMENTUM_ENABLED=true, KALSHI_RESTING_GUARD_ENABLED=true)
+    -> c86d17e4791b8bb2
+NONE equals 0ae4a6ad7ae1c8c9. The 12-14 re-pin (f62b34bd: baseline
+fa024d22 -> 0ae4a6ad, all four rows matching then) proves the .env that
+hashes to the pin carried content not present in any surviving artifact.
+VERDICT: the bridge pin is NOT re-matchable by inference and is therefore
+OPERATOR-BLOCKED, auditably: the operator either supplies the pre-wipe
+.env (or its capture) or takes the documented root re-pin path in
+docs/OPS_CONFIG_HASH.md section 7 (dropin install + references update +
+unit restart; "No agent installs these unprompted"). The .env on disk is
+left at the byte-exact 24-byte floor (a) - NOT the example copy - because
+the example's placeholders are not the production baseline. No dropin,
+no pin, no unit restart, no commit of deploy/config-hash.references by an
+agent. PREVENTION recorded: add .env and .env.<KALSHI_MODE> to the durable
+evidence snapshot (they are untracked, so neither git nor a re-clone
+carries them).
+
+FLOW CONSTRAINT RE-ORDERED (Greek Zeta FINAL verdict; deliverable
+scratch/zeta_band_measure_20261216.md, sha256
+3e58767a11a2a780a9a9af3f8b0e126dc14982400b432df7c35b45e3daf3e85b;
+scratch worktree at published head f387bb8, NO code changes; credentials
+by reference only, pairing proven by /portfolio/balance 200-vs-401):
+PRIMARY MEASUREMENT VALID - 15 dry cycles, fetched=32 and ob_failed=0 on
+EVERY cycle; 13 of 15 cycles carried exactly 1 in-band bracket (70-85c
+ask, liq>=5), 2 cycles zero. Composition: KXBTC15M x3, KXZEC15M x2,
+KXETH15M, KXSOL15M, KXXRP15M, KXNEAR15M, KXDOGE15M, KXPLATINUM15M,
+KXUSDCAD15M, KXCRYPTOLEAD15M-XRP - 10 of 13 SUPPORTED CRYPTO BINARIES.
+The live unit reproduced independently in the same wall-clock window
+(~1 tradeable/cycle, ob_failed=0). CORRECTIONS RECORDED: Delta's
+"supported crypto never enters the band" is NOT reproduced - BTC/ETH/SOL/
+ZEC/XRP/NEAR/DOGE all entered it; the population is time-varying (a
+0600Z window flipped to categorical CRYPTOLEAD, matching ledger 196's
+live ground truth). MEASURED BLOCKER ORDER: (1) ENTRY WINDOW first
+(CRYPTOLEAD brackets at 11-13min-left rejected `Early`), (2) spot-feed
+unavailable for 3 brackets (`composite_price: no valid prices`, the
+signals.py:1250 class), (3) GATES for the one model signal produced:
+KXZEC15M YES 70c, P=99.1%, net-positive edge, rejected by gate3
+cushion_z 0.35 < 1.80 and gate2 net_EV -0.0945 < 0.005. The famous
+`MAKER missing or invalid spot/strike` pass fired ZERO times in the DEBUG
+runs because the window gate precedes it - the blocker that named the
+last two rounds is downstream of two earlier binders. ZETA'S FLAG
+ANSWERED: the 10:38 one-line .env was THIS ORCHESTRATOR'S deliberate
+restore (candidate (a), ledger L3355's floor), not another lane's; the
+G10 breach it creates is the operator-blocked item above, and the units
+were deliberately NOT restarted (a restart would resolve the same
+one-line file and still miss the pin).
+
+NEXT MEASURED STEP (goal-aligned, dry-run only): the binding constraint
+beyond the window is the cushion/EV gates on otherwise-valid supported
+candidates - exactly the knob class the goal names (GATES_MIN_CUSHION_Z,
+MIN_EV_EDGE_PCT). The correct move is a measured before/after on the
+recorded tape in a scratch tree (config override only, no code change,
+no commit), with revert-if-unimproved, and Tier-1 review before ANY
+bound relaxation is committed (standing boundary).
+
+RUNNING-UNIT PARITY BREACH (measured, this turn, from the unit's own
+startup journal, 09:17:51): "Config hash dry reference expected
+88141fd8d6e53c45, actual 5d9f0db24d8dbc8f; dry run continues". The
+recovered kalshi-dry unit started at 09:17:50 with the re-cloned tree and
+NO .env on disk (the example copy appeared later; the 24-byte floor was
+restored 10:38), so its resolved config is code defaults + unit env and
+does NOT match the pinned dry reference. The mismatch is LOUD by design
+(fail-loud warning, dry continues), so every dry-run measurement taken
+since 09:17 carries this config caveat until the baseline is restored or
+the pins are re-taken. Consequence for goal condition (1): tape rows from
+this window are dry-run evidence, but they were produced under a
+fingerprint that is explicitly not the validated one - the parity
+condition (rule 2) is OPEN until the operator supplies the baseline or
+takes the docs section 7 re-pin. Restarting the units does NOT fix it: a
+restart would resolve the 24-byte floor .env and produce yet another
+actual, still unmatched - the fix is the baseline content, not a restart.
+
+MEMpalace blocker fleet-wide: diary writes hang on the palace write lock
+(holder PID 1850, the mempalace-mcp mining job; --direct is disallowed by
+AGENTS.md section 8). KG writes succeed. Every lane's durable record
+therefore lives in the ledger, the scratch .md deliverables and the
+logstream; the diary gap is recorded, not bypassed.
