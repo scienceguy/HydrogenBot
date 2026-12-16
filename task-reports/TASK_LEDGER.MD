@@ -12120,3 +12120,40 @@ with a placeholder win_prob would score the wrong q).
 STATE: published HEAD 4df9991; Chi's ENTRY_BAND A/B in flight (arm A);
 Eta's review pending. Both dry units active. Search provider 402
 persists. DRY-RUN only.
+## 211. Chi band A/B negative (KEEP); the 88% choke is a DIFFERENT knob - corrected dispatch (2026-12-16)
+
+CHI ENTRY_BAND A/B (deliverable scratch/chi_band_ab_20261216.md, ASCII,
+sha256 eeeb814b1b47ef5a0c99debd2e6bf9ba52706b4e9ebb414fa2682652d74b7d3c;
+15 dry cycles per arm at 4df9991, real fetches, no failed-fetch cycles):
+- Arm A (control ENTRY_BAND 70-85c) vs Arm B (treatment 60-90c):
+  fetched 495/495; passed_fetch_band 156 -> 236 (+80); liq_ge5 42 -> 64
+  (+22); price_band_yes 4 -> 9 (+5); TRADEABLE BRACKETS 15 -> 14 (flat,
+  series_dedup cap 1/series binds harder); placed 0/0; realized net P&L
+  $0.00 vs $0.00.
+- VERDICT: KEEP, DO NOT COMMIT - the revert rule fired (no P&L
+  improvement), and B neither lost money nor admitted anything: the
+  band simply does not bind the outcome. Zero signals reached placement
+  in both arms despite tradeable brackets existing; the binding
+  constraint is the signals stage, consistent with Xi's decomposition.
+
+THE HONEST CONFIG CORRECTION (recorded because it re-aims the whole
+line): ENTRY_BAND_MIN/MAX IS NOT the finder's binding price band. The
+finder's 88%-choke band is MIN_YES_PRICE_CENTS=70 / MAX_YES_PRICE_CENTS=85
+(config.py:398-399; the module comment at config.py:689 records why the
+95-99c band was superseded). So Xi's "highest-leverage lever = widen
+ENTRY_BAND" was aimed at the wrong knob name, and the A/B proved it: ENTRY_BAND
+widening cannot open the finder band. THE MEASURED 88% CHOKE HAS NOT BEEN
+ATTACKED YET.
+
+DISPATCHED (correction applied): Greek Chi re-runs the governed one-knob
+A/B on THE FINDER band - MIN_YES_PRICE_CENTS/MAX_YES_PRICE_CENTS 70-85 vs
+a symmetric 60-90, ENTRY_BAND left at default, >=15 cycles per arm, same
+metrics (funnel counts, series_dedup, admitted, fills, realized net P&L
+after ALL frictions, binding-constraint distribution), revert-if-unimproved,
+Tier-1 before any commit. This is the first measurement of the knob that
+actually kills 66 of 75 liquid brackets.
+
+S-49 landed in-repo at 406e30f/d8c7195 (ledger 210): 54 passed + 4 strict
+xfail naming three silent-mismatch defects, unfixed pending 5a(e) review.
+The q-authority candidate remains staged for Tier 1 with Eta's review in
+flight. Both dry units active. Search provider 402 persists. DRY-RUN only.
