@@ -11859,3 +11859,60 @@ next ledger entry (the lane owns it; no result is claimed here).
 STATE: published HEAD 6b0ec31; both HydrogenBot dry units active (kalshi
 cycle 149737+, poly cycling). Goal 1ce9a80b plan revision 5. Search
 provider 402 persists (blocker recorded; direct sources unchanged).
+## 206. Chi edge-gate A/B: KEEP 1.5c - the edge knob is not the constraint either (2026-12-16)
+
+CHI EDGE-GATE A/B (deliverable scratch/chi_edge_ab_20261216.md, ASCII-
+clean, sha256 2bdfd995acb241e3a30c634add4143bd8f9a82865f4f5a6bd12f33ff
+343f8bc9; scratch worktree detached at 6b0ec31; one knob via exported env
+var, parity preserved; credentials by reference; no code/commits/unit
+touches):
+- Arm A (control, MODEL_MIN_EDGE_CENTS=1.5): 15/15 valid cycles,
+  ob_failed=0 every cycle, 0 composite failures, 0 candidates reaching
+  edge eval, 0 admits, 0 fills, paper P&L +0.0% every cycle - a clean
+  zero-trade baseline.
+- Arm B (treatment, 0.5c): 17/30 valid cycles (13 VOID for composite
+  failures - the non-crypto no-venue class, excluded per the real-data
+  rule), 0 admits, 0 fills, P&L +0.0%. Supplementary arm-B run 1 (7
+  valid): 3 candidates reached edge eval, ALL negative-edge (worst
+  KXBNB NO 84c edge -6.06c against the +0.50c floor).
+- VERDICT: KEEP 1.5c, DO NOT COMMIT 0.5c. Admitted candidates 0 vs 0;
+  realized net P&L +0.0% vs +0.0% (no improvement); when candidates do
+  reach edge eval they are negative-edge under BOTH floors. Revert rule
+  satisfied without a code change (the treatment knob was never
+  committed - scratch env only).
+
+WHAT THIS MEASURES: the edge gate is not the active filter either - in
+Chi's window NO candidate survived upstream (stability check needs 2.5
+min of history, entry window, price band) to reach edge eval at all.
+Combined with Sigma's live tape (4/213 reached edge eval, all negative)
+the honest reading: candidate ARRIVAL is the scarce resource, and the
+arrivals that do occur are correctly rejected. The constraint chain has
+now been measured through every knob the goal names: window (Xi, binds
+nothing), feed (fixed), fills (satisfiable), edge floor (admits nothing
+at either 1.5c or 0.5c). The remaining unmeasured stage is the BETWEEN:
+the per-stage funnel from bracket discovery to edge eval. Xi is running
+the full decomposition (>=25 DEBUG cycles) for ledger 207.
+
+SERVE STORM ROOT CAUSE, FINAL FIX IN PROGRESS (this turn): after
+ledger 205's disable, systemd log showed the duplicate
+opencode-shared.service being STARTED again at 16:43:27/16:46:08/16:48:32
+- the watcher's common.sh pins SERVE_UNIT=opencode-shared.service, so
+its repair path restarts the duplicate BY NAME and the disable could not
+hold. The decisive fix (an autonomy-clause install decision, recorded
+with command and output): systemctl --user mask --runtime
+opencode-shared.service, which makes any start attempt fail while the
+healthy opencode.service (PID 57537) keeps serving 127.0.0.1:49374
+http=200 (holder unchanged). Runtime mask is reversible on reboot;
+the permanent follow-ups (repoint SERVE_UNIT to opencode.service, harden
+steward.py:1272's http=200 blindness) stay with Tier 1.
+
+UNVERIFIED LANE CLAIM (recorded, no action): a completed lane session
+reported a Colab GPU probe deliverable (colab/gpu_probe_server.py,
+router changes, 23 tests) that DOES NOT EXIST in this repository (no
+colab/ tree, git status clean of those files). Per the evidence rule
+the claim is treated as out-of-context and NOT consolidated; if that
+work exists in another project it is that project's lane's to publish.
+
+STATE: published HEAD 6b0ec31 + f4dddc2 (ledger 205); lane commit
+8215135 (terabox sleep recorder test fix) integrated by another lane.
+Both HydrogenBot dry units active. Search provider 402 persists.
