@@ -1,6 +1,7 @@
 """Tests for T15-10: tick_bus.py event-driven spot snapshot."""
 
 import asyncio
+import json
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -226,6 +227,75 @@ class TestTickBusGapDetection:
         assert venue_state.last_sequence_by_symbol["BTC"] == 105
         bus.stop()
 
+    def test_binance_book_ticker_forward_jump_is_not_message_loss(self):
+        bus = TickBus(symbols=["BTC"])
+        bus._running = True
+        venue_state = bus._venue_states["binance"]
+        messages = [
+            {"stream": "btcusdt@bookTicker", "data": {
+                "u": seq, "s": "BTCUSDT", "b": "50000.0", "B": "1.0",
+                "a": "50001.0", "A": "1.0"}}
+            for seq in (100, 105)
+        ]
+
+        class FakeWS:
+            def __init__(self):
+                self._messages = [json.dumps(m) for m in messages]
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return None
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                if self._messages:
+                    return self._messages.pop(0)
+                raise StopAsyncIteration
+
+        with patch("websockets.connect", return_value=FakeWS()):
+            asyncio.run(bus._binance_ws_async("wss://unused", venue_state))
+
+        assert venue_state.gaps_detected == 0
+        bus.stop()
+
+    def test_binance_aggtrade_id_gap_detects_message_loss(self):
+        bus = TickBus(symbols=["BTC"])
+        bus._running = True
+        venue_state = bus._venue_states["binance"]
+        messages = [
+            {"stream": "btcusdt@aggTrade", "data": {
+                "a": seq, "s": "BTCUSDT", "p": "50000.0", "q": "1.0"}}
+            for seq in (100, 105)
+        ]
+
+        class FakeWS:
+            def __init__(self):
+                self._messages = [json.dumps(m) for m in messages]
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return None
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                if self._messages:
+                    return self._messages.pop(0)
+                raise StopAsyncIteration
+
+        with patch("websockets.connect", return_value=FakeWS()):
+            asyncio.run(bus._binance_ws_async("wss://unused", venue_state))
+
+        assert venue_state.gaps_detected == 4
+        bus.stop()
+
     def test_coinbase_gap_detection(self):
         """Test per-symbol Coinbase sequence gap detection (L3)."""
         bus = TickBus(symbols=["BTC"])
@@ -234,6 +304,49 @@ class TestTickBusGapDetection:
         bus._check_gap(venue_state, "BTC", 201)  # No gap
         assert venue_state.gaps_detected == 0
         assert venue_state.last_sequence_by_symbol["BTC"] == 201
+        bus.stop()
+
+    def test_coinbase_connection_sequence_interleaves_products_without_gaps(self):
+        bus = TickBus(symbols=["BTC", "ETH"])
+        bus._running = True
+        venue_state = bus._venue_states["coinbase"]
+        messages = [
+            {"channel": "ticker", "sequence_num": 200, "events": [{"tickers": [{
+                "product_id": "BTC-USD", "price": "50000.0",
+                "best_bid": "49999.0", "best_ask": "50001.0"}]}]},
+            {"channel": "subscriptions", "sequence_num": 201, "events": []},
+            {"channel": "ticker", "sequence_num": 202, "events": [{"tickers": [{
+                "product_id": "BTC-USD", "price": "50001.0",
+                "best_bid": "50000.0", "best_ask": "50002.0"}]}]},
+        ]
+
+        class FakeWS:
+            def __init__(self):
+                self._messages = [json.dumps(m) for m in messages]
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return None
+
+            async def send(self, message):
+                return None
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                if self._messages:
+                    return self._messages.pop(0)
+                raise StopAsyncIteration
+
+        with patch("websockets.connect", return_value=FakeWS()):
+            asyncio.run(bus._coinbase_ws_async(
+                "wss://unused", {"type": "subscribe"}, venue_state))
+
+        assert venue_state.gaps_detected == 0
+        assert bus._latest_ticks["coinbase"]["BTC"].sequence == 202
         bus.stop()
 
 

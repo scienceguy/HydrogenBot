@@ -333,7 +333,8 @@ class TickBus:
                                 sequence=seq if isinstance(seq, int) else None,
                             )
                             await self._publish_tick(tick)
-                            self._check_gap(venue_state, sym, seq)
+                            # bookTicker's u advances on every order-book update, including
+                            # updates it does not emit; forward jumps are not WS message loss.
 
                     elif "@aggTrade" in stream:
                         # aggTrade: {'e': 'aggTrade', 'E': 123456789, 'a': 12345, 's': 'BTCUSDT', 'p': '50000.00', 'q': '1.5', 'f': 123, 'l': 456, 'T': 123456789, 'm': True, 'M': True}
@@ -348,6 +349,7 @@ class TickBus:
                                 sequence=data.get("a") if isinstance(data.get("a"), int) else None,
                             )
                             await self._publish_tick(tick)
+                            self._check_gap(venue_state, sym, data.get("a"))
 
                 except Exception:
                     continue
@@ -409,6 +411,10 @@ class TickBus:
                     break
                 try:
                     msg = json.loads(raw)
+                    seq = msg.get("sequence_num")
+                    # Coinbase sequence is per connection and advances on every
+                    # channel, so check every envelope once, not per ticker.
+                    self._check_gap(venue_state, "__connection__", seq)
                     if msg.get("channel") == "ticker":
                         for ev in msg.get("events", []):
                             for t in ev.get("tickers", []):
@@ -416,7 +422,6 @@ class TickBus:
                                 px = t.get("price")
                                 bid = t.get("best_bid")
                                 ask = t.get("best_ask")
-                                seq = t.get("sequence")  # Coinbase provides sequence
                                 if sym and px is not None:
                                     price = float(px)
                                     bid_f = float(bid) if bid is not None else None
@@ -430,7 +435,6 @@ class TickBus:
                                         sequence=seq if isinstance(seq, int) else None,
                                     )
                                     await self._publish_tick(tick)
-                                    self._check_gap(venue_state, sym, seq)
                 except Exception:
                     continue
             venue_state.connected = False
