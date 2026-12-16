@@ -12070,3 +12070,53 @@ the blocked measurement rather than treat it as an error.
 STATE: published HEAD f624a65; Xi and Epsilon lanes complete/in flight
 respectively (Epsilon S-49 tests), Chi band A/B now dispatched. Search
 provider 402 persists. DRY-RUN only.
+## 210. S-49 landed (tests-only); the q-authority candidate is staged for Tier 1 (2026-12-16)
+
+S-49 CONSOLIDATED AND COMMITTED (this commit): Epsilon's field inventory,
+11 real captured payloads and tests/test_vendor_payload_key_presence.py
+are now IN-REPO - fixtures relocated from the session scratch tree to
+tests/fixtures/s49/ (11 files), the fixture resolution pinned to the
+in-repo path (S49_FIXTURE_DIR override kept). Suite: 54 passed, 4
+xfail(strict=True) - the raw --runxfail run is 4 failed / 54 passed,
+naming every defect. The three exposed silent-mismatch defects are
+RECORDED, NOT FIXED (money-path reader changes need 5a(e) review):
+(1) Kalshi NO-side liquidity is a silent zero - the reader reads
+no_bid_size_fp/no_bid_size, which real rows do not carry, so no_liquidity
+masks to 0 whenever the orderbook fetch happens to succeed;
+(2) Polymarket event slug is a silent empty string - _slug_static reads
+eventSlug/event.slug, present on neither /v1/markets list row shape;
+(3) cap-after-sort has no deterministic tie-breaker - _ladder_stream_
+priority sorts by end time only, so tied end times make the tracked set
+input-order dependent. The nullsLast design rule is now pinned green.
+
+THE Q-AUTHORITY CANDIDATE (ledger 208's defect; STAGED, NOT COMMITTED -
+a gating change needs Tier 1): scratch worktree /tmp/opencode/
+qauthority-fix detached at 4df9991. gates.evaluate_entry gains an
+optional signal_win_prob parameter; when trader._evaluate_signal_gate
+passes the signal's win_prob, Gate 2 scores THAT q (metrics
+q_source=signal) - the same probability that produced the admission
+edge - instead of re-deriving q=Phi(cushion_z); the gate-4 momentum
+boost is skipped in that mode (the signal's q already carries it, so no
+double count). With the parameter absent the path is byte-identical
+(q_source=cushion_z). Measured effect on the recorded XRP case: Gate-2
+EV now agrees in sign with the signal edge (+8.77c on q=0.8677 at 78c)
+while gate3's independent cushion_z 0.52 < 1.80 block remains - so the
+defect is fixed and the remaining constraint is measured honestly rather
+than papered over. Evidence: tests/test_gates.py 91 passed (88 baseline
+in main at 4df9991 + 3 new TestSingleProbabilityAuthority tests pinning
+sign, q_source and no-double-boost); broader focused set (gates +
+ev_gate_roi_compare + gate_flake_classify + paper_trades) 114 passed;
+the four source gates clean on the staged diff; staged diff sha256
+803005bde98849f98d95f26faee1b2b1745b480e073d23877cc27e6b43d3843e
+(3 files, +90/-2). PROCESS FACT recorded: scripts/verify_source.py,
+verify_compiles.py, verify_undefined.py and verify_operators.py are
+UNTRACKED in this repo (present only in the main working tree, like
+.env), so a fresh worktree cannot run the four gates until they are
+copied in - done for this candidate, and a runbook note is owed.
+Greek Eta dispatched for the required different-identity review of the
+seam (the win_prob site inventory is the key axis: a TradeSignal built
+with a placeholder win_prob would score the wrong q).
+
+STATE: published HEAD 4df9991; Chi's ENTRY_BAND A/B in flight (arm A);
+Eta's review pending. Both dry units active. Search provider 402
+persists. DRY-RUN only.
