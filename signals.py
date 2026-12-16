@@ -1118,6 +1118,8 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                 pass  # momentum boost disabled by kill switch
             else:
                 asset = series[2:] if series.startswith("KX") else series
+                if asset.endswith("15M"):  # reviewed: mirrors sibling branches; venues reject *15M*USDT symbols, so the strip is what makes composite spot resolve
+                    asset = asset[:-3]
                 mom = gates.momentum_signal(asset)
                 if mom is not None:
                     trade_prob = _apply_momentum_boost(trade_prob, mom, bullish)

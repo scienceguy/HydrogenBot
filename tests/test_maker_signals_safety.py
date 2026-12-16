@@ -207,3 +207,21 @@ def test_signal_timing_outside_window_fails_closed(monkeypatch, minutes_in):
         "TAKER_FAVOURITE", 45.0, win_prob=0.99)
     assert not result.is_trade
     assert ("Early" if minutes_in < 0 else "Late") in result.reason
+
+
+def test_maker_branch_strips_15m_suffix_before_momentum(monkeypatch):
+    # Regression (ledger 201): the maker branch of _evaluate_taker_favourite
+    # passed the raw KX...15M series name to gates.momentum_signal, so every
+    # venue was queried as BTC15MUSDT and the composite spot feed returned
+    # "no valid prices from any source" (Epsilon verdict (c), config/wiring).
+    _maker_mode(monkeypatch)
+    monkeypatch.setattr(config, "GATES_MOMENTUM_ENABLED", True)
+    captured = {}
+
+    def fake_momentum(asset):
+        captured["asset"] = asset
+        return None
+
+    monkeypatch.setattr(gates, "momentum_signal", fake_momentum)
+    _evaluate(monkeypatch, _book(), 90000.0)
+    assert captured.get("asset") == "BTC"
