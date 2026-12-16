@@ -11194,3 +11194,65 @@ coordination and group-chat sweeps, zero pending replies, goal plan/storage
 update, and MemPalace artifact art_20261216T072940_c8b19a658799. HEAD 04424385
 was dirty only with docs/RESEARCH_ROUNDS.md at time of sweep; local/remote
 main remain equal at 1efc63e1 for the tracked code.
+## 195. Delta verdict, PolyUS silent-refusal finding, ops recovery (2026-12-16)
+
+OPS EVENT (critical, recorded first): a host restart WIPED
+/tmp/opencode/HydrogenBot (the live tree on this host is not durable):
+both dry units crash-looped with status=203 from the missing ExecStart
+path (/tmp/opencode/HydrogenBot/.venv/bin/python .../trader.py --dry).
+RECOVERY, evidence: re-clone from
+https://github.com/scienceguy/HydrogenBot.git into the exact original
+path /tmp/opencode/HydrogenBot; git rev-parse HEAD =
+9c7574eaa0a3f4520603db32161e80021b17963e = published origin/main head
+(9c7574ea, ledger 194 commit), tree clean; /var/lib/hydrogenbot DBs
+(kalshi_local_dry, poly_us_local_dry, shared_exposure, control)
+intact; fresh .venv built (Python 3.12.3) with requirements.txt plus the
+documented local-source MemPalace install; import check
+config/trader/signals/gates/market_finder = IMPORTS_OK; dry units then
+restarted and resume cycling. Only uncommitted work lost was the
+previously recorded docs/RESEARCH_ROUNDS.md modification. LESSON
+RECORDED: /tmp/opencode is NOT durable across host restarts; durable
+scratch belongs in the session worktree; restore is a re-clone at the
+published head, verified by HEAD equality, never a rebuild from memory.
+
+DELTA VERDICT (Greek Delta, deliverable
+delta_dry_flow_20261216.md, n=11 cycles over 2.5h): 352 fetched ->
+248 in fetch band -> 103 books -> 81 liq>=5 -> 11 in the 70-85c price
+band -> 11 tradeable brackets, one per cycle after series dedup, and
+ALL 11 were UNSUPPORTED series (KXBRENT15M, KXNATGAS15M x3,
+KX30YRRATE15M, KXCRYPTOLEAD15M-XRP/SOL x3) that die at
+signals.py:1198 'MAKER missing or invalid spot/strike' because no spot
+feed exists for them. Major crypto (BTC/ETH/SOL/XRP) has the liquidity
+but never enters the 70-85c band inside the 6-11min entry window under
+current volatility; a synthetic BTC 72c ask produced an underdog signal
+with confidence 0.40 < MIN_CONFIDENCE. VERDICT: n=0 actionable signals
+from supported assets; the 484-bracket figure of 2026-12-16 is CORRECTED
+- the finder reports 1 tradeable bracket per cycle, not 484. Dominant
+blocker ordering confirmed: (2) no model q / spot missing for the only
+in-band population.
+
+POLYUS FINDING (measured this turn, 30min window): 1-5 unheld 92-99c
+brackets per cycle, yet ZERO paper orders; visible refusals are 18 x A3
+unreadable book (one-sided books, class=unquoted) plus 1 x no
+executable depth - the remaining bracket attempts die SILENTLY (window
+budget, sizing < $0.90, qty < 1, A5 exposure caps at debug level), so
+the funnel past the bracket count is unobservable; paper cash was
+$35.02 (not binding); the unit DB shows 1 lifetime trade (2026-12-09).
+The silent refusals are a funnel-observability defect candidate, not a
+flow lever.
+
+EXTERNAL EVIDENCE (end-of-turn routine): the websearch provider
+returned HTTP 402 on this host and the firecrawl_search failover also
+returned 402 (provider-side billing exhaustion, recorded as a blocker,
+not skipped). Direct authoritative-source fetches instead: Kalshi
+series API for KXBTC15M (fee_type=quadratic, fee_multiplier=1,
+taker-only, settlement = 60-second CF Benchmarks RTI average) and the
+Kalshi crypto help page - both confirm the fee/settlement model is
+UNCHANGED (no repo change warranted; flip condition: a series record
+showing fee_type quadratic_with_maker_fees or a multiplier above 1).
+
+NEXT: Greek Epsilon dispatched (sessionID ses_d81dbe34affe9PmS5uMlkBCPZv)
+on a fresh detached worktree /tmp/opencode/epsilon-series-filter at
+9c7574ea for Delta's next test: scratch-only SERIES_ASSET hard filter in
+market_finder.py, >=8 scratch dry cycles with fully scratch state, then
+revert and report. Negative result is a complete deliverable.
