@@ -110,6 +110,30 @@ cd /tmp/opencode/HydrogenBot
 .venv/bin/python trader.py --once --dry                 # one cycle; takes the lock
 .venv/bin/python scripts/rsi_loop.py --dry-run --max-rounds 1
 sudo -n systemctl restart hydrogenbot-kalshi-dry.service   # documented restart path
+
+SCRATCH DRY-RUN RECIPE (measured 2026-12-16; a scratch cycle outside the
+units needs credentials the units get from their env - reuse the REFERENCES,
+never forge or monkeypatch key material, real or fake; a run whose fetches
+fail is a VOID measurement, never a negative result):
+
+```bash
+# 1. detached worktree at the published head, no code changes for a measurement
+git -C /tmp/opencode/HydrogenBot worktree add --detach /tmp/opencode/<lane>-scratch origin/main
+# 2. fully scratch state - every state path under the worktree; the lock
+#    resolves to <scratch>/.lock_kalshi so it cannot collide with the units
+mkdir -p /tmp/opencode/<lane>-scratch/scratch
+cd /tmp/opencode/<lane>-scratch
+KALSHI_MODE=momentum_maker DRY_RUN=true KALSHI_CONFIRM_LIVE=false \
+  $(sudo -n grep -E '^(KALSHI_KEY_ID|KALSHI_KEY_FILE|BW_DIR)=' /etc/hydrogenbot/kalshi.env) \
+  SUPERBOT_DATA_DIR=$PWD/scratch SUPERBOT_LOCAL_DB_PATH=$PWD/scratch/kalshi_local_dry.db \
+  DRY_LOG_FILE=$PWD/scratch/bot_dry.log GATES_LOG_FILE=$PWD/scratch/gates_log.jsonl \
+  PAPER_STATE_FILE=$PWD/scratch/paper_state.json \
+  /tmp/opencode/HydrogenBot/.venv/bin/python trader.py --once --dry
+# 3. before and after each scratch run, confirm the live unit still cycles:
+sudo -n journalctl -u hydrogenbot-kalshi-dry.service --since '-2m' --no-pager | tail -3
+```
+The env file carries references only (KALSHI_KEY_ID, KALSHI_KEY_FILE, BW_DIR;
+verified 2026-12-16: no inline secrets). Never print their values.
 systemctl --user restart hydrogenbot-watcher.service
 ```
 
