@@ -11315,3 +11315,71 @@ MEMpalace blocker: diary writes remain blocked by the long-running
 palace holder (PID 1850, /opt/superbot mempalace MCP server); KG writes
 still succeed; retry continues each turn and the block is recorded here
 rather than silently dropped.
+## 197. Mu archive verdict (operator backtest-data request) + serve alert root cause (2026-12-16)
+
+OPERATOR REQUEST ANSWERED (Greek Mu, deliverable
+scratch/mu_pmxt_archive_20261216.md in the durable session worktree;
+fleet event evt_20261216T101000_503a842bc278): evaluate
+https://archive.pmxt.dev/Polymarket for backtesting. VERDICT: NO CHANGE
+WARRANTED. Measured: archive.pmxt.dev (65.109.107.152) unreachable from
+this host (curl exit 28 timeout on /Polymarket and /, plus the
+Orchestrator's curl http=000 after 25s); r2v2.pmxt.dev/polymarket_orderbook
+returns HTTP 403. Mirror found: SamuelTinnerholm/pmxt-data-archive on
+Hugging Face (dup of phobia76/pmxt-l2-dump), MIT, parquet, ~25.1B rows,
+columns timestamp_received/timestamp_created_at/market_id (66-char hex)/
+update_type=book_snapshot/data(JSON with token_id, side, best_bid/ask,
+bids, asks) - that is GLOBAL POLYMARKET L2, NOT Kalshi and NOT
+Polymarket US. Fit per repo file: backtest_engine.py/backtest.py expect
+Kalshi-15M minute-quote bars (KX*15M semantics); honest_fill_simulator.py
+rejects PMXT rows outright (ticker regex ^KX[A-Z0-9]+15M-...); common_hf_loader
+expects the Kalshi fair_value_log/quote_history schema; fees.py is the
+Kalshi quadratic cent grid - applying it to USDC CTF markets would corrupt
+P&L. FLIP CONDITION for integration (all three): (i) scope formally
+expanded to Global Polymarket CTF, (ii) a market_id -> quote_history
+converter exists, (iii) streaming/row-filtered download so the multi-TB
+set is never pulled whole. Nothing downloaded, no code touched.
+
+SERVE ALERT ROOT CAUSE (Greek Mu, read-only verification): the
+opencode serve is UP - opencode.service active/running since
+2026-12-16T09:24:45Z (PID 57537), GET / /health /app all 200, /api 401
+(auth, expected). The watcher's unit-activating-http-200 alert keys on
+opencode-shared.service, a DUPLICATE unit declaring the same port
+49374; it can never bind (opencode.service owns it), so it
+restart-loops (activating/auto-restart, NRestarts=13+,
+StartLimitIntervalSec=0). A stale drop-in comment asserts the duplicate
+is canonical - empirically it is not. No outage; no restart performed
+by the Orchestrator (this session and both lanes run through the live
+serve). OPEN, handed to Tier 1/operator with the exact remedy Mu
+proposed: disable+mask opencode-shared.service (or the inverse if the
+operator truly wants the shared unit canonical - the choice is disputed
+by the stale drop-in). MEASURED SIDE EFFECT: the alert fires ~1/min
+and autowake re-wakes lanes on it, producing repeated identical lane
+completion reports and resource burn; this persists until the duplicate
+unit is masked or the watcher matcher ignores it.
+
+DIARY BLOCKER: palace diary writes remain blocked by the long-running
+holder (PID 1850, /opt/superbot mempalace MCP server) - 5+ retries this
+turn recorded; KG writes succeed, so durable facts are stored.
+
+COUNTERMAND ENFORCED (pending-message handling, same correlation id
+steward_20261216_1018): Mu's task.update evt_20261216T101925_744a4106e0f0
+countermanded the watcher's restart request addressed to THIS
+orchestrator. EXACT ROOT CAUSE (Mu, in-repo, verified): common.sh:4
+SERVE_UNIT defaults to opencode-shared.service, the DUPLICATE that can
+never bind 127.0.0.1:49374, so watcher.sh:25/62 always read
+unit=activating; steward.py:1272's classifier (unhealthy = unit !=
+active or http != 200) IGNORES the http=200 that watcher.sh:28 already
+treats as healthy - that omission is the bug; and restart-serve.sh
+step 2's pkill -9 -f "$HOME/.opencode/bin/opencode serve" would SIGKILL
+the healthy opencode.service (PID 57537) and drop the session API.
+ORCHESTRATOR DECISION, recorded and enforced as a standing rule: do NOT
+run restart-serve.sh while http == 200; stance changes only on a NEW
+signal (http != 200, PID change, or an actual restart fired). Reply
+evt_20261216T102313_93055dbdcb92 and ack
+evt_20261216T102346_84234a052148 sent to mu. The remedy (disable+mask
+opencode-shared.service or repoint SERVE_UNIT, and steward.py:1272
+hardening) is handed to Tier 1 (hermes) by Mu's escalation
+evt_20261216T102045_022e8c29ebcd; not applied by a Tier 2/Orchestrator
+lane. MEASURED SIDE EFFECT: identical alerts fire ~1-2min and autowake
+re-wakes lanes, producing repeated identical completion reports; the
+fix ends the storm.
