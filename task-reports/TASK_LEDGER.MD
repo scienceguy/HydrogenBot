@@ -11824,3 +11824,38 @@ STATE: published HEAD 43405ff (G10 all-rows-match, drift [],
 remote/local equality verified). Goal 1ce9a80b plan: fill-realism task
 closed with this evidence; edge-gate-ab open. Search provider 402
 persists; direct sources unchanged.
+## 205. Serve duplicate retired: the watcher storm root cause is fixed (2026-12-16)
+
+SERVE FALSE-POSITIVE LOOP CLOSED (Orchestrator install decision per the
+autonomy clause 2026-12-07T20:35Z - unit enable/disable on this host,
+recorded with command and output): the duplicate opencode-shared.service
+(alias opencode-serve.service), which Greek Zeta diagnosed read-only as a
+port-49374 clean-exit restart loop (binance/git evidence: ExecMainStatus=0
+with Restart=always, colliding with the real server), was DISABLED AND
+STOPPED:
+  systemctl --user disable --now opencode-shared.service
+  -> Removed default.target.wants/opencode-shared.service;
+     Removed /home/ubuntu/.config/systemd/user/opencode-serve.service
+  -> ActiveState=inactive (NRestarts frozen at 89), MainPID=0
+The real server opencode.service (PID 57537) was untouched and remains
+active serving http://200 on 127.0.0.1:49374 (verified immediately after;
+the port holder is unchanged: ss -ltnp shows pid 57537 fd 10). The
+hazardous watcher remedy (restart-serve.sh, which would have pkill -9'd
+the healthy PID 57537) was correctly countermanded all session and the
+duplicate - the actual root cause - is now removed, so the unit-actioning
+false-positive alerts have no source left. The watcher classifier
+(steward.py:1272 ignoring http=200) remains a hardening item for Tier 1
+but is no longer exercised by a flapping unit.
+
+CHI EDGE-GATE A/B (in flight at this commit, preliminary reported by the
+lane): arm A (control MODEL_MIN_EDGE_CENTS=1.5) COMPLETE - 15 cycles,
+RC=0, ob_failed=0 every cycle, 0 composite failures, 0 candidates
+reaching edge eval, 0 fills, paper PnL +0.0% every cycle (a clean
+zero-trade baseline - rarer than the live tape, consistent with
+time-varying candidate arrival). Arm B (0.5c) running. The deliverable
+lands at scratch/chi_edge_ab_20261216.md; the verdict follows in the
+next ledger entry (the lane owns it; no result is claimed here).
+
+STATE: published HEAD 6b0ec31; both HydrogenBot dry units active (kalshi
+cycle 149737+, poly cycling). Goal 1ce9a80b plan revision 5. Search
+provider 402 persists (blocker recorded; direct sources unchanged).
