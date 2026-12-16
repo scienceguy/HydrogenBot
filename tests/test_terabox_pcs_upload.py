@@ -297,7 +297,19 @@ def test_retry_transient_only(mod, monkeypatch, tmp_path):
     tr.superfile2_raises = 1
     _install(mod, monkeypatch, tr)
     slept = []
-    monkeypatch.setattr(mod.time, "sleep", lambda s: slept.append(s))
+    # Record ONLY this module's own backoff sleeps: `import time` makes
+    # mod.time the shared time module, so a bare setattr(mod.time, ...)
+    # patches global time.sleep and any foreign sleep that fires during
+    # this test window (leaked rate-limit buckets under full-suite load)
+    # lands in `slept` and breaks the exact-list assertion. The frame
+    # check keeps the assertion strict while immune to foreign sleepers.
+    script_name = str(SCRIPT)
+    def _own_sleep(s):
+        import sys as _sys
+        frame = _sys._getframe(1)
+        if frame is not None and frame.f_code.co_filename == script_name:
+            slept.append(s)
+    monkeypatch.setattr(mod.time, "sleep", _own_sleep)
     local = _write(tmp_path / "blip.jsonl", os.urandom(128))
     res = mod.upload_file(local, "l2_data/kalshi/X/blip.jsonl")
     assert res["chunks"] == 1
