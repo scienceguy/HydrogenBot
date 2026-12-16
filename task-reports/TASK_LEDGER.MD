@@ -11536,3 +11536,65 @@ firecrawl); authoritative direct fetches remain the evidence path.
 MemPalace: KG writes healthy (all durable facts filed via kg-add); diary
 writes blocked fleet-wide by the palace write lock - recorded, not
 bypassed (--direct disallowed per AGENTS.md section 8).
+## 200. Spot-feed upstream sweep refutes the geo-block hypothesis; Binance.US WS verified live (2026-12-16)
+
+SPOT-FEED ROOT CAUSE, PARTIALLY MEASURED (Orchestrator, this turn; Epsilon's
+full DEBUG-lane analysis is in flight and its verdict supersedes this partial
+finding on the parse/WS side): per-cycle failures surfaced as
+`composite_price: no valid prices from any source` (binance_feed.py:499) are
+NOT a host network block. Measured from this host, this turn, curl status
+codes: data-api.binance.vision 200, okx 200, gateio 200,
+api.exchange.coinbase.com 200, api.kraken.com 200, api.binance.us 200;
+across ZEC/DOGE/SOL/ETH all four Reuters-style fallback endpoints return
+200 (16/16 combos). api.binance.com (the OLD default source) returns 451
+from this host - but binance_feed.py:48-60 documents and code path already
+defaults to the geo-free .vision mirror, so the 451 is a red herring. What
+remains for the failing cycles is therefore WS-side or payload-side: the
+_fallback_sources/kraken/okx/gateio/coinbase/redstone parse lambdas, the
+WS_SPOT_STALE_SECONDS=1.0 freshness gate, or per-call deadline exhaustion
+under DEBUG load. Epsilon's per-cycle attribution decides between them.
+
+OPERATOR DIRECTIVE INCORPORATED ("use Binance.us WS"): verified THIS host
+can serve the Binance.US feed - GET /api/v3/ping 200 and a live WS connection
+to wss://stream.binance.us:9443/ws/btcusdt@trade delivered price 44243.41
+in 0.9s (repo .venv websockets). The code already exposes the opt-in
+(BINANCE_USE_US=1, BINANCE_REST_URL / BINANCE_WS_URL overrides,
+binance_feed.py:48-60), so the measured candidate is a scratch A/B:
+BINANCE_USE_US=1 vs the .vision default on admitted-signal counts and
+composite failures per cycle. Dispatched to Greek Zeta (implementation
+hand) since Epsilon holds the log-diagnosis lane: Zeta runs the config-
+override A/B in a detached scratch worktree (no code change, no commit,
+dry-run only, revert-if-unimproved); any COMMITTED change is money-path
+signals.py-adjacent and needs Tier-1 review plus exact-diff approval first.
+
+GOAL-OBJECTIVE UPDATE BLOCKED BY HARNESS (operator directive 2026-12-16 to
+expand the end-of-turn routine with "diagnose and fix 2 errors / tool-calling
+loops" and "concrete progress toward 100% live readiness"): update_goal_
+objective was rejected with "editing a planned goal requires an explicit
+/goal edit <objective> command". The expanded routine text is PRESERVED
+VERBATIM in this ledger entry and in the session record; the objective
+itself is updated the moment the operator issues /goal edit
+<objective> (or the goal is replaced via the goal tools). Goal update
+means planRevision 5 -> 6 with these findings recorded as decisions, not a
+silent objective drift.
+
+ERRORS/LOOPS DIAGNOSED THIS TURN (routine clause b): (1) mp-write.py
+`logstream-tail` usage error (the wrapper only offers diary/kg-add/add-
+drawer) - FIXED by switching to the mempalace CLI (`mempalace logstream
+list --stream project/hydrogenbot --room coordination`, verified: now
+lists group-chat events). (2) Two lanes' "A Timeout Occurred" alerts (Xi,
+Epsilon) - DIAGNOSED as harness timeouts of bounded background shells,
+not dead work: kill-scan shows no runaway processes, Xi's deliverable was
+already complete and integrated (ledger 199), and Epsilon's session was
+verified ALIVE by a follow-up that was accepted (so the liveness rule
+holds and the lane is not declared failed). (3) The Binance 451 geo-block
+hypothesis recorded last turn was REFUTED above and is corrected in this
+entry - a wrong-cause loop avoided.
+
+LIVE-READINESS CONCRETE PROGRESS: ledger 199/200 published (9d7f7e8 and
+this entry), Xi's negative result closes the entry-window question, the
+spot-feed rollout has a measured, ranked candidate order (upstream sweep
+done, Binance.US verified, A/B dispatched), and the serve collision root
+cause is with Tier 1. G10 remains the only measured operator-block on
+dry/live parity; the live-only checklist boxes remain operator-gated by
+design (rule 2).
