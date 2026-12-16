@@ -11778,3 +11778,49 @@ per publication). Search provider still HTTP 402; direct sources
 unchanged. Goal 1ce9a80b plan updated (binance-us-ab and
 funnel-remeasure closed with evidence; fill-realism measurement open,
 Sigma dispatched).
+## 204. Sigma verdict: fill machinery sound, binding constraint is the edge gate (2026-12-16)
+
+SIGMA FILL-REALISM MEASUREMENT (deliverable
+scratch/sigma_fill_realism_20261216.md, 119 lines, lane verified; live
+unit confirmed active PID 560547 on fdaa7df - 94ebdd5/4d6f394 are
+ancestors): 47.5-minute window 14:52:36-15:40:02Z, 213 cycles, orderbook
+fetch failures 0. Verdict (b) PRICING PROBLEM: the maker fill criterion
+(trader.py:1400-1427 _dry_run_fill_count: fill when ask <= entry AND
+depth > 0, called via trader.py:1361 _reconcile_dry_maker_fills, real
+trade-through only) is SATISFIABLE by live books - measured crossings
+KXDOGE NO ask 80 <= 82 depth 112, KXBTC NO ask 71 <= 71 depth 8177,
+KXGBPUSD YES ask 81 <= 81 depth 381. So the fill machinery is sound and
+the book does cross resting prices within entry windows. What never
+happens is ADMISSION: 4 maker candidates reached edge eval and ALL were
+rejected negative-edge at signals.py:1319-1330 - KXSOL NO 82c P=77.9%
+edge -4.55c, KXSOL NO 81c P=77.5% edge -4.03c, KXZEC YES 81c P=81.7%
+edge +0.15c (below the +1.50c MODEL_MIN_EDGE_CENTS floor), KXDOGE NO
+82c P=75.5% edge -6.97c. Zero admitted signals -> zero resting orders
+-> zero fills -> paper pnl_pct -2.0% static, trades=141 cumulative.
+Sigma also counted 41 composite no-valid failures in the live window
+(but on FX/synthetic pairs with no venue - the gate5-fails-closed class,
+NOT the crypto path; consistent with ledger 203's residual attribution).
+
+CONSTRAINT ORDER NOW MEASURED END TO END (all on the recorded tape):
+entry window binds nothing (Xi, 0/15 rejections) -> composite spot feed
+fixed (94ebdd5, 0/10 scratch failures) -> candidates DO reach the model
+and the fill criterion IS satisfiable (Sigma) -> the EDGE GATE rejects
+every measured candidate. The one structurally interesting case is the
+KXZEC-style positive-but-sub-floor candidate (+0.15c vs the +1.50c
+floor): the goal names MODEL_MIN_EDGE_CENTS / MIN_EV_EDGE_PCT as
+dry-run measurement knobs, so the next measured step is a one-knob A/B.
+
+DISPATCHED: Greek Chi runs the edge-gate A/B in scratch (control
+MODEL_MIN_EDGE_CENTS=1.5 vs treatment 0.5, >=12 dry cycles per arm,
+per-candidate edge values, admitted-signal counts, paper fills, realized
+net P&L after ALL frictions on the executed cent-grid fee model).
+AGENTS.md 11b governs it: parity preserved (one code path, the knob
+exists in the live path), measured before/after, REVERT-IF-UNIMPROVED,
+Tier-1 review before ANY committed bound change. If the 0.5c arm admits
+candidates that lose after fees, that is the measured proof the 1.5c
+floor is correct - a negative result is a complete deliverable.
+
+STATE: published HEAD 43405ff (G10 all-rows-match, drift [],
+remote/local equality verified). Goal 1ce9a80b plan: fill-realism task
+closed with this evidence; edge-gate-ab open. Search provider 402
+persists; direct sources unchanged.
