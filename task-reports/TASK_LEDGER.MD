@@ -11041,3 +11041,61 @@ Status event to Hermes: `evt_20261216T043415_e75173bb41e1`.
 Publication/remote equality after ledger 190: remote and local both
 `18ed849089f38743fcd1e32b1ecf9018df1266f8`; git-auth approval
 `git-auth.18ed849089f38743fcd1e32b1ecf9018df1266f8` valid.
+## 191. Flow measurement after tick-bus reload: admitted brackets high, executable signals zero, P&L zero (2026-12-16)
+
+MEASURED, negative-result deliverable. Window: the restarted Kalshi/PolyUS
+units from `2026-12-16 02:17:06Z` through `2026-12-16 04:46:56Z` (149.833
+minutes). No config value, risk cap, sizing bound, entry window, safety gate,
+or code path was changed in this measurement.
+
+KALSHI MEASUREMENT:
+- finder cycles = 589
+- admitted in-band bracket count = 484 (`tradeable` sum), 82.17% of cycles
+- admitted bracket rate = 193.815 brackets/hour
+- `No actionable trade signals` cycles = 501
+- `PAPER BUY`/`ORDER PLACED` lines = 0
+- ledger rows since restart = 0
+- `scripts/pnl_curve.py /var/lib/hydrogenbot/kalshi_local_dry.db --since
+  "2026-12-16 02:17"` printed `no ledger rows`
+- measured net P&L = 0.0000; measured max drawdown is undefined because there
+  are zero settled outcomes, not estimated.
+
+CURRENT ADMISSION SIGNATURE: the recurring in-band bracket is `KXCRYPTOLEAD15M`
+`MAIN_NO` 148 occurrences, 0 `MAIN_YES`. The live example at 04:46:29Z was
+NO ask=80c mid=80c bid=79c. These are ranking/categorical `custom_strike`
+markets that the structural guard in `gates.py` denies before any binary GBM
+path because the Coin Race payout is a partition, not a binary contract.
+Therefore high admitted-bracket count does not convert to executable signals;
+the zero-signal state is the measured and intended guard behavior, not a new
+finder defect.
+
+POLYUS MEASUREMENT (same window):
+- `tools/s12_rejection_funnel.py /tmp/opencode/poly_last6_20260716.log --json`
+  returned `rows_in_cycles=102`, `admitted_brackets=129`, `orders_recorded=0`,
+  `rejected_in_total=36`.
+- rejection class `book_unreadable_maker`: n=36, split `no_recent_read=20` and
+  `read_200=16`. The `read_200` split proves the venue read succeeded and still
+  produced no executable maker price; that is a venue/book condition, not an
+  invented fill.
+
+VERDICT: no change warranted from this measurement. Binding constraint remains
+signal admissibility, not candidate discovery, depth, or the spot feed. A new
+within-window ranking model or a measured flow source outside the
+currently-denied ranking population is required before any promoted
+knob change; modifying thresholds now would manufacture signals from a
+structurally inapplicable market class. The negative/no-trade result is
+recorded as a complete deliverable without any P&L claim.
+
+SEARCHES (thirty-fourth turn; Firecrawl 402 -> Tavily plan-usage-limit ->
+Parallel Web Search sequential served): (1) categorical/winner-take-all markets
+are probability partitions and one share of every outcome can pay less than
+cost; this corroborates the KXCRYPTOLEAD15M guard. (2) Polymarket one-sided
+books are the venue's common structural state; matches the `read_200` A3
+class. (3) a generic admissions-funnel query returned irrelevant CRM material
+and is recorded as not useful. (4) Joris Viaud ICAIF '26 Catch Alpha work shows
+evaluation must be tested before claims; this supports reporting a zero-trade
+result rather than manufacturing trades.
+
+Artifact: `art_20261216T045301_ba4875755332`
+(sha256 `482ac2198ec7a694059195f6ec24c3cd1e67784df087c59dc1d0f4c12d5bf3d7`),
+stored at `/tmp/opencode/turn_20260716_flow_searches.md`.
