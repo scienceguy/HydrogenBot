@@ -11962,3 +11962,62 @@ STATE: published HEAD 6adfc09 (ledger 206, equality verified). Search
 provider 402 persists (blocker recorded; direct systemd journal evidence
 used). Xi (full per-stage funnel decomposition) and Mu (edge-class
 sizing) lanes in flight. Both HydrogenBot dry units active.
+## 208. Mu's tape measurement: the pool exists (1/hr); two probability authorities disagree by 16.8pp (2026-12-16)
+
+MU EDGE-DISTRIBUTION MEASUREMENT (deliverable
+scratch/mu_edge_distribution_20261216.md, 208 lines, ASCII-clean, sha256
+92f8543d27a2584c24cb4e20da3e4da224cef980d1be94810015443c63f65733;
+read-only journal + retained-log rotation analysis, 61.8h of tape
+2026-12-14 03:52Z -> 2026-12-16 17:40Z):
+- 131 MAKER edge evals; Edge >= +1.50c (the admitting class): 64 ->
+  1.04/hour overall, 2.15/hour post-fix (13 evals / 6 qualified in the
+  2.80h post-fix window). Edge >= 0: 78. Maker fee 0.00c on all 131
+  (fee does not bind). TAKER evals: 0. trades=141 constant across the
+  whole 61.8h.
+- SO THE EDGE GATE IS NOT THE CONSTRAINT (ledger 206's Chi A/B said the
+  same from the other side): the qualified class is rare-but-nonzero.
+- THE REAL FUNNEL: 131 evals -> 64 edge-qualified (SIGNAL) -> 11 reach
+  gates.py -> 0 pass -> 0 fills. All 11 gate evals blocked; every one on
+  gate3 cushion_z < 1.80 AND gate2 net_EV < min.
+- 53 of the 64 qualified signals never reach a GATE line: a pre-gate
+  actionable/sizing/window filter takes them (e.g. the 05:22:50 Dec-14
+  KXXRP signal at 0.2200x@74c=$0.17 followed by "No actionable trade
+  signals this cycle"). Exact stage attribution of that 53 is Xi's
+  in-flight funnel decomposition.
+
+THE DEFECT THIS MEASUREMENT EXPOSES (Orchestrator verified in code this
+turn, exact numbers): on the same bracket at the same price the two
+modules score OPPOSITE signs. Measured line (17:25:04/17:25:10,
+KXXRP15M-26DEC161230-30 yes @78c): signals.py
+`edge_cents(trade_prob, maker_price_c, fee_cents) = +8.77c NET-POSITIVE`
+(implies trade_prob = (8.77+78)/100 = 0.8677) while gates.py gate2
+`net_EV = -0.0800` with the log's own `(q 0.700 vs break-even 0.780)`
+(implies q = 0.700). Verified mechanism: gates' q is
+`normal_cdf(cushion_z(...))` = Phi(0.52) = 0.6985 (the gate3 line logs
+cushion_z 0.52), a COMPLETELY DIFFERENT probability model from
+signals' `model_probability_from_market` (+ momentum boost
+GATES_MOMENTUM_BOOST_Q=0.005 - only 0.5pp, NOT the cause). Divergence
+= 0.1677 (16.8pp) on the same candidate. This is not a threshold
+quarrel; it is two probability authorities inside one pipeline, and the
+admitting authority (gates) is the more conservative model on this
+sample. Independently, gate3's cushion_z 0.52 < 1.80 blocks the same
+candidate regardless of which q wins.
+
+WHAT IS NOT CLAIMED: with zero fills there are no realized outcomes, so
+NEITHER model is proven right (Mu's calibration hint: mean P(win) -
+entry = +2.31pt signed / 4.62pt absolute - model mildly optimistic,
+consistent with model-vs-market disagreement at these prices). Any
+change to which probability governs admission is a gating change and
+goes to Tier 1 (Hermes) with the options, not to a lane: (a) single
+authority - pass the signal's win_prob into gates.evaluate_entry so
+Gate-2 scores the same q that produced the edge; (b) single authority
+the other way - drop signals' model prob and score the edge on
+Phi(cushion_z); (c) recalibration study from settled windows when any
+exist. Plus the cushion_z floor measurement now stands on its own: with
+q aligned, cushion_z 0.52 < 1.80 is the last measured blocker, and its
+before/after is a legitimate dry-run knob (GATES_MIN_CUSHION_Z) under
+AGENTS.md 11b.
+
+STATE: published HEAD a6e1f81; Xi's 25-cycle funnel decomposition and
+Epsilon's S-49 contract tests in flight. Search provider 402 persists.
+Goal plan 1ce9a80b revision 7. DRY-RUN only.
