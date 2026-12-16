@@ -12,6 +12,20 @@
   their data is preserved under `local_data/migrated_superbot_20261204/` and
   four units are stopped). `AGENT_TASKSv17.md` and the T17-* tables are
   reference-only.
+- **DURABILITY (measured 2026-12-16):** the live tree sits under `/tmp`,
+  which is NOT guaranteed to survive a host restart - one restart wiped it
+  and both dry units crash-looped (status=203) until a re-clone restored
+  them. If `/tmp/opencode/HydrogenBot` disappears: (i) check the units
+  (they fail closed, they cannot trade from a missing path); (ii) re-clone
+  from GitHub into the same absolute path and VERIFY `git rev-parse HEAD`
+  equals the published `origin/main` head before restarting anything;
+  (iii) rebuild `.venv` from `requirements.txt` plus the local-source
+  MemPalace install (`.venv/bin/pip install -e /home/ubuntu/mempalace`),
+  confirm imports (`config, trader, signals, gates, market_finder`), then
+  restart the dry units; (iv) `/var/lib/hydrogenbot` DBs are on disk and
+  survive - recovery is a re-clone, never a rebuild from memory. Keep
+  durable scratch and lane deliverables OUTSIDE `/tmp` (a session worktree
+  under the persistent home path is durable).
 - **HEAD:** `c38789c` published with remote/local equality (verify with
   `git rev-parse HEAD` and `git ls-remote origin main`). Uncommitted lane work
   may exist in the tree; never commit another lane's files.
