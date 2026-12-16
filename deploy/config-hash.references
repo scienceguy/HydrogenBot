@@ -97,8 +97,17 @@ poly-us-dry   67ff8f5e15a80544    pid:hydrogenbot-poly-us-dry.service
 # 63a9ee565dfdc9b9 when S-41(b) enabled LATENCY_REGRESSION_GATE=true (the gate's baseline is
 # recorded in docs/LIVE_READINESS_CHECKLIST.md; ledger 115 names the move). Recomputed with the
 # repo's own tool: scripts/ops_env_hash_repro.py --from-env .env -> 63a9ee565dfdc9b9.
-bridge        0ae4a6ad7ae1c8c9    env:.env
+# RE-PINNED 2026-12-16 (Hermes Tier-1, with attribution): the bridge hash moved
+# 0ae4a6ad7ae1c8c9 -> 41dd081bcb95cd82 because this host's PATH gained a duplicated
+# /snap/bin element (snap's /etc/profile.d profile.d appends snap_bin_path to the
+# /etc/environment PATH that already contains it; the live bridge unit's
+# /proc/PID/environ shows the same doubled PATH, HOME=/home/ubuntu and LANG=C.UTF-8
+# unchanged). PATH/HOME/LANG are exactly the bridge row's keys (the unit adds
+# nothing hash-relevant over the repo .env). Recomputation verified STABLE 5x
+# (scripts/ops_env_hash_repro.py --check) at 41dd081bcb95cd82. Cause: a host
+# environment change after the G10 pin, not a repo/config change.
+bridge        41dd081bcb95cd82    env:.env
 
 # The same pin measured against the live bridge unit's environment, which adds
 # nothing hash-relevant over the repo .env.
-bridge-unit   0ae4a6ad7ae1c8c9    pid:hydrogenbot-job-bridge.service
+bridge-unit   41dd081bcb95cd82    pid:hydrogenbot-job-bridge.service
