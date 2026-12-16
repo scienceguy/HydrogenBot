@@ -10924,3 +10924,42 @@ current-diff verdict.
 No live order, config value, risk cap, sizing bound, LLM gate, or dry/live
 branch changed. The running units still use the published code until the
 approved commits are published and the units are deliberately restarted.
+
+
+## 189. Tick-bus fix approved+committed+published; dry units reloaded cleanly (2026-12-16)
+
+TICK-BUS COMMIT: 29730b3e "tick_bus: use venue-specific sequence domains".
+Paths exactly tick_bus.py + tests/test_tick_bus.py; 2 files, 120 insertions/3
+deletions. The commit contains the approved semantic fix plus the bounded
+aggTrade follow-up Hermes dispatched: bookTicker u is no longer treated as
+message loss; aggTrade a is checked per symbol; Coinbase envelope
+sequence_num is checked once per connection across every channel. Hermes
+Tier-1 APPROVE on exact diff f8dec620; 37/37 tests; live Coinbase gaps=0
+seq=99 and 40 aggTrade deltas all exactly 1; source gates clean. Preflight
+CLEAN; money-path approval money-path.29730b3e valid; reply
+evt_20261216T020851_88330f31f77e.
+
+PUBLICATION GATE PASSED. The exact publish delta from remote main c9470b9b to
+local 29730b3e was read line by line: 997 lines, sha256
+4846a7a8fdf081e9037cb0db077ad53cf72cea2a85ff429332c7f372f412a167. Paths:
+crossvenue.py, docs/RESEARCH_ROUNDS.md, risk.py, task-reports/TASK_LEDGER.MD,
+tests/test_crossvenue_pm.py, tests/test_tick_bus.py,
+tests/test_universe_15m.py, tick_bus.py. Fresh remote read before push:
+c9470b9b; strict ancestor check OK; git-auth approval
+git-auth.29730b3e valid. Push c9470b9b..29730b3e succeeded as a normal
+fast-forward. Fresh remote read after push equals local:
+29730b3eb142c1b68481bcdd2e95e3797ccb0a73. No force-push, no history rewrite,
+and remote/local equality is verified.
+
+RUNTIME VERIFICATION: both dry units were deliberately restarted after the
+publication. Kalshi PID 2521269 -> 331460; PolyUS PID 2328950 -> 332147;
+both active, NRestarts=0. New Kalshi PID connected to both Coinbase and
+Binance and continued finder cycles with tradeable=1. Crucially, the old PID
+emitted the false 113,999/119,236 Binance gap lines before the restart; the
+new PID emitted ZERO Binance or Coinbase gap lines after reconnect. This is
+runtime proof of the sequence-domain correction, not only a unit-test claim.
+No live order, config value, risk cap, sizing bound, or LLM gate changed.
+
+Tree state after publication: only .opencode/memory/episodic.md (this lane's
+captures) and docs/RESEARCH_ROUNDS.md (another lane's continuing research
+writer) are dirty. The latter is deliberately not staged or touched.
