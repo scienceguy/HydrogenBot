@@ -50,7 +50,7 @@ GAMMA_BASE = "https://gamma-api.polymarket.com"
 
 ASSETS = {"bitcoin": "BTC", "btc": "BTC", "ethereum": "ETH", "eth": "ETH"}
 
-_KALSHI_EVENT = re.compile(r"^KX(BTC|ETH)(?:D|15M)?-(\d{2})([A-Z]{3})(\d{2})(\d{2}|\d{4})$")
+_KALSHI_EVENT = re.compile(r"^KX(BTC|ETH|SOL|XRP)(?:D|15M)?-(\d{2})([A-Z]{3})(\d{2})(\d{2}|\d{4})$")
 _PM_SLUG = re.compile(r"^(bitcoin|ethereum|btc|eth)-above-on-([a-z]+)-(\d{1,2})-(\d{4})(?:-(\d{1,2})([ap]m)-et)?$")
 
 # Polymarket US 15M up/down windows. Verified live 2026-11-21: the event slug

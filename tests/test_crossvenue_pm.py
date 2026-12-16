@@ -342,6 +342,20 @@ def test_parse_kalshi_15m_event():
     assert parse_kalshi_15m_event("") is None
 
 
+def test_parse_kalshi_15m_event_supports_sol_and_xrp():
+    from crossvenue import parse_kalshi_15m_event
+    from datetime import datetime
+
+    for ticker, expected in (("KXSOL15M-26DEC152345", "SOL"),
+                             ("KXXRP15M-26DEC152345", "XRP")):
+        result = parse_kalshi_15m_event(ticker)
+        assert result is not None
+        asset, start, end = result
+        assert asset == expected
+        assert start == datetime(2026, 12, 15, 23, 30)
+        assert end == datetime(2026, 12, 15, 23, 45)
+
+
 def test_parse_poly_us_updown_15m_slug():
     """Test parsing Polymarket US up/down 15m slug."""
     from crossvenue import parse_poly_us_updown_15m_slug
