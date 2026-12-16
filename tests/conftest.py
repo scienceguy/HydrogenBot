@@ -71,12 +71,19 @@ def _empty_poly_book_ttl_caches():
 
 
 @pytest.fixture(autouse=True)
-def _isolate_config():
+def _reset_shared_db_risk_state():
     """Reset risk state in shared DB after each test (session-scoped shared DB leak fix).
 
-    The shared superbot_local_dry.db uses session-scoped bot_state that can leak
-    between tests. After each test, reset the six risk-related keys to empty dicts
-    so subsequent tests start with a clean risk state.
+    RENAMED 2026-12-16 (gate-zero): this fixture used to be called
+    ``_isolate_config`` - the same name as the autouse ``_isolate_config`` in the
+    repository-root conftest.py (config/paper_mode/local_db snapshot-restore,
+    ``trader.state = None``, cache clears). A fixture name defined in a conftest
+    closer to the test shadows the outer one, so the root restore never ran: the
+    suite leaked config overrides, a raw ``trader.state`` (no ``settled_since``)
+    and read-cache values between files, and 16 tests/test_trader.py tests failed
+    only in the full gate (cash/positions left as MagicMock on a reused state ->
+    trader.py:2983, risk.py:143, trader.py:1170 TypeErrors). The unique name lets
+    both autouse fixtures run.
     """
     yield
     # -- Reset risk state in shared DB (session-scoped shared DB leak fix) --
