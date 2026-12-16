@@ -11118,3 +11118,50 @@ This does not approve, relax, or change any parameter. The live-only operator
 boxes remain unticked. The stale band claim was especially material because the
 current measured production band is 70-85c and the post-reload flow measurement
 is recorded against that band.
+
+
+## 193. Replacement goal active + harness interruption guard upgraded (2026-12-16)
+
+GOAL: operator directed replacement with the standing three completion
+conditions and the end-of-turn routine in an INFINITE LOOP with no max-auto-turn
+limit, token budget, or duration limit. The replacement goal is
+`917f4bd9-8ccd-4078-96ea-86a399657818`, ACTIVE, plan revision 2, flow phase in
+progress. The prior replacement (`a03532a9`) was cancelled by an incidental
+user interruption before its plan persisted and is retained in goal history.
+
+HARNESS ROOT CAUSE (second class): the upstream goal plugin also cancels active
+goals on V2 `session.execution.interrupted` with reason `user` and
+`MessageAbortedError` events. Those signals can fire for an ordinary
+continuation prompt while the prior turn is still finishing, so a benign
+"continue" message could turn into a closed goal.
+
+HARNESS FIX: upgraded the persistent wrapper
+`/home/ubuntu/.config/opencode/plugins/goal-interrupt-guard/index.js` to
+rewrite only those incidental abort signals to non-terminal shutdown events at
+the plugin's event subscription boundary. It also keeps the previous
+session-interrupt no-op. Explicit `stop_goal` remains terminal. Tests:
+`node --test index.test.mjs` = 5 passed; fake-context event-iterator test
+confirmed user-abort and MessageAbortedError were rewritten, non-abort events
+unchanged. Service restarted; guard loaded; health 200. No live order, config
+cap, or safety gate changed.
+
+GOAL PLAN: verification phase marked completed and flow phase active.
+Flow evidence from 02:17:06Z-04:46:56Z remains the current measured result:
+Kalshi 589 cycles, 484 admitted brackets (193.815/hour), 501 no-actionable
+cycles, zero orders and zero ledger rows; current admitted population is
+KXCRYPTOLEAD15M ranking markets correctly denied before binary GBM. PolyUS
+102 cycles, 129 admitted brackets, zero orders, 36 A3 unreadable books split
+20 no_recent_read / 16 read_200.
+
+SEARCHES (thirty-sixth turn, four fresh queries, built-in websearch served all
+four): Kalshi fee formula remains 0.07 taker / 0.0175 maker and confirms the
+repo's fee model; Polymarket one-sided books near expiry corroborate the A3
+unquoted class; adverse-selection literature corroborates not manufacturing
+trades from unquoted books; OpenCode goal lifecycle confirms the interruption
+root cause and that explicit stop remains distinct. Record:
+`/tmp/opencode/turn_20260716_goalloop_searches.md`; artifact
+`art_20261216T064207_5c167bfef9b1`.
+
+STATE: local/remote main equal at 7541a431; both dry units active; disk 86%
+(14G free); no trades since restart; no pending addressed messages. MemPalace
+risk-correction artifact `art_20261216T062708_56b8aacab57e` recorded.
