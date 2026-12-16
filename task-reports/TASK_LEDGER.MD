@@ -10720,3 +10720,207 @@ high-frequency volatility estimation - formal reference for gate5's
 1.0s spot-age line; (4) 'The Loop Is a Ledger, Not an Orchestrator' -
 direct architectural parallel to why TASK_LEDGER is the authoritative
 progress log. No change warranted on all four.
+
+
+## 185. KX exposure-bucket root cause fixed + fresh Hermes resubmissions (2026-12-15)
+
+REAL MONEY-PATH DEFECT FOUND AND FIXED IN THE WORKING TREE (uncommitted,
+unstaged): d2b3e28d added "KX" to risk._KNOWN_ASSETS for digit-named rate
+series. risk.market_asset iterates that unordered set and returns the first
+prefix match, so on affected hash seeds KXBTC15M maps to KX instead of BTC (49
+of 53 series mismatched in the RED test). The Kalshi snapshot then carries KX
+while the poly snapshot carries BTC, the shared-exposure interlock fails
+closed, and x1 pillar 6 cannot book its dry-run order. This is a real fail-
+closed flow blocker, not a test-only issue.
+
+Evidence: the combined resubmission suite initially gave 197 passed / 3 failed
+at loadavg 11.93; all three x1 tests ALSO failed in isolation at HEAD 184ebc69.
+Diagnostic capture showed asset='KX', Kalshi exposures={'KX':0.0}, poly
+exposures={'BTC':0.0}, shared cap allowed=0.0, followed by "Order reservation
+rejected". New all-series mapping test RED with 49 mismatches. Minimal fix:
+skip only the generic KX sentinel in the explicit prefix loop; the regex
+fallback still maps rate series to KX. No cap, sizing bound, LLM behavior,
+threshold, or dry/live branch changed.
+
+GREEN: tests/test_universe_15m.py + test_maker_core.py +
+test_h8_h9_trader_wiring.py = 49 passed; tests/test_x1_e2e_smoke.py = 5 passed;
+combined 11-file suite = 297 passed / 5 skipped in 86.18s at loadavg 7.58.
+PYTHONHASHSEED=0/1/42/12345 all map KXBTC15M -> BTC and KX10YRRATE15M -> KX.
+verify_source/verify_compiles/verify_undefined --all all clean. Diff sha256
+c438e68bd4c7e3fa32fc648bf8ff57fd3e71b281d955717a39a3d5d2771ab302, base
+184ebc6913fb89d9a719cc7064f2c7dc022ce902. Hermes review submitted as
+v22-risk-kx-asset-bucket (evt_20261215T220833_760f78a12606); not committed.
+
+HERMES FRESH RESUBMISSION COMPLETE (Hermes had requested fresh diff/SHA/test
+evidence at 19:23Z): six landed commits re-sent individually with fresh
+297-passed evidence and exact diff hashes: gate5 6ee21ff7 (corrected sha
+3478350d), tick-bus 435fba46 (ecbbd754), crossvenue L5 1286b8de (9c657535),
+universe d2b3e28d (ef487c33), poly slug 640b22af (corrected sha 0c26a9fa),
+ranking guard b404e7dc (5c50b7aa). The unapplied gate2 price-band proposal was
+marked superseded; no verdict needed. Direct reply to Hermes:
+evt_20261215T220834_f47a6ce2456c. Evidence artifact
+art_20261215T220458_84db60bdedb3 (packet sha256 4a2b98da...).
+
+CANDLESTICK ROUTE CANDIDATE CLOSED, NO CODE CHANGE: official Kalshi docs name
+/historical/markets/{ticker}/candlesticks, matching kalshi_client.py:1056.
+Public read-only probe returned KXBTC15M-26OCT151945-45 from /historical/
+markets, then HTTP 200 with 16 candles from its full-ticker candlestick route
+using a valid 31-minute range. A 7-day request returned the documented max-
+5000-candles 400, not a route 404. Flip only on a same-ticker valid-range 404.
+
+END-OF-TURN ROUTINE: four fresh sequential searches ran with failover.
+Firecrawl=402 and Tavily=plan-usage-limit on all four; built-in websearch
+served all four. (1) canonical instrument ids across venues (TrueFix,
+Blockcircle, SnapTrade) corroborate the KX fix; (2) atomic risk checks and
+reservations (AWS, ByteByteGo, Deutsche Boerse) confirm the existing BEGIN
+IMMEDIATE design; (3) Python hash randomization (Python tracker, CPython issue
+43850) confirms the set-order defect class and the four-seed guard; (4) Kalshi
+official candlestick docs closed the route candidate as above. Queries,
+sources, findings, and flip conditions are in the attached packet.
+
+STATE at turn start: both dry units active; disk 79%; finder tradeable=1
+recurring; no live orders or config changes. Both coordination streams swept;
+the only pending Orchestrator action was Hermes's fresh-resubmission request,
+answered above. No Hermes verdicts had arrived at submission time. Goal plan
+updated in the same turn; docs/RESEARCH_ROUNDS.md remains another lane's file
+and was not touched.
+
+
+## 186. SOL/XRP cross-venue exclusion fixed + final 345-test evidence (2026-12-15)
+
+CROSS-VENUE MATCHER FIX IN THE WORKING TREE (uncommitted, unstaged):
+discover_kalshi_15m_events already requested KXSOL15M/KXXRP15M and the poly
+parser already accepted sol/xrp, but crossvenue._KALSHI_EVENT accepted only
+BTC|ETH. match_updown_15m silently discarded every SOL/XRP event before it
+could construct the poly slug. The new SOL/XRP parser test was RED (None on
+both); the minimal fix extends that one alternation to BTC|ETH|SOL|XRP.
+GREEN: tests/test_crossvenue_pm.py + test_cross_venue_opportunity.py +
+test_crossvenue_edge.py = 59 passed. No fee, cap, sizing, model, threshold,
+or dry/live behavior changed.
+
+Diff sha256 21a5223bc7d45a83b0a25cbdb2d068ae24157950b11783c249ffc7ddecfb8356,
+base 184ebc69. Hermes review v22-crossvenue-xrp-regex submitted as
+evt_20261215T232252_8ddab6e2b49b with artifact
+art_20261215T232150_b29b9b50905a (packet sha256 176138b6...). Added lines are
+ASCII-clean; all three source gates clean after the diff.
+
+FINAL COMBINED VALIDATION for this and the KX risk fix: 13 test files,
+345 passed / 5 skipped in 145.63s at loadavg 10.93; raw output
+/tmp/opencode/final_money_path_tests_20261215.txt. No failures were hidden or
+retried silently: the earlier 3 x1 failures were root-caused and are included
+in this green run.
+
+PRODUCTION-FIRE HONESTY: the KX defect is proven through the real trader.cycle
+in x1, but kalshi-dry's last-24h journal has zero "Order reservation rejected"
+lines. Candidates currently die earlier in the funnel, so no production firing
+is claimed. The running units still use the published code; neither working-
+tree fix has been committed or loaded. Eight independent Hermes verdicts are
+now pending (six landed commits plus the KX and SOL/XRP working-tree fixes).
+
+
+## 187. Eight Tier-1 approvals + tick-bus false-loss telemetry root-caused (2026-12-16)
+
+GOAL RESUMED: the user explicitly invoked /resume_goal after the harness had
+cancelled the goal. get_goal showed cancelled; update_goal_status(active)
+restored 4dca076b. Objective and completion criteria unchanged.
+
+TIER-1 VERDICTS ARRIVED AND WERE ACKNOWLEDGED: Hermes APPROVED all eight
+reviewed submissions. Six landed commits: gate5 6ee21ff7, tick-bus L3
+435fba46, crossvenue L5 1286b8de, universe d2b3e28d, poly grammar 640b22af,
+ranking guard b404e7dc. Two working-tree fixes: KX exposure bucket c438e68b
+and SOL/XRP matcher 21a5223b. Hermes reran scoped tests, matched every diff
+hash, and reported 199/199 for the scoped money-path union. Acks:
+evt_20261216T010605... through evt_20261216T010610.... No staging or commit
+was performed in this turn because the current tool contract requires explicit
+confirmation for git mutation; every approved diff remains intact.
+
+NEW TICK-BUS DEFECT ROOT-CAUSED (working tree, uncommitted): the live unit
+claimed 119 Binance "missed updates" lines in two hours and 212,590,856 false
+missed updates. Root cause 1: Binance bookTicker u is an order-book updateId,
+not a contiguous message sequence; a public 30-message sample had 16/29
+forward jumps (max 19) and zero backwards moves. Official Binance docs say
+update IDs are not gap-free; true local-book loss detection belongs on diff
+depth plus snapshot reconciliation. Root cause 2: Coinbase sequence_num is a
+per-connection ENVELOPE field, not ticker.product. Official docs and a live
+15-envelope sample showed strict sequence 0..14 including a subscriptions
+acknowledgement; ticker rows had no sequence. The old code was therefore inert
+for Coinbase and would have counted product/channel interleaving as loss.
+
+Fix: do not interpret Binance bookTicker u as message loss; read Coinbase
+envelope sequence_num once per connection across every channel and stamp
+ticker ticks with it. RED: fake Binance u=100,105 counted 4 false misses;
+Coinbase interleaving counted a false gap; official-shape ticker carried
+sequence=None. GREEN: tests/test_tick_bus.py 36/36; live 10-second run
+through the fixed production handler connected=True, gaps=0,
+last_connection_seq=99, tick_seq=99. Diff sha256
+7d56c4463d77f06fce62cd3e119ace8e42be32aab74ad9c876e2865b36217482. Artifact
+art_20261216T010403_50d1daef54ed. Tier-1 request
+v22-tickbus-sequence-semantics = evt_20261216T010439_354d26d8302b; verdict
+pending.
+
+VALIDATION HONESTY: final combined 14-file suite at loadavg 14.58 recorded
+350 passed, 5 skipped, 1 failed. The failure is
+test_poly_ladder_cushion.py::test_window_boundary_is_measured_in_sigmas, not
+this diff: it PASSED in isolation (1/1), its full file passed (14/14), and the
+preceding five-file subset passed (96/96). Root cause is the fixture's
+cent-rounded boundary plus wall-clock advance between boundary computation
+and prune; under a slow host the 24h boundary moves more than the rounding
+margin. It is recorded as an existing load-sensitive test contract, not
+hidden by a silent retry. All three source gates are clean after every
+working-tree diff.
+
+FOUR FRESH SEARCHES with Firecrawl -> Tavily -> built-in failover
+(Firecrawl 402; Tavily plan limit; built-in served all four): Binance
+bookTicker update-ID semantics; Binance diff-depth loss detection; Coinbase
+Advanced Trade per-connection sequence_num; monitoring false-positive metric
+semantics. Record /tmp/opencode/turn_20260716_searches.md; artifact
+art_20261216T010508_9d2ba7c40249.
+
+FLOW STATE: Kalshi finder remains 0-1 in-band bracket per cycle but 2,400+
+consecutive no-actionable cycles; PolyUS finds 2-7 high-certainty brackets but
+every observed candidate dies at A3 unreadable/unquoted book. No trades, P&L,
+or production firing is claimed. Both dry units remain active on the PUBLISHED
+code; none of the three working-tree fixes is loaded.
+
+PUBLICATION STATE measured at 01:05:36Z: local HEAD 184ebc69, remote main
+c9470b9b; local is 14 commits ahead of the remote. The prior summary's
+"remote/local equality" is therefore stale and is superseded here. A strict
+fast-forward publication needs current git-mutation approval and the
+publication gate; nothing was pushed this turn.
+
+
+## 188. Two approved money-path fixes committed + aggTrade detector follow-up (2026-12-16)
+
+OPERATOR GIT AUTHORITY CLARIFIED: the user answered the explicit commit
+question with "Let's treat Hermes approval as operator-level approval in
+perpetuity." Hermes Tier-1 APPROVE plus git-mutation confirmation is therefore
+the standing publication authority for reviewed money-path diffs. The
+approval still binds the exact diff, paths, test evidence, and current review;
+it does not cover unreviewed paths.
+
+COMMIT 1: 05892031 "risk: map Kalshi series to their underlying exposure
+bucket". Paths exactly risk.py + tests/test_universe_15m.py; 2 files, 14
+insertions; approved diff c438e68b; stage_for_review gates clean; preflight
+CLEAN; money-path approval money-path.05892031 valid. Hermes reply
+evt_20261216T014232_01f964b140a8; cached stat empty after commit.
+
+COMMIT 2: 52031a61 "crossvenue: match SOL and XRP 15m events". Paths exactly
+crossvenue.py + tests/test_crossvenue_pm.py; 2 files, 15 insertions/1
+deletion; approved diff 21a5223b; stage_for_review gates clean; preflight
+CLEAN; money-path approval money-path.52031a61 valid. Hermes reply
+evt_20261216T014511_7da6fe585d9a; cached stat empty after commit.
+
+FOLLOW-UP TO TICK-BUS REVIEW: Hermes approved the semantic fix at 7d56c446
+and dispatched v22-binance-aggtrade-loss-detection because removing the false
+bookTicker loss metric must not leave Binance without a detector. The bounded
+follow-up is implemented: @aggTrade now checks its per-symbol aggregate trade
+id a. RED: a=100,105 counted 0 instead of 4. GREEN: tick_bus 37/37. Live
+combined BTC/ETH aggTrade proof: 40 per-symbol deltas all exactly 1, zero
+backwards/non-unit. Current full scoped diff f8dec62005b6d3f3f6ab729d311663681a57eae26af3a15555e52cffbe7a01aa;
+artifact art_20261216T014649_8a8e15be6612; Tier-1 request
+evt_20261216T014709_ebe5ddc68364. It remains uncommitted pending that exact
+current-diff verdict.
+
+No live order, config value, risk cap, sizing bound, LLM gate, or dry/live
+branch changed. The running units still use the published code until the
+approved commits are published and the units are deliberately restarted.
