@@ -11481,3 +11481,58 @@ MEMpalace blocker fleet-wide: diary writes hang on the palace write lock
 AGENTS.md section 8). KG writes succeed. Every lane's durable record
 therefore lives in the ledger, the scratch .md deliverables and the
 logstream; the diary gap is recorded, not bypassed.
+## 199. Xi closes the entry-window question: NOT a measured lever (2026-12-16)
+
+XI ENTRY-WINDOW VERDICT (deliverable scratch/xi_early_window_20261216.md,
+sha256 3deb318409921427f56357a1f24538804e293bd0040ae5ebe96f087b5f8685ef,
+scratch worktree /tmp/opencode/xi-early-window detached at origin/main, NO
+code changes, 15 dry cycles LOG_LEVEL=DEBUG, real fetches, worktree clean):
+ZERO Early/Late rejections in all 15 cycles. Every fetched market carried
+minutes_left ~= 5.5, so minutes_in ~= 9.3-9.5 - inside the default
+[6.0, 11.0] window. VERDICT: ENTRY_WINDOW IS NOT the binding constraint
+under the measured tape; a config-override before/after would be
+meaningless because the window already admits every passing bracket.
+NEGATIVE RESULT recorded with its flip condition: if cycle timing or
+market listing cadence shifts so supported brackets land outside
+[6.0, 11.0] (Xi saw CRYPTOLEAD at 11-13min-left in Zeta's earlier window,
+which WOULD have been window-rejected), the question re-opens and the
+same scratch method re-measures it.
+
+FLOW BLOCKER ORDER, now fully measured across Zeta + Xi at HEAD 4007e71:
+(1) spot-feed availability (3 of Zeta's in-band brackets died at
+`composite_price: no valid prices`, signals.py:1250 class) and
+(2) the EV/cushion gates - which correctly rejected the one model signal
+(KXZEC15M YES 70c, net_EV -0.0945) as negative-EV. The entry window binds
+NOTHING on the current tape. The next legitimate dry-run lever is
+therefore the SPOT FEED, not any gate: restoring/fall-backing the
+composite spot source for supported crypto binaries is a feed-availability
+fix, not a threshold relaxation, and is the flow-phase candidate that
+does not manufacture losses.
+
+SERVE LOOP STATUS (Zeta diagnosis, scratch/zeta_serve_diagnosis_20261216.md,
+sha256 8cec2c32...): NOT a dead server - opencode-shared.service (alias
+opencode-serve.service) is a DUPLICATE configured for port 49374, which
+opencode.service (PID 57537, up 1h33m at diagnosis) already holds and
+serves 200 on. The duplicate binds, fails, exits status=0, and
+Restart=always + StartLimitIntervalSec=0 loops it (NRestarts 22 -> 30
+measured across this session). restart-serve.sh CANNOT clear it (a
+restart re-collides); the correct fix is an Orchestrator unit change:
+`systemctl --user disable --now opencode-shared.service` (unloads the
+alias) or give one unit a distinct port. The standing countermand (never
+run restart-serve.sh while http=200) is confirmed CORRECT and now has a
+root cause. Handed to Tier 1 (Hermes) with the diagnosis file; the
+watcher alert text remains wrong about the remedy and should be
+corrected when the duplicate is retired.
+
+G10 (unchanged, operator-blocked): bridge pin 0ae4a6ad not re-matchable
+by bounded inference (candidates 41dd081b / b4226dc6 / c86d17e4 all miss);
+running kalshi-dry unit carries the loud startup mismatch (expected
+88141fd8, actual 5d9f0db2) recorded at 09:17:51Z; every tape row since
+09:17 carries this parity caveat until the operator supplies the
+pre-wipe .env or takes docs/OPS_CONFIG_HASH.md section 7 re-pin.
+
+Search provider still billing-blocked (HTTP 402 on websearch and
+firecrawl); authoritative direct fetches remain the evidence path.
+MemPalace: KG writes healthy (all durable facts filed via kg-add); diary
+writes blocked fleet-wide by the palace write lock - recorded, not
+bypassed (--direct disallowed per AGENTS.md section 8).
