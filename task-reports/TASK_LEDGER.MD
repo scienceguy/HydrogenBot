@@ -11665,3 +11665,63 @@ direct authoritative fetches remain the evidence path - this turn: the
 Binance.US API documentation (docs.binance.us, confirms the public
 market-data endpoints and /api/v3 surface the BINANCE_USE_US=1 path maps
 to) plus the full upstream reachability sweep recorded above.
+## 202. Post-fix funnel measured: composite failures 3/15 -> 0/10, model signals restored (2026-12-16)
+
+FUNNEL RE-MEASUREMENT AFTER THE 15M-STRIP FIX (Orchestrator, this turn,
+scratch worktree /tmp/opencode/flow-remeasure detached at abb4664, 10 dry
+cycles ~12s cycle-limit, LOG_LEVEL=DEBUG, credentials by reference,
+MEMPALACE/N8N pointed at scratch, lock <scratch>/.lock_kalshi, exit=0):
+fetched=32 and ob_failed=0 on EVERY cycle (run valid, not an auth
+artifact). Per-cycle FINDER FUNNEL lines captured 10/10 (passed_fetch_
+band 6-16, ob_fetched 1-6, liq_ge5 1-4). Composite failures: ZERO
+`composite_price: no valid prices from any source` lines in the entire
+run - versus 3 of 15 cycles pre-fix (ledger 198/Zeta at f387bb8) and
+13/13 of Epsilon's DEBUG cycles before the root cause was understood.
+Model signals now produced: KXDOGE15M-26DEC160945-45 (Early, 1.8min in),
+KXXRP15M-26DEC160945-45 (Early, 1.4min in), KXCRYPTOLEAD15M-HYPE
+(Early, 0.1min in) - the two SUPPORTED binaries carry valid composite
+spot for the first time in the measured record (pre-fix they died as
+BTC15MUSDT-style invalid symbols before any venue call; the single
+pre-fix model signal KXZEC15M YES 70c was correctly rejected as
+negative-EV by gate2/gate3). Paper positions: none filled (paper_state
+pnl 0.0, ledger empty, paper pnl_pct +0.0% every cycle) because maker
+entries fill only when the live book crosses the resting price and it
+did not cross in this window - the log says so verbatim each cycle
+("dry runs fill only when the live book crosses the resting price").
+VERDICT: the 94ebdd5 fix restored the spot-feed stage to 100% and the
+funnel now reaches the EV/cushion gates with valid spot data for
+supported crypto binaries. The binding constraint has MOVED: it is no
+longer the composite feed (0 failures) and not the EV gate (the one
+pre-fix rejection was correct); it is FILL REALISM on the maker path -
+the book did not cross the resting price in the measured window. The
+next legitimate dry-run measurement is the fill criterion: how often
+the live book crosses a resting maker order inside the entry window,
+measured from the recorded tape, before any bound is considered.
+
+ZETA BINANCE.US A/B (negative result, complete deliverable,
+scratch/zeta_binus_ab_20261216.md, sha256
+567b17ebd3cc879e706d39ddcc8de143d0b015b264e4fe7a25711691365153cd):
+12 cycles per arm, real fetches. Run A (default .vision): 3 composite
+failures (25%), 100% in-band bracket presence. Run B (BINANCE_USE_US=1):
+1 composite failure (cycle 1 cold start only), but in-band bracket
+availability fell to 75% (cycles 6-8 zero brackets) and signal admission
+stayed 0%. VERDICT: DO NOT COMMIT - the residual composite improvement
+is mostly obviated by the 94ebdd5 fix, and Binance.US symbol coverage
+costs a quarter of the bracket flow. The .vision default stands; the
+mooted A/B is closed as a measured negative result.
+
+SEARCH PROVIDER: still HTTP 402 billing-blocked (this turn's queries
+recorded); direct authoritative sources remain the evidence path
+(Kalshi public venue endpoints, Binance.US API documentation). No
+verdict from any source this turn; nothing in the searches changes the
+measured constraint order.
+
+STATE: published HEAD abb4664 (remote/local equality verified); both
+dry units cycling (poly-us-dry restarted 13:05 after the 12:31 event-
+loop crash). G10: bridge rows match under the faa54ee re-pin, drift [];
+unit actual hashes still need the root /proc read at re-verify. Hermes
+review of the 94ebdd5 money-path diff remains the open Tier-1 item
+(approval record bound to staged diff sha256 c795418c, tests 32/32 +
+110/110, 24h expiry). Goal 1ce9a80b plan carries all of this; the
+binance-us-ab task closes as a negative result and the funnel-remeasure
+task carries this entry as its evidence.
