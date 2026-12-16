@@ -223,5 +223,10 @@ def test_events_path_is_never_throttled(monkeypatch):
         tree = t.scan_markets()
         assert any(m["slug"] == "cpc-btc-near-expiry-1" for m in tree)
     assert t.client.list_calls == calls_after_first  # lists stay throttled
-    assert ev_calls["search"] == 15  # 5 cycles x 3 symbols: never throttled
-    assert ev_calls["detail"] == 15  # 5 cycles x 3 event slugs
+    # 7 searches per cycle: the combined "updown 15m" search (3b) plus the
+    # 6-symbol fallback loop (3c, BTC/ETH/SOL/XRP/GOLD/SILVER). The combined
+    # search's slug here is not an updown-15m slug, so it fetches no detail;
+    # each fallback symbol does. Measured at HEAD 00728f9a: 35 searches and
+    # 30 details over 5 cycles (the 3-symbol count predates the 3b/3c split).
+    assert ev_calls["search"] == 35  # 5 cycles x 7 searches: never throttled
+    assert ev_calls["detail"] == 30  # 5 cycles x 6 fallback event slugs

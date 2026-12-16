@@ -69,10 +69,17 @@ def test_the_counts_reproduce_the_census_that_motivated_the_tool():
     The five remaining boxes are operator-only: two account-funding actions,
     two CONFIRM_LIVE actions, and DRY_RUN=false. Every other box is closed
     with its recorded command/test/commit; this is a measured re-baseline,
-    not an edit to make the counts agree."""
+    not an edit to make the counts agree.
+
+    RE-MEASURED 2026-12-16 at 00728f9a with the tool's own derivation
+    (`grep -c '-\\s*\\[\\s*\\]' docs/LIVE_READINESS_CHECKLIST.md`) -> 7.
+    The two extra boxes are the live-account-funding parents (Kalshi and
+    Polymarket US, each "PARTIAL" with its operator-action child box still
+    open) that the 2026-12-14 count of 5 did not include; measured, not
+    tuned to agree."""
     obj = json.loads(run().stdout)
     got = {i["input"]: i.get("open") for i in obj["inputs"]}
-    assert got["docs/LIVE_READINESS_CHECKLIST.md"] == 5, got
+    assert got["docs/LIVE_READINESS_CHECKLIST.md"] == 7, got
     assert got["docs/CURRENT_STATUS.md"] == 27, got
     assert got["docs/CURRENT_STATUS.md"] == 27  # the register reproduces exactly
 

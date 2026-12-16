@@ -144,6 +144,8 @@ def test_replay_reaches_the_gate_at_least_once():
     the gate catches that class of silent blank however the wrapper fails.
     """
     sys.path.insert(0, str(REPO))
+    import config
+    import risk as risk_mod
     import signals
     real_evaluate = signals.evaluate
     calls = {"n": 0}
@@ -153,6 +155,14 @@ def test_replay_reaches_the_gate_at_least_once():
         return []
 
     # The sim's own module-level import of signals is the same module object.
+    # exec_module also runs the sim's import-time patches (config.DRY_RUN=True,
+    # signals._compute_kl_divergence stub, risk.time replaced by the sim's
+    # fake clock). Restoring them after simulate() matters: measured
+    # 2026-12-16, the leaked fake risk.time (stuck at the replay's last
+    # simulated minute, 1_700_000_xxx) broke test_n3_events' day-rollover
+    # test much later in the session. test_dryrun_growth_sim._load_module
+    # restores the same three patches for the same reason.
+    saved = (config.DRY_RUN, risk_mod.time, signals._compute_kl_divergence)
     spec = importlib.util.spec_from_file_location(
         "dryrun_growth_sim_reach", str(SIM))
     module = importlib.util.module_from_spec(spec)
@@ -172,6 +182,7 @@ def test_replay_reaches_the_gate_at_least_once():
         s = module.simulate({"KXBTC15M-TEST": meta}, days_n=1, start_balance=35.0)
     finally:
         signals.evaluate = real_evaluate
+        config.DRY_RUN, risk_mod.time, signals._compute_kl_divergence = saved
     assert calls["n"] >= 1, (
         "simulate() never called sig.evaluate - the replay measured nothing "
         "(the gate is unreachable or the wrapper swallowed an error)")

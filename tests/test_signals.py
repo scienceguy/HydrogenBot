@@ -9,10 +9,10 @@ import gates
 from market_finder import MarketInfo
 
 
-def test_max_contracts_for_cash():
+def test_max_contracts_for_cash(monkeypatch):
     """Survival-first sizing: contracts per $10 of cash, capped at MAX_CONTRACTS_CAP."""
-    config.CONTRACTS_PER_BALANCE_UNIT = 10.0
-    config.MAX_CONTRACTS_CAP = 3
+    monkeypatch.setattr(config, "CONTRACTS_PER_BALANCE_UNIT", 10.0)
+    monkeypatch.setattr(config, "MAX_CONTRACTS_CAP", 3)
     assert max_contracts_for_cash(5.0) == 1   # 5 // 10 = 0 → min 1
     assert max_contracts_for_cash(10.0) == 1   # 10 // 10 = 1
     assert max_contracts_for_cash(50.0) == 3   # 50 // 10 = 5 → capped at 3
@@ -24,65 +24,65 @@ def test_size_zero_contracts():
     assert _size(100, 10.0) == 0.0
 
 
-def test_size_basic():
+def test_size_basic(monkeypatch):
     """$3.00 budget at 50c entry: 3.00 / 0.50 = 6 contracts, capped at MAX_TRADE_DOLLARS=3.00."""
-    config.MAX_TRADE_DOLLARS = 3.00
+    monkeypatch.setattr(config, "MAX_TRADE_DOLLARS", 3.00)
     result = _size(50, 10.0)  # min(3.00, 10.0) / 0.50 = 6.0, but max 3.00/0.50 = 6.0
     assert result == 6.0
 
 
-def test_size_with_kelly():
+def test_size_with_kelly(monkeypatch):
     """Kelly sizing caps position when win_prob and total_balance provided."""
-    config.MAX_TRADE_DOLLARS = 10.0
+    monkeypatch.setattr(config, "MAX_TRADE_DOLLARS", 10.0)
     # Temporarily lower MIN_EV_EDGE_PCT for this test
-    original_min_ev = config.MIN_EV_EDGE_PCT
-    config.MIN_EV_EDGE_PCT = 0.005
-    try:
-        # High win prob (0.99) at 98c entry with $100 balance
-        # profit=2c, loss=98c, b=2/98, p=0.99, q=0.01
-        # Kelly = p - q/b = 0.99 - 0.01*49 = 0.50
-        # Fee on the executed cent grid (risk.py:291, same call shape as
-        # signals.py:1012): raw 6dp taker fee at 98c = 0.07*0.98*0.02 = 0.1372c,
-        # and the venue's balance-precision rounding makes the order pay 1c, so
-        # net EV = 0.99*2c - 0.01*98c - 1c = 0.000000 per contract: non-positive,
-        # below MIN_EV_EDGE_PCT, so the gate rejects and kelly_size returns 0.0.
-        # The 6dp model priced the same entry at 0.008627 and sized it; the fee
-        # the order actually pays does not. Sizing a real edge is covered by
-        # tests/test_risk.py::test_kelly_net_ev_prices_same_cent_grid_fee_as_signals.
-        result = _size(98, 10.0, win_prob=0.99, total_balance=100.0, aggressive_fill=True)
-        assert result == 0.0  # rejection on the executed fee, not on Kelly math
-        assert round(result, 2) == result  # 2 decimal places
-        # Test with low win prob - at 50c with 50% win prob, EV is 0 (minus fees)
-        # Kelly returns 0 for negative EV
-        result_low = _size(50, 10.0, win_prob=0.5, total_balance=100.0, aggressive_fill=True)
-        assert result_low == 0.0
-        # Test without Kelly params falls back to budget-based
-        result_budget = _size(50, 5.0)
-        assert result_budget == 10.0  # 5.0 / 0.50 = 10.0
-    finally:
-        config.MIN_EV_EDGE_PCT = original_min_ev
+    monkeypatch.setattr(config, "MIN_EV_EDGE_PCT", 0.005)
+    # High win prob (0.99) at 98c entry with $100 balance
+    # profit=2c, loss=98c, b=2/98, p=0.99, q=0.01
+    # Kelly = p - q/b = 0.99 - 0.01*49 = 0.50
+    # Fee on the executed cent grid (risk.py:291, same call shape as
+    # signals.py:1012): raw 6dp taker fee at 98c = 0.07*0.98*0.02 = 0.1372c,
+    # and the venue's balance-precision rounding makes the order pay 1c, so
+    # net EV = 0.99*2c - 0.01*98c - 1c = 0.000000 per contract: non-positive,
+    # below MIN_EV_EDGE_PCT, so the gate rejects and kelly_size returns 0.0.
+    # The 6dp model priced the same entry at 0.008627 and sized it; the fee
+    # the order actually pays does not. Sizing a real edge is covered by
+    # tests/test_risk.py::test_kelly_net_ev_prices_same_cent_grid_fee_as_signals.
+    result = _size(98, 10.0, win_prob=0.99, total_balance=100.0, aggressive_fill=True)
+    assert result == 0.0  # rejection on the executed fee, not on Kelly math
+    assert round(result, 2) == result  # 2 decimal places
+    # Test with low win prob - at 50c with 50% win prob, EV is 0 (minus fees)
+    # Kelly returns 0 for negative EV
+    result_low = _size(50, 10.0, win_prob=0.5, total_balance=100.0, aggressive_fill=True)
+    assert result_low == 0.0
+    # Test without Kelly params falls back to budget-based
+    result_budget = _size(50, 5.0)
+    assert result_budget == 10.0  # 5.0 / 0.50 = 10.0
 
 
-def test_maker_price_missing_quotes_fail_closed():
+def test_maker_price_missing_quotes_fail_closed(monkeypatch):
     """Safety contract: no quote means no synthetic maker price."""
     market = MagicMock()
     market.yes_bid = 0
     market.yes_ask = 0
     market.no_bid = 0
     market.no_ask = 0
-    config.AGGRESSIVE_FILL = False
+    monkeypatch.setattr(config, "AGGRESSIVE_FILL", False)
     assert _maker_price(market, True) is None
 
 
-def test_maker_price_aggressive():
+def test_maker_price_aggressive(monkeypatch):
     """Aggressive mode: yes_ask + buffer."""
     market = MagicMock()
     market.yes_bid = 50
     market.yes_ask = 55
     market.no_bid = 45
     market.no_ask = 50
-    config.AGGRESSIVE_FILL = True
-    config.AGGRESSIVE_ENTRY_BUFFER_CENTS = 2
+    # Direct assignment here leaked AGGRESSIVE_FILL=True into every later
+    # test in the session (measured 2026-12-16: it flipped
+    # test_trader.test_paper_exit_charges_taker_exit_fee_when_config_on's
+    # entry-fee leg to taker, 1.78 vs 1.93 expected).
+    monkeypatch.setattr(config, "AGGRESSIVE_FILL", True)
+    monkeypatch.setattr(config, "AGGRESSIVE_ENTRY_BUFFER_CENTS", 2)
     result = _maker_price(market, True)
     assert result == 57  # yes_ask(55) + buffer(2)
 

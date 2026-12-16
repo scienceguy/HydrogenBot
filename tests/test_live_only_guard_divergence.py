@@ -32,27 +32,50 @@ sys.path.insert(0, str(REPO))
 import signals  # noqa: E402
 
 
-def test_guard_blocks_when_the_pair_is_blocked():
+def _import_recorded_feed():
+    """Import _recorded_feed without keeping the sim module's import-time
+    patches. scripts/dryrun_growth_sim.py at import sets config.DRY_RUN=True,
+    stubs signals._compute_kl_divergence and replaces risk.time with a fake
+    clock (returning _CLOCK["t"], initially 0.0). Keeping those patches leaks
+    into every later test in the session: measured 2026-12-16, the fake
+    risk.time alone broke test_momentum_maker_e2e's drawdown test (halted_at
+    0.0 is falsy, so auto-resume never fires), test_n3_events' daily-summary
+    test (the roll never triggers) and test_risk's replay-clock test (the
+    wall-clock check never sees a stale market as stale). _recorded_feed
+    itself needs none of the three patches, so restore them after import --
+    the same save/restore test_dryrun_growth_sim._load_module performs."""
+    import config
+    import risk
+
+    saved = (config.DRY_RUN, risk.time, signals._compute_kl_divergence)
+    try:
+        from scripts.dryrun_growth_sim import _recorded_feed
+    finally:
+        config.DRY_RUN, risk.time, signals._compute_kl_divergence = saved
+    return _recorded_feed
+
+
+def test_guard_blocks_when_the_pair_is_blocked(monkeypatch):
     """The guard itself is alive: a blocked pair must produce a PASS reason."""
-    signals._signals_guard_state["blocked"] = True
+    monkeypatch.setitem(signals._signals_guard_state, "blocked", True)
     reason = signals._reference_divergence_block("BTC")
     assert isinstance(reason, str) and "reference divergence" in reason, reason
 
 
-def test_guard_passes_when_the_pair_is_clean():
+def test_guard_passes_when_the_pair_is_clean(monkeypatch):
     """The guard can be disabled: a clean pair must return None."""
-    signals._signals_guard_state["blocked"] = False
+    monkeypatch.setitem(signals._signals_guard_state, "blocked", False)
     assert signals._reference_divergence_block("BTC") is None
 
 
-def test_replay_neutralisation_is_scoped_to_the_replay_block():
+def test_replay_neutralisation_is_scoped_to_the_replay_block(monkeypatch):
     """Inside _recorded_feed the guard is inert; outside it is armed again."""
     # Guard must be armed before entering the replay block.
-    signals._signals_guard_state["blocked"] = True
+    monkeypatch.setitem(signals._signals_guard_state, "blocked", True)
     armed = signals._reference_divergence_block("BTC")
     assert isinstance(armed, str), "guard must be armed before the replay block"
 
-    from scripts.dryrun_growth_sim import _recorded_feed
+    _recorded_feed = _import_recorded_feed()
     # Instantiate with typical values; the guard state check is what matters.
     # _recorded_feed is a context manager that neutralises the guard inside.
     ctx = _recorded_feed(100.0, 0.001)
@@ -65,10 +88,10 @@ def test_replay_neutralisation_is_scoped_to_the_replay_block():
         "anti-spoof guard for every live path that follows")
 
 
-def test_replay_neutralisation_is_restored_even_on_an_exception():
+def test_replay_neutralisation_is_restored_even_on_an_exception(monkeypatch):
     """A crash inside the replay block must not leave the guard disarmed."""
-    signals._signals_guard_state["blocked"] = True
-    from scripts.dryrun_growth_sim import _recorded_feed
+    monkeypatch.setitem(signals._signals_guard_state, "blocked", True)
+    _recorded_feed = _import_recorded_feed()
     ctx = _recorded_feed(100.0, 0.001)
     try:
         with ctx:
