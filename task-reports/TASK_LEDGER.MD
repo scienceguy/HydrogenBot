@@ -12235,3 +12235,39 @@ and Eta's independent review of the staged q-authority diff (staged diff
 sha256 803005bde98849f98d95f26faee1b2b1745b480e073d23877cc27e6b43d3843e).
 Search provider 402 persists (blocker recorded; direct evidence path).
 DRY-RUN only.
+## 214. Eta's independent review: APPROVE-WITH-CONDITIONS; q-authority submitted to Tier 1 (2026-12-16)
+
+ETA REVIEW OF THE Q-AUTHORITY CANDIDATE (deliverable
+scratch/eta_qauthority_review_20261216.md, ASCII, sha256
+248258c4c30fb1c8fb8dbd39bdf6aedd99d14601eb0e106a095ab4bb96da130d;
+recomputed the staged diff sha herself and it matches
+803005bde98849f98d95f26faee1b2b1745b480e073d23877cc27e6b43d3843e):
+APPROVE-WITH-CONDITIONS per axis - (1) seam correctness
+APPROVE-WITH-CONDITION, (2) double-count avoidance APPROVE, (3) backward
+compatibility APPROVE, (4) test quality APPROVE, (5) other call paths
+APPROVE. Verified independently: the ledger-208 defect numbers
+(+8.77c vs -0.0800, 16.8pp), the test counts (91/114), and the four
+source gates.
+
+THE CONDITION (not a blocker, recorded as a standing rule for future
+sites): TradeSignal.win_prob has a dataclass default of 0.5, so
+trader's `getattr(sig, "win_prob", None)` can never return None - any
+NEW trade-signal construction site must set win_prob explicitly to the
+candidate's own evaluated probability; relying on the default would
+make Gate 2 score q=0.5 and skip momentum. Eta's site inventory found
+every existing is_trade=True signal carries a real evaluated
+probability (all 0.5 placeholders sit on PASS signals filtered at
+trader.py:3941).
+
+SUBMITTED TO HERMES (Tier 1) via the logstream
+(evt_20261216T195212_a0892ab9ad96, corr hermes-qauthority-20261216)
+with the full package: staged diff sha256, base 4df9991, test evidence,
+the review file, and the measured defect. NOTHING IS COMMITTED - the
+final money-path verdict belongs to Hermes; the candidate stays staged
+in /tmp/opencode/qauthority-fix and the working trees are untouched.
+
+Also landed this turn (ledger 213, e239bcd): the S-50 identity check on
+the live unit (current code, no restart needed) and the fresh G8
+re-verification (113 passed / 7 benign skips). Lanes: Chi's
+finder-band A/B still running. Published HEAD e239bcd. Search provider
+402 persists. DRY-RUN only.
