@@ -144,7 +144,7 @@ class TestMomentumMakerE2E(unittest.TestCase):
         now = time.time()
 
         # Seed adverse momentum (-2.0 c/min) -> must PASS
-        se.bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 96), (now - 1.0, 94)]
+        se.bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 96), (now - 0.2, 94)]
         se.bid_hist._bid_hist_loaded_at = now
         with patch.object(gates, "spot_for", return_value=90400.0), _agreeing_feeds(90400.0):
             res_bad = se.evaluate(mkt, cash=100.0)
@@ -153,9 +153,9 @@ class TestMomentumMakerE2E(unittest.TestCase):
         self.assertIn("momentum", res_bad[0].reason.lower())
 
         # Seed positive momentum (+2.0 c/min) -> must TRADE YES
-        se.bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 92), (now - 1.0, 94)]
+        se.bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 92), (now - 0.2, 94)]
         # Also seed module-level _default_bid_hist because _compute_momentum reads it
-        signals._default_bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 92), (now - 1.0, 94)]
+        signals._default_bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 92), (now - 0.2, 94)]
         se.bid_hist._bid_hist_loaded_at = now
         with patch.object(gates, "spot_for", return_value=90400.0), _agreeing_feeds(90400.0):
             res_good = se.evaluate(mkt, cash=100.0)
@@ -178,8 +178,8 @@ class TestMomentumMakerE2E(unittest.TestCase):
         )
         now = time.time()
         # YES bid falling (-2.0 c/min) => NO-side momentum is +2.0 c/min
-        se.bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 6), (now - 1.0, 4)]
-        signals._default_bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 6), (now - 1.0, 4)]
+        se.bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 6), (now - 0.2, 4)]
+        signals._default_bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 6), (now - 0.2, 4)]
         se.bid_hist._bid_hist_loaded_at = now
         with patch.object(gates, "spot_for", return_value=90600.0), _agreeing_feeds(90600.0):
             res = se.evaluate(mkt, cash=100.0)
