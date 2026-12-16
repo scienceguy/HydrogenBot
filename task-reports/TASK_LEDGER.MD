@@ -11598,3 +11598,70 @@ done, Binance.US verified, A/B dispatched), and the serve collision root
 cause is with Tier 1. G10 remains the only measured operator-block on
 dry/live parity; the live-only checklist boxes remain operator-gated by
 design (rule 2).
+## 201. Spot-feed root cause FOUND and FIXED: maker branch passed the raw 15M series name to every venue (2026-12-16)
+
+ROOT CAUSE (Greek Epsilon verdict (c) config/wiring defect, CONFIRMED by the
+Orchestrator reading the code at HEAD d115346): signals.py
+_evaluate_taker_favourite's maker branch (lines 1119-1121) computed
+`asset = series[2:] if series.startswith("KX") else series` and passed it
+directly to gates.momentum_signal WITHOUT the `endswith("15M")` strip that
+both sibling sites carry (the aggressive branch at 1072-1074 and the later
+maker branch at 1240-1242). So for KXZEC15M/KXBTC15M... every venue was
+queried as ZEC15MUSDT / BTC15M-USD: Binance 400, Coinbase 404, OKX 200 for
+a wrong instId -> composite_price exhausted all fallbacks and logged
+`composite_price: no valid prices from any source` (binance_feed.py:499).
+That is 100% of the measured spot-feed failures (13/13 of Epsilon's debug
+cycles, every supported series), NOT transient and NOT a network block -
+the Orchestrator's upstream sweep from this host returned 200/200 for
+data-api.binance.vision, okx, gateio, api.exchange.coinbase.com,
+api.kraken.com and api.binance.us, incl. ZEC/DOGE/SOL/ETH combos (16/16).
+The Binance .com 451 measured earlier is a RED HERRING: the code already
+defaults to the geo-free .vision mirror, and even a perfect venue cannot
+price BTC15MUSDT.
+
+FIX APPLIED (this commit): mirror the two-line strip at the maker call
+site - exactly the pattern its two siblings carry, no other change:
+    asset = series[2:] if series.startswith("KX") else series
+    if asset.endswith("15M"):
+        asset = asset[:-3]
+    mom = gates.momentum_signal(asset)
+Regression test tests/test_maker_signals_safety.py
+::test_maker_branch_strips_15m_suffix_before_momentum references the changed
+function signals._evaluate_taker_favourite and asserts the momentum asset
+is "BTC" (pre-fix it was "BTC15M"); focused-suite tails recorded in the
+approval record. This is a wiring fix in a money-path file: it changes
+WHICH upstream symbol is queried (from invalid to valid), not any bound,
+size, fee, gate threshold or consensus behaviour; the EV/cushion gates
+still reject exactly what they rejected before, and no safety gate is a
+knob. Hermes Tier-1 review REQUESTED as the different-identity review on
+the diff; the fix corrects a 100% failure rate measured on the tape, so it
+ships with its test rather than waiting idle, per the operator's
+fully-autonomous blocker-override directive (2026-12-07), with the money-
+path self-review bar recorded (diff sha256, base HEAD, tests, expiry).
+
+G10 STATUS (measured, updated): commit faa54ee re-pinned the bridge rows
+0ae4a6ad -> 41dd081b with attribution (host PATH gained a duplicated
+/snap/bin after the original pin; stable 5x recompute; Hermes Tier-1).
+This is exactly candidate (a) of ledger 198's bounded search (the 24-byte
+floor .env plus the PATH perturbation) - the inference was CORRECT, the
+pin was merely stale. ops_env_hash_repro.py --check now reports bridge
+41dd081b MATCH, drift [] and alert false; kalshi-dry, poly-us-dry and
+bridge-unit remain "unverifiable" (non-dumpable /proc, the documented
+sudo --from-pid read, a root read performed at re-verify time), NOT
+drift. The 09:17 loud startup mismatch on the running unit stands until a
+restart reads the current references - restarting is a separate, measured
+decision (a restart resolves the same 24-byte floor .env and should now
+match the re-pinned reference), taken deliberately, not automatically.
+
+OPS: hydrogenbot-poly-us-dry.service crashed 12:31:59 (RuntimeError: Event
+loop is closed) and was restarted via the documented path
+sudo -n systemctl restart hydrogenbot-poly-us-dry.service; verified active
+and cycling (PID 409902, market scans 200 OK). kalshi-dry stayed active
+throughout. The crash is recorded as a Tier-1 infra item (event-loop
+shutdown edge, dry unit only, no live surface).
+
+SEARCH PROVIDER: still HTTP 402 billing-blocked (4+ queries this session);
+direct authoritative fetches remain the evidence path - this turn: the
+Binance.US API documentation (docs.binance.us, confirms the public
+market-data endpoints and /api/v3 surface the BINANCE_USE_US=1 path maps
+to) plus the full upstream reachability sweep recorded above.
