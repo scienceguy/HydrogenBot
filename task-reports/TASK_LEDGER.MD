@@ -12157,3 +12157,42 @@ S-49 landed in-repo at 406e30f/d8c7195 (ledger 210): 54 passed + 4 strict
 xfail naming three silent-mismatch defects, unfixed pending 5a(e) review.
 The q-authority candidate remains staged for Tier 1 with Eta's review in
 flight. Both dry units active. Search provider 402 persists. DRY-RUN only.
+## 212. Correction: the four source gates ARE tracked - ledger 210's "untracked" claim was my path error (2026-12-16)
+
+CORRECTION TO LEDGER 210 (self-caught, evidence recorded): ledger 210
+stated as a "process fact" that scripts/verify_source.py,
+verify_compiles.py, verify_undefined.py and verify_operators.py are
+UNTRACKED in this repo, "present only in the main working tree, like
+.env, so a fresh worktree cannot run the four gates". THAT IS WRONG.
+`git ls-files scripts/` lists all four (verify_source.py,
+verify_compiles.py, verify_operators.py, verify_undefined.py - plus
+verify_author.py, verify_large_files.py, verify_review_marked.py,
+money_approval.py, preflight_commit.py, stage_for_review.py,
+ledger_append.py, refresh_continuity_header.py all tracked), and both
+the main tree and the qauthority worktree carry identical copies (no
+diff in scripts/ in either tree; `git diff HEAD --stat -- scripts/`
+empty in main, `git diff --stat scripts/` empty in the worktree).
+Root cause of my wrong claim: the worktree gate run initially failed
+with "can't open /tmp/opencode/qauthority-fix/tools/verify_source.py" -
+I had looked in tools/ (which contains different tooling:
+verify_capture.py, verify_patch_completeness.py) instead of scripts/.
+The `cp scripts/...` step that followed was a no-op overwrite of already
+tracked, identical files. The gates are durable across re-clones and
+the /tmp-wipe class of loss; no durability hazard exists for them.
+
+WHAT STANDS FROM LEDGER 210: the q-authority candidate's evidence chain
+(91 gates tests + 114 focused, four source gates clean on the staged
+diff sha256 803005bde98849f98d95f26faee1b2b1745b480e073d23877cc27e6b43d
+3843e) is unaffected - the gates ran for real against the worktree once
+invoked at the correct path. The .env durability hazard (also recorded
+in ledger 210's neighbourhood) is REAL and separate: .env and
+.env.<KALSHI_MODE> are genuinely untracked, and the runbook prevention
+note (759d816) stands.
+
+WHY THIS CORRECTION IS ITS OWN LEDGER ENTRY: a wrong repo fact published
+in a ledger is a false claim about the repository, the exact defect
+class the runbook's evidence rules exist to prevent; it is corrected in
+the same ledger with the command evidence, not silently edited. The
+S-49 and q-authority records are otherwise unchanged. Eta's independent
+review of the candidate and Chi's finder-band A/B remain in flight;
+published HEAD a7d7bc6. DRY-RUN only.
