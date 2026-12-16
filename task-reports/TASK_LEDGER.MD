@@ -12338,3 +12338,46 @@ measured); the edge floor admits nothing new at 0.5c (Chi); the edge
 pool is ~1/hr (Mu); the PolyUS side is venue-book-blocked (Zeta). The
 remaining Kalshi-side choke is the signals stage on the ~1/hr
 edge-qualified population. Search provider 402 persists. DRY-RUN only.
+## 216. Runaway-loop error recorded; first post-fix live-tape read under the unified q (2026-12-16)
+
+RUNAWAY-LOOP ERROR (routine clause b, error #1 of this turn; #2 is the
+decisions-cap block below): after the update_goal_plan decisions array
+hit its 32-item cap, the Orchestrator's continuation degenerated into
+repeated no-op websearch calls - TWICE this session (once before ledger
+211, once after ledger 215). Both were halted by an explicit text-only
+closure. MITIGATION now in force: plan updates via plan_ops only (no
+full-plan rewrites - the last two full-plan payloads exceeded the output
+token limit), bounded search counts per turn, and text-only closure when
+a repeat is detected. The durable record was never at risk: ledgers
+199-215 are published and remote/local equality was verified at every
+push.
+
+DECISIONS-CAP BLOCK (error #2): update_goal_plan plan_ops
+append_decision now fails with "decisions: Too big: expected array to
+have <=32 items" - the plan's decision list is FULL at revision 16 and
+cannot be appended to without a full-plan rewrite that prunes it. The
+full-plan rewrite is the operation that exceeded the output-token limit
+twice. RESOLUTION RECORDED: the TASK_LEDGER (this file) is the
+authoritative decision history per the goal's own "the ledger wins on
+any conflict" clause; the plan's decisions array is left frozen and new
+decisions live here.
+
+FIRST POST-FIX LIVE-TAPE READ (under the unified probability authority,
+21:02 restart onto fdbab01): 88 cycles in the first ~30 minutes, 86
+FINDER FUNNEL lines, 10 `no valid prices` lines (the non-crypto
+no-venue class per ledger 203), exactly 1 Bracket eval - KXNEAR15M NO
+79c, P(win)=75.1%, edge -4.39c => NEGATIVE-EDGE - 0 GATE lines,
+trades=141 constant. READING: the unified q does not change candidate
+ARRIVAL (still ~1/hour of edge evals on this window) and the one
+arrival was correctly rejected negative-edge. The seam fix's value is
+that the gate and the signal can no longer disagree when a candidate IS
+positive - the pool question remains with candidate arrival, which is
+the measured constraint chain's front end (finder band and
+series_dedup measured non-binding in ledgers 211/215; edge floor
+measured non-binding at 0.5c in ledger 206).
+
+STATE: published HEAD 673ec58 (ledger 215 + this entry's push will be
+verified at equality). Lanes: all idle-and-complete (Chi, Zeta, Eta
+delivered; Hermes verdicts pending on the S-49 defects and the /etc
+drop-in pin). Search provider 402 persists (4 queries recorded this
+turn, all 402; direct evidence path used). DRY-RUN only.
