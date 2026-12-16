@@ -11916,3 +11916,49 @@ work exists in another project it is that project's lane's to publish.
 STATE: published HEAD 6b0ec31 + f4dddc2 (ledger 205); lane commit
 8215135 (terabox sleep recorder test fix) integrated by another lane.
 Both HydrogenBot dry units active. Search provider 402 persists.
+## 207. Serve loop DEAD: duplicate unit masked and unmasked-by-nothing (2026-12-16)
+
+SERVE FALSE-POSITIVE STORM FULLY CLOSED (Orchestrator install decisions,
+autonomy clause 2026-12-07T20:35Z; every step recorded with command and
+output; the unit file preserved byte-exact before removal):
+1. ledger 205/206: `systemctl --user disable --now
+   opencode-shared.service` (alias opencode-serve.service removed) - held
+   only briefly: the watcher's own repair path restarted the duplicate
+   BY NAME because ~/.opencode/watcher/common.sh pins
+   SERVE_UNIT="${SERVE_UNIT:-opencode-shared.service}" (observed
+   `Started opencode-shared.service` again at 16:43:27/16:46:08/16:48:32).
+2. `systemctl --user mask --runtime opencode-shared.service` - INEFFECTIVE:
+   for USER units, ~/.config/systemd/user shadows the /run runtime mask,
+   so the real unit file kept taking precedence and the clean-exit
+   Restart=always loop continued (NRestarts 89 -> 95).
+   common.sh's SERVE_UNIT default repointed to opencode.service (backup:
+   /tmp/opencode/common_sh_backup_20261216.txt) - removed one starter.
+3. DECISIVE: preserve + remove the shadowing unit file
+   (cp -p, sha256 426ef0675017c2727a6c7be5852d0869c2a4fcc0a494af497a0074
+   d6a6a246fd verified identical before and after the copy; backup at
+   /tmp/opencode/opencode-shared.service.disabled-20261216) then
+   `systemctl --user daemon-reload`. The runtime mask now binds:
+   journal: `Failed to schedule restart job: Unit
+   opencode-shared.service is masked` / `Failed with result 'resources'`;
+   `systemctl --user is-active` = failed. NRestarts frozen; no process
+   runs. Verified no remaining starter: greps across
+   /home/ubuntu/.opencode and the repo find only log/backup/ledger
+   mentions (no unit, timer, or script references), and no user timer
+   targets the unit.
+4. The real server is untouched throughout: opencode.service MainPID
+   57537, NRestarts 3, http://200 on 127.0.0.1:49374 (ss confirms the
+   holder), before and after every step.
+
+REMISSION: the watcher's unit-activating http-200 alerts had no message
+source left after step 3; the ~90 false-positive heartbeats this session
+(and the countermanded restart-serve.sh hazard that would have pkill -9'd
+PID 57537) end here. PERMANENT follow-ups for Tier 1 (recorded, not
+masked by this fix): repoint common.sh SERVE_UNIT is done but the
+watcher binary/CLI may regenerate the unit file (if it reappears,
+re-preserve+re-remove and then decide the permanent policy), and harden
+steward.py:1272 to respect http=200.
+
+STATE: published HEAD 6adfc09 (ledger 206, equality verified). Search
+provider 402 persists (blocker recorded; direct systemd journal evidence
+used). Xi (full per-stage funnel decomposition) and Mu (edge-class
+sizing) lanes in flight. Both HydrogenBot dry units active.
