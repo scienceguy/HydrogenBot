@@ -12427,3 +12427,38 @@ measurement, so the two changes do not entangle.
 STATE: published HEAD e338e18 (ledger 216). Both units active. The
 decisions array is full (rev 16); this ledger is the authoritative
 record. Search provider 402 persists. DRY-RUN only.
+## 218. Chi cushion_z A/B negative: KEEP 1.80 — the signals stage binds, not cushion_z (2026-12-16)
+
+CHI CUSHION_Z A/B (deliverable scratch/chi_cushion_ab_20261216.md, ASCII,
+sha256 e10c9e02b97d9e72861cfc65458e7ad795961237ff5ca6648c6aead9962b7b6b;
+30 dry cycles at 5c7e92c, real fetches, no voided cycles):
+- Arm A (control GATES_MIN_CUSHION_Z=1.80) vs Arm B (treatment 0.50):
+  tradeable 11 -> 9; signals reaching gates 2 -> 0; admitted 0 -> 0;
+  fills 0 -> 0; realized net P&L $0.00 -> $0.00.
+- Arm A reached gate eval twice: KXBTC YES 82c (cushion_z 0.82, EV
+  +0.1225c) and 83c (cushion_z 0.80, EV +0.1080c) - both blocked by
+  1.80. Under 0.50 both would pass - BUT neither candidate exists in
+  Arm B because zero signals reach gate eval there (the binding
+  constraint is upstream at the signals stage).
+- VERDICT: KEEP 1.80, DO NOT COMMIT. The revert rule fired (no P&L
+  improvement); B admits no candidate that loses after fees (no fills
+  at all), so there is no fees-based proof the 1.80 floor is correct -
+  it simply does not bind the outcome.
+
+THE COMPLETE MEASURED CHAIN (every named knob tested, every one
+non-binding or negative): entry window non-binding (Xi/199); composite
+feed FIXED (94ebdd5/215); fill criterion satisfiable (Sigma/204);
+finder band non-binding (Chi/211+215); edge floor non-binding at 0.5c
+(Chi/206); probability authority unified (fdbab01/215); cushion_z
+non-binding (Chi/218). THE SIGNALS STAGE is the measured binding
+constraint on every path: early-window / momentum / cycle-level
+no-actionable kills 9/9 tradeable brackets (Xi/209). The pipeline now
+works end-to-end for every mechanism except candidate arrival and
+admission through the signals-stage filters - which is where the next
+measurement effort belongs.
+
+STATE: published HEAD 673ec58. Both dry units active. Chi, Zeta, Eta
+lanes complete; Hermes verdicts pending on S-49 defects and the /etc
+drop-in pin. The goal hit its 25-auto-continue safety limit; an
+explicit user resume command is required to continue. Search provider
+402 persists. DRY-RUN only.
