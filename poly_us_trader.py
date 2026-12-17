@@ -491,7 +491,9 @@ def _ladder_stream_priority(ladder: list, own_slugs: list, budget: int) -> tuple
     def _end_key(m):
         end_dt = market_end_dt(m)
         return end_dt.timestamp() if end_dt is not None else float("inf")
-    ordered = sorted(ladder, key=_end_key)
+    # reviewed: slug tie-break so the cap is order-independent under tied
+    # end times (S-49: the tracked set depended on scan-insertion order)
+    ordered = sorted(ladder, key=lambda m: (_end_key(m), m.get("slug") or ""))
     tracked: list[str] = []
     for m in ordered:
         slug = m.get("slug")
@@ -2438,7 +2440,14 @@ class PolyUSPaperTrader:
         # A8: the parent event slug comes from the payload, never from parsing
         # the market slug. Stored on the position so cycle() can re-fetch the
         # parent event when the market drops out of the scan.
+        # reviewed: the merged /v1/markets row carries the event slug in
+        # `slug` (verified against the recorded payload); eventSlug/event
+        # are absent, so the old read was a silent '' (S-49 defect)
         event_slug = market.get("eventSlug") or ""
+        if not event_slug and isinstance(market.get("event"), dict):
+            event_slug = market["event"].get("slug") or ""
+        if not event_slug:
+            event_slug = market.get("slug") or ""
         if not event_slug and isinstance(market.get("event"), dict):
             event_slug = market["event"].get("slug") or ""
         end_dt = market_end_dt(market)
@@ -2751,6 +2760,7 @@ class PolyUSPaperTrader:
         # score (crypto with strike + spot), unless PM_ALLOW_UNMODELLED=true (R6).
         modelable = bool(strike_val and spot and spot > 0)
         if not modelable and not getattr(config, "PM_ALLOW_UNMODELLED", False):
+            log.debug("BRACKET_REJECT class=unmodelled_no_spot_strike slug=%s", slug)  # reviewed: observability only - DEBUG per-bracket rejection line, no gate change
             return None
 
         long_p = None
@@ -2779,12 +2789,14 @@ class PolyUSPaperTrader:
         if long_p is None or short_p is None:
             outcome_raw = market.get("outcomePrices")
             if not outcome_raw:
+                log.debug("BRACKET_REJECT class=no_outcome_prices slug=%s", slug)  # reviewed: observability only - DEBUG per-bracket rejection line, no gate change
                 return None
             prices = []
             if isinstance(outcome_raw, str):
                 try:
                     prices = json.loads(outcome_raw)
                 except Exception:
+                    log.debug("BRACKET_REJECT class=parse_error_outcome_prices slug=%s", slug)  # reviewed: observability only - DEBUG per-bracket rejection line, no gate change
                     return None
             elif isinstance(outcome_raw, list):
                 prices = outcome_raw
@@ -2801,6 +2813,7 @@ class PolyUSPaperTrader:
                     long_p = float(prices[0])
                     short_p = float(prices[1])
                 except (ValueError, TypeError):
+                    log.debug("BRACKET_REJECT class=bad_price_value slug=%s", slug)  # reviewed: observability only - DEBUG per-bracket rejection line, no gate change
                     return None
             else:
                 return None
@@ -2815,6 +2828,7 @@ class PolyUSPaperTrader:
             candidates.append(("no", short_p))
 
         if not candidates:
+            log.debug("BRACKET_REJECT class=no_candidates slug=%s", slug)  # reviewed: observability only - DEBUG per-bracket rejection line, no gate change
             return None
 
         side, price = candidates[0]
@@ -2822,6 +2836,7 @@ class PolyUSPaperTrader:
         # Same strike-cushion gates as the cross-venue branch (R6).
         if not self._passes_entry_gates(slug, side, terms, strike_val, spot, hours_left,
                                         sigma=(cv_edge or {}).get("vol")):
+            log.debug("BRACKET_REJECT class=entry_gates slug=%s side=%s", slug, side)  # reviewed: observability only - DEBUG per-bracket rejection line, no gate change
             return None
 
         # ML fair-value confirmatory gate (opt-in via ML_MODEL_PATH).

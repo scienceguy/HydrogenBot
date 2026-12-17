@@ -189,6 +189,25 @@ def test_evaluate_opportunity_ignores_unpriceable(temp_trader):
     assert opp is None
 
 
+def test_evaluate_opportunity_silent_rejects_are_logged(temp_trader, caplog):
+    """Every None-return path emits a BRACKET_REJECT debug line naming its class.
+
+    Xi's funnel census found 4 of the PolyUS bracket rejections invisible on the
+    tape (no line at any level). This test pins one representative class
+    (bad_price_value) so a future refactor cannot silently drop it.
+    """
+    market = {
+        "slug": "test-crypto-silent-reject",
+        "question": "Will BTC reach strike?",
+        "outcomePrices": "not-json",
+    }
+    with caplog.at_level("DEBUG", logger="poly_us_trader"):
+        opp = temp_trader.evaluate_opportunity(market)
+    assert opp is None
+    assert "BRACKET_REJECT class=" in caplog.text
+    assert "test-crypto-silent-reject" in caplog.text
+
+
 def test_evaluate_opportunity_supports_single_price_complement(temp_trader, monkeypatch):
     monkeypatch.setattr(config, "PM_ALLOW_UNMODELLED", True)
     market = {
