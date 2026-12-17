@@ -127,6 +127,9 @@ data/cfb/
 # queue's top 10 signals were closed in the ledger while the queue still sold them
 # open, and nothing in history could see it).
 !task-reports/NEXT_SIGNALS.md
+# The ledger's byte-exact archive (the split that kept the active ledger under
+# the 1MB staged-size gate); nothing was edited or removed in the split.
+!task-reports/TASK_LEDGER_archive_*.md
 # A blanket `!*.md` would sweep unrelated new notes onto the private remote.
 # Add each doc's name here when it earns tracking.
 SUMMARY_README
