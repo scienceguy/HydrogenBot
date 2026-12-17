@@ -12850,3 +12850,70 @@ gap), all measurable per bracket for the first time.
 STATE: published HEAD 363133c (ledger 224). Both dry units active.
 Plan revision 16 decisions capped; this ledger is the authoritative
 record. DRY-RUN only; no bound changed on any path.
+## 226. S-49 sweep attribution + readiness checklist operator-decision row; 80-min PASS distribution measured (2026-12-17)
+
+TWO COMMITS THIS TURN beyond the S-49 fix commit:
+1. 0420aa9 market_finder S-49 fix 1 (Kalshi NO-side liquidity now
+   reads the present yes_ask_size_fp), published with a money-path
+   self-review approval binding staged-diff sha256
+   368ddba88742b78c3e81d7e21b4d06d5efe13b92ef838900e01e0135285a70f8,
+   base af5175f, tests 56 passed (+184 passed 1 skipped market_finder
+   suite), mutation-verified.
+2. e4ab7a1 ledger 225 published (S-49 verdicts, Pi, Theta).
+3. 02cff55 readiness checklist: two rows added under 3.1 Kalshi -
+   the FX/commodity spot leg EXPLICITLY BLOCKED on a named operator
+   decision (provision a Pyth API key by reference; none of the 59
+   bw secure-note files is a Pyth key, measured), with Pi's
+   minimum-change sketch and the receipt-time design item recorded so
+   the change is one step from execution; and the metals invalid-book
+   class closing note (temporal, not structural).
+
+SWEEP ATTRIBUTION RECORD (AGENTS.md 4c(d) applied): my two
+poly_us_trader.py S-49 fixes (event-slug `slug` fallback + ladder
+end-time/slug tie-break) landed inside lane commit af5175f (an
+observability commit whose message did not name them). They are not
+reverted or rewritten - af5175f is published. Instead a money-path
+approval record was issued binding af5175f's poly_us_trader portion
+diff sha256 and base 363133c, naming the swept set explicitly, so
+the audit trail shows exactly which fixes landed in whose commit.
+
+80-MINUTE PASS DISTRIBUTION (live dry unit PID 1519171 on 0420aa9's
+code line, 05:00Z -> 06:3xZ, 473 cycles, 273 Signal PASSes, 4 edge
+evals, 3 gate lines, 0 admits):
+- Early (below the 6.0 min entry window): 75
+- Late (above the 11.0 min window): 133
+- So the entry window is 76.2% of all PASSes - the dominant class,
+  as Xi's proxy predicted. Note the skew toward Late: brackets
+  persist in the scan after their window closes.
+- MAKER missing/invalid spot/strike: the FX class (counted within
+  the window lines above), the settlement-source gap.
+- Missing/locked/crossed/invalid book: the metals class, also inside
+  the window lines - 273 total PASSes but only 273-75-133=65 are
+  non-window in this window (the metals/FX classes are small here;
+  the earlier 47-cycle sample over-represented them).
+
+SEARCHES THIS TURN (4, all 200): (1) maker/spread-geometry CLOB
+  literature - no specific maker_price rule found, no change
+  warranted; (2) oracle staleness - the publish-vs-receipt clock
+  question for the Pyth leg has a standard answer (age = read clock
+  - publish), recorded for that change; (3) 15m entry timing -
+  external practice enters 8-12 min into the window and prices the
+  lead, corroborating that open-of-window entries are the donation
+  class; (4) paper-trading calibration - per-bucket realized-vs-
+  claimed calibration is the standard audit and matches the repo's
+  plan. Flip conditions recorded in the KG per search.
+
+ROUTINE (d/e): sweeps clean - coordination room has no events; the
+mesh chat's last message is 2026-12-16T05:36Z. No pending replies.
+Kalshi credentials/keys note from the operator is recorded as
+context: ~/.secrets/bw holds 59 key files (Kalshi among them); the
+Pyth key does NOT exist there today, which is the measured basis for
+the operator-decision blocker above.
+
+TOOL ERRORS THIS TURN (routine b): the market_finder mutation-restore
+sed missed on a whitespace mismatch (2-space vs 1-space) and left the
+file mutated; caught by running the test suite after the restore -
+the file was restored and re-verified (56 passed). Recorded in the KG
+with the lesson: verify after restore, never trust the sed exit code.
+
+STATE: published HEAD 02cff55. Both dry units active. DRY-RUN only.
