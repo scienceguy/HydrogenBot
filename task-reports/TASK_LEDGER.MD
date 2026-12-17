@@ -3747,3 +3747,61 @@ code - known). Units healthy, NRestarts=0 both, trades=141 constant.
 
 STATE: published HEAD bdc521b (ledger 252 base a825a95). DRY-RUN only;
 no bound changed on any path.
+## 254. Fixed-horizon verdict discipline and the post-fill adverse-selection measurement gap (2026-12-17)
+
+FOUR SEARCHES THIS TURN, with the two actionable findings from the
+first pair already landed in bdc521b / ledger 253:
+1. Wilson interval implementations (Codemia plus published reference
+   vectors): stdlib closed form, exact endpoints at k=0/k=n. LANDED:
+   every replay bucket now carries Wilson95; 10/10 focused tests.
+2. Favorite-longshot bias on our venues (GWU/CEPR Kalshi 300k+
+   contracts; arXiv 2609.12878 Polymarket 588M trades): favorites earn
+   only small pre-fee returns and makers beat takers; recorded as
+   external corroboration of the payoff-asymmetry reading, not as a new
+   strategy.
+3. Sequential testing / optional stopping (Johari-Pekelis-Walsh
+   summary; Adobe anytime-valid confidence sequences; Statsig mSPRT):
+   a fixed-horizon p-value is valid only at the sample size chosen
+   BEFORE looking. Repeatedly inspecting the 48h/20-gate-line window
+   and stopping on the first favorable result inflates the false-
+   positive rate; an anytime-valid procedure pays with wider bounds.
+4. Kalshi resting-fill adverse selection (Pondletter, 6,288 resting
+   paper fills on OUR 15m crypto series; 799-signal limit-vs-offer
+   study): pooled fills were +0.17c after fees, but the 17% "break"
+   fills lost -9.40c versus +2.16c for calm fills. The limit order
+   saved 7.5c versus the offer yet still lost -10.67c because the
+   fills selected the losers. A separate published result repeats our
+   own -5.87c paper / -5.79c live naive-favorite-maker warning.
+
+DECISIONS / VERDICTS:
+- The committed floor's 48h-or-20-line verdict stays FIXED-HORIZON.
+  Intermediate tape reads are operational monitoring, not verdicts.
+  Flip condition for early stopping: a stopping rule and success AND
+  futility boundaries pre-registered before deployment, backed by an
+  anytime-valid confidence sequence - not repeated ordinary Wilson
+  intervals used as a sequential test.
+- The next material fill-realism measurement is POST-FILL book
+  movement (a >=5c adverse move at the next snapshot, plus the 60s
+  mark), not another pre-fill win-rate table. NO RECORDER CHANGE NOW:
+  the current gate-decision recorder has no fills to annotate until
+  the operator-gated deployment; adding speculative post-fill schema
+  before any row exists would be unmeasured code. Flip condition: the
+  first recorded dry fill, after which the book snapshots needed for
+  the break/calm split become a concrete joiner requirement.
+- The external studies do not promote any candidate or relax any
+  bound. Their convergent reading remains that fee-free maker pricing
+  alone is not an edge; adverse selection can consume it.
+
+ROUTINE (b): two errors fixed earlier this turn (invalid logstream
+'read' replaced by 'list'; the wrong 5/10 Wilson reference constant
+caught by the new test and corrected). A third tooling failure was
+also diagnosed: two full-plan rewrites exceeded the tool argument
+limit; the plan was instead updated atomically with set_phase, now
+revision 26, preserving completed tasks and the capped decisions.
+
+ROUTINE (c/d): coordination and mesh sweeps found no pending replies.
+Tape 23:23Z: 0 eval/gate events since 23:00, NRestarts=0 both units.
+Unowned docs/RESEARCH_ROUNDS.md modification left untouched.
+
+STATE: published HEAD e52e4cd before this entry. DRY-RUN only; no
+live action, no bound changed.
