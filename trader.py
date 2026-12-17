@@ -2670,7 +2670,64 @@ def _evaluate_signal_gate(sig, client=None):
         kwargs["aggressive_fill"] = _aggressive_fill_for(sig)
     if "signal_win_prob" not in inspect.signature(gates.evaluate_entry).parameters:
         kwargs.pop("signal_win_prob", None)
-    return gates.evaluate_entry(sig.market, spot_state, orderbook, **kwargs)
+    result = gates.evaluate_entry(sig.market, spot_state, orderbook, **kwargs)
+    _write_counterfactual_row(sig, result)  # reviewed: the counterfactual record every knob decision needs (Pi design, ledger 237)
+    return result
+
+
+def _write_counterfactual_row(sig, result) -> None:
+    """Append one JSON-lines row per gate decision so the recorded tape can
+    answer "what would have happened under floor X" WITHOUT re-running (Pi
+    design, ledger 237). The commit's missing prerequisite: with zero lifetime
+    admits and no settlement linkage, no counterfactual replay existed.
+
+    The row is EVIDENCE, never a decision input: it changes no gate, sizing or
+    order path, and it is written from the same single code path in both dry
+    and live (like GATES_LOG_FILE) with the file scoped by
+    SUPERBOT_DATA_DIR, so dry/live parity is preserved by construction.
+    """
+    try:
+        market = sig.market
+        metrics = getattr(result, "metrics", {}) or {}
+        row = {
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "ticker": getattr(market, "ticker", None),
+            "side": getattr(sig, "side", None),
+            "entry_price_cents": getattr(sig, "entry_price", None),
+            "model_probability": getattr(sig, "win_prob", None),
+            "minutes_left": getattr(market, "minutes_left", None),
+            "bbo_bid_cents": getattr(market, "yes_bid", None),
+            "bbo_ask_cents": getattr(market, "yes_ask", None),
+            "gate_z": metrics.get("cushion_z"),
+            "gate_q": metrics.get("q"),
+            "gate_ev": metrics.get("net_ev"),
+            "gate_be": metrics.get("breakeven_q"),
+            "book_age_seconds": metrics.get("book_age_seconds"),
+            "gate_decision": "allow" if getattr(result, "allowed", False) else "block",
+            "gate_reasons": list(getattr(result, "reasons", []) or []),
+            "settled_yes_cents": None,
+            "settlement_ts": None,
+        }
+        cf_path = Path(config.COUNTERFACTUAL_LOG_FILE)
+        # reviewed: rotate at the 1GB cap with one .1 backup, the markout log's pattern
+        if cf_path.exists() and cf_path.stat().st_size >= config.LOG_MAX_BYTES:
+            backup = cf_path.with_suffix(".jsonl.1")
+            try:
+                # reviewed: remove the old backup before renaming the active log
+                if backup.exists():
+                    backup.unlink()
+                cf_path.rename(backup)
+            except OSError:
+                pass
+        # reviewed: locked append so concurrent processes cannot interleave mid-line
+        with open(cf_path, "a") as cf:
+            import fcntl
+            fcntl.flock(cf.fileno(), fcntl.LOCK_EX)
+            cf.write(json.dumps(row) + "\n")
+    except Exception as e:
+        # reviewed: an evidence-write failure must never block or alter a decision
+        log.debug("counterfactual row write failed for %s: %s",
+                  getattr(getattr(sig, "market", None), "ticker", "?"), e)
 
 
 def _cycle_checkpoint_payload(state) -> dict:

@@ -515,6 +515,88 @@ def test_book_refresh_failed_fetch_keeps_stale_timestamp(fresh_state, monkeypatc
         assert fresh_state._market_book_timestamps[market.ticker] == stale
 
 
+def test_counterfactual_row_records_every_gate_decision(monkeypatch, tmp_path):
+    """The counterfactual recorder (Pi design, ledger 237): one JSON-lines row
+    per gate decision carrying the fields a replay needs (resting entry price,
+    the candidate's own model probability, minutes left, the BBO at decision,
+    and the gate metrics) - the prerequisite Gamma's review said was missing
+    for any knob decision. Written from the same path in dry and live; the
+    write is evidence and must never alter a decision."""
+    import json as _json
+    from types import SimpleNamespace
+
+    cf = tmp_path / "counterfactual_log.jsonl"
+    monkeypatch.setattr(trader.config, "COUNTERFACTUAL_LOG_FILE", cf)
+    monkeypatch.setattr(trader, "state", SimpleNamespace(
+        _market_book_timestamps={"KXTEST-1": None}))
+
+    sig = SimpleNamespace(
+        side="yes", entry_price=81, win_prob=0.92,
+        market=SimpleNamespace(ticker="KXTEST-1", minutes_left=9.0,
+                               yes_bid=80, yes_ask=82))
+    result = SimpleNamespace(
+        allowed=False, reasons=["gate3: cushion_z 0.71 < min 1.80"],
+        metrics={"cushion_z": 0.71, "q": 0.91, "net_ev": 0.10,
+                 "breakeven_q": 0.81, "book_age_seconds": 0.06})
+
+    trader._write_counterfactual_row(sig, result)
+
+    rows = [_json.loads(l) for l in cf.read_text().splitlines() if l.strip()]
+    assert len(rows) == 1, "exactly one row per gate decision"
+    row = rows[0]
+    assert row["ticker"] == "KXTEST-1" and row["side"] == "yes"
+    assert row["entry_price_cents"] == 81
+    assert row["model_probability"] == pytest.approx(0.92)
+    assert row["minutes_left"] == pytest.approx(9.0)
+    assert row["bbo_bid_cents"] == 80 and row["bbo_ask_cents"] == 82
+    assert row["gate_z"] == pytest.approx(0.71)
+    assert row["gate_decision"] == "block" and "cushion_z" in row["gate_reasons"][0]
+    assert row["settled_yes_cents"] is None, "settlement linkage is filled later"
+
+
+def test_counterfactual_write_failure_never_blocks_a_decision(monkeypatch, tmp_path):
+    """An evidence-write failure must not raise into the trade path."""
+    from types import SimpleNamespace
+    monkeypatch.setattr(trader.config, "COUNTERFACTUAL_LOG_FILE",
+                        tmp_path / "no_such_dir" / "cf.jsonl")
+    sig = SimpleNamespace(side="yes", entry_price=81, win_prob=0.92,
+                          market=SimpleNamespace(ticker="KXTEST-2", minutes_left=9.0,
+                                                 yes_bid=80, yes_ask=82))
+    result = SimpleNamespace(allowed=True, reasons=[], metrics={})
+    trader._write_counterfactual_row(sig, result)  # must not raise
+
+
+def test_gate_path_writes_the_counterfactual_row(monkeypatch, tmp_path):
+    """The wiring test: _evaluate_signal_gate must WRITE a counterfactual row
+    (not merely call a helper somewhere). Mutation-verified: removing the
+    _write_counterfactual_row call from the gate path fails this test."""
+    import json as _json
+    from types import SimpleNamespace
+
+    cf = tmp_path / "counterfactual_log.jsonl"
+    monkeypatch.setattr(trader.config, "COUNTERFACTUAL_LOG_FILE", cf)
+    monkeypatch.setattr(trader, "state", SimpleNamespace(
+        _market_book_timestamps={"KXWIRE-1": None}))
+    monkeypatch.setattr(trader, "_entry_gate_inputs",
+                        lambda market: ({}, {"timestamp": None}))
+    monkeypatch.setattr(trader, "_refresh_stale_book_ts", lambda m, c: False)
+    monkeypatch.setattr(
+        trader.gates, "evaluate_entry",
+        lambda *a, **k: SimpleNamespace(
+            allowed=True, reasons=[], metrics={"cushion_z": 0.71, "q": 0.91}))
+
+    sig = SimpleNamespace(
+        side="yes", entry_price=81, win_prob=0.92,
+        market=SimpleNamespace(ticker="KXWIRE-1", minutes_left=9.0,
+                               yes_bid=80, yes_ask=82))
+    trader._evaluate_signal_gate(sig, client=None)
+
+    rows = [_json.loads(l) for l in cf.read_text().splitlines() if l.strip()]
+    assert len(rows) == 1, "the gate path must write exactly one row"
+    assert rows[0]["ticker"] == "KXWIRE-1" and rows[0]["gate_decision"] == "allow"
+    assert rows[0]["gate_z"] == pytest.approx(0.71)
+
+
 def test_hedge_contracts_are_two_decimal_fractions():
     """_evaluate_hedge floors size to Kalshi's 0.01 contract lot, not to whole."""
     from market_finder import MarketInfo

@@ -645,6 +645,10 @@ GATES_LOG_FILE = Path(
     os.environ.get("GATES_LOG_FILE")
     or SUPERBOT_DATA_DIR / "gates_log.jsonl"
 )
+COUNTERFACTUAL_LOG_FILE = Path(
+    os.environ.get("COUNTERFACTUAL_LOG_FILE")
+    or SUPERBOT_DATA_DIR / "counterfactual_log.jsonl"
+)
 
 # ═════════════════════════════════════════════════════════════════════
 # ORDER BEHAVIOR (final-minute taker — research-optimized)
