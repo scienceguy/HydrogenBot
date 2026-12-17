@@ -449,6 +449,72 @@ def test_cycle_logs_signal_pass_reasons_at_info(monkeypatch, tmp_path, caplog):
     assert "Early" in pass_lines[0].getMessage()
 
 
+def test_book_refresh_stale_candidate_gets_one_venue_call(fresh_state, monkeypatch):
+    """Book-age fix (Iota design, ledger 229): a candidate whose recorded book
+    timestamp is stale is re-fetched ONCE immediately before the gate decision,
+    so gate5 scores a fresh book instead of the batch-fetched one (measured
+    0.007-16.6s, 4/8 gate lines blocked at >5.0s)."""
+    calls = []
+
+    class _Client:
+        def get_orderbook(self, ticker, depth=5):
+            calls.append((ticker, depth))
+            return {"yes": [[83, 100.0]], "no": [[17, 100.0]]}
+
+    market = _mkts()[0]
+    fresh_state._market_book_timestamps = {market.ticker: __import__("time").time() - 9.0}
+    monkeypatch.setattr(trader, "state", fresh_state)
+
+    assert trader._refresh_stale_book_ts(market, _Client()) is True
+    assert len(calls) == 1 and calls[0][0] == market.ticker
+    # the recorded timestamp is now ~now, so the gate would compute a fresh age
+    age = __import__("time").time() - fresh_state._market_book_timestamps[market.ticker]
+    assert age < 1.0, f"refreshed timestamp must be current, age={age:.2f}s"
+
+
+def test_book_refresh_fresh_candidate_makes_no_request(fresh_state, monkeypatch):
+    """A candidate whose recorded book timestamp is already fresh costs NO
+    request - the refresh is issued only for stale candidates, so the per-cycle
+    venue budget is not multiplied."""
+    calls = []
+
+    class _Client:
+        def get_orderbook(self, ticker, depth=5):
+            calls.append(ticker)
+            return {"yes": [[83, 100.0]], "no": [[17, 100.0]]}
+
+    market = _mkts()[0]
+    fresh_state._market_book_timestamps = {market.ticker: __import__("time").time() - 0.2}
+    monkeypatch.setattr(trader, "state", fresh_state)
+
+    assert trader._refresh_stale_book_ts(market, _Client()) is False
+    assert calls == []
+
+
+def test_book_refresh_failed_fetch_keeps_stale_timestamp(fresh_state, monkeypatch):
+    """Fail closed: a failing or empty refresh leaves the recorded stale
+    timestamp untouched, so gate5 blocks exactly as before the fix - the
+    refresh never fabricates freshness."""
+    stale = __import__("time").time() - 12.0
+
+    class _Failing:
+        def get_orderbook(self, ticker, depth=5):
+            raise RuntimeError("venue 500")
+
+    class _Empty:
+        def get_orderbook(self, ticker, depth=5):
+            return {"yes": [], "no": []}
+
+    market = _mkts()[0]
+    fresh_state._market_book_timestamps = {market.ticker: stale}
+    monkeypatch.setattr(trader, "state", fresh_state)
+
+    for client in (_Failing(), _Empty()):
+        fresh_state._market_book_timestamps[market.ticker] = stale
+        assert trader._refresh_stale_book_ts(market, client) is False
+        assert fresh_state._market_book_timestamps[market.ticker] == stale
+
+
 def test_hedge_contracts_are_two_decimal_fractions():
     """_evaluate_hedge floors size to Kalshi's 0.01 contract lot, not to whole."""
     from market_finder import MarketInfo

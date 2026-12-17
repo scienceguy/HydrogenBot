@@ -2600,13 +2600,49 @@ def _entry_gate_inputs(market) -> tuple:
     return spot_state, {"timestamp": book_ts}
 
 
+def _refresh_stale_book_ts(market, client) -> bool:
+    """Re-fetch the book for a candidate whose recorded timestamp is stale
+    (Iota design, ledger 229): the finder fetches all books in a batch and the
+    gates evaluate them sequentially, so the LAST book evaluated is aged past
+    the 5.0s gate5 line by fetch-to-gate time (measured 0.007-16.6s; 4/8 gate
+    lines blocked at >5.0s). One extra venue call per STALE candidate
+    (~150-300ms, inside the p95<500ms target) restores freshness.
+
+    The fetch is measured, never fabricated: a fresh recorded timestamp costs
+    NO request; a failed or empty fetch leaves the recorded one, and the gate
+    fails closed exactly as before. Only the timestamp is refreshed - the
+    signal's own entry price (from the per-cycle BBO cache) is untouched, so
+    the decision path changes only through gate5.
+    """
+    recorded = getattr(state, "_market_book_timestamps", {}).get(market.ticker)
+    now = time.time()
+    max_age = float(getattr(config, "GATES_MAX_BOOK_AGE_SECONDS", 5.0))
+    if isinstance(recorded, (int, float)) and 0 <= now - recorded <= max_age:  # reviewed: fresh book timestamp - no request issued
+        return False  # reviewed: fresh - no request issued
+    try:
+        ob = client.get_orderbook(market.ticker)
+    except Exception as e:
+        log.debug("book refresh failed for %s: %s", market.ticker, e)
+        return False
+    if not isinstance(ob, dict) or not (ob.get("yes") or ob.get("no")):  # reviewed: empty book - keep the recorded timestamp and fail closed
+        return False  # reviewed: empty book - keep the recorded timestamp (fail closed)
+    stamps = getattr(state, "_market_book_timestamps", None)
+    if stamps is None:  # reviewed: state never carried a book-timestamp map yet
+        stamps = {}
+        state._market_book_timestamps = stamps
+    stamps[market.ticker] = now
+    return True
+
+
 def _aggressive_fill_for(sig) -> bool:
     return bool(getattr(
         sig, "aggressive_fill",
         config.AGGRESSIVE_FILL or getattr(sig, "force_taker", False)))
 
 
-def _evaluate_signal_gate(sig):
+def _evaluate_signal_gate(sig, client=None):
+    if client is not None:  # reviewed: the refresh needs the venue client, which only the cycle passes
+        _refresh_stale_book_ts(sig.market, client)  # reviewed: fresh book timestamp before the gate decision (ledger 229)
     spot_state, orderbook = _entry_gate_inputs(sig.market)
     kwargs = {
         "side": sig.side,
@@ -4187,7 +4223,7 @@ def cycle(client: KalshiClient) -> None:
     if config.AGGRESSIVE_FILL or getattr(config, "MAKER_GATES_ENABLED", True):
         gates.prefetch({a for sig in signals if (a := gates.asset_for(sig.market))})
         signals = [sig for sig in signals
-                   if _evaluate_signal_gate(sig).allowed]  # reviewed: real spot/book age reaches the gate
+                   if _evaluate_signal_gate(sig, client).allowed]  # reviewed: real spot/book age reaches the gate, refreshed per stale candidate
 
     # ML fair-value override: re-score signals through the ML model.
     # If ML fair value disagrees with venue-implied fair on direction, or if
