@@ -14092,3 +14092,80 @@ NRestarts=0), trades=141 constant.
 
 STATE: published HEAD 42a8c2b (ledger 242). DRY-RUN only; no bound
 changed on any path.
+## 244. Pi's per-knob replay sweep: three independent knobs admit the SAME ~1000-row population at +3-3.6c/candidate; the committed 0.50 floor is the measured outlier (2026-12-17)
+
+PI'S PER-KNOB REPLAY SWEEP (deliverable scratch/pi_per_knob_replay_
+sweep_20261217.md, 137 lines, ASCII; reuses the landed
+tools/counterfactual_replay.py module rather than reimplementing it, as
+the brief required). Every named knob swept on the 1,089-row recorded
+gates log with the venue's public settlement join (672/672 tickers
+resolved in ledger 242's run). The knob-by-knob table, at the recorded
+prices (UPPER BOUNDS - no fill realism):
+
+CUSHION FLOOR (GATES_MIN_CUSHION_Z):
+  0.05: admits 1041, 79.1% win, +3.30c/candidate
+  0.10: admits 1035, 79.4% win, +3.39c/candidate
+  0.30: admits 934, 79.6% win, +2.97c/candidate
+  0.50 (COMMITTED): admits 428, 77.8% win, -0.98c/candidate
+  1.80 (RUNNING): admits 2, 0.0% win, -21.50c/candidate
+EDGE FLOOR (MIN_EV_EDGE_PCT): every threshold admits 157-163 rows at
+  ~51% win and -3c/candidate - the edge filter alone NEVER produces a
+  positive admitted population on this log.
+ENTRY WINDOW: minutes_left >= 2 admits 1023 rows at 78.1% win, +3.56c
+  (the most positive single value); minutes_left >= 10 admits 335 at
+  74.0% win, -0.79c (entering in the first 5 minutes is the measured
+  donation class - corroborating search 046's "entering at the open
+  donates").
+PRICE BAND: entry_price >= 30c admits 1028 at 79.9% win, +3.36c; the
+  LOW band (15-30c) measures 61 rows at 14.8% win, -4.33c (a measured
+  catastrophic class); entry_price >= 90 admits 1 row (+6c, a single
+  outlier, not a population).
+
+THE CONSISTENT READING ACROSS THREE INDEPENDENT KNOBS: the ~1000-row
+population (low-z AND long-window AND >=30c price) measures +3-3.6c per
+candidate at 78-80% win on the recorded upper bound; the measured
+NEGATIVE classes are the at-the-strike band (z<0.05), the early-entry
+window (minutes_left >= 10), and the low price band (15-30c). The
+COMMITTED 0.50 floor is the measured outlier: it admits the MARGINAL
+z 0.50-0.96 slice (-0.98c/candidate) and blocks the profitable
+z 0.05-0.50 slice (+3.06c/candidate in ledger 242's per-bucket split).
+
+CAVEATS carried unchanged (ledger 242): settlement outcomes of
+RECORDED entry prices, NOT fills; the winner's-curse haircut is
+unmeasured; the sample spans 2026-12-03 to 12-17 (one long tape).
+
+NON-COMPUTABLE (declared per the brief): MIN_DEPTH_CONTRACTS - depth is
+decided at finder time and the gates log has no depth fields. Any
+finder-side selection knob (the finder's ranking pipeline) - the log
+records gate decisions, not the finder's ranking.
+
+CONSEQUENCE (recorded, NOT acted on - the deployment restart is
+operator-gated and the Tier-1-approved value is 0.50): the measured
+arithmetic now says the 0.50 floor admits a NEGATIVE population
+(-0.98c/candidate on the upper bound) while a 0.05-0.30 floor admits a
+POSITIVE one (+3.0-3.4c/candidate). This is the deployment window's
+first verdict input, measurable again on future rows by the landed
+tool without another architecture change. A floor correction from
+0.50 to the measured-positive range (0.05-0.30) is a Tier-1 item with
+this sweep as its evidence - it is NOT dispatched this turn; the
+committed 0.50 stands until then, and 1.80 stands until the restart.
+
+SEARCHES THIS TURN (4, all filed): threshold-selection theory (the
+selected mean AND the aggregate A=p*m; ATT-alone favours lower-surplus
+rules), gate-effectiveness literature (without a control, an
+informative gate cannot be told from a raised threshold), the Binance
+market-data mirror (corroborating the adopted host, shared weight
+budget), and the counterfactual fill-simulation reference
+implementations (braedonsaunders/homerun's queue-ahead + delta-tape
+fill model - the exact model our upper bound lacks; CleoLOB's v0.8
+HYPOTHETICAL/BOUNDED/ASSUMPTION_DEPENDENT labeling convention, which
+matches our upper-bound caveat).
+
+ALSO THIS TURN: the poly unit's 16 fatal-looking lines triaged as
+shutdown noise (0 fatals since 06:20, ledger 239); the G7 soak state
+measured per PID with the restart reset noted; the readiness checklist
+carries the operator decision row.
+
+STATE: published HEAD 434590a (ledger 243). Both dry units active
+(PIDs 1892325 / 1597822), trades=141 constant. DRY-RUN only; no bound
+changed on any path.
