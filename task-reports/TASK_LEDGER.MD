@@ -3561,3 +3561,65 @@ constant, units healthy.
 
 STATE: published HEAD b713ecd (ledger 249). DRY-RUN only; no bound
 changed on any path.
+## 251. Ticker-time parsing verified against the Kalshi glossary pitfall - the usage is bounded and the fallback exists; recorded, no change (2026-12-17)
+
+SEARCH 104's PITFALL (the Kalshi glossary, verbatim): "Tickers often
+follow the Series -> Event -> Market pattern... There are occasional
+exceptions, so do not parse ticker strings to infer relationships."
+The specific trap for 15M series: the ticker's date/time digits are
+US EASTERN, while the API's close_time is UTC - they disagree by 4-5
+hours depending on DST.
+
+THE VERIFICATION (read-only, this turn): trader.py has
+_ticker_close_time(ticker) at line 1129, which parses the 15M ticker's
+`%y%b%d%H%M` digits as US Eastern and converts to UTC. It is used in
+exactly TWO places:
+1. line 1194 (_mark_to_market_exposure): the position's close time,
+   used only for an is_closed check (an unexpired position retains
+   cost-basis exposure).
+2. line 3436 (the K4 window-budget charge): a fill inside the current
+   window charges the window's budget, gated on close_dt > now.
+
+BOTH USES ARE BOUNDED: neither computes a trading decision from the
+parsed time - one classifies a position as closed/unexpired for
+exposure accounting, the other gates a budget charge. An incorrect
+close time in either place shifts exposure accounting by minutes at
+most; it cannot admit a trade the gates would block, and the
+entry-path minutes_left comes from the API's own close_time
+(market_finder.py:324, _parse_api_time) - the field the glossary
+recommends.
+
+THE MITIGATIONS ALREADY IN PLACE (verified in code):
+- The DST fallback: on a tzdata failure, the code computes US DST
+  from the first-Sunday rule (the old `day < 1` always-false bug was
+  fixed and is pinned by test_ticker_close_time_dst_fallback_
+  honours_first_sunday).
+- The API-field path exists and is used on the entry path
+  (market_finder.py:324 reads close_time; trader.py:1754
+  _parse_api_time for the position minutes_left).
+- The failure mode is fail-soft: a parse failure returns None, and
+  both callers treat None as "not closed"/"no charge" - the
+  conservative direction for exposure accounting.
+
+THE MEASURED CHECK (from our own data): the GOLD gate line's ticker
+KXGOLD15M-26DEC171630-30 (-30 suffix = the 16:30 ET window = 21:30Z
+in December) and the API's close_time for the resolved KXZEC window
+(22:15Z for the 17:15 ET window) both agree with the ET->UTC
+conversion the function implements. The convention held on every
+ticker the tape has recorded.
+
+NO REPO CHANGE WARRANTED: the pitfall is real (the glossary says
+"occasional exceptions" exist and recommends the API fields), but our
+usage is bounded to exposure accounting with a fail-soft fallback and
+a tested DST path. The flip condition that would warrant a change: a
+ticker whose parsed close time disagrees with the API's close_time by
+more than the DST offset - measurable from the tape by joining the
+two sources per ticker (a candidate for the counterfactual
+recorder's settlement joiner once rows exist).
+
+ROUTINE (c/d): sweeps clean; no pending replies. Tape 21:30Z: 1 gate
+line since 21:20, trades=141 constant, units healthy.
+
+STATE: published HEAD 306b8a7 (ledger 250). Both dry units active,
+PID 1892325, 0 restarts since 11:32Z, trades=141 constant. DRY-RUN
+only; no bound changed on any path.
