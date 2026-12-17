@@ -12991,3 +12991,75 @@ here.
 STATE: published HEAD eeaa81a. Both dry units active, 0 restarts
 beyond the watcher's documented restarts. DRY-RUN only; no bound
 changed on any path.
+## 228. Plan revision 17; two next-lever lanes dispatched; searches 049-052; unit one restart behind the klines fix (2026-12-17)
+
+PLAN (revision 17, full-plan rewrite because plan_ops set_task cannot
+create new task IDs and the decisions array is capped at 32): the new
+tasks are registered - silent-kill-fix (completed), s49-defects
+(completed), klines-hygiene (completed), cushion-floor-candidate
+(completed: REJECT per ledger 227), pyth-fx-leg (blocked on the named
+operator credential decision), book-age-architecture (in_progress).
+The decisions array now holds the 32 most recent entries; the 8
+trimmed ones are preserved verbatim in TASK_LEDGER.MD ledgers
+199-218, and the plan summary says so.
+
+LANES DISPATCHED (the two measured next levers; both dry/scratch only,
+both with revert-if-unimproved and Tier-1-before-commit written into
+their briefs):
+1. Greek Nu: ENTRY_WINDOW_START_MIN 6.0 vs 4.0 A/B, >=30 cycles/arm -
+   the Early boundary that lane eeaa81a named as the next tune target.
+   Nu must also answer whether the key is in deploy/
+   config-fingerprint.references (Gamma's review showed that job is
+   NOT covered by the four quick source gates, so any commit path
+   starts there).
+2. Greek Iota: gate5 book-age measurement + design + the
+   COUNTERFACTUAL CENSUS - Gamma's review named the missing
+   prerequisite (0 lifetime allow decisions, empty settlement_data,
+   no replay), and the census extends Mu's with the post-05:00Z
+   rows so any future floor proposal has its population measured.
+   Design sketch targets the external standard (re-fetch before the
+   decision / pre-submit re-check) with the latency expectation
+   against p95<500ms.
+
+SEARCHES THIS TURN (4, all 200):
+1. search_049 - stale-book guard practice: re-fetch the book
+   immediately before order submission and diff it against the
+   priced snapshot; recorded as the gate5 fix's standard form.
+   Flip condition: a measured venue re-fetch latency that already
+   breaks the cycle budget.
+2. search_050 - Kalshi 15M lifecycle: trading stops at close and
+   can_close_early=true, so a code path that trades "until the last
+   moment" is wrong; the Late class (126 lines this slice, 91% final
+   1-2 min per eeaa81a) is untradeable-in-practice scan weight.
+   No change warranted to the window itself.
+3. search_051 - entry-window boundary: an external KXBTC15M note
+   uses a 6-9 min window (reported 98.3% WR after raising from 3
+   min). Low-authority (a commit message), recorded as a flip
+   condition for Nu's A/B: if Nu measures a positive net P&L
+   improvement at 4.0, the Early boundary moves.
+4. search_052 - counterfactual replay standard: log the candidate's
+   state at rejection and walk the price forward from the entry.
+   This is the exact artifact Gamma's review said the repo needs
+   before any floor case can be judged; Iota's census is the manual
+   version and a recorder line is the durable one.
+
+TAPE STATE 08:51Z (live dry unit PID 1597395, started 06:18:55 by the
+watcher): 735 cycles since 06:18, 243 Signal PASSes (Late 126, Early
+57), 3 edge evals, 3 gate lines, 0 admits, trades=141 constant,
+no_trade_cycles=49,439. The unit is ONE RESTART BEHIND main: the
+klines hygiene fix 3186c25 committed after its start, and this slice
+still carries 92 "klines failed" warnings - expected, recorded, and
+the fix takes effect at the next documented restart (deliberately not
+forced now because two lanes are measuring against this tape; the
+fix changes no decision behavior, so the measurements stay valid).
+
+TOOL ERRORS THIS TURN (routine b, 2): (1) the mutation-restore sed
+missed on a whitespace mismatch and left market_finder.py mutated -
+caught by the post-restore test run, restored, re-verified, and the
+lesson recorded (verify after a restore, never trust the sed exit
+code); (2) update_goal_plan plan_ops set_task rejected six new task
+IDs ("unknown task ID") - diagnosed as the plan API's no-create
+semantics and fixed via the full-plan rewrite (revision 17).
+
+STATE: published HEAD 21ec6dc. Both dry units active. DRY-RUN only;
+no bound changed on any path.
