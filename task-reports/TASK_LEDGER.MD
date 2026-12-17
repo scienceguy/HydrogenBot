@@ -13836,3 +13836,74 @@ census is in flight (the floor's counterfactual verdict input).
 STATE: published HEAD f2debc0. Both dry units active (PIDs 1892325 /
 1597822), trades=141 constant. DRY-RUN only; no bound changed on any
 path.
+## 240. Mu's settlement-join census: the floor's counterfactual verdict input, measured - and it refines the floor question (2026-12-17)
+
+MU'S SETTLEMENT-JOIN CENSUS (deliverable scratch/mu_settlement_join_
+census_20261217.md, 74 lines, read-only, public venue API + the
+recorded gates log): 1,087 gate-decision candidates from
+kalshi-gates.jsonl joined by ticker to the venue's public settlement
+records (GET /markets?tickers=..., verified shape: status, result,
+settlement_value_dollars, close_time). 374 settled + 296 lookup
+errors + 494 unsettled (the sample is partial by construction - the
+errors are retriable and the unsettled windows are still open).
+
+THE MEASURED VERDICT INPUT (maker fee zero, YES settles 100c, NO
+settles 0c, entry at the RECORDED price):
+- The population the RUNNING 1.80 floor blocks (z < 1.80, 593
+  settled): 447 wins / 146 losses = 75.4% in favor of the entry side;
+  aggregate +$8.86 at the recorded prices = +1.49c per candidate.
+- The population the COMMITTED 0.50 floor would ADMIT (z >= 0.50, 557
+  settled): 440W / 117L = 79.0% in favor; net +$10.07 = +1.81c per
+  candidate.
+- Per-z-bucket (the measurement that REFINES the floor question):
+  z<0.05: 3W / 28L (9.6%) - the at-the-strike class is catastrophic,
+  as the pin-risk control intends;
+  z 0.05-0.50: 254W / 68L (78.9%) at +3.06c per candidate;
+  z 0.50-0.96: 186W / 49L (79.1%) at +0.09c per candidate (marginal).
+  So the value sits in the LOWER half of the 0.50-admitted band: the
+  committed 0.50 floor admits the MARGINAL half (+0.09c/candidate),
+  while a ~0.05 floor would admit the profitable population
+  (+1.81c/candidate) and still block the catastrophic z<0.05 class.
+- Consistency check passed: the 79.0% win rate and +0.18c/fill-order
+  magnitudes sit inside the external strike-distance table (z<1: 83.0%
+  win, +0.18c/fill, n=1,525), so the census is not contradicting the
+  external reference.
+
+CAVEATS (recorded with the numbers, per the census brief):
+1. NO FILL REALISM: the arithmetic assumes every candidate fills at
+   its recorded resting price. The winner's-curse literature (searches
+   068/072) says the fills that actually occur skew losing and the
+   touch-and-bounce fills (the profitable ones) are missed - sharper
+   near settlement in binary markets, i.e. exactly the near-strike
+   class where the z 0.05-0.50 value sits. The realised haircut is
+   UNMEASURED until the counterfactual recorder (5788315) has rows and
+   a fill simulation exists.
+2. Partial sample: 296 lookup errors and 494 unsettled windows.
+3. The census's own candidate table is an aggregate summary (the full
+   row-level table is in its data files), so the per-candidate join is
+   reproducible but not re-verified row by row here.
+
+CONSEQUENCE FOR THE FLOOR DECISION (recorded, NOT a change): the
+committed 0.50 floor's revert trigger now has its measured input
+(+1.81c/candidate for the admitted population at recorded prices),
+AND the census raises a measured question the Tier-1 review did not
+have: whether a ~0.05 floor (block only the z<0.05 at-the-strike
+class, which measured 3W/28L) is the better-calibrated setting than
+0.50. That is NOT a new candidate to stage - it is a question for the
+deployment's measurement window: the counterfactual recorder will
+record the same fields per gate decision going forward, so a floor
+comparison becomes measurable on future rows without another
+architecture change. Until the operator-gated restart, the running
+1.80 floor stands.
+
+ALSO THIS TURN (condition-3 hygiene, in progress): the only open
+TODO/FIXME markers in the repo are two dead stubs in
+polymarket_us_ws.py (unsubscribe_markets / unsubscribe_private) with
+ZERO callers (grep-verified) and zero tests - the serve-duplicate
+dead-code pattern. They are being removed rather than implemented
+(untested new code is worse than less code); the removal is the
+condition-3 closure.
+
+STATE: published HEAD 2e73de9. Both dry units active (PIDs 1892325 /
+1597822), trades=141 constant. DRY-RUN only; no bound changed on any
+path.
