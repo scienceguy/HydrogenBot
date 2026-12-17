@@ -3501,3 +3501,63 @@ the reassembly hash). The gate is a real constraint, not an obstacle.
 
 STATE: published HEAD e0c6dfa. Both dry units active, trades=141
 constant. DRY-RUN only; no bound changed on any path.
+## 250. The GOLD anomaly recurs (second instance) and the 970 budget-exceeded warnings - both are the pre-restart state, both fixed by the operator-gated deployment (2026-12-17)
+
+TWO MEASURED FINDINGS, BOTH ALREADY-DEPLOYED FIXES AWAITING THE
+OPERATOR-GATED RESTART:
+
+1. THE GOLD ANOMALY RECURS (second instance, 21:55:09Z): KXGOLD15M
+   NO at 27c, P(win)=99.9%, edge +72.40c, z=8.7100, fresh book -
+   blocked by the same two guards (gate5 spot age 6.5s > 1.0s; gate3's
+   10-29c measured-losing band). The first instance (ledger 248) had a
+   24.8s stale spot; this one had a 6.5s spot - so the anomaly is not
+   ONLY a stale-spot artifact: the GOLD series' model produces
+   near-certain P(win) and enormous edges repeatedly. The common
+   factor is the commodity series' composite spot source (PAXGUSDT via
+   the symbol map), whose freshness and representativeness for GOLD's
+   actual settlement (the venue's own GOLD reference) is exactly the
+   Pyth-leg operator decision. The measured-losing band exclusion is
+   doing the load-bearing work on this class - and its independent
+   corroboration (the 15-30c band at 14.8% win, -4.33c/candidate
+   across 61 rows) stands.
+
+2. 970 "request budget exceeded: N > 40" warnings since the 11:32Z
+   restart - the finder's per-market REST fan-out (32+ markets through
+   a 4-worker pool) exceeds the 40-request-per-cycle cap on most
+   cycles. THE BATCHED ORDERBOOK ENDPOINT (94a2ad8) IS THE FIX: one
+   request for up to 100 tickers replaces the fan-out, dropping the
+   book stage's request count from ~32+ to 1 (plus the series
+   fetches). It deploys at the same operator-gated restart.
+
+SEARCHES THIS TURN (4, all filed) - the rate-limit documentation is
+the decision-relevant one:
+- Kalshi's limits are TOKENS, not requests: Basic tier 200 read /
+  100 write tokens per second, most calls 10 tokens (20 reads / 10
+  writes per second sustained). A batch costs the SUM of its items
+  and is REJECTED WHOLE if the bucket is short at arrival - so our
+  batched call (1 request, up to 100 tickers) costs the same tokens
+  as the fan-out did, but cannot be rejected partial and saves the
+  round trips. The 40-request-per-cycle local budget is the repo's
+  own conservative guard against this venue-side bucket.
+- No penalty or cooldown on 429; the bucket refills continuously;
+  429s carry no Retry-After (bounded exponential backoff is the
+  documented remedy).
+- The batch-create size cap scales with the tier's write budget
+  (Basic: 20 entries minimum) - not relevant to our read-only batch,
+  but recorded for the order path.
+- Public market-data responses carry no rate-limit headers (only
+  authenticated ones do, since 2026-11-19) - so the venue-side
+  reading of our public-fetch budget is invisible and the local
+  40/cycle cap is the only guard we have.
+
+NO REPO CHANGE WARRANTED from these searches: the batching fix is
+already landed (94a2ad8) and awaits the same restart as everything
+else; the GOLD anomaly's guards performed as designed; the commodity
+spot's freshness remains the Pyth-leg operator decision.
+
+ROUTINE (c/d): sweeps clean; no pending replies. Tape 21:57Z: 2 gate
+lines since 21:50 (both GOLD anomalies, both blocked), trades=141
+constant, units healthy.
+
+STATE: published HEAD b713ecd (ledger 249). DRY-RUN only; no bound
+changed on any path.
