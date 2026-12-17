@@ -13773,3 +13773,66 @@ since the restart, all gate3 cushion_z, trades=141 constant.
 
 STATE: published HEAD d705db1. Both dry units active, PID 1892325,
 0 restarts since 11:32Z. DRY-RUN only; no bound changed on any path.
+## 239. Poly unit triage: the 16 fatals are shutdown noise and the composite 400s are pre-fix code; batched-orderbook endpoint found (2026-12-17)
+
+POLY-US-DRY TRIAGE (routine b, two error classes diagnosed):
+1. 16 fatal-looking lines today - ALL at 06:19:22, and every one is
+   the known teardown signature ("RuntimeError: Event loop is
+   closed" from the websockets library's recv during the OLD process's
+   shutdown). Measured: the current PID 1597822 has ZERO
+   Traceback/CRITICAL lines since 06:20 (12h+), and NRestarts=0. The
+   fatals are the old process's shutdown noise, not a live defect -
+   the same class as the 12-16 crash (ledger 207's recovery), already
+   understood.
+2. 136 composite_price "no valid prices" warnings in 3 minutes - the
+   poly unit started 06:19:22 TODAY, BEFORE the hygiene commits (klines
+   guard 3186c25 at 07:12, the price-path suffix fix 9dd2a0f at 07:19),
+   so it runs the pre-fix composite path that still requests
+   WTI/SILVER/etc on the crypto venues. Measured against commit times:
+   the kalshi unit restarted 11:32 and its klines-failure count went
+   to 0; the poly unit simply has not restarted since. No new code
+   defect - the fix is published and lands at the operator-gated
+   restart (the same one that deploys the floor and the recorder).
+
+MEASURED STATE (condition-2 G7 input): kalshi-dry PID 1892325 up since
+11:32:11Z with NRestarts=0 and zero fatal errors since the restart
+(~7h); poly-us-dry PID 1597822 up since 06:19:22Z with NRestarts=0
+(~12h). Both units are SEVERAL COMMITS BEHIND main (the poly unit
+predates even the hygiene fixes; the kalshi unit predates the floor,
+the recorder and the hygiene commits after 11:32), so the G7 24h
+soak's clock runs on old code - per the S-50 rule the restart is a
+PRECONDITION of the measurement, so the soak evidence to cite is
+"crash-free hours per PID", with the restart reset noted.
+
+SEARCHES THIS TURN (4, one provider failure recorded):
+1. The Kalshi multi-ticker filter: up to 100 comma-separated tickers
+   per call on /markets (and the tickers-only filter returns one
+   unpaged response) - the batch form Mu's settlement-join census
+   needs.
+2. THE BATCHED ORDERBOOK ENDPOINT (added 2026-03):
+   GET /markets/orderbooks?tickers=A&tickers=B - up to 100 tickers
+   per call, auth required, one orderbook per requested ticker IN
+   REQUEST ORDER, and an unknown ticker returns an empty entry (not a
+   404). This is a one-line efficiency change for our finder's
+   per-market book fetches - recorded as the next money-path
+   candidate (it reduces the finder's REST round-trips, which is the
+   measured latency leg's largest stage: ~6s per cycle) and the
+   latency-census mitigation for the batching architecture.
+3. The orderbook response shape: orderbook_fp with
+   yes_dollars/no_dollars ascending and the best bid LAST; unknown
+   tickers return 200 with empty arrays (a typo looks like an empty
+   book); no timestamp/seq in the REST payload - the book-age gate's
+   timestamp semantics are the repo's own receipt clock, as
+   64b24af already assumes.
+4. Provider failure: the failover search tool returned a quota page
+   ("TinyFish free-search quota exhausted, 50/50 until
+   2026-12-18T00:00Z") - recorded as a provider blocker per the
+   failover rule, not skipped; the primary search tool returned 200
+   on this turn's other queries.
+
+ROUTINE (c/d): sweeps clean; no pending replies. Mu's settlement-join
+census is in flight (the floor's counterfactual verdict input).
+
+STATE: published HEAD f2debc0. Both dry units active (PIDs 1892325 /
+1597822), trades=141 constant. DRY-RUN only; no bound changed on any
+path.
