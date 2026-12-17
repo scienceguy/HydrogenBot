@@ -178,3 +178,26 @@ class TestCounterfactualReplayTool:
         res = cr.replay(rows, {})  # no settlement record
         assert res["analyzed"]["unsettled"] == 1
         assert res["analyzed"]["net_cents"] == 0.0, "an unsettled window contributes nothing"
+
+    def test_wilson_interval(self):
+        """Ledger 252's honest-reading rule: the interval brackets the rate and
+        matches published reference values; edges stay in [0, 1]."""
+        import sys, os
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+        import counterfactual_replay as cr
+        # published reference values (codegolf/wikipedia cases)
+        assert cr.wilson(0, 10) == (0.0, cr.wilson(0, 10)[1])
+        assert abs(cr.wilson(0, 10)[1] - 0.2775328) < 1e-5, "0/10 upper ~0.2775"
+        assert abs(cr.wilson(50, 100)[0] - 0.4038315) < 1e-5, "50/100 lower ~0.4038"
+        assert abs(cr.wilson(5, 10)[0] - 0.2365800) < 1e-4, "5/10 lower ~0.2366 (symmetric case)"
+        # edges
+        assert cr.wilson(7, 7) == (cr.wilson(7, 7)[0], 1.0), "all-wins upper pinned at 1"
+        assert cr.wilson(3, 0) is None, "no settled rows -> no interval"
+        lo, hi = cr.wilson(333, 427)
+        assert lo < 0.78 < hi, "the 0.50-floor population's rate sits inside its interval"
+        assert 0.0 <= lo < hi <= 1.0
+        # the report carries the interval text
+        rows = [{"ticker": "A", "side": "yes", "entry_price_cents": 70,
+                 "cushion_z": 0.55, "fee": 0.0}]
+        text = cr.report(cr.replay(rows, {"A": "yes"}, floor=0.50), None)
+        assert "Wilson95" in text and "[" in text

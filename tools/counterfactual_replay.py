@@ -172,6 +172,24 @@ def replay(rows: list, settlements: dict, floor: float | None = None) -> dict:
             "analyzed": blocked, "buckets": dict(buckets), "floor": floor}
 
 
+def wilson(wins: int, settled: int, z: float = 1.959964) -> tuple | None:
+    """Wilson score interval on a win rate - the honest reading (ledger 252):
+    every per-bucket rate carries its N and an interval; Wald collapses at
+    small n and near 0/1."""
+    if settled <= 0:
+        return None
+    p = wins / settled
+    den = 1.0 + z * z / settled
+    centre = (p + z * z / (2 * settled)) / den
+    half = z * ((p * (1 - p) / settled + z * z / (4 * settled * settled)) ** 0.5) / den
+    lo, hi = max(0.0, centre - half), min(1.0, centre + half)
+    if wins == 0:
+        lo = 0.0
+    if wins == settled:
+        hi = 1.0
+    return lo, hi
+
+
 def report(res: dict, out_path: str | None) -> str:
     lines = ["# Counterfactual replay report", ""]
     if res.get("floor") is not None:
@@ -182,21 +200,25 @@ def report(res: dict, out_path: str | None) -> str:
             lines.append(f"Population the floor {label}: {b['n']} rows, {settled} settled "
                          f"({b['wins']}W/{b['losses']}L), {b['unsettled']} unsettled")
             if settled:
-                lines.append(f"  win rate {b['wins'] / settled * 100:.1f}%, "
+                w = wilson(b["wins"], settled)
+                lines.append(f"  win rate {b['wins'] / settled * 100:.1f}% "
+                             f"(Wilson95 [{w[0] * 100:.1f}%, {w[1] * 100:.1f}%]), "
                              f"net {b['net_cents']:.0f}c, mean {b['net_cents'] / settled:.2f}c per settled candidate")
     t = res["analyzed"]
     settled = t["wins"] + t["losses"]
     lines += ["", "## All candidates by z-bucket", "",
-              "| bucket | rows | settled (W/L) | unsettled | net cents | mean cents |",
-              "|---|---|---|---|---|---|"]
+              "| bucket | rows | settled (W/L) | unsettled | net cents | mean cents | win rate Wilson95 |",
+              "|---|---|---|---|---|---|---|"]
     for name, _ in Z_BUCKETS + [("unknown", None)]:
         b = res["buckets"].get(name)
         if not b:
             continue
         s = b["wins"] + b["losses"]
         mean = f"{b['net_cents'] / s:.2f}" if s else "-"
+        w = wilson(b["wins"], s)
+        wr = f"[{w[0] * 100:.1f}%, {w[1] * 100:.1f}%]" if w else "-"
         lines.append(f"| {name} | {b['n']} | {b['wins']}/{b['losses']} | "
-                     f"{b['unsettled']} | {b['net_cents']:.0f} | {mean} |")
+                     f"{b['unsettled']} | {b['net_cents']:.0f} | {mean} | {wr} |")
     lines += ["", f"TOTAL: {t['n']} rows, {settled} settled "
               f"({t['wins']}W/{t['losses']}L), net {t['net_cents']:.0f}c", "",
               "CAVEAT (structural): settlement outcomes of recorded entry prices, NOT fills -",
