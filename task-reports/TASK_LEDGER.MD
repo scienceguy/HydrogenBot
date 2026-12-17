@@ -14169,3 +14169,59 @@ carries the operator decision row.
 STATE: published HEAD 434590a (ledger 243). Both dry units active
 (PIDs 1892325 / 1597822), trades=141 constant. DRY-RUN only; no bound
 changed on any path.
+## 245. Four searches on maker economics - the external evidence bears directly on our measured populations (2026-12-17)
+
+SEARCHES THIS TURN (4, all 200, all filed):
+1. NBER "Adverse Selection in Prediction Markets: Evidence from Kalshi"
+   (Bartlett & O'Hara, 41.6M trades): single-name makers earn 1.91c per
+   contract at a 63.4% win rate (vs 0.82c and 53.9% on broad-based), and
+   the decomposition resolves the puzzle: a frequency edge (+5.31c per
+   contract) funds a magnitude deficit (-3.40c) - makers win more often
+   but lose more per loss. OUR POPULATIONS MEASURE THE SAME SHAPE: the
+   blocked population (593 settled) was 75.4% win; the admitted
+   z>=0.50 population was 79.0% win with a NEGATIVE mean -0.79c
+   because its entry prices are high (79-83c, a win gains ~20c, a loss
+   costs ~80c). The frequency-vs-magnitude trade-off is the structural
+   reason the 0.50 floor's admitted population is negative despite a
+   78% win rate - the same decomposition the NBER paper names.
+2. Polymarket 5-minute BTC study (houssem98): 93 of 94 one-sided fills
+   on the LOSING side; the taker fee is 1.75x the spread; the verdict
+   is "no tradeable strategy" at every quote offset, with a runs test
+   showing the losing streak is mechanism, not trend. This is the
+   harshest version of the fill-realism caveat on our upper bounds -
+   and it argues the fill simulation must model WHICH side fills, not
+   just whether.
+3. The calibrated-agent spread decomposition (researchsquare): the
+   optimal spread s* = 1/kappa + 2*phi*alpha separates a microstructure
+   term from an adverse-selection term proportional to the agent's mean
+   absolute estimation error alpha; profitability iff s > 2*phi*alpha.
+   The paper's calibration gap finding (market-alignment error MAD
+   <= 0.029 while true estimation error reaches alpha=0.437) is exactly
+   the error class our unified-q authority was built to close - and it
+   says our counterfactual arithmetic's recorded q (the candidate's own
+   model probability) must be measured against settlements (the
+   per-z-bucket realized win rates) to know the true alpha.
+4. Binary Avellaneda-Stoikov simulation (LVP): inventory skew (quoting
+   around the reservation price) cuts inventory risk 8x (0.67 vs 5.32)
+   and stays profitable at a 16% informed share where the fixed-spread
+   rule loses money; widening spreads for informed flow did NOT pay.
+   APPLIED TO US: our maker path is fixed-price (one resting order), so
+   the inventory-skew lever is not in the current design - recorded as
+   the design question for any future maker expansion, NOT dispatched.
+
+CONSEQUENCE FOR THE FLOOR VERDICT (recorded, not acted on): the
+external evidence is CONSISTENT with our measured arithmetic - 63-79%
+win rates and 1-3c/contract means are the realistic ranges the
+literature reports for makers on these markets, and the frequency-vs-
+magnitude decomposition is why a 78% win rate can still be a negative
+mean when the entry prices are high. The deployment window's first
+verdict input (ledger 242's three-floor comparison) stands, with the
+NBER paper's decomposition as the structural explanation of WHY the
+high-entry-price class is negative.
+
+ROUTINE (c/d): sweeps clean; no pending replies. Tape 20:5xZ: quiet
+(0 evals since 20:47), units healthy (PIDs 1892325 / 1597822,
+NRestarts=0), trades=141 constant.
+
+STATE: published HEAD b16c20a (ledger 244). DRY-RUN only; no bound
+changed on any path.
