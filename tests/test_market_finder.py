@@ -44,7 +44,13 @@ class MockKalshiClient:
             "yes": [[75, 50], [78, 30]],  # [price, size] - bid below ask for valid maker price
             "no": [[23, 50], [22, 30]],
         }
-    
+
+    def get_orderbooks_batch(self, tickers):
+        """Mock the batched endpoint by delegating to the per-ticker path, so
+        the finder tests exercise the real batched call site (market_finder
+        uses one request where it used to fan out)."""
+        return {t: self.get_orderbook(t) for t in tickers}
+
     def invalidate_markets(self, series_ticker):
         """Mock invalidate."""
         pass

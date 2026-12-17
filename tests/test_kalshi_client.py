@@ -476,3 +476,57 @@ class TestCfBenchmarksPassthrough:
         _, kwargs = req.call_args
         assert "timestamp" not in kwargs["params"]
         assert kwargs["params"]["timespan"] == "HOUR"
+
+
+class TestBatchOrderbooks:
+    """The batched orderbook endpoint (ledger 241): one request replaces the
+    finder's per-market fan-out - the latency census's largest stage."""
+
+    def test_batch_parses_each_ticker_and_orders_best_first(self):
+        client = KalshiClient.__new__(KalshiClient)
+        calls = []
+
+        def fake_request(method, path, **kwargs):
+            calls.append((method, path, kwargs.get("params")))
+            return {"orderbooks": [
+                {"ticker": "A", "orderbook_fp": {"yes_dollars": [["0.7500", "100.00"]],
+                                                 "no_dollars": [["0.2300", "100.00"]]}},
+                {"ticker": "B", "orderbook_fp": {"yes_dollars": [["0.8100", "50.00"]],
+                                                 "no_dollars": [["0.1700", "50.00"]]}},
+            ]}
+
+        with patch.object(client, "_request", side_effect=fake_request):
+            out = client.get_orderbooks_batch(["A", "B"])
+        assert set(out) == {"A", "B"}
+        assert out["A"]["yes"] == [[75, 100]] and out["A"]["no"] == [[23, 100]]
+        assert out["B"]["yes"] == [[81, 50]]
+        # one request for two tickers (the point of the change)
+        assert len(calls) == 1, "the batch must issues one request for the whole chunk"
+        assert calls[0][1] == "/markets/orderbooks"
+
+    def test_batch_chunks_past_100_tickers(self):
+        client = KalshiClient.__new__(KalshiClient)
+        calls = []
+
+        def fake_request(method, path, **kwargs):
+            calls.append(kwargs.get("params"))
+            return {"orderbooks": [
+                {"ticker": t, "orderbook_fp": {"yes_dollars": [["0.7500", "100.00"]],
+                                               "no_dollars": []}}
+                for t in [p[1] for p in kwargs.get("params", []) if p[0] == "tickers"]
+            ]}
+
+        with patch.object(client, "_request", side_effect=fake_request):
+            out = client.get_orderbooks_batch([f"T{i}" for i in range(1, 102)])
+        assert len(calls) == 2, "101 tickers must chunk into two calls"
+        assert len(out) == 101
+
+    def test_batch_failure_returns_empty_not_raise(self):
+        """A venue/endpoint failure maps to {} so the finder's fallback runs."""
+        client = KalshiClient.__new__(KalshiClient)
+        with patch.object(client, "_request", side_effect=RuntimeError("venue 500")):
+            assert client.get_orderbooks_batch(["A"]) == {}
+
+    def test_empty_list_is_zero_requests(self):
+        client = KalshiClient.__new__(KalshiClient)
+        assert client.get_orderbooks_batch([]) == {}

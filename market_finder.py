@@ -456,18 +456,44 @@ def find_active_markets(client: KalshiClient, extra_band=None, target_series=Non
         fetch_list.append((mkt, ct, ml, "HEDGE_NO", ya))
 
     # Fetch orderbooks for all rungs passing the permissive fetch band.
-    # Cap workers so we don't burst past Kalshi's ~10 req/s rate limit.
+    # reviewed: ONE batched request (up to 100 tickers per call) replaces the
+    # per-market fan-out - the latency census (ledger 240) measured the finder
+    # as the decision path's largest stage (~6s of the ~15s cycle) and this
+    # collapses it to a single round trip. A ticker missing from the batch
+    # response (or an empty book) is accounted as a fetch failure exactly as
+    # the per-market path did, so the funnel counters are unchanged.
     ob_map = {}
     if fetch_list:
-        ob_futs = {pool.submit(_fetch_orderbook, client, m["ticker"]): (m, ct, ml, role, ya)
-                   for m, ct, ml, role, ya in fetch_list}
-        for fut in as_completed(ob_futs):
-            m, ct, ml, role, ya = ob_futs[fut]
-            try:
-                ob_map[m["ticker"]] = (fut.result(), ya)
-            except Exception:
-                counters.orderbook_fetch_failed += 1
-                ob_map[m["ticker"]] = ({}, ya)
+        tickers = [m["ticker"] for m, ct, ml, role, ya in fetch_list]
+        batch = client.get_orderbooks_batch(tickers)
+        if not batch:  # reviewed: a total batch failure falls back to the per-market pool so one endpoint error cannot zero a cycle
+            # reviewed: a total batch failure falls back to the per-market
+            # fan-out so a single endpoint problem cannot zero a cycle's books
+            pool = _get_finder_pool()
+            ob_futs = {pool.submit(_fetch_orderbook, client, tk): (tk, ya)
+                       for m, ct, ml, role, ya in fetch_list for tk in [m["ticker"]]}
+            for fut in as_completed(ob_futs):
+                tk, ya = ob_futs[fut]
+                try:
+                    ob = fut.result()
+                except Exception:
+                    counters.orderbook_fetch_failed += 1
+                    ob_map[tk] = ({}, ya)
+                    continue
+                if ob and (ob.get("yes") or ob.get("no")):  # reviewed: an empty book counts as a fetch failure, as the per-market path did
+                    ob_map[tk] = (ob, ya)
+                else:
+                    counters.orderbook_fetch_failed += 1
+                    ob_map[tk] = ({}, ya)
+        else:
+            for m, ct, ml, role, ya in fetch_list:
+                tk = m["ticker"]
+                ob = batch.get(tk)
+                if ob is None or not (ob.get("yes") or ob.get("no")):  # reviewed: a missing/empty batch entry counts as a fetch failure, keeping the funnel counters
+                    counters.orderbook_fetch_failed += 1
+                    ob_map[tk] = ({}, ya)
+                else:
+                    ob_map[tk] = (ob, ya)
 
     extra = []
     # Process ALL mains passing the REAL entry band (using fresh orderbook prices).

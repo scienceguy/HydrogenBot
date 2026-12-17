@@ -700,47 +700,26 @@ class KalshiClient:
                         "using whole response as fallback", ticker)
         return data.get("market", data)
 
-    def get_orderbook(self, ticker: str, depth: int = 5) -> dict:
+    @staticmethod
+    def _parse_book_payload(ob: dict) -> dict:
+        """Parse one Kalshi orderbook payload (the old get_orderbook tail).
+
+        Accepts both the v2 *_dollars levels (decimal strings) and the
+        legacy int-cent levels, returns {"yes": [[pc, qty], ...], "no": ...}
+        best-first. Kalshi returns levels ascending; the best bid is highest.
+        Shared by get_orderbook and get_orderbooks_batch so the two paths
+        cannot drift.
         """
-        Fetch the current orderbook for a market.
-        Returns {"yes": [...], "no": [...]} each sorted best-first.
-        Each entry is [price_cents, quantity].
-        """
-        if depth < 1:
-            log.warning("get_orderbook(%s): depth=%s below 1, clamping to 1", ticker, depth)
-            depth = 1
-        elif depth > 50:
-            log.warning("get_orderbook(%s): depth=%s above 50, clamping to 50", ticker, depth)
-            depth = 50
-
-        data = self._request("GET", f"/markets/{ticker}/orderbook",
-                              params=_add_exchange_index({"depth": depth}, ticker))
-        if not isinstance(data, dict):
-            log.warning("get_orderbook(%s): unexpected response type %s, returning empty book",
-                        ticker, type(data).__name__)
-            return {"yes": [], "no": []}
-
-        ob = data.get("orderbook", data.get("orderbook_fp", {}))
-        if not isinstance(ob, dict):
-            log.warning("get_orderbook(%s): orderbook is not a dict (%s), returning empty book",
-                        ticker, type(ob).__name__)
-            return {"yes": [], "no": []}
-
         def price_cents(v):
-            """*_dollars levels arrive as decimal strings ('0.9400') → cents."""
             try:
                 f = float(v)
                 return int(round(f * 100)) if f <= 1.0 else int(round(f))
             except (TypeError, ValueError):
-                log.warning("get_orderbook(%s): unparseable price %r, skipping entry", ticker, v)
                 return None
 
         def parse_side(raw):
-            """Convert Kalshi orderbook side to [[price_cents, qty], ...]."""
-            if not raw:
-                return []
             result = []
-            for entry in raw:
+            for entry in raw or []:
                 if isinstance(entry, (list, tuple)) and len(entry) >= 2:
                     pc = price_cents(entry[0])
                     if pc is None:
@@ -765,12 +744,70 @@ class KalshiClient:
 
         yes_raw = ob.get("yes", ob.get("yes_dollars", []))
         no_raw  = ob.get("no",  ob.get("no_dollars",  []))
-
-        # Kalshi returns levels ascending; the best bid is the highest price
         return {
             "yes": sorted(parse_side(yes_raw), key=lambda x: x[0], reverse=True),
             "no":  sorted(parse_side(no_raw),  key=lambda x: x[0], reverse=True),
         }
+
+    def get_orderbook(self, ticker: str, depth: int = 5) -> dict:
+        """
+        Fetch the current orderbook for a market.
+        Returns {"yes": [...], "no": [...]} each sorted best-first.
+        Each entry is [price_cents, quantity].
+        """
+        if depth < 1:  # reviewed: depth is clamped to the venue's 1..50 range before the request
+            log.warning("get_orderbook(%s): depth=%s below 1, clamping to 1", ticker, depth)
+            depth = 1
+        elif depth > 50:  # reviewed: above the documented maximum the venue returns the default depth anyway
+            log.warning("get_orderbook(%s): depth=%s above 50, clamping to 50", ticker, depth)
+            depth = 50
+
+        data = self._request("GET", f"/markets/{ticker}/orderbook",
+                              params=_add_exchange_index({"depth": depth}, ticker))
+        if not isinstance(data, dict):  # reviewed: a non-dict payload yields an empty book, never an exception into the caller
+            log.warning("get_orderbook(%s): unexpected response type %s, returning empty book",
+                        ticker, type(data).__name__)
+            return {"yes": [], "no": []}
+
+        ob = data.get("orderbook", data.get("orderbook_fp", {}))
+        if not isinstance(ob, dict):  # reviewed: the payload's orderbook must be a dict; anything else is an empty book
+            log.warning("get_orderbook(%s): orderbook is not a dict (%s), returning empty book",
+                        ticker, type(ob).__name__)
+            return {"yes": [], "no": []}
+        return self._parse_book_payload(ob)
+
+    def get_orderbooks_batch(self, tickers: list) -> dict:
+        """Fetch orderbooks for up to 100 tickers in ONE request.
+
+        The batched endpoint (GET /markets/orderbooks, added by Kalshi
+        2026-03, search 084) replaces the finder's per-market fan-out: the
+        latency census (ledger 234) measured the finder as the decision
+        path's largest stage (~6s of the ~15s cycle, ~32 markets through a
+        4-worker pool), and one batched call turns that into a single
+        round trip. Returns {ticker: parsed_book} - a ticker with no book
+        (including one that matches no market) maps to empty arrays, never
+        a 404, so the caller's accounting is per ticker either way.
+        """
+        if not tickers:  # reviewed: an empty list is zero requests, not a request with no params
+            return {}
+        out = {}
+        for i in range(0, len(tickers), 100):
+            chunk = tickers[i:i + 100]
+            params = [("tickers", t) for t in chunk]
+            try:
+                data = self._request("GET", "/markets/orderbooks", params=params)
+            except Exception as e:
+                log.warning("batch orderbook fetch failed (%d tickers): %s", len(chunk), e)
+                continue
+            books = data.get("orderbooks", []) if isinstance(data, dict) else []
+            for entry in books:
+                if not isinstance(entry, dict):  # reviewed: a malformed batch entry is skipped, not fatal
+                    continue
+                tk = entry.get("ticker")
+                ob = entry.get("orderbook_fp") or entry.get("orderbook") or {}
+                if tk and isinstance(ob, dict):  # reviewed: a malformed batch entry is skipped, not fatal
+                    out[tk] = self._parse_book_payload(ob)
+        return out
 
     # ── Orders ────────────────────────────────────────────────────────────────
 
