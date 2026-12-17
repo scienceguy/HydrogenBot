@@ -196,7 +196,18 @@ All code tasks are complete. All gates pass. All infrastructure is verified. The
 
 ---
 
-## Appendix: Current Dry-Run State (for reference, measured 2026-12-13)
+## Appendix: Current Dry-Run State (superseded for the growth-sim paragraph; measured 2026-12-17, ledgers 217-230)
+
+The dry-run growth simulation figures below are the 2026-12-13 measurement and are retained as historical evidence. The CURRENT measured state (2026-12-17 11:55Z, published HEAD 489d56a, ledger 230) is a different constraint chain:
+
+- **Unified probability authority live** (`fdbab01`): the gate line's q now equals the signal's own P(win) on every line (measured on all live gate lines) — the two-model disagreement that corrupted Gate 2's scoring is gone.
+- **Observability fixed** (`1f4350e`): signals-stage PASS reasons are logged at INFO, so the funnel is measurable per bracket (98.85% of tradeable brackets were being killed silently before this).
+- **Book-age fix live** (`64b24af`, dry unit PID 1892325 since 11:31Z): gate lines carry fresh books (measured 0.0622s/0.0572s post-fix, versus 5.0-9.2s before); gate5 no longer binds.
+- **Measured blocker stack now**: gate3 `cushion_z` blocks 13/13 live gate lines (z 0.0556-0.9552, all below the 1.80 floor). A candidate 0.50 floor was submitted to Tier-1 review and REJECTED as staged (ledger 227: fingerprint-ratchet violation on dry AND live, config-hash drift alerting the G10 parity gate, an unmeasured second consumer, and no concrete revert trigger with zero lifetime admits). KEEP 1.80 until the Tier-1 ratchet/hash re-pins exist.
+- **Every named knob measured non-binding or negative**: entry window END (KEEP 11) and START (KEEP 6, Nu's A/B), finder band, ENTRY_BAND, edge floor, BINANCE_USE_US, and the cushion floor — the signals-stage survival rate (13/1820 = 0.71%, Xi) and then gate3 are the measured constraints.
+- **Trades: 141 constant, 0 admits, 0 lifetime `allow` decisions** — the first admitted candidate under the now-fresh gate5 stack is the next measurable event, with the fill-crossing census in flight.
+
+### Historical figures (measured 2026-12-13, superseded by the section above)
 
 ```bash
 # Kalshi live-account balance (real money, via API)
