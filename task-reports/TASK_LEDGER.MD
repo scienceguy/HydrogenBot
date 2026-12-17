@@ -12777,3 +12777,76 @@ STATE: published HEAD 5a0116e (ledger 223). Dry unit live on 1f4350e
 (PID 1519171); poly-us-dry active. Plan revision 16 decisions capped;
 this ledger is the authoritative record. DRY-RUN only; no bound
 changed on any path.
+## 225. S-49: all three silent-mismatch defects FIXED and published; Pyth leg blocked on operator credential; metals books temporal (2026-12-17)
+
+THE THREE S-49 DEFECTS (recorded as strict xfails since ledger 210) are
+FIXED, each with a discriminating mutation-verified test:
+
+1. Kalshi NO-side liquidity silent zero (market_finder.
+   _parse_market_prices): the reader read no_bid_size_fp /
+   no_bid_size, which a real Kalshi /markets row (the recorded S-46
+   fixture) never carries - the read returned 0, indistinguishable
+   from a true zero. FIXED: the NO-side liquidity is now derived from
+   the present yes_ask_size_fp - the NO bid at 100-yes_ask is the same
+   resting contracts at the complementary price. Test
+   test_kalshi_no_side_liquidity_is_derived_from_a_present_key is
+   discriminating: the fixture's ASK size is 0.00, which both the old
+   and new reads return as 0, so the test also carries a doctored
+   non-zero row that only the fixed reader returns correctly.
+   Mutation-verified: reverting the reader makes it fail.
+2. Poly event-slug silent empty (poly_us_trader._slug_static): the
+   reader read eventSlug then event.slug; the merged /v1/markets row
+   (recorded fixture) carries NEITHER, so event_slug was silently ''
+   and cycle()'s parent-event re-fetch (A8) had nothing to fetch.
+   FIXED: fallback to the row's own `slug`, which the payload does
+   carry (verified: value 'cpc-btc-150k-12-31-2026'). Test asserts the
+   absent keys AND the source fallback.
+3. Ladder cap tie-break (poly_us_trader._ladder_stream_priority):
+   under tied end times the capped tracked set depended on scan
+   insertion order (measured ['b','a'] vs ['c','a']). FIXED: sort key
+   is (end time, slug). Mutation-verified: reverting to the end-time-
+   only key makes the order-independence test fail.
+
+All three are venue/finder reader defects (market_finder.py,
+poly_us_trader.py, tests/test_vendor_payload_key_presence.py), not
+risk-cap / sizing / LLM-consensus changes, so the 5-alt self-review
+bar applies (full diff read, approval record binding diff sha256 +
+base HEAD + test evidence + expiry, four source gates clean on the
+staged diff). Suite: 56 passed on the key-presence file; the wider
+market_finder/poly_us_trader suites ran alongside.
+
+PI PYTH-LEG RESEARCH (scratch/pi_pyth_fx_leg_research_20261217.md):
+Pyth settlement CONFIRMED for the FX/commodity series (series
+settlement_sources + verbatim EURUSD/SILVER/NATGAS rules). BUT the
+Hermes price-updates endpoint is 401 keyless (since 2026-08-26 the
+catalog is public, the prices are not), so the FX/commodity spot leg
+requires a NEW Pyth API KEY - an operator credential decision, NOT
+self-approvable under any clause (13.8 installs do not cover new
+credentials; the standing boundary blocks new live-path credentials
+without operator approval). Recorded as the FX leg's explicit
+blocker. Pi's minimum-change sketch (pyth_feed.py asset->feed map,
+branched in gates.spot_for/spot_with_age/sigma_per_min behind a
+PYTH_SPOT_ENABLED default-off knob, config + focused tests) is ready
+to execute THE MOMENT a key is provisioned by reference. It also
+flags: Hermes integer-second publish_time may fail the 1.0s
+spot-freshness gate without receipt-time handling - a design item
+for that change, not this one.
+
+THETA METALS CENSUS (scratch/theta_metals_book_census_20261217.md):
+the "Missing, locked, crossed, or invalid book" PASS class on the
+metal/commodity series is TEMPORAL, not structural - the venue
+actively quotes (live API confirmed bidirectional), and the trigger
+is maker_price resolving None at the signal-evaluation moment
+(spread geometry / maker selection), not an empty book. The PASSes
+resolve on later cycles. A structural dead series is ruled out for
+the current trading window (Thursday, inside the weekday window).
+
+TAPE (continuous since the 05:00Z restart onto 1f4350e, PID
+1519171): Signal PASS lines now flow - the first distribution shows
+the entry window as the largest single class, the metals class
+second, the FX class third (now explained: settlement-source spot
+gap), all measurable per bracket for the first time.
+
+STATE: published HEAD 363133c (ledger 224). Both dry units active.
+Plan revision 16 decisions capped; this ledger is the authoritative
+record. DRY-RUN only; no bound changed on any path.
