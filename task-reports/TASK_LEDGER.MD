@@ -14309,3 +14309,64 @@ units healthy, trades=141 constant.
 
 STATE: published HEAD 211ab8c (ledger 245). DRY-RUN only; no bound
 changed on any path.
+## 247. The external evidence base is now a convergent negative across independent studies of the same markets - and it calibrates our own arithmetic honestly (2026-12-17)
+
+SEARCHES THIS TURN (4, all filed) - the pattern across independent
+studies of THE SAME MARKETS is now strong enough to state as the
+literature's consensus:
+
+1. theruviparambil's FULL-POPULATION CALIBRATION STUDY of KXBTC15M
+   (6,257 windows, 69 days): the market is calibrated, and **there is
+   no edge even at ZERO fees** - buying YES at the ask shows nothing
+   significant at any minutes-left threshold (10/5/3/2/1 min, all
+   |t| < 1.4). And the one nominally positive cell (5-min, +0.59c,
+   t=1.10) DID NOT REPLICATE across the three-period split (early
+   -2.29c/middle -0.80c/late -0.64c at 5-min; +0.87c only in the
+   middle slice at 2-min). The market's genuine skill (Brier 0.14-0.19
+   vs the naive 0.25) is "why there is nothing to take".
+2. OpenMarket (arXiv 2607.26245): a Polymarket-Binance millisecond
+   paired corpus (727M rows published) whose central empirical result
+   is a NULL out-of-sample forecast - the walk-forward model does not
+   beat, and slightly underperforms, the probability implied by
+   Polymarket's own order book.
+3. fierdimo's Polymarket analysis: the order-book mid is a BETTER
+   predictor (AUC 0.837) than any constructed predictor (AUC 0.812);
+   the fee barrier is 1.75 probability points at p=0.5; negative by
+   design.
+4. (Filed last turn: lancellotti's 38-hypothesis study on our exact
+   Kalshi series, the payoff-asymmetry gate, and the 100%-win
+   favorite-capture tail.)
+
+THE INTEGRATED READING FOR OUR MEASURED ARITHMETIC: four independent
+studies (three of them on the same or sibling markets) converge on the
+same structure our replay tool measured - (a) the market-implied
+probability is the best-calibrated forecaster available, so our model
+probability (recorded in every counterfactual row) should NOT be
+expected to beat the market's own; (b) no public-data taker or maker
+edge survives costs on these horizons; (c) the windows where a nominal
+positive appears do not replicate across periods. OUR TAPE'S own
+numbers sit exactly in this consensus: the committed 0.50 floor's
+admitted population measured -0.79c/candidate on the fill-everything
+upper bound, and the blocked population +3.05c/candidate.
+
+THE ONE MEASURED DIFFERENCE OUR TAPE SHOWS vs THE LITERATURE (recorded
+honestly, not over-read): our counterfactual arithmetic's cheapest
+entries (the 0.05-0.50 z band at recorded entry prices averaging lower)
+measured +6.28c/candidate on 613 settled rows - the only measured cell
+whose sign differs from the literature's consensus, and it is exactly
+the cell that would need the fill-realism haircut the hardest (cheap
+entries fill on adverse moves). The tool records it as an upper bound;
+the literature says the haircut is likely to consume it. This is the
+measured reason the deployment window's verdict (not the arithmetic
+alone) is the right gate.
+
+NO REPO CHANGE WARRANTED from these searches: the literature
+corroborates the measured state rather than contradicting it, and the
+one divergent cell is flagged as an upper bound with its fill caveat
+already recorded (ledger 240/242).
+
+ROUTINE (c/d): sweeps clean; no pending replies. Tape 21:2xZ: quiet,
+units healthy (NRestarts=0 both), trades=141 constant.
+
+STATE: published HEAD 85f9492 (ledger 246). DRY-RUN only; no bound
+changed on any path.
