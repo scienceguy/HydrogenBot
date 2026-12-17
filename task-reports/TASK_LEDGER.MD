@@ -12662,3 +12662,52 @@ and reconcile the window difference with numbers).
 STATE: published HEAD 0be75a2 (ledger 221). Both dry units active.
 Plan revision 16 decisions capped (32); this ledger is the
 authoritative record. DRY-RUN only; no bound changed on any path.
+## 223. The silent-kill defect fixed: signals-stage PASS reasons promoted to INFO (2026-12-17)
+
+XI FUNNEL CENSUS (deliverable scratch/xi_signals_funnel_20261217.md,
+212 lines, read-only over 7.19h / 2,160 cycles at HEAD 0be75a2):
+- Funnel: 1,820 cycles with tradable_brackets=1 -> only 21 reached
+  Bracket eval (1.15%) -> 13 NET-POSITIVE (0.71%) -> 0 gate passes
+  (gate3 cushion_z 13/13, gate5 6/13).
+- SILENT KILL: 1,799 of 1,820 (98.85%) were killed by signals.py with
+  ZERO log lines. Root cause found in code: signals.py builds every
+  rejection as a PASS TradeSignal (signals.py:962 _pass) and
+  trader.py:3944 logged it at DEBUG while the unit runs at INFO
+  (config.LOG_LEVEL default). Filters 1-9 (Early/Late, stability,
+  no-quotes, favourite band, book, spot/strike, momentum, cushion,
+  model prob) were all invisible on the tape. This is why every knob
+  A/B this week measured 0 signals - the binding filter could not be
+  seen.
+- Largest killer (proxy, stated as such): the entry window (filters
+  1-2), ~1,190 brackets (65.4%), inferred from 985 MAIN_ selection
+  lines (34.6% sit in minutes_in 6-11); the tape cannot rank the rest
+  until the log fix is live.
+- Chi reconciliation: P(0 signals in 34 brackets) = 0.75-0.78 - the
+  0-vs-11 scratch/live gap is a small-sample outcome, not a different
+  ceiling. Ledger 221's reconciliation stands.
+
+THE FIX (one logical change, money-path file trader.py, self-review
+per AGENTS.md 5-alt/5c with the recorded bar):
+- trader.py cycle(): log.debug("Signal PASS %s - %s", ...) ->
+  log.info(...) with a reviewed comment naming the defect. Nothing
+  else changes: no gate, no sizing, no risk cap, no LLM gating - the
+  trade decision path is untouched; only the observability level of
+  an existing log line moves.
+- New test test_cycle_logs_signal_pass_reasons_at_info
+  (tests/test_trader.py): builds an early-window market, runs
+  cycle(), asserts the Signal PASS line is emitted at INFO with the
+  Early reason. Mutation-verified: with the line at DEBUG the test
+  FAILS (caplog at INFO sees nothing), with INFO it PASSES.
+- Why this matters for the goal: with PASS reasons on the tape, the
+  next census ranks the signals-stage filters by kill count on real
+  live data, and the 65.4% entry-window proxy becomes a measured
+  per-bracket count. That is the input any dry-run knob change needs
+  (11b condition b: measured, not asserted).
+
+SI UNIT NOTE: the live unit (PID 1052130) keeps running its current
+code until the next documented restart window; the fix lands on main
+and the unit picks it up at restart. No unit was restarted this turn.
+
+STATE: published HEAD 3f9a2b4 (ledger 222). Both dry units active,
+0 restarts. Plan revision 16 decisions capped; this ledger is the
+authoritative record. DRY-RUN only; no bound changed on any path.
