@@ -1329,6 +1329,9 @@ class PolyUSPaperTrader:
             return
         try:
             for task in bridge.drain_tasks():
+                # Heartbeats/status events are not tasks — never ack them as one.
+                if task.get("type") and task.get("type") != "task.request":
+                    continue
                 log.info(
                     "MEMPALACE TASK id=%s corr=%s from=%s body=%s",
                     task.get("event_id", ""),

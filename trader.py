@@ -5172,6 +5172,9 @@ def _run_loop(args) -> None:
                 _bridge = mempalace_bridge.get_default_bridge(agent_identity.KALSHI_TRADER)
                 _bridge.start()
             for task in _bridge.drain_tasks():
+                # Heartbeats/status events are not tasks — never ack them as one.
+                if task.get("type") and task.get("type") != "task.request":
+                    continue
                 _handle_task(task)
         except Exception as e:
             log.debug("MemPalace task sweep failed: %s", e)

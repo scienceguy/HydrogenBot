@@ -352,3 +352,33 @@ def test_flood_10x_capacity_zero_lost_order_preserved(tmp_path, monkeypatch):
         except mempalace_bridge.queue.Empty:
             break
     assert delivered == list(range(n))  # zero lost, order preserved
+
+
+def test_offer_inbound_dedups_broadcast_events():
+    """The same event offered twice (direct + broadcast wait paths both
+    match to_agent="*") is enqueued once and counted as a duplicate."""
+    b = _make_bridge()
+    ev = {"id": "evt_1", "event_id": "evt_1", "type": "status", "body": "hb"}
+    b._offer_inbound(dict(ev))
+    b._offer_inbound(dict(ev))
+    drained = []
+    while True:
+        try:
+            drained.append(b._inbound.get_nowait())
+        except mempalace_bridge.queue.Empty:
+            break
+    assert len(drained) == 1
+    assert b.get_metrics()["inbound_duplicates"] == 1
+    assert b.get_metrics()["inbound_received"] == 1
+
+
+def test_offer_inbound_dedup_is_bounded():
+    """Dedup state stays bounded: ids older than the window can be
+    re-offered (a restart-era event must not be blocked forever)."""
+    b = _make_bridge()
+    for i in range(600):
+        b._offer_inbound({"id": f"evt_{i}", "event_id": f"evt_{i}", "type": "status"})
+    assert len(b._seen_inbound) <= 512
+    # an id evicted from the window is deliverable again
+    b._offer_inbound({"id": "evt_0", "event_id": "evt_0", "type": "status"})
+    assert b.get_metrics()["inbound_received"] == 601

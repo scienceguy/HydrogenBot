@@ -27,6 +27,7 @@ import queue
 import threading
 import time
 import uuid
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -205,6 +206,12 @@ class MemPalaceBridge:
         self._lock = threading.Lock()
         self._breaker_open_until = 0.0
         self._breaker_failures = 0
+        # Inbound dedup: the direct and broadcast wait paths both return
+        # broadcast events (to_agent="*") with independent cursors, so the
+        # same event is delivered twice and acked twice. Bounded so the
+        # set cannot grow for the process lifetime.
+        self._seen_inbound: set = set()
+        self._seen_inbound_order: deque = deque(maxlen=512)
         # T13-04: on queue.Full the item spills to this durable JSONL file
         # instead of being dropped; the writer drains the spill before the
         # in-memory queue, preserving order. Heartbeats are the only lossy
@@ -217,6 +224,7 @@ class MemPalaceBridge:
             "outbound_sent": 0,
             "outbound_failed": 0,
             "inbound_received": 0,
+            "inbound_duplicates": 0,
             "breaker_opens": 0,
             "last_ok_ts": 0.0,
         }
@@ -310,6 +318,30 @@ class MemPalaceBridge:
         Default "claimed" is correct for acknowledging a task.request.
         """
         self._enqueue("ack", "ack", {"event_id": str(event_id), "body": str(body or ""), "status": status})
+
+    def _offer_inbound(self, event: dict) -> None:
+        """Enqueue an inbound event exactly once.
+
+        The direct (to_agent=self) and broadcast (to_agent="*") wait paths
+        both return broadcast events with independent cursors, so the same
+        event arrives on both. Dedup by event id, bounded, single-writer
+        thread so no lock is needed.
+        """
+        eid = event.get("id") or event.get("event_id")
+        if eid:
+            if eid in self._seen_inbound:
+                self.metrics["inbound_duplicates"] += 1
+                return
+            if len(self._seen_inbound_order) == self._seen_inbound_order.maxlen:
+                self._seen_inbound.discard(self._seen_inbound_order[0])
+            self._seen_inbound.add(eid)
+            self._seen_inbound_order.append(eid)
+        try:
+            self._inbound.put_nowait(event)
+            self.metrics["inbound_received"] += 1
+        except queue.Full:
+            self.metrics.setdefault("inbound_dropped", 0)
+            self.metrics["inbound_dropped"] += 1
 
     def drain_tasks(self) -> list:
         """Drain inbound task.request events from the subscriber queue.
@@ -612,11 +644,7 @@ class MemPalaceBridge:
                     # Normalize: logstream uses 'id', but ack_event expects 'event_id'
                     if event.get("id") and not event.get("event_id"):
                         event["event_id"] = event["id"]
-                    try:
-                        self._inbound.put_nowait(event)
-                        self.metrics["inbound_received"] += 1
-                    except queue.Full:
-                        break
+                    self._offer_inbound(event)
                 # Use the newest event's ID as cursor so wait_events only returns newer ones
                 cursor = recent[0].get("id")
         except Exception as e:
@@ -636,11 +664,7 @@ class MemPalaceBridge:
                         continue
                     if event.get("id") and not event.get("event_id"):
                         event["event_id"] = event["id"]
-                    try:
-                        self._inbound.put_nowait(event)
-                        self.metrics["inbound_received"] += 1
-                    except queue.Full:
-                        break
+                    self._offer_inbound(event)
                 cursor_broadcast = recent_broadcast[0].get("id")
         except Exception as e:
             log.warning("MemPalace broadcast sweep failed: %s", e)
@@ -664,12 +688,8 @@ class MemPalaceBridge:
                         if event.get("type") in ("task.request", "status"):
                             if event.get("id") and not event.get("event_id"):
                                 event["event_id"] = event["id"]
-                            try:
-                                self._inbound.put_nowait(event)
-                                self.metrics["inbound_received"] += 1
-                                log.debug("put event in queue: %s", event.get("id"))
-                            except queue.Full:
-                                pass
+                            self._offer_inbound(event)
+                            log.debug("put event in queue: %s", event.get("id"))
             except Exception as e:
                 # Library error or transient — back off and retry
                 log.warning("direct wait_events error: %s", e)
@@ -692,12 +712,8 @@ class MemPalaceBridge:
                         if event.get("type") in ("task.request", "status"):
                             if event.get("id") and not event.get("event_id"):
                                 event["event_id"] = event["id"]
-                            try:
-                                self._inbound.put_nowait(event)
-                                self.metrics["inbound_received"] += 1
-                                log.debug("put broadcast event in queue: %s", event.get("id"))
-                            except queue.Full:
-                                pass
+                            self._offer_inbound(event)
+                            log.debug("put broadcast event in queue: %s", event.get("id"))
             except Exception as e:
                 # Broadcast poll failed, just continue
                 log.warning("broadcast wait_events error: %s", e)
