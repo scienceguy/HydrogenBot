@@ -13232,3 +13232,53 @@ fresh gate5 stack.
 STATE: published HEAD 64b24af (local; ledger 230 publishes on top).
 Both dry units active, PID 1892325, 0 restarts since 11:31Z. DRY-RUN
 only; no bound changed on any path.
+## 231. Correction to ledger 230: the book-age fix has NEVER EXECUTED live - the fresh gate ages are the empty queue, not the fix (2026-12-17)
+
+NO-SILENT-EDIT CORRECTION. Ledger 230 claimed the book-age fix was
+"live-verified" because the two post-restart gate lines carried fresh
+book ages (0.0622s / 0.0572s). MU'S CENSUS (deliverable scratch/
+mu_postfix_census_20261217.md, read-only) shows that claim was
+over-stated and the ledger-230 wording is corrected HERE:
+
+- `grep -ic refresh` over the post-restart journal returns ZERO: the
+  refresh code path has never executed live, because BOTH post-restart
+  candidates ALREADY had fresh books when the gate ran, so the
+  early-return branch fired instead.
+- The fresh ages are equally explained by `tradable_brackets=1` (one
+  bracket per cycle, no queue to age books), not by the refresh.
+- No stale candidate has re-arrived since the 11:31Z restart, so the
+  fix's effect on a stale candidate remains a MECHANISM INFERENCE
+  (verified in code: the two frozen stale rows at 9.2212s and 5.0115s
+  would both trigger it), never a live measurement.
+
+MU POST-FIX CENSUS (n is small - treat 0/2 as "no evidence yet", not
+as "the fix worked"): post-restart window = 2 gate lines, both blocked
+by gate3 alone (z 0.2997 and 0.4330, books 0.0622s / 0.0572s), 0
+admitted at 0.50. Widened to the usable window (n=32 gate lines):
+- 8 admit at a 0.50 floor (25.0%); 7 clear every remaining gate; 1 is
+  blocked.
+- THE NEW BLOCKER CLASS: the one exception (KXHYPE@81c z=0.5939 at
+  10:23:52Z) is blocked NOT by book age but by GATE5 SPOT AGE 2.89s >
+  1.0s - a separate, hardcoded clause (gates.py:708/736) the book fix
+  does not touch. Counted over the whole live log: 21 gate3 blocks,
+  9 gate5 book-age blocks, 1 gate5 spot-age block. So the spot-feed
+  freshness is the third named blocker class, with a measured
+  frequency of 1/31 gate lines so far.
+- Spot age is fetched fresh per candidate via
+  crossvenue_edge.get_spot_with_age (tick bus first), so a 2.89s age
+  means the FEED itself was 2.89s without a newer tick - a feed-side
+  staleness, not the batch-architecture class the book fix removed.
+  That makes the fix class different: either a refresh on staleness
+  or accepting the feed's lag; NOT yet dispatched.
+
+WHAT STANDS (unchanged by the correction): the fix is correct in
+code, mutation-verified, and fail-closed; its live effect is pending
+the arrival of a stale candidate, which is a measurable event the
+tape will produce on its own (~1/hr population). The census also
+confirms the measured chain: gate3 cushion_z is the sole blocker on
+the current gate lines, and the Tier-1 REJECT of the 0.50 floor
+(ledger 227) stands until the ratchet/hash re-pins exist.
+
+STATE: published HEAD 489d56a (ledger 230). Both dry units active,
+PID 1892325, 0 restarts since 11:32Z, trades=141 constant. DRY-RUN
+only; no bound changed on any path.
