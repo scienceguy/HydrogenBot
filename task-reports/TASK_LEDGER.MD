@@ -13907,3 +13907,50 @@ condition-3 closure.
 STATE: published HEAD 2e73de9. Both dry units active (PIDs 1892325 /
 1597822), trades=141 constant. DRY-RUN only; no bound changed on any
 path.
+## 241. The batched orderbook endpoint landed: one request replaces the finder's per-market fan-out - the latency leg's largest stage (2026-12-17)
+
+THE CHANGE (committed below; kalshi_client.py + market_finder.py +
+tests): the finder fetched every market's orderbook through a 4-worker
+pool of per-ticker get_orderbook calls - the latency census (ledger
+234) measured that stage at ~6s of the ~15s cycle (32+ markets through
+4 workers) and the decision-path budget against p95<500ms. Kalshi's
+BATCHED ORDERBOOK endpoint (GET /markets/orderbooks, up to 100 tickers
+per call, auth, search 084) collapses all of that into ONE round trip.
+- kalshi_client.py: the orderbook parse is extracted into a shared
+  _parse_book_payload (both v2 *_dollars levels and legacy int-cent,
+  best-first ordering) so get_orderbook and the batch CANNOT drift;
+  get_orderbooks_batch(tickers) chunks at 100, maps every returned
+  entry through the shared parse, and returns {ticker: book}.
+- market_finder.py: the finder's book stage issues one batched call
+  for the whole discovered set. A ticker missing from the response or
+  with an empty book is accounted as a fetch failure exactly as the
+  per-market path did (the funnel counters are unchanged). If the
+  batch returns NOTHING (endpoint failure), the finder falls back to
+  the per-market pool fan-out so one endpoint problem cannot zero a
+  cycle's books - and _fetch_orderbook is therefore still live code,
+  kept deliberately as the fallback rather than deleted.
+- tests: 4 new tests on the batch method (per-ticker parse + ordering,
+  the 100-ticker chunking, failure-to-{} , the empty list), and the
+  finder mock gained a get_orderbooks_batch that delegates to its
+  per-ticker path so the EXISTING finder tests exercise the new call
+  site instead of bypassing it. Suites: test_market_finder +
+  test_kalshi_client 40 passed; 4/4 batch tests.
+
+MEASURED EFFECT (the point of the change): the finder's ~6s of
+per-cycle REST work becomes one round trip (~150-300ms external
+norm). This does NOT reach p95<500ms - the cycle-scan architecture
+still sleeps between cycles, and the latency leg's honest state
+(ledger 234: BLOCKED-ON-ARCHITECTURE) is unchanged. What it does:
+cut the decision path's dominant stage ~20x, reduce the request count
+(the 40/cycle budget pressure), and measurably shorten the cycle so
+candidate arrivals are caught sooner. The full measurement runs after
+the operator-gated restart, on the same tape.
+
+PARITY: one code path - the batch call and the per-ticker fallback
+are the same client's transport; nothing dry-only; the parse is
+shared by both readers. No gate/sizing/decision input changes: only
+how the book data arrives.
+
+STATE: published HEAD c9660a3 (ledger 240). Both dry units active
+(PIDs 1892325 / 1597822), trades=141 constant. DRY-RUN only; no bound
+changed on any path.
