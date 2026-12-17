@@ -454,6 +454,18 @@ def get_price(symbol: str = "BTCUSDT", timeout: int = 10) -> Optional[float]:
     return None
 
 
+# Binance-listed aliases for the commodity series the universe carries, and
+# explicit "no Binance pair" markers (skip the Binance leg, use fallbacks only).
+# Measured 2026-12-17: GOLDUSD/SILVERUSD/NATGASUSDT/WTIUSDT/BRENTUSDT all 400.
+_BINANCE_SYMBOL_MAP = {
+    "GOLD": "PAXGUSDT",
+    "SILVER": "",
+    "NATGAS": "",
+    "WTI": "",
+    "BRENT": "",
+}
+
+
 def price_sources(symbol: str = "BTCUSDT", timeout: int = 10) -> Dict[str, float]:
     """Spot price from every reachable venue, keyed by venue name.
 
@@ -466,12 +478,18 @@ def price_sources(symbol: str = "BTCUSDT", timeout: int = 10) -> Dict[str, float
     deadline = time.monotonic() + timeout
     try:
         bsym = symbol.upper()
-        if not (bsym.endswith("USD") or bsym.endswith("USDT")):
-            bsym = f"{bsym}USD"
-        resp = _session.get(f"{BINANCE_REST}/ticker/price",
-                            params={"symbol": bsym}, timeout=_remaining(timeout, deadline))
-        resp.raise_for_status()
-        out["binance"] = float(resp.json()["price"])
+        # Binance symbol map measured 2026-12-17: gold trades as PAXGUSDT /
+        # XAUTUSDT on Binance (GOLDUSD 400s), and silver/natgas/wti/brent have
+        # no Binance pair at all - attempting them produced 36k+ warnings/day
+        # of HTTP 400 noise and a wasted request per cycle for those series.
+        bsym = _BINANCE_SYMBOL_MAP.get(bsym, bsym)
+        if bsym:
+            if not (bsym.endswith("USD") or bsym.endswith("USDT")):
+                bsym = f"{bsym}USD"
+            resp = _session.get(f"{BINANCE_REST}/ticker/price",
+                                params={"symbol": bsym}, timeout=_remaining(timeout, deadline))
+            resp.raise_for_status()
+            out["binance"] = float(resp.json()["price"])
     except Exception as e:
         log.warning("binance ticker unavailable: %s", e)
     base = _base_asset(symbol)
