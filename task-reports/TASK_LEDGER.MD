@@ -14028,3 +14028,67 @@ the log spans 2026-12-03 to 12-17 (one long tape, not a fresh sample).
 STATE: published HEAD 37d767f (ledger 241). Both dry units active
 (PIDs 1892325 / 1597822), trades=141 constant. DRY-RUN only; no bound
 changed on any path.
+## 243. Per-knob replay sweep dispatched; two search findings that discipline it (2026-12-17)
+
+PI'S PER-KNOB REPLAY SWEEP DISPATCHED (in flight): extends the ledger-242
+method to EVERY named knob the goal lists. The tool (a9fab9b) now makes
+each knob measurable from the recorded gates log: for a threshold, the
+population it ADMITS and that population's realized P&L at the recorded
+entry prices. The sweep covers the cushion floor at intermediate values
+(0.10/0.30 to find the shape between the measured 0.05/0.50/1.80
+points), the entry window (ENTRY_WINDOW_START/END via the log's
+minutes_left), the price band (ENTRY_BAND via entry_price_cents), and the
+edge floor (MIN_EV_EDGE_PCT via the log's net_ev), and must declare which
+knobs are NOT computable from the log (MIN_DEPTH_CONTRACTS is decided at
+finder time; its depth is not a gate-log field) rather than fabricate
+them.
+
+SEARCHES THIS TURN (4) - and two of them DISCIPLINE the sweep's reading:
+1. Threshold-selection theory (arXiv 2610.11089, "Decision Noise in
+   Threshold Selection"): the selected mean m(alpha) = E[V | D=1] and the
+   aggregate value A(alpha) = E[V*D] = p*m are DIFFERENT measures, and the
+   noise-free rule D0 = 1{V > eta} maximizes E[(V - eta)D] - the
+   "threshold-adjusted aggregate value". The paper's central warning:
+   "Using ATT alone to assess a change in decision procedures can
+   therefore favor a rule with lower net surplus", and "an observed ATT
+   gap alone does not identify its source". APPLIED TO US: the sweep must
+   report BOTH the admitted mean AND the aggregate (net_cents total),
+   because a knob admitting 3 candidates at +10c has a lower aggregate
+   than one admitting 300 at +2c - and our tool already reports both
+   (net and mean per settled candidate), which is why the sweep brief
+   names mean-per-admitted as the conclusion column and the aggregate as
+   the tie-break.
+2. Gate-effectiveness literature (arXiv 2610.07701, "On the Boundary of
+   Admission Gates"): "Conservatism is not effectiveness. Gates usually
+   manifest as adopting less. Without a control one cannot distinguish a
+   gate that carries information from one that simply raised a
+   threshold. A high elimination rate does not settle the question:
+   random elimination at the same rate might do equally well." And the
+   MinervaScore case: calibrated on 359,062 production backtests, it showed
+   no significant forward relationship in its pre-registered real-market
+   test (Spearman rho=0.013, p=0.40). APPLIED TO US: the sweep's
+   per-knob table is exactly the control the literature asks for - each
+   knob's admitted population measured against the same recorded
+   settlements, so a knob that merely adopts less is visible as one whose
+   admitted population has no measured edge. And the 1.80 floor's own
+   record (21/21 gate candidates blocked, the admitted population at
+   -21.50c/candidate on 2 rows) is a small-n control in the same table.
+3. Binance's market-data-only mirror (developers.binance.com +
+   data-api.binance.vision): the same endpoints as api.binance.com,
+   keyless, with the weight budget (6,000/min per IP) SHARED between the
+   two hosts - corroborating the repo's BINANCE_USE_US default host choice
+   (adopted after the 2026-12-16 A/B, ledger 210) and the request-budget
+   accounting. No repo change warranted; flip condition: a host that stops
+   serving the endpoints we use (ping/ticker/klines/depth).
+4. (Filed last turn, 087: threshold sweeps and RDD-style threshold
+   manipulation inference - the frame for reading the per-knob table as
+   a threshold-indexed mapping rather than three point estimates.)
+
+ROUTINE (c/d): sweeps clean - the coordination room carries only this
+session's own posts; the group chat's last message is 2026-12-16T05:36Z.
+No pending replies. Tape 20:1xZ: quiet evening (0 candidates since
+19:30, the measured ~1/hr arrival), units healthy (PID 1892325 / 1597822,
+NRestarts=0), trades=141 constant.
+
+STATE: published HEAD 42a8c2b (ledger 242). DRY-RUN only; no bound
+changed on any path.
