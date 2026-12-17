@@ -13954,3 +13954,77 @@ how the book data arrives.
 STATE: published HEAD c9660a3 (ledger 240). Both dry units active
 (PIDs 1892325 / 1597822), trades=141 constant. DRY-RUN only; no bound
 changed on any path.
+## 242. The counterfactual replay tool landed AND its first three-floor comparison measured: 0.50 admits a NEGATIVE population, ~0.05 admits a positive one (2026-12-17)
+
+TOOLS/COUNTERFACTUAL_REPLAY.PY LANDED (committed below; tools/ +
+tests/test_h12_bus_replay.py): Mu's settlement-join census (ledger 240)
+proved the join works on the recorded evidence; this converts it into a
+REPEATABLE tool - read a gate-decision log (kalshi-gates.jsonl or the
+counterfactual recorder's counterfactual_log.jsonl, same fields), join
+each candidate's ticker to the venue's PUBLIC settlement records
+(comma-joined tickers filter, up to 100 per call; an unknown ticker is
+UNSETTLED, never estimated), apply the executed cent-grid economics
+(YES 100c / NO 0c minus the recorded resting entry minus the recorded
+fee), and aggregate per z-bucket AND per floor - both the population a
+floor BLOCKS and, the decision-relevant flip side, the population it
+ADMITS. 3 mutation-verified tests pin the side-aware payoff (the first
+draft was side-blind - a NO entry's payoff is the complement - and the
+mutation restores the bug to prove the tests catch it), the floor
+split, and the unsettled-never-estimated rule.
+
+FIRST MEASURED USE - THE THREE-FLOOR COMPARISON on the recorded log
+(1,089 rows, 672 unique tickers, ALL 672 resolved from the venue's
+public records, 0 unresolved; commands and outputs saved as
+scratch/counterfactual_replay_floor_{1.80,0.50,0.05}.md):
+
+  floor 1.80 (RUNNING): blocks 1086 rows - that blocked population
+    settled 830W/256L (76.4%) at +3.05c per candidate (+3311c total);
+    admits 2 rows, 0W/2L at -21.50c.
+  floor 0.50 (COMMITTED 8692bb6): blocks 661 rows - settled 497W/164L
+    (75.2%) at +5.45c; ADMITS 427 rows - settled 333W/94L (78.0%) at
+    **-0.79c per candidate (-337c total)**.
+  floor 0.05: blocks 48 rows (the z<0.05 at-the-strike class) - settled
+    7W/41L (14.6%) at **-5.15c** (-247c); ADMITS 1040 rows - settled
+    823W/217L (79.1%) at **+3.38c per candidate (+3515c)**.
+
+MEASURED READING (the arithmetic, stated plainly): the z >= 0.50 class
+has a 78% win rate but a NEGATIVE mean because its recorded entry
+prices are high (79-83c): a win gains ~20c while a loss costs ~80c, so
+0.78*20 - 0.22*80 = -2c. The cheaper-entry classes carry the value.
+And the z<0.05 class measured 7W/41L at -5.15c - the at-the-strike
+pin-risk class is measurably the losing one, which is exactly what
+the floor exists to block.
+
+RECONCILIATION WITH MU'S CENSUS (recorded, not silently replaced): Mu
+reported the floor-blocked population at +1.49c/candidate using
+per-bucket "mean P&L if in favor / if against" aggregates; the tool
+computes the per-row payoff on the same 1,086-row blocked set and gets
++3.05c. The tool's arithmetic is the defensible one (it is per row, it
+is side-aware, and the side breakdown reproduces the total exactly:
+254W yes / 243W no, 2412c + 1193c = 3605c for the 0.50-blocked set).
+Both are recorded; the tool's command line makes the number
+reproducible, which the hand-built census cannot claim.
+
+CONSEQUENCE FOR THE FLOOR DECISION (recorded, NOT acted on - the
+deployment restart is operator-gated and the committed floor stands
+until then): the committed 0.50 floor's ADMITTED population measured
+NEGATIVE on the fill-everything upper bound. The trigger's own terms
+("revert unless realized net P&L after ALL frictions is positive")
+would revert it on this evidence - the upper bound is the most
+favourable possible reading and it is still negative. The measured
+candidate that the arithmetic points at is ~0.05 (block only the
+class that measured 7W/41L). That is NOT a new staged change: it is
+the deployment window's first verdict input, and the counterfactual
+recorder (5788315) now records the same fields going forward so a
+floor comparison is measurable on future rows without another
+architecture change.
+
+CAVEATS carried with the numbers (same as the census): settlement
+outcomes of RECORDED entry prices, NOT fills - the winner's-curse
+haircut on the fills that occur is unmeasured, so every number here is
+an UPPER BOUND; the entry prices are resting prices at gate time; and
+the log spans 2026-12-03 to 12-17 (one long tape, not a fresh sample).
+
+STATE: published HEAD 37d767f (ledger 241). Both dry units active
+(PIDs 1892325 / 1597822), trades=141 constant. DRY-RUN only; no bound
+changed on any path.
