@@ -13282,3 +13282,87 @@ the current gate lines, and the Tier-1 REJECT of the 0.50 floor
 STATE: published HEAD 489d56a (ledger 230). Both dry units active,
 PID 1892325, 0 restarts since 11:32Z, trades=141 constant. DRY-RUN
 only; no bound changed on any path.
+## 232. G10 drift root-caused and re-pinned (84e60e7): a lane's config change was swept into 6cb9036; censuses integrated; resubmission package built (2026-12-17)
+
+G10 DRIFT ROOT-CAUSED, ATTRIBUTED, AND CLOSED (commit 84e60e7, money-
+path self-review, equality verified): the checker moved from all-MATCH
+to all-four-drift when the tree advanced 489d56a -> 6cb9036. Root
+cause found by isolating the hash per commit (probe worktrees at
+f894d5c, 64b24af, 489d56a, 6cb9036, 8ecf8fd, each recomputing with the
+repo's own tool): 6cb9036 - the ledger-231 commit my message claimed
+was docs-only - ALSO carried a lane's config.py addition
+(ZERO_TRADEABLE_WEBHOOK_EVERY, "Webhook cooldown for the zero-tradeable
+alert: fire on the threshold crossing, then every N cycles",
+OBSERVABILITY section, config.py:985). config_hash() covers all module
+globals, so the addition moves every unit row. Timeline evidence: the
+unit restarted 11:32:11Z at the 64b24af-era config (its startup line
+printed the old value and matched), and 6cb9036 landed 11:55:19Z - the
+pin follows the tree per the references file's restart caveat.
+ATTRIBUTION per 4c(d): the swept set is named here and in the
+references file; the new actuals (twice-stable) are kalshi-dry
+f322223e6a14d87e, poly-us-dry a23ee211cac6318c, bridge/bridge-unit
+4b6f025bfa5d8b68; the fingerprint ratchet is UNAFFECTED (the key is
+not in config_fingerprint.py TRACKED; --env dry/live both PASS); the
+/etc drop-in pins were re-installed to the new actuals (13.8 install
+decision, 19/19 mirror tests) and --check is back to all-MATCH,
+drift [], alert False. LESSON recorded: a commit message claiming
+docs-only must be verified with `git show --stat` WITHOUT tail
+truncation - the tail hid the config.py line; this is the same class
+as the masked-pipe error (a display shortcut eating evidence).
+
+MU POST-FIX CENSUS (scratch/mu_postfix_census_20261217.md) - and a
+CORRECTION it forced: the post-restart window has 2 gate lines, both
+blocked by gate3 alone; grep -ic refresh = 0, i.e. THE BOOK-AGE FIX
+HAS NEVER EXECUTED LIVE - both candidates arrived with fresh books
+(0.0622s/0.0572s) so the early-return branch fired, and the fresh ages
+are equally explained by tradable_brackets=1 (no queue to age). Ledger
+230's "live-verified" wording was over-claimed and is corrected here
+per the no-silent-edit rule; the fix remains code-correct,
+mutation-verified, fail-closed, with its live effect pending a stale
+candidate. Widened census (n=32 usable gate lines): 8/32 (25.0%) clear
+a 0.50 floor, 7 clear every remaining gate, 1 blocked - and that one
+names a NEW blocker class: gate5 SPOT AGE 2.89s > 1.0s (gates.py:708/
+736, hardcoded; counted 21 gate3 / 9 gate5-book-age / 1 gate5-spot-age
+in the live log).
+
+PI SPOT-AGE CENSUS (scratch/pi_spot_age_census_20261217.md): over 1066
+gate lines (12-03 to 12-17) 87.3% were spot-age blocked BEFORE the
+tick-bus health fix (6ee21ff, live on both dry units); post-fix the
+median age is 0.015-0.174s and the single 2.89s row is a feed gap, not
+a threshold issue. VERDICT: no change warranted to the 1.0s clause;
+flip condition: a larger post-fix sample showing the clause still
+binds. (Also recorded: the gate uses a literal 1.0s, not the
+SPOT_MAX_AGE_SECONDS=5.0 config key, and that key is in neither the
+fingerprint TRACKED list nor config_hash.)
+
+SIGMA FILL-CROSSING CENSUS (scratch/sigma_fill_crossing_census_
+20261217.md): 28 NET-POSITIVE candidates on the tape since the unified
+q went live, ALL 28 blocked at gate3 (20 also gate5 pre-fix); 25.0%
+(7/28) show an observable BBO crossing of the resting price within
+their remaining window, median time-to-cross ~4.5 min - the fill
+prerequisite is satisfiable for the admitted class. Caveat kept:
+BBO-crossing is not queue-realistic fill. Realized P&L unmeasured
+(no applicable markout data).
+
+RESUBMISSION PACKAGE BUILT (scratch/cushion_resubmit_package_20261217
+.md; scratch worktree /tmp/opencode/cushion-resubmit at 84e60e7 +
+4 uncommitted files): the GATES_MIN_CUSHION_Z 0.50 candidate resubmitted
+with every one of Gamma's ledger-227 flip conditions addressed - the
+fingerprint rows re-pinned by the change itself (ratchet --env
+dry/live PASS in the tree), the four config-hash rows re-pinned to
+post-change hashes measured with the repo's tool (WITH the untracked
+.env copied into the scratch tree - the first computation missed
+MODEL_MIN_EDGE_CENTS=1.5 and was corrected), the Poly consumer
+addressed by same-key parity with its own funnel blocker recorded,
+the comment de-overclaimed, a concrete revert trigger (>=48h or >=20
+post-change gate lines; revert unless realized net P&L after ALL
+frictions is positive and the filled-class win rate holds the
+external 83% bound), and the root env pin CHECKED (no cushion/window
+key in /etc/hydrogenbot/*). The scratch gates suite passes 92.
+Eta is dispatched as the different-identity Tier-1 reviewer; the
+verdict decides whether the candidate may be committed. NOTHING is
+staged or committed in the main tree for this.
+
+STATE: published HEAD 84e60e7. Both dry units active, PID 1892325,
+0 restarts since 11:32Z, trades=141 constant. DRY-RUN only; no bound
+changed on any path.
