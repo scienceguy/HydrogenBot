@@ -14225,3 +14225,87 @@ NRestarts=0), trades=141 constant.
 
 STATE: published HEAD b16c20a (ledger 244). DRY-RUN only; no bound
 changed on any path.
+## 246. THE MOST DECISION-RELEVANT EXTERNAL EVIDENCE YET: a negative-result study on OUR EXACT SERIES, reaching the same structural conclusion as our replay tool (2026-12-17)
+
+SEARCHES THIS TURN (4, all filed) - and search 098 is the one that
+matters most:
+
+1. MASONLANCELLOTTI'S "Efficiency After Costs in Kalshi 15-Minute
+   Cryptocurrency Binary Markets" (2026-07-24) - a negative-result
+   study on KXBTC15M **and the parallel ETH, SOL, DOGE, and XRP
+   series, the exact series we trade**. 38 strategy hypotheses across
+   direct outcome models, market-residual models, stale-quote event
+   studies, passive maker entries, round-trip market making,
+   cross-asset relative value, and regime-conditional search: NO
+   strategy clears the ~2.5c round-trip cost out of sample. The most
+   instructive finding: the one candidate that cleared the statistical
+   gates (front-of-queue maker at 96c favorite: 67 search fills, 100%
+   win, +2.72c/fill) was REJECTED by a payoff-asymmetry gate, not a
+   statistical one - a 100% win rate on 67 fills means no tail event
+   landed in a small sample, but the tail is a single -96c loss
+   equivalent to 25-35 wins, and the Deflated Sharpe Ratio is
+   "structurally blind to an unrealized left tail". And the
+   market-making simulation: every maker fill 0.6-0.9c adversely
+   selected; faster requoting MULTIPLIES toxic fills; static quoting
+   -1.76c.
+   THE READING FOR US: our measured populations (75-79% win rates on
+   374-593 settled candidates, +3-5c/candidate upper bounds) face the
+   same structure - and our counterfactual arithmetic's own tail logic
+   (the -85c to -96c single-loss costs on 71-83c entries) is the same
+   asymmetry. The paper's payoff-asymmetry gate is the template for
+   reading OUR upper bounds: the fill-everything numbers are
+   upper bounds on a population whose tail is exactly the class the
+   floor exists to avoid.
+2. DEGENHEDGE'S November report (2,756 KXBTC15M windows): their feed
+   sent 1,836 graded signals, won 89.32% at an 89.61c average entry -
+   0.29 points below breakeven BEFORE fees, 0.40 standard errors
+   (within chance). And the 99c study: 99c contracts lost 0.98% -
+   almost exactly the 1% the price implies. The markets are efficient
+   at every price level they measured.
+3. PONDLETTER'S paper-vs-live TWIN EXPERIMENT: one market-making book
+   run simultaneously on paper and with real dollars, one contract per
+   quote - the direct measurement of the fill-realism gap our upper
+   bounds carry. Their measured result SO FAR: paper +1.49c per settle
+   vs live +3.03c per settle - the live twin is holding its own,
+   CONTRARY to the lab's own expectation (though the warning stands:
+   a few hundred fills do not retire it; adverse selection shows up
+   on the worst day). Notable: their paper number (+1.49c) is
+   numerically identical to our blocked population's mean (+1.49c/
+   candidate in ledger 240) - coincidence, but the two numbers measure
+   the same kind of thing.
+4. MARKOUT METHOD (tickstream/praxis/daru): realized vs effective
+   half-spread; touch fills are the free ones a live queue misses;
+   NQ maker simulation with real trade flow: fill rate 43-53%, and
+   the filled trades won only 37-41% - the simulator missed precisely
+   the trades that would have worked. The daru decomposition: the
+   captured half-spread (+0.654bp) is almost exactly mirrored by the
+   adverse drift (-0.661bp), net within +/-0.13bp of zero across all
+   13 CME roots - the honest claim is a one-sided bound.
+
+THE INTEGRATED READING FOR THE GOAL: four independent external sources
+now bound the same conclusion our replay tool measured - (a) the
+counterfactual upper bounds are real upper bounds (every external
+study finds the touch/fill-everything model is optimistic in exactly
+the adverse-selection direction); (b) the win rates we measure (75-80%)
+are inside the literature's reported ranges (63-89%) for makers on
+these markets; (c) the payoff asymmetry (a win gains the spread, a
+loss costs the entry) is the structural reason a high win rate can be
+a negative mean - the NBER's frequency-vs-magnitude decomposition and
+lancellotti's payoff-asymmetry gate are the same point; and (d) the
+deployment window's verdict therefore needs the fill simulation (the
+queue-position model search 090 found) BEFORE the upper bounds can be
+read as realizable - which is the measured reason the operator-gated
+restart + the counterfactual recorder + the fill simulation are the
+right sequence, in that order.
+
+NO REPO CHANGE WARRANTED from these searches (the literature
+corroborates the measured state rather than contradicting it). The
+floor's committed 0.50 stands until the deployment restart; the
+replay tool and the recorder measure whatever the tape produces
+next.
+
+ROUTINE (c/d): sweeps clean; no pending replies. Tape 21:0xZ: quiet,
+units healthy, trades=141 constant.
+
+STATE: published HEAD 211ab8c (ledger 245). DRY-RUN only; no bound
+changed on any path.
