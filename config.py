@@ -982,6 +982,9 @@ REST_READ_CACHE_TTL_S = _env_float("REST_READ_CACHE_TTL_S", 3.0)
 # OBSERVABILITY
 # ══════════════════════════════════════════════════════════════════════
 ZERO_TRADEABLE_ALERT_CYCLES = _env_int("ZERO_TRADEABLE_ALERT_CYCLES", 10)
+# Webhook cooldown for the zero-tradeable alert: fire on the threshold
+# crossing, then every N cycles (not every cycle) to keep n8n loop-free.
+ZERO_TRADEABLE_WEBHOOK_EVERY = _env_int("ZERO_TRADEABLE_WEBHOOK_EVERY", 50)
 
 # ═════════════════════════════════════════════════════════════════════
 # DRY RUN — defaults to True for safety. Must explicitly set DRY_RUN=false

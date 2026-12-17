@@ -2600,6 +2600,19 @@ def _entry_gate_inputs(market) -> tuple:
     return spot_state, {"timestamp": book_ts}
 
 
+def _zero_tradeable_webhook_due(streak: int) -> bool:
+    """Webhook cadence for the zero-tradeable alert: fire on the threshold
+    crossing, then every ZERO_TRADEABLE_WEBHOOK_EVERY cycles above it.
+    Keeps the n8n monitor at one POST per episode segment instead of one
+    per cycle (measured: 877 POSTs/day while above threshold)."""
+    threshold = config.ZERO_TRADEABLE_ALERT_CYCLES
+    if streak < threshold:
+        return False
+    if streak == threshold:
+        return True
+    return (streak - threshold) % config.ZERO_TRADEABLE_WEBHOOK_EVERY == 0
+
+
 def _refresh_stale_book_ts(market, client) -> bool:
     """Re-fetch the book for a candidate whose recorded timestamp is stale
     (Iota design, ledger 229): the finder fetches all books in a batch and the
@@ -3958,14 +3971,18 @@ def cycle(client: KalshiClient) -> None:
                 "Alert: %d consecutive cycles with 0 tradeable markets (threshold=%d)",
                 state.consecutive_no_tradeable_cycles, config.ZERO_TRADEABLE_ALERT_CYCLES,
             )
-            try:
-                get_n8n_client().run_monitor({
-                    "alert": "zero_tradeable_markets",
-                    "consecutive_cycles": state.consecutive_no_tradeable_cycles,
-                    "threshold": config.ZERO_TRADEABLE_ALERT_CYCLES,
-                })
-            except Exception as e:
-                log.debug("Failed to fire n8n monitor webhook: %s", e)
+            # Webhook cooldown: fire once on the threshold crossing and then every
+            # ZERO_TRADEABLE_WEBHOOK_EVERY cycles, not once per cycle (measured:
+            # 877 POSTs/day while above threshold = n8n webhook spam).
+            if _zero_tradeable_webhook_due(state.consecutive_no_tradeable_cycles):
+                try:
+                    get_n8n_client().run_monitor({
+                        "alert": "zero_tradeable_markets",
+                        "consecutive_cycles": state.consecutive_no_tradeable_cycles,
+                        "threshold": config.ZERO_TRADEABLE_ALERT_CYCLES,
+                    })
+                except Exception as e:
+                    log.debug("Failed to fire n8n monitor webhook: %s", e)
         return
 
     signals = []

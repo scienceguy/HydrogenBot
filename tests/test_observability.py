@@ -142,3 +142,19 @@ class TestPerCycleRecordFields:
             assert "timestamp" in current_state
         finally:
             config.ZERO_TRADEABLE_ALERT_CYCLES = original
+
+class TestZeroTradeableWebhookCooldown:
+    """The n8n monitor webhook must not fire every cycle above threshold."""
+
+    def test_fires_on_threshold_then_every_50(self):
+        """POST on the crossing (10), then 60, 110 - not 11..59 or 61..109."""
+        sys.argv = ['trader.py', '--dry']
+        import importlib
+        import trader as _t
+        importlib.reload(_t)
+        due = [_t._zero_tradeable_webhook_due(n) for n in range(0, 160)]
+        fired = [n for n, d in zip(range(0, 160), due) if d]
+        assert fired == [10, 60, 110], f"unexpected fire pattern: {fired}"
+
+    def test_config_default_every_is_50(self):
+        assert config.ZERO_TRADEABLE_WEBHOOK_EVERY == 50
