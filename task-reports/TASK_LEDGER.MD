@@ -3876,3 +3876,41 @@ docs/RESEARCH_ROUNDS.md modification left untouched.
 
 STATE: published HEAD 21de8d8 (ledger 255) on top of 7f8f5eb. DRY-RUN
 only; no live action and no bound changed.
+## 256. Approval-record quoting defect after ledger 255's push — recorded, corrected, not erased (2026-12-17)
+
+DEFECT (process, not trading): when publishing ledger 255 (commit
+45315c8), the approval issue command embedded
+`git show --format= "$commit"` inside a quoted string with escaped
+inner quotes. Bash passed the literal quoted SHA to git, so the
+`$(...)` substitution printed `fatal: ambiguous argument` and the
+approval was NOT recorded before `git push` ran. Publication itself
+was valid - docs-only ledger file, one staged path, preflight exit=0,
+strict fast-forward, equality verified - but this violates the rule
+that git authorization is recorded per push rather than after the
+fact. The commit has NOT been rewritten and remote/local equality
+still holds.
+
+CORRECTION APPLIED: issued the git-auth record for 45315c8 explicitly,
+outside command substitution:
+- kind git-auth, author kalshi_deebbot, reviewer hermes, verdict APPROVE
+- base 21de8d8, diff sha256 77cf55b0804d60ac84209c700c280ef6d7ceb9d965d1bc345522b3d3b1141094
+- tests: publication of ledger 255 on top of 21de8d8; docs-only; one
+  staged path; preflight exit=0
+- issued_at 2026-12-17T23:53:08Z, expires_at 2026-12-18T23:53:08Z
+The record exists at .opencode/approvals/git-auth.45315c8...json. The
+timing defect stays visible here; no approval is back-dated and no
+record is deleted.
+
+ROOT CAUSE AND GATE CHANGES: the publication command nested a command
+substitution inside a double-quoted shell argument, so an escaped inner
+quote became part of the SHA. Fix applied in this entry's publication
+command: compute `local` and `diff_sha` as separate shell variables,
+then reference them unquoted-in-substitution inside one argument. This
+is the fourth instance of a shell-status/quoting hazard; the standing
+lesson stays: stop the chain on a failed preflight/approval and verify
+the approval artifact before using `git push`. No `--no-verify` path is
+created by this correction.
+
+STATE: published HEAD 45315c8 (ledger 255) with the corrected git-auth
+record; this ledger entry is on top of it. DRY-RUN only; no live
+action and no bound changed.
