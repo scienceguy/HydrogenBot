@@ -13366,3 +13366,91 @@ staged or committed in the main tree for this.
 STATE: published HEAD 84e60e7. Both dry units active, PID 1892325,
 0 restarts since 11:32Z, trades=141 constant. DRY-RUN only; no bound
 changed on any path.
+## 233. Tier-1 APPROVE-WITH-CONDITIONS on the 0.50 floor; committed 8692bb6; deployment gated on operator approval (2026-12-17)
+
+ETA'S TIER-1 VERDICT (different identity, 5a(e); deliverable scratch/
+eta_cushion_resubmit_review_20261217.md): APPROVE-WITH-CONDITIONS. All
+four of Gamma's ledger-227 blockers verified RESOLVED by the reviewer
+herself: (1) the fingerprint ratchet re-pinned by the change
+(--env dry/live PASS confirmed), (2) the config-hash rows re-pinned
+with the .env correction confirmed (Eta independently verified the
+three unit rows match the package), (3) the Poly consumer addressed by
+same-key parity ("parity is honest; the same key is intended by the
+code's single-code-path design"), (4) the comment and revert trigger
+"concrete and recorded". The new-evidence axes judged the package a
+valid dry-run measurement change under 11b.
+
+THE COMMIT (8692bb6, published, equality verified; money-path approval
+record binds the staged diff sha256, base 467421b, 24h expiry): the
+four files (config.py 0.50 + the evidence comment, the pinning test,
+the fingerprint rows, the four config-hash rows) staged together as
+one logical change; tests/test_gates.py 92 passed; fingerprint
+--env dry/live PASS; preflight exit=0 captured.
+
+ETA'S SIX CONDITIONS, HONORED:
+1. Self-contained diff - yes, all four files in one commit, read in
+   full.
+2. /etc drop-in install + unit restarts follow EXPLICIT OPERATOR
+   APPROVAL - HONORED: the running dry units keep their current code;
+   the references carry the post-change values (restart caveat state);
+   nothing was restarted.
+3. The revert trigger recorded verbatim in config.py: >=48h or >=20
+   post-change gate lines, whichever first; revert to 1.80 unless
+   realized net P&L after ALL frictions on the executed cent grid is
+   positive and the filled-class win rate holds the external 83% bound.
+4. NO live-path widening: GATES_MIN_CUSHION_Z=1.80 PINNED in
+   /etc/hydrogenbot/kalshi.env and poly-us.env (the live-side env
+   files; NO live trader unit exists on this host - verified the unit
+   list - so the pin is inert until one is installed and changes no
+   running process; the dry units do not read those files, verified
+   their drop-in set). Measured basis: the dry path measures at 0.50
+   on the repo .env baseline; the live path stays at the conservative
+   1.80 until its own operator approval.
+5. The config-hash rows accepted with the .env correction - AND a
+   discrepancy Eta found is now TRACED: her independent bridge value
+   (00244c82) came from a scratch tree carrying a stray
+   .env.example (4974B) instead of the 24-byte .env (preserved as
+   /tmp/opencode/cushion_resubmit_stray_env_example.bak,
+   sha256 ce085078b830eb60...); the package values reproduce exactly
+   twice under a sanitized environment with the documented command
+   (bridge f4d935e5c0a28edf = bridge-unit, as the references file's
+   own "adds nothing hash-relevant" note requires).
+   ALSO RECOVERED: the candidate changes were LOST from the resubmit
+   scratch tree by a stash/ff-merge sequence (the stash pop failed
+   silently and the stash was later emptied); they were rebuilt
+   deterministically from the package document and re-verified (92
+   gates tests, both fingerprint checks, the sanitized hash
+   reproduction) BEFORE the main-tree commit. The patch applied to the
+   main tree byte-exactly except deploy/config-hash.references, which
+   carried the newer 467421b note-cleanup and was applied as the four
+   value edits directly.
+6. The pinning test passes against 0.50 (92 passed).
+
+WHAT HAPPENS NEXT (the measurement, gated): when the operator approves
+the deployment - /etc drop-in install for the dry units (post-change
+hashes bd033f6d986bee51 / 614e6f1ff01be7cc / f4d935e5c0a28edf) and a
+dry-unit restart - the measurement window opens: the tape counts gate
+lines and fills; the revert trigger (>=48h or >=20 gate lines) governs
+whether 0.50 stays. Until then the running units are unchanged
+(trades=141, the 1.80 code), and the G10 checker will show drift
+against the running pids - the documented restart-caveat state, a loud
+warning, never a block.
+
+ROUTINE (this turn): 4 searches 200 (queue-position economics: front
+fills retain 71% vs 34% later, queue explains 58% of variance - the
+fill-realism caveat quantified; WS staleness detection + REST fallback
++ sequence-gap detection as the tick-bus standard; Poly A3 external
+studies - no venue-specific fix; and the documented git behavior that
+git show --stat truncates when piped - the exact mechanism that hid
+the swept config.py line). 2 errors diagnosed and fixed: (1) the
+resubmit scratch tree lost the candidate changes to a stash/ff-merge
+sequence (rebuilt deterministically and re-verified before any commit);
+(2) the stray .env.example pollution (4974B vs the 24-byte .env) that
+produced Eta's divergent bridge value (traced, preserved as evidence,
+the correct values reproduced twice sanitized). Sweeps clean; no
+pending replies. KG facts filed; plan revision 19 carries the
+decisions.
+
+STATE: published HEAD 8692bb6. Both dry units active, PID 1892325, 0
+restarts since 11:32Z, trades=141 constant. DRY-RUN only; the live
+path is pinned at 1.80.
