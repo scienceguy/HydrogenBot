@@ -369,19 +369,13 @@ class PolymarketUSWebSocket:
         if self._private_connected and self._private_ws:
             self._send_subscribe_private("rfq", ["*"])
 
-    def unsubscribe_markets(self, channel: str, market_slugs: List[str]) -> None:
-        """Unsubscribe from a markets channel for the given slugs."""
-        for slug in market_slugs:
-            self._market_subscriptions.get(channel, set()).discard(slug)
-        if self._markets_connected and self._markets_ws:
-            # Note: unsubscribe requires request_id, which we track per-subscription
-            pass  # TODO: implement unsubscribe with request_id tracking
-
-    def unsubscribe_private(self, channel: str, market_slugs: List[str]) -> None:
-        """Unsubscribe from a private channel for the given slugs."""
-        for slug in market_slugs:
-            self._private_subscriptions.get(channel, set()).discard(slug)
-        # TODO: implement unsubscribe with request_id tracking
+    # REMOVED 2026-12-17 (condition-3 closure, ledger 240): the two
+    # unsubscribe stubs had ZERO callers (grep-verified across the repo)
+    # and zero tests, and their bodies were unimplemented markers - the venue stream is
+    # managed by the subscribe path and by reconnects. Untested new code
+    # is worse than less code, so they were deleted rather than
+    # implemented. If a real unsubscribe is ever needed, the request_id
+    # pattern of subscribe_markets (uuid4 per request) is the template.
 
     # ── Cache getters ─────────────────────────────────────────────────
 
