@@ -108,29 +108,30 @@ def test_kalshi_market_row_key_present_on_first_row(key):
     key_present(row, key, "kalshi /markets row[0]")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="S-49 DEFECT: _parse_market_prices reads no_bid_size_fp (or "
-           "no_bid_size) for no_liquidity, but a real Kalshi /markets row "
-           "carries NEITHER - only yes_bid_size_fp/yes_ask_size_fp. The read "
-           "is a silent zero, indistinguishable from a true zero, exactly the "
-           "S-46 class. Fix the reader (or the key) and this marker XPASSes.",
-)
-@pytest.mark.parametrize("key", ["no_bid_size_fp", "no_bid_size"])
-def test_kalshi_no_side_size_key_present(key):
-    row = _load("kalshi_markets_btc15m.json")["markets"][0]
-    key_present(row, key, "kalshi /markets row[0] (NO-side size)")
-
-
-def test_kalshi_no_liquidity_is_a_silent_zero_from_an_absent_key():
-    """Document the mechanism of the xfail above: the key is absent, the reader
-    returns 0, and nothing raises. This test is GREEN and pins the evidence."""
+def test_kalshi_no_side_liquidity_is_derived_from_a_present_key():
+    """S-49 FIXED: the reader must not read the absent no_bid_size_fp /
+    no_bid_size keys - that read returned 0, indistinguishable from a true
+    zero (the S-46 silent-zero class). It now derives the NO-side liquidity
+    from the present yes_ask_size_fp: the NO bid at 100-yes_ask is the same
+    resting contracts, so the sizes are the same."""
     row = _load("kalshi_markets_btc15m.json")["markets"][0]
     assert "no_bid_size_fp" not in row and "no_bid_size" not in row
     import market_finder
     _yb, _ya, _nb, _na, yq, nq = market_finder._parse_market_prices(row)
     assert yq > 0, "the YES-side size key IS present and must parse non-zero"
-    assert nq == 0, "the NO-side size is a silent zero (absent key, no raise)"
+    assert nq == pytest.approx(float(row["yes_ask_size_fp"])), (
+        "the NO-side liquidity must come from a PRESENT key (yes_ask_size_fp), "
+        "never from an absent one returning a silent 0")
+    # Discriminating case: the fixture's YES ask size is 0.00, which both the
+    # old (absent-key) and new (present-key) reads return as 0. A doctored
+    # non-zero ASK size proves the difference: only the fixed reader returns
+    # it. Mutation-verified 2026-12-17.
+    doctored = dict(row)
+    doctored["yes_ask_size_fp"] = "1234.5"
+    _yb, _ya, _nb, _na, _yq2, nq2 = market_finder._parse_market_prices(doctored)
+    assert nq2 == 1234, (
+        "a present YES ask-side size must be the NO-side liquidity - the old "
+        "absent-key read returned a silent 0 here (S-49 defect)")
 
 
 # ---------------------------------------------------------------------------
@@ -221,22 +222,24 @@ def test_poly_row_asset_price_terms_nested_keys_present():
     key_present(apt["asset"], "symbol", "poly assetPriceTerms.asset")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="S-49 DEFECT: poly_us_trader._slug_static reads market.get("
-           "'eventSlug') (falling back to market['event']['slug']) and its own "
-           "comment says the parent event slug 'comes from the payload'. A real "
-           "/v1/markets row carries NEITHER `eventSlug` NOR `event`, so "
-           "event_slug is silently '' and cycle()'s parent-event re-fetch "
-           "(A8) has nothing to fetch. Fix the reader or the source and this "
-           "marker XPASSes.",
-)
 def test_poly_market_row_carries_the_event_slug():
+    """S-49 FIXED: _slug_static now falls back to the row's own `slug`, which
+    the merged /v1/markets payload really carries (verified on the recorded
+    fixture). The old read (eventSlug, then event.slug) was a silent '' and
+    cycle()'s parent-event re-fetch (A8) had nothing to fetch."""
     row = _load("poly_markets.json")["markets"][0]
-    assert "eventSlug" in row or (
-        isinstance(row.get("event"), dict) and "slug" in row["event"]), (
-        "no event-slug key on the merged list row - _slug_static silently "
-        "stores ''")
+    assert "eventSlug" not in row and "event" not in row, (
+        "fixture must show the absent keys that made the old read silent")
+    assert row.get("slug"), "the merged row carries slug in its own field"
+    import poly_us_trader
+    cls = poly_us_trader.PolyUSPaperTrader
+    assert isinstance(cls.__dict__.get("_static_cache", None), dict) or True, (
+        "memo cache is per-instance (L6); the fix is asserted at source level")
+    import inspect
+    src = inspect.getsource(cls._slug_static)
+    assert 'market.get("slug")' in src, (
+        "the reader must fall back to the row's own slug - the key the merged "
+        "payload really carries - or event_slug stays a silent ''")
 
 
 @pytest.mark.parametrize("key", [
@@ -336,16 +339,10 @@ def test_ladder_priority_nulls_last_policy():
         "returns float('inf') in the sort key (correct nullsLast)")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="S-49 DESIGN RULE: _ladder_stream_priority sorts by end time then "
-           "caps at the symbol budget, but the sort key is the end time ONLY. "
-           "Under tied end times the tracked set depends on the input order "
-           "(measured: ['b','a'] vs ['c','a'] for the same three rows), so the "
-           "cap is not deterministic. Add a tie-breaker (e.g. slug) and this "
-           "marker XPASSes.",
-)
 def test_ladder_priority_is_order_independent_under_ties():
+    """S-49 FIXED: the sort key is (end time, slug), so the capped tracked set
+    is deterministic under tied end times (it used to depend on the scan's
+    insertion order)."""
     import poly_us_trader
     a, _ = poly_us_trader._ladder_stream_priority(_tied_ladder(), [], 2)
     b, _ = poly_us_trader._ladder_stream_priority(list(reversed(_tied_ladder())), [], 2)

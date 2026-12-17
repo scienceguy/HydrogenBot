@@ -202,7 +202,11 @@ def _parse_market_prices(mkt):
     na = _price_field(mkt, "no_ask_dollars",  "no_ask")
 
     yq = _q(mkt.get("yes_bid_size_fp") or mkt.get("yes_bid_size"))
-    nq = _q(mkt.get("no_bid_size_fp")  or mkt.get("no_bid_size"))
+    # reviewed: a real /markets row carries only YES-side size keys (the
+    # recorded S-46 payload); the NO bid at 100-yes_ask is the same resting
+    # contracts, so yes_ask_size_fp is the NO-side liquidity (S-49 defect:
+    # the absent no_bid_size_fp read was a silent zero)
+    nq = _q(mkt.get("yes_ask_size_fp") or mkt.get("yes_ask_size"))
     return yb, ya, nb, na, yq, nq
 
 def _build(mkt, series, ct, ml, ob, role="MAIN"):
