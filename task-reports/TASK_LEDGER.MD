@@ -12588,3 +12588,77 @@ STATE: published HEAD 7a28e14 (ledger 220). Both dry units active,
 PID 1052130 uninterrupted (0 restarts). Plan revision 16 decisions
 capped; this ledger is the authoritative record. Search provider 402
 persists. DRY-RUN only; no bound changed on any path.
+## 222. Routine turn: Xi funnel census dispatched; tape at 2,197 cyc / 21 evals / 13 gates; the 0.0556 z case (2026-12-17)
+
+TAPE STATE (live unit PID 1052130, fdbab01, 0 restarts; journal slice
+2026-12-16 21:02 -> 2026-12-17 04:13Z = 7.2h): 2,197 cycles, 21
+Bracket evals, 13 GATE lines, trades=141 constant, 0 admits. Gate z
+values (all 13 lines): 0.0556, 0.3441, 0.3540, 0.3637, 0.3643,
+0.3926, 0.4617, 0.4781, 0.5141, 0.5271, 0.5872, 0.5931, 0.9552 -
+a 0.0556-0.9552 spread, every one below the 1.80 floor.
+
+THE 0.0556 CASE (newest gate line, KXXRP15M-26DEC162315-15 YES 72c,
+04:10:49Z): the signal model scored P(win)=87.5% and edge +14.96c, but
+the ATR cushion model measured the spot 0.0556 sigma from the strike -
+i.e. spot essentially AT the strike, a near-coin-flip under the
+volatility model - and gate5 also blocked (book age 5.81s > 5.0s).
+This is the measured justification for the 1.80 floor arriving on its
+own: on the live population the signal model's q and the cushion
+model's z disagree by construction, and the strongest positive edge in
+the window (+14.96c) sat on top of the worst pin risk measured
+(z=0.06). An edge-only selection would have taken it. Under the
+externally measured strike-distance table (search 042, recorded this
+turn: z<1 historically +0.18c/fill at 83.0% win vs z>=1 +9.60c/fill
+at 95.8%), the z<1 population is where the near-strike losses live.
+
+SEARCHES THIS TURN (4, provider back online after the 402 billing
+block; 4/4 returned HTTP 200):
+1. Prediction-market signal quality / calibration - Kalshi's own
+   calibration research plus the 766M-trade Polymarket efficiency
+   study: calibration error is concentrated in THIN contracts, which
+   is exactly our 15m-crypto population class. No change warranted to
+   the repo: our calibration estimate is the tape's own P(win), and
+   the finding argues FOR more candles on thin brackets, not fewer.
+   Flip condition: a measured calibration error in our own settled
+   dry trades.
+2. Binary strike-distance empirical table (pondletter "The Renegade
+   Rule"): z<1 -> 83.0% win, +0.18c/fill (n=1,525); z>=1 -> 95.8%
+   win, +9.60c/fill (n=841). External support for KEEP 1.80; flip
+   condition: our own settled-candle P&L by z bucket showing positive
+   net at z<1.
+3. Orderbook hot-path literature (raman.fyi + visualhft): a decision
+   priced off a stale book is priced in bad fills; book-age gating is
+   the standard control, and refresh-before-decision is the standard
+   fix. Directly relevant to the ledger-217 gate5 architecture item.
+   No change warranted to the gate itself; the fix design is the next
+   money-path batch.
+4. Digital-option pricing form: value = f(distance-to-strike /
+   remaining uncertainty) (polydata "What is in a Five-Minute
+   Price?"). Validates the ATR-cushion model CLASS we run. Flip
+   condition: our ATR horizon deviating from the venue's settlement
+   window.
+
+TOOL-ERROR DIAGNOSES THIS TURN (routine leg b, 2 fixed):
+1. mp-write.py rejected three KG objects over 128 chars ("object
+   exceeds maximum length") - fixed by splitting each fact into
+   shorter objects; the limit is now recorded in the KG so future
+   turns do not rediscover it.
+2. The MemPalace sweep guessed a nonexistent mp-query.py path and a
+   nonexistent "logstream read" verb - fixed: the CLI is `mempalace
+   logstream list --stream X --room Y`.
+Both recorded as KG fact tool_errors_20261217.
+
+MEMORIAL SWEEP: project/hydrogenbot coordination room - no events.
+project/opencode-mesh group chat - last events 2026-12-16T05:36Z
+(watcher status pings), nothing addressed to the Orchestrator.
+No pending replies this turn.
+
+DISPATCHED: Greek Xi on a read-only signals-funnel census (the
+measured binding constraint: Chi's 60-cycle A/B got 0 signals from 34
+tradeable brackets while the live tape produced 13 gate evals in 7.2h
+- the census must decompose the kill by filter, count silent kills,
+and reconcile the window difference with numbers).
+
+STATE: published HEAD 0be75a2 (ledger 221). Both dry units active.
+Plan revision 16 decisions capped (32); this ledger is the
+authoritative record. DRY-RUN only; no bound changed on any path.
