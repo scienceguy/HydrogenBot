@@ -13528,3 +13528,59 @@ no pending replies. Plan revision 20 records the floor decision.
 
 STATE: published HEAD efe9254. Both dry units active, PID 1892325,
 0 restarts since 11:32Z, trades=141 constant. DRY-RUN only.
+## 235. Lane timeout recorded (Omega); 4 searches corroborate the fee/BRTI/fill-model facts; tape at 15 gate lines since restart (2026-12-17)
+
+LANE BOOKKEEPING (liveness rule): the Omega lane (counterfactual-
+recorder design) TIMED OUT - the harness reported a Timeout Occurred
+and no deliverable exists after ~1h (no file in scratch/, no trace in
+/t/opencode). It is recorded here as a TIMEOUT, not a silent drop,
+and the task was re-dispatched to Greek Pi with a bounded brief
+(1-hour cap, deliverable as the final action, the survey bounded to
+grep/sed). The task is NOT dropped; it survives on Pi.
+
+SEARCHES THIS TURN (4, all 200):
+1. search_069 - fee structure external corroboration: KXBTC15M makers
+   pay $0 (quadratic fee type, no rebates), taker 1.75c at 50c and
+   0.63c at 90c; an external measured study (botforkalshi) found the
+   leading-side rule at +0.67c/contract vs a 1.55c average taker fee -
+   "the taker fee is larger than the measured edge", which matches the
+   repo's own -2.024c taker-at-ask executed-grid measurement. Maker
+   breakeven = entry price exactly, as the repo's fees.py already
+   models.
+2. search_070 - settlement mechanics: BRTI settlement is the simple
+   average of the 60 seconds before close, each second 1/60 of the
+   weight, with the CF Benchmarks value feed publishing trailing 60s
+   averages. The repo's model basis (the 60s BRTI average reduces
+   uncertainty by ~71% at 30s left) is corroborated, and the
+   path-dependence of the last minute is exactly why a near-strike
+   entry is a coin flip - the measured justification for the cushion
+   floor.
+3. search_071 - event-store standards: append-only JSONL or SQLite with
+   no edit/delete, mirrored fields plus the full record; "we will
+   rotate it later is not a plan" - the retention point Pi's design
+   must carry.
+4. search_072 - fill-realism externals: touch-and-bounce fills are
+   disproportionately the PROFITABLE ones (a price that kisses your
+   level and bounces means the front of the queue filled, not you); a
+   fill model that ignores queue position "doesn't misestimate a
+   maker's PnL; it..." (marketmaker.cc); Tharul28's Kalshi prediction-
+   market paper trader carries an explicit queue + adverse-selection
+   fill model as a reference implementation; and an external measured
+   study (polymarket-research killshot) finds the realistic maker edge
+   negative in the books where a maker would actually fill. This
+   corroborates the repo's own record that a 98-100% fill model is
+   price-touch, and it is the standing caveat on the committed 0.50
+   floor's measurement: BBO-crossing is not fill realism.
+
+TAPE STATE 16:15Z: kalshi-dry PID 1892325, active, 0 restarts since
+11:32Z, 15 gate lines since the restart (all gate3 cushion_z, z up to
+0.7088), trades=141 constant, 47 Signal PASS lines since 16:00. Under
+the running 1.80 code, no admits - as expected until the operator-
+gated deployment restart opens the committed 0.50 measurement window.
+
+ROUTINE (c/d): coordination room carries only this session's own
+posts; the group chat's last message is 2026-12-16T05:36Z (watcher
+pings). No pending replies.
+
+STATE: published HEAD 813f442. Both dry units active. DRY-RUN only;
+no bound changed on any path.
