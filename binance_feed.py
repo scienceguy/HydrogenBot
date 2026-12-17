@@ -498,10 +498,15 @@ def price_sources(symbol: str = "BTCUSDT", timeout: int = 10) -> Dict[str, float
     out: Dict[str, float] = {}
     deadline = time.monotonic() + timeout
     try:
-        # Normalize to the BASE asset first (strips USDT/USDC/USD suffix),
-        # then look up the map. The raw symbol (e.g. GOLDUSDT) would miss
-        # the map key (GOLD) and fall through to the 400-ing request.
-        base = _base_asset(symbol) or symbol.upper()
+        # Strip the suffix directly (NOT via _base_asset, which only
+        # validates crypto bases in _KNOWN_BASES - GOLD/SILVER/etc are not
+        # in that set, so it returns None and the raw suffixed symbol would
+        # fall through to the 400-ing request again).
+        base = symbol.upper()
+        for suffix in ("USDT", "USDC", "USD"):
+            if base.endswith(suffix):
+                base = base[:-len(suffix)]
+                break
         bsym = _BINANCE_SYMBOL_MAP.get(base, base)
         if bsym is None:
             bsym = ""  # explicit skip (empty string = no Binance pair)
