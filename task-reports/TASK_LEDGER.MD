@@ -13063,3 +13063,91 @@ semantics and fixed via the full-plan rewrite (revision 17).
 
 STATE: published HEAD 21ec6dc. Both dry units active. DRY-RUN only;
 no bound changed on any path.
+## 229. G10 /etc drop-in pins CLOSED (7ba43e3); Iota book-age design; Nu fingerprint answer + the Thursday maintenance window (2026-12-17)
+
+G10 DROP-IN ITEM CLOSED (13.8 install decision, per-unit, with the
+bytes preserved): the winning zz-config-hash.conf drop-in per DRY unit
+carried pre-wipe/pre-recovery pins, so every kalshi restart since
+12-14 printed "Config hash dry reference expected 88141fd8d6e53c45,
+actual 5d9f0db24d8dbc8f; dry run continues". Measured actuals (root
+ops_env_hash_repro.py --check; all four rows MATCH, drift [], alert
+false; --from-pid 1597395 on the live kalshi unit):
+- kalshi-dry 5d9f0db24d8dbc8f (stable across BOTH post-recovery
+  restarts, 09:17 and 14:52 12-16)
+- poly-us-dry 31464b9c04cb1641 (crash-recovery restart 13:05Z 12-16)
+- bridge 41dd081bcb95cd82 (PATH duplication after the pin; STABLE 5x)
+The three zz- files (they override the inert control.conf values
+alphabetically) were updated in-repo with the attribution as comments,
+installed with sudo -n install -m 0644 after backup + sha256
+(/tmp/opencode/etc_dropin_backup_20261217), daemon-reload, and the
+repo<->/etc mirror test (which enforces the install as part of the
+change) passes 19/19. Units NOT restarted - restart timing remains the
+operator's call (OPS section 7); the running PIDs are unaffected and a
+stale pin's worst case is a dry-run parity warning, never a live
+block. Checklist row updated to CLOSED (7f33438). This closes the
+long-standing "Tier-1/operator drop-in update" note in
+deploy/config-hash.references for the three DRY units.
+
+IOTA BOOK-AGE DESIGN (scratch/iota_book_age_design_20261217.md, 246
+lines): 4/8 gate lines blocked by gate5 (median book_age 0.217s, max
+16.569s); the batch-fetch-then-sequential-gate path is the measured
+cause; the minimal fix is a single get_orderbook re-fetch in
+trader.py immediately before gates.evaluate_entry (~150-300ms, inside
+p95<500ms). COUNTERFACTUAL CENSUS (the prerequisite Gamma's review
+named as missing): under a 0.50 floor 2 candidates admit AND clear
+gate5, 2 admit but fail gate5 on stale books, 4 stay blocked at z<0.50.
+IMPORTANT READING: under the CURRENT 1.80 floor the book-age fix alone
+admits nothing (0/13 clear gate3) - it removes gate5 from the blocker
+stack and makes gate3 the sole measured last-mile, which Tier-1
+rejected relaxing at this evidence level. The fix is therefore a
+latency-target (p95<500ms) and hygiene item, not a flow item, until
+gate3 moves with proper evidence.
+
+NU EARLY-BOUNDARY A/B (deliverable scratch/nu_early_boundary_ab_
+20261217.md; 60 valid cycles/arm in parallel, live 10:00-10:15Z window,
+0 fetch failures): VERDICT KEEP ENTRY_WINDOW_START_MIN=6.0, DO NOT
+COMMIT. Realized net P&L $0.00 vs $0.00 (0 orders, 0 fills, 0
+settlements both arms) - revert rule fired. Conversion count=1: moving
+6->4 converted exactly one bracket (KXETH15M at 4.7 min) into the
+scored stage, where its edge was +0.09c < the +1.50c floor ->
+NEGATIVE-EDGE, never gated, never admitted. Admitted=0 both arms; all
+7 gates blocked on gate3 cushion_z (0.31-0.39 < 1.80) - the entry
+window is not the binding constraint on this tape. Fingerprint answer
+(measured before the run): ENTRY_WINDOW_START_MIN is NOT in
+deploy/config-fingerprint.references nor config_fingerprint.py's
+TRACKED list (both arms pass --check), BUT config.config_hash() DOES
+include it (6.0 -> a18e284477c01bdd, 4.0 -> 606926f316e7530b), so any
+committed default change needs the same deploy/config-hash.references
+re-pin path the cushion-floor candidate died on. VENUE FACT measured
+(recorded): the Kalshi 15M series list no open markets 08:00-10:00Z
+today (API returns only initialized; the production unit shows
+passed_fetch_band=0 since 08:00:17Z with no fetch errors) - the
+documented Thursday 3:00-5:00 AM ET maintenance window; Nu's first 15
+cycles were void and archived accordingly. All three window knobs
+(END 11, START 6, and the band) are now measured NON-BINDING on the
+current tape: the cushion_z gate is the uniform last-mile blocker,
+and Tier-1 rejected relaxing it at this evidence level.
+
+CONDITION-3 HYGIENE: NEXT_SIGNALS.md continuity header regenerated with
+the repo's own tool (54d6d75): head d51bf15, current lane census, last
+event ledger 228; S-49 annotated CLOSED 0420aa9+af5175f (ledger 225)
+per the queue's convention. Tool defect recorded (not fixed, next
+batch): refresh_continuity_header.py --check REQUIRES
+--census/--last-event/--top-signal/--top-status in argparse even though
+the header's own verify line documents --check with only --queue and
+--ledger.
+
+ROUTINE (this turn): 4 searches 200 OK (stale-book re-fetch standard;
+Kalshi lifecycle can_close_early; external 6-9 min window as Nu's flip
+condition; counterfactual replay standard). 2 tool errors fixed: the
+mutation-restore sed spacing miss (caught by the post-restore test run;
+the file was restored and re-verified) and the plan_ops set_task
+unknown-ID error (fixed by the full-plan rewrite, revision 17).
+MemPalace: coordination room empty; group chat quiet since 12-16 05:36;
+no pending replies. KG facts filed for every search, the Tier-1
+reject, the header refresh, and the G10 closure.
+
+STATE: published HEAD 7f33438. Both dry units active, 0 restarts since
+the 06:18Z watcher restart. DRY-RUN only; no bound changed on any
+path; the one knob change this session (the cushion candidate) was
+REJECTED by Tier-1 and reverted.
