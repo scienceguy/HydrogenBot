@@ -12538,3 +12538,53 @@ skipped. MemPalace: coordination room empty for project/hydrogenbot,
 group chat quiet since the serve fix; no pending messages addressed to
 the Orchestrator beyond the standing CHI/MU lane updates. KG facts
 filed for the ledger-219 tape read and this correction. DRY-RUN only.
+## 221. Chi long cushion A/B (KEEP 1.80, scratch) + Mu positive-pool census (0.30/hr clears 0.50 on live tape) (2026-12-17)
+
+CHI LONG A/B (deliverable scratch/chi_cushion_long_20261217.md, 240
+lines, 60 dry cycles at detached HEAD 7a28e14, 30/arm, real fetches,
+no voided cycles, scratch worktree /tmp/opencode/chi-cushion-long):
+- Arm A (1.80): 364 fetched, 11 tradeable, 0 signals, 0 gate events,
+  0 admitted, $0.00 realized net P&L.
+- Arm B (0.50, nothing else changed): 756 fetched, 23 tradeable, 0
+  signals, 0 gate events, 0 admitted, $0.00 realized net P&L.
+- VERDICT: KEEP 1.80, DO NOT COMMIT. Revert rule fired (no P&L
+  improvement); the floor does not bind Chi's scratch outcome because
+  ZERO signals reached gate eval in either arm - the binding constraint
+  in the scratch window was the signals stage (early-window / momentum /
+  cycle-level no-actionable), consistent with Chi's earlier band A/B
+  (211/215) and Xi's funnel decomposition (209).
+
+MU POSITIVE-POOL CENSUS (deliverable scratch/mu_positive_pool_census_
+20261217.md, read-only on the live tape, snapshot 2026-12-17 03:38:52Z,
+window 21:02:39 -> 03:38:52 = 6.59h, 1,947 cycles, boundary pinned by
+the PID transition 560547 -> 1052130 at kalshi-dry.log.1:324041):
+- 18 edge evals (11 NET-POSITIVE / 7 NEGATIVE-EDGE), 11 GATE lines,
+  all block, gate3 in 11/11, gate5 in 4/11; trades=141 flat on all
+  1,947 cycles.
+- Positive pool z: min 0.3441, median 0.4617, max 0.9552. Clear a 0.50
+  floor: 4/11 (0.61/hr); of those 2 fail gate5 book age (BTC@81c 9.22s,
+  BTC@72c 5.01s), leaving 2 = 0.30/hr that clear 0.50 AND book age:
+  KXZEC15M YES 83c (z=0.5141, book 0.3452s, edge +3.44c, P=86.9%) and
+  KXBTC15M YES 71c (z=0.5872, book 0.0069s, edge +8.79c, P=80.3%).
+  Under 1.80 the same pool is ZERO (0/11 clear).
+
+RECONCILIATION of the two results (both recorded, neither silently
+revised): the live tape produced 11 gate evals in 6.6h while Chi's
+scratch arms produced 0 in its window - so the scratch window's
+candidate arrival was materially lower than the live tape's, and the
+A/B could not measure the floor on this population. Mu's census IS the
+population measurement: a real, nonzero 0.30/hr pool exists that clears
+0.50 + book age, and the 1.80 floor zeroes it on the live tape.
+
+DECISION (measured, recorded): KEEP GATES_MIN_CUSHION_Z=1.80 - no P&L
+evidence supports a change, and a floor change is a Tier-1 item anyway.
+The measured next lever is NOT another knob: it is the signals stage,
+which in Chi's 60-cycle window admitted 0 of 34 tradeable brackets, and
+the gate5 book-age architecture fix (4/11 live gate lines co-blocked,
+ages up to 9.2s). Both are money-path changes needing Tier-1 review;
+neither is dispatched to edit code this turn.
+
+STATE: published HEAD 7a28e14 (ledger 220). Both dry units active,
+PID 1052130 uninterrupted (0 restarts). Plan revision 16 decisions
+capped; this ledger is the authoritative record. Search provider 402
+persists. DRY-RUN only; no bound changed on any path.
