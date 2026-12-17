@@ -3805,3 +3805,74 @@ Unowned docs/RESEARCH_ROUNDS.md modification left untouched.
 
 STATE: published HEAD e52e4cd before this entry. DRY-RUN only; no
 live action, no bound changed.
+## 255. Operator blockers become auditable exceptions; live replay output carries Wilson95 (2026-12-17)
+
+CHANGE LANDED (21de8d8, docs-only): docs/LIVE_READINESS_CHECKLIST.md now
+carries an exception table for the two named dry-run measurement
+blockers rather than leaving them in prose alone:
+- OP-DEPLOY-01: dry-unit deployment of post-floor config hashes and
+  restart (operator sole approver; dry units unchanged and no
+  measurement claimed while blocked).
+- OP-PYTH-KEY-01: Pyth API key by reference for the FX/commodity spot
+  leg (operator provisioner; crypto dry-run path unaffected).
+Each row names owner, decision needed, compensating controls while
+blocked, and review discipline. A copied approval is explicitly not a
+renewed decision. No readiness box is ticked from this change and no
+live path is touched.
+
+RUNTIME VERIFICATION OF THE WILSON95 REPORT (base HEAD 7f8f5eb): ran
+`.venv/bin/python tools/counterfactual_replay.py --floor 0.50` against
+the recorded 1,098-row gate log with the public settlement join. All
+682 tickers resolved; no unresolved row was estimated. Floor 0.50:
+- BLOCKED 665 rows: 500W/165L, Wilson95 [71.8%, 78.3%], net +3582c,
+  +5.39c per settled candidate.
+- ADMITTED 433 rows: 336W/97L, Wilson95 [73.4%, 81.3%], net -391c,
+  -0.90c per settled candidate.
+- z<0.05 bucket: 7W/41L, Wilson95 [7.2%, 27.2%], -5.15c/candidate.
+The table's zero rows for the higher z buckets are expected: the replay
+bucket table is defined over the blocked population by construction;
+the admitted population is reported separately. This still marks the
+committed 0.50 floor's admitted population as negative on the recorded
+upper bound and is a fixed-horizon verdict input, not a standalone
+result.
+
+FOUR SEARCHES, WITH THE ACTIONABLE ONES:
+1. Kalshi official Get Markets / Market Settlement schema: `result`
+   enum is yes/no/scalar/''; only binary outcomes are priced 1/0. Our
+   replay parser accepts only "yes"/"no", so a scalar or unresolved
+   row remains UNSETTLED rather than being coerced. Conservative and
+   unchanged; flip condition: if a scalar window ever enters our 15M
+   universe, it needs its own payoff path, not a yes/no one.
+2. Operational-readiness checklist practice: every row needs a state
+   plus evidence, owner, exception/expiry, and a distinct go/no-go
+   owner. This is why the exception table above is an auditability
+   improvement, not cosmetic.
+3. Risk-exception / time-limited acceptance practice: name owner,
+   approver, decision date, expiry/review triggers, compensating
+   controls, and closure evidence. The new table adopts those fields
+   for the two named operators; renewal requires a new decision, not a
+   new date.
+4. Adverse-selection measurement literature: price processes and
+   market-order arrivals must not be simulated independently; a random
+   fill probability fixes volume, not selection; fill-conditioned
+   edges can invert or erase mid-priced alpha. This corroborates our
+   standing decision that the next fill measurement is post-fill book
+   movement, and that no speculative post-fill schema is added before
+   the first recorded dry fill.
+
+ROUTINE (b): two tooling loops fixed. First, I attempted two whole
+plan rewrites in single calls, which hit the harness argument limit;
+fixed by using a small atomic plan_ops set_phase revision (now
+revision 26) instead of fighting the payload. Second, the long gate
+pipeline auto-moved to the background; I continued with independent
+KG filing and used the completion notice rather than polling. Earlier
+this turn I also fixed an invalid logstream 'read' subcommand by using
+the supported 'list' and corrected the one Wilson reference constant
+my new test caught.
+
+ROUTINE (c/d): no pending replies. Tape 23:39Z: 0 eval/gate events
+since 23:37, NRestarts=0 both dry units. Unowned
+docs/RESEARCH_ROUNDS.md modification left untouched.
+
+STATE: published HEAD 21de8d8 (ledger 255) on top of 7f8f5eb. DRY-RUN
+only; no live action and no bound changed.
