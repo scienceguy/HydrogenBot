@@ -12506,3 +12506,35 @@ STATE: published HEAD bb46ba7 (ledger 218). Live units active. Plan
 revision 16, decisions capped (32 items); this ledger is the
 authoritative decision record. Search provider 402 persists. DRY-RUN
 only; no bound has been changed on the live path.
+## 220. Correction to ledger 219's z table and funnel count (2026-12-17)
+
+SILENT-EDIT PROHIBITION applied: ledger 219 (0ed93c0) is published, so
+its errors are corrected HERE, in a new numbered entry, with the exact
+counts - not amended in place.
+
+CORRECTIONS (both re-measured from /tmp/jrnl_pf14.txt, the journal slice
+2026-12-16 21:02 -> 2026-12-17 02:55):
+1. The gate-line z values are exactly: 0.3540, 0.3637, 0.3643, 0.4617,
+   0.4781, 0.5141, 0.5872, 0.5931, 0.9552 - a clean 0.354-0.9552
+   spread. Ledger 219's inline list ("0.359 ... 0.933?") was wrong in
+   two entries and carried an uncertainty marker; this entry replaces
+   it with the measured nine.
+2. Ledger 219's "1,725 FINDER FUNNEL lines" was the CYCLE-MARKER count
+   (1,725 `Cycle` lines). The FINDER FUNNEL line count in the same
+   slice is 1,495 - recorded separately here because the two counts
+   differ (some cycles emit multiple/no funnels depending on scan
+   shape) and conflating them was another drafting error.
+
+Nothing else in ledger 219 changes: 15 evals (6 neg, 9 pos), 9 gate
+lines all block, 4/9 gate5 co-blocks, 5/9 fresh books (0.0069-3.6554s),
+trades=141 constant, 0 admits, units active.
+
+ROUTINE (this turn): search provider remains HTTP 402 billing-blocked;
+two direct authoritative fetches used as failover - Binance US
+/api/v3/ping 200 (feed availability check against the adopted .us
+surface) and the Kalshi public series endpoint 200 (venue reachability
+check for the tape) - so the evidence leg is real, not silently
+skipped. MemPalace: coordination room empty for project/hydrogenbot,
+group chat quiet since the serve fix; no pending messages addressed to
+the Orchestrator beyond the standing CHI/MU lane updates. KG facts
+filed for the ledger-219 tape read and this correction. DRY-RUN only.
