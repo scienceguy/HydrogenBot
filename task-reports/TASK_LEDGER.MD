@@ -3469,3 +3469,35 @@ line since 21:20 (this one), trades=141 constant, units healthy.
 
 STATE: published HEAD 041df46 (ledger 247). DRY-RUN only; no bound
 changed on any path.
+
+
+## 249. The oversize-gate failure and its rectification: the ledger split byte-exact; the masked-status lesson re-learned the hard way (2026-12-17)
+
+THE FAILURE: ledger 248's commit (673e822) was chained with ';' after
+the preflight instead of gating on its exit code, so the preflight's
+exit=1 (staged files over 1024 kB: TASK_LEDGER.MD at 1,051,032 bytes)
+was printed and then IGNORED - the commit and push ran anyway. This is
+the masked-status error class (the pipe variant bit ledger 234), now
+in its third occurrence: the lesson is that a gate's exit code must be
+captured explicitly (echo exit=$? or set -o pipefail), and a failing
+gate must stop the chain.
+
+THE RECTIFICATION (e0c6dfa, published immediately after discovery):
+the ledger split the gate's own remedy names. Entries 1-190 (lines
+1-10,965) moved BYTE-EXACT to task-reports/TASK_LEDGER_archive_1-190.md
+with an added header; the active ledger keeps a continuity pointer and
+continues from ledger 190. NOTHING was edited or removed - the
+reassembly proof: archive body + active body (headers stripped) hash
+identically to the pre-split blob (sha 3016b58b3fce4caf both sides).
+.gitignore gains the archive allowlist line (the repo's *.md ignore
+rule needed the named exception, the same pattern as NEXT_SIGNALS.md).
+Sizes: active 206,952 B, archive 844,739 B - both under the gate with
+headroom for ~2,900 more lines at the current append rate.
+
+THE MECHANICAL RULE GOING FORWARD: the ledger's active file now holds
+~2,900 lines of headroom; when it next approaches the gate, the split
+repeats (archive the older half byte-exact, keep the pointer, prove
+the reassembly hash). The gate is a real constraint, not an obstacle.
+
+STATE: published HEAD e0c6dfa. Both dry units active, trades=141
+constant. DRY-RUN only; no bound changed on any path.
