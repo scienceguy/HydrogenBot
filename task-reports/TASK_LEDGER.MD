@@ -12917,3 +12917,77 @@ the file was restored and re-verified (56 passed). Recorded in the KG
 with the lesson: verify after restore, never trust the sed exit code.
 
 STATE: published HEAD 02cff55. Both dry units active. DRY-RUN only.
+## 227. Tier-1 review of the 0.50 cushion-floor candidate: REJECT as staged; candidate unstaged; four named blockers (2026-12-17)
+
+The candidate (GATES_MIN_CUSHION_Z 1.80 -> 0.50, staged on the measured
+Mu census pool of 0.30/hr) went to a DIFFERENT-IDENTITY Tier-1 review
+(Greek Gamma) as required for a gate-threshold change (AGENTS.md 5a(e)
+- self-review never covers a risk-cap-class change). VERDICT: REJECT
+as staged (deliverable scratch/gamma_cushion_floor_review_20261217.md,
+272 lines, ASCII; reviewer's own staged-diff sha256
+36a6f3bab6da61986dfb2873ec3c2ac2e4f6284ecaeb9453dbb21dbb5997710e).
+Final approval remains Hermes's; the staged candidate is UNSTAGED and
+REVERTED, nothing was committed - the revert rule is trivially
+satisfied because the knob never left the working tree.
+
+GAMMA'S MEASURED BLOCKERS (all verified against artifacts, none
+accepted on trust):
+1. HARD SUITE FAILURE: tests/test_config_fingerprint.py fails 1/9
+   (hourly config-fingerprint job rc=1 "RATCHET VIOLATION:
+   GATES_MIN_CUSHION_Z moved 1.8 -> 0.5" on BOTH dry and live). The
+   fingerprint ratchet is DESIGNED to forbid loosening this key;
+   deploy/config-fingerprint.references pins 1.8. My earlier
+   pre-flight gates passed because that hourly job is not in the
+   four source gates - the candidate broke a control the quick
+   gates do not cover.
+2. CONFIG-HASH DRIFT: config_hash() includes the key
+   (41dd081bcb95cd82 -> 7f8799ef45299a10); ops_env_hash_repro.py
+   --check alerts bridge drift, and neither deploy/
+   config-hash.references nor the /etc drop-in pins were updated -
+   G10 (the dry/live parity gate this goal keeps green) WORSENS.
+3. SECOND CONSUMER UNMENTIONED: poly_us_trader.py:923 reads the
+   same key, so the staged change would also drop Poly US's cushion
+   gate 1.80 -> 0.50 with NO Poly measurement - a second-venue
+   scope expansion hiding inside a one-knob A/B.
+4. EVIDENCE OVERCLAIMS: (i) the external z<1 table (+0.18c/fill)
+   does not establish positive EV for our 71-83c band (the repo's
+   own measured band taker is -2.024c/contract); (ii) "0.30/hr" is
+   gate-ADMITTED candidates, not flow/fills - with 0 lifetime
+   `allow` decisions and empty settlement_data, no counterfactual
+   replay exists; (iii) the comment's "a z<0.05 candidate is still
+   blocked" understated the actual new block region (all z<0.50).
+5. NO CONCRETE REVERT TRIGGER: the candidate lacked an N, a window
+   and a metric to fire on; zero orders since 2026-12-08 means no
+   realized-P&L signal exists yet to revert against.
+
+ALSO FLAGGED: the stated base HEAD was stale (a lane had landed
+9dd2a0f); and root-only /etc/hydrogenbot/llm.env could not be read
+to rule out an env pin of the key - a pre-commit item for any
+future submission, not waived.
+
+FLIP CONDITIONS (Gamma section 7, the ONLY path back): the
+fingerprint ratchet and config-hash references must be re-pinned
+under Tier-1 authority with the G10 evidence chain regenerated; the
+Poly US scope must be explicitly measured or excluded; the comment
+must stop overclaiming; a concrete revert trigger (N cycles, window,
+metric) must be defined; the /etc env pin must be root-checked.
+Until all five hold, GATES_MIN_CUSHION_Z STAYS 1.80 - the measured
+chain that a 0.50 floor would admit 0.30/hr of gate candidates is a
+population census, not a promotion case, and the pin-risk control is
+preserved. This is a NEGATIVE RESULT recorded as a complete
+deliverable per the goal's own rule.
+
+CONSEQUENCE FOR THE FLOW CHAIN: the cushion floor is now formally
+closed as a lever at this evidence level. The measured remaining
+levers are: the signals-stage Early-window boundary (lane eeaa81a
+measured Late 247 lines/57 unique, 91% final 1-2 min, 0 admitted at
+all minute bands - the Late class is dead weight in the scan), the
+gate5 book-age architecture (pre-submit re-fetch design, search 049),
+and the Pyth spot leg (blocked on the operator credential decision).
+Lane eeaa81a (entry-window review KEEP 11) and 9dd2a0f (symbol-map
+suffix fix) landed on main this turn - recorded, not re-reviewed
+here.
+
+STATE: published HEAD eeaa81a. Both dry units active, 0 restarts
+beyond the watcher's documented restarts. DRY-RUN only; no bound
+changed on any path.
