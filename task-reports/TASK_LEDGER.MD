@@ -13584,3 +13584,55 @@ pings). No pending replies.
 
 STATE: published HEAD 813f442. Both dry units active. DRY-RUN only;
 no bound changed on any path.
+## 236. Deployment recipe + the measured power of the revert trigger: the 20-gate-line leg is underpowered, the 48h leg is thin (2026-12-17)
+
+DEPLOYMENT RECIPE RECORDED (checklist 052e2f4): the operator-gated dry
+deployment now has an exact mechanical sequence - update the three
+deploy/dropins/<unit>.service/zz-config-hash.conf template rows to the
+post-change pins, install to /etc (templates and /etc must move
+together: tests/test_hydrogenbot_units.py enforces the mirror),
+daemon-reload, then the documented dry-unit restart - with the
+post-restart verification (startup "matches dry reference", 19/19,
+--check all four MATCH). External standard corroborated (search 073):
+daemon-reload re-reads unit files into the manager and does NOT
+restart anything; a running process keeps its old config until it is
+separately restarted; `systemd-analyze verify` is the pre-restart
+validation. The G10 state reading is recorded precisely (measured
+16:31Z): ops_env_hash_repro.py --check reports all four rows MATCH
+against the post-change references because the checker recomputes
+pid-env x CURRENT TREE, while the running units' in-process hash stays
+pre-change (they started 11:32Z, before the commit) - the
+restart-caveat wording does not apply here because the references
+were re-pinned to the post-change tree.
+
+THE REVERT TRIGGER'S MEASURED POWER (arithmetic + external standard,
+recorded so the verdict is judged at the right sample):
+- Measured gate-line arrival: 15 lines in the 4.5h since the 11:32
+  restart (~3.3/hr), so the trigger's 20-gate-line leg fires at
+  ~6h post-change; the 48h leg fires at ~160 gate lines.
+- At the measured 25.0% admit rate (8/32) and 25% fill-crossing
+  (7/28): the 20-gate-line leg would produce ~5 admits and ~1 fill -
+  UNDER-POWERED for a P&L verdict (search 074: n = 2*(1.96+0.84)^2 *
+  sigma^2 / Delta^2, and 20 events is the rough floor for a
+  conversion-rate test); the 48h leg would produce ~40 admits and
+  ~10 fills - also thin for a powered verdict.
+- CONSEQUENCE RECORDED: the 20-gate-line leg is a SAFETY-NET leg
+  (it fires the revert if any filled candidate loses after fees -
+  which does not need power), and the 48h leg is the VERDICT leg with
+  the honest caveat that ~10 fills cannot power a general P&L
+  inference. The verdict that 10 fills CAN power is the directional
+  one the external strike table bounds (z<1 at 83.0% win, +0.18c/
+  fill): if the filled class realizes materially below that win rate
+  or below +0.18c/fill after frictions, the floor reverts on the
+  negative side; materially above it, the change is kept and the
+  sample grows. A negative result remains a complete deliverable at
+  any sample size.
+
+ROUTINE (this turn): 4 searches 200 (systemd reload/restart ordering;
+A/B power analysis; plus last turn's four already filed). Sweeps
+clean; no pending replies. Pi's counterfactual-recorder design is in
+flight (re-dispatched after Omega's timeout). Tape 16:35Z: 5 gate
+lines since 16:00, all gate3, trades=141 constant.
+
+STATE: published HEAD 052e2f4. Both dry units active, PID 1892325,
+0 restarts since 11:32Z. DRY-RUN only; no bound changed on any path.
