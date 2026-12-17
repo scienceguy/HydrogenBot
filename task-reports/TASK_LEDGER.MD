@@ -12711,3 +12711,69 @@ and the unit picks it up at restart. No unit was restarted this turn.
 STATE: published HEAD 3f9a2b4 (ledger 222). Both dry units active,
 0 restarts. Plan revision 16 decisions capped; this ledger is the
 authoritative record. DRY-RUN only; no bound changed on any path.
+## 224. The silent-kill fix is live; the first per-filter distribution is on the tape; FX spot-feed gap named (2026-12-17)
+
+LIVE RESTART: hydrogenbot-kalshi-dry.service restarted at 05:00Z via
+the documented sudo path onto main 1f4350e (new PID 1519171, active).
+The fix took effect immediately: 4 Signal PASS lines in the first
+minute - the previously invisible 98.85% kill class is now on the tape.
+No live-path change; dry unit only; the service file pins DRY_RUN.
+
+FIRST PASS DISTRIBUTION (05:00Z -> 05:11Z, 47 cycles, 23 PASSes, 2
+edge evals, 2 gate lines - the sample is 11 minutes old and will grow):
+- Early (entry window): 7 - the largest single class, consistent with
+  Xi's 65.4% proxy from the pre-fix census.
+- Missing/locked/crossed/invalid book: 5, all metals series
+  (SILVER/PLATINUM/PALLADIUM/NATGAS/WTI/SOL) - partly a real venue
+  condition (commodity 15M books can be empty between volume bursts;
+  the venue itself lists volume on these series, so not all zero).
+- MAKER missing or invalid spot/strike: 4, all FX series
+  (GBPUSD/USDMXN/USDCAD/EURUSD) - a REAL DATA-PLANE GAP, not a venue
+  condition: Kalshi FX 15M markets settle on Pyth Network prices, and
+  our composite spot feed is crypto-only (Binance/Coinbase). FX
+  brackets can never be scored until a Pyth leg exists. The Pyth
+  Hermes API (latest-price-updates) is the settlement-matched source;
+  a Pyth leg is a data-plane code change for the next money-path
+  batch, NOT dispatched this turn (it belongs with the book-age fix
+  and must not entangle the current measurement window).
+- Late: 2.
+
+SEARCHES THIS TURN (4, all HTTP 200):
+1. Kalshi FX 15M settlement - KXEURUSD15M rules: resolves on the
+   EUR/USD rate as published by Pyth Network. Direct source for the
+   FX gap above. Flip condition: our own read of the FX series rules
+   contradicting Pyth settlement (none found).
+2. 15-minute momentum entry windows - reference material only; the
+   closest measured study (Turbine) used 3-12 min windows on an
+   underdog ($0.36-0.55) strategy, a different population class.
+   No change warranted to ENTRY_WINDOW_*: Xi's ledger-199
+   measurement (0 rejections/15 cycles) already showed the window is
+   not the lever for the gate-passing population, and the Early kills
+   are by design (we do not trade the first minutes).
+3. Pyth Hermes API - real-time FX/commodities/crypto feeds with
+   50ms-1s update channels; the settlement-matched spot source for
+   the FX/commodity gap. Flip condition: a Pyth feed whose update
+   rate cannot meet the 1.0s spot-freshness rule.
+4. Kalshi commodity 15M liquidity - the venue lists real volume on
+   these series (silver $20,913 on the cited window), so the invalid
+   book PASSes are at least partly temporal empty-book states, not a
+   dead series. Flip condition: a census showing 100% invalid-book
+   over a full day on a series that shows venue volume.
+
+ERROR DIAGNOSIS THIS TURN (routine leg b): the /proc/<pid>/environ
+read after the restart was permission-denied even with sudo -n (the
+sudoers policy on this host permits the documented journalctl/systemctl
+paths, not arbitrary /proc reads). Workaround applied and recorded:
+DRY_RUN is pinned by the service definition itself, so the dry/live
+assertion rests on the unit file, not the process environ. This is the
+second tool error this session after the mempalace CLI verb fix
+(ledger 222).
+
+MEMORIAL SWEEP: project/hydrogenbot coordination - no events;
+project/opencode-mesh chat - nothing new since 2026-12-16T05:36Z.
+No pending replies.
+
+STATE: published HEAD 5a0116e (ledger 223). Dry unit live on 1f4350e
+(PID 1519171); poly-us-dry active. Plan revision 16 decisions capped;
+this ledger is the authoritative record. DRY-RUN only; no bound
+changed on any path.
