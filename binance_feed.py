@@ -466,6 +466,27 @@ _BINANCE_SYMBOL_MAP = {
 }
 
 
+def _klines_symbol(symbol: str) -> Optional[str]:
+    """The Binance symbol to request klines for, or None when no crypto venue
+    quotes the symbol.
+
+    The universe carries FX and commodity series (EURUSD, PALLADIUM, COPPER,
+    ...) that no crypto exchange quotes. Measured 2026-12-17: requesting
+    their klines produced 14 series x 3 venues of HTTP 400/404 warnings per
+    cycle, so they are skipped here instead of fetched. The alias map applies
+    (GOLD trades as PAXGUSDT).
+    """
+    sym = symbol.upper()
+    base = sym
+    for suffix in ("USDT", "USDC", "-USD", "USD"):
+        if base.endswith(suffix):
+            base = base[:-len(suffix)]
+            break
+    if base in _BINANCE_SYMBOL_MAP:
+        return _BINANCE_SYMBOL_MAP[base] or None
+    return sym if base in _KNOWN_BASES else None
+
+
 def price_sources(symbol: str = "BTCUSDT", timeout: int = 10) -> Dict[str, float]:
     """Spot price from every reachable venue, keyed by venue name.
 
@@ -477,12 +498,13 @@ def price_sources(symbol: str = "BTCUSDT", timeout: int = 10) -> Dict[str, float
     out: Dict[str, float] = {}
     deadline = time.monotonic() + timeout
     try:
-        bsym = symbol.upper()
-        # Binance symbol map measured 2026-12-17: gold trades as PAXGUSDT /
-        # XAUTUSDT on Binance (GOLDUSD 400s), and silver/natgas/wti/brent have
-        # no Binance pair at all - attempting them produced 36k+ warnings/day
-        # of HTTP 400 noise and a wasted request per cycle for those series.
-        bsym = _BINANCE_SYMBOL_MAP.get(bsym, bsym)
+        # Normalize to the BASE asset first (strips USDT/USDC/USD suffix),
+        # then look up the map. The raw symbol (e.g. GOLDUSDT) would miss
+        # the map key (GOLD) and fall through to the 400-ing request.
+        base = _base_asset(symbol) or symbol.upper()
+        bsym = _BINANCE_SYMBOL_MAP.get(base, base)
+        if bsym is None:
+            bsym = ""  # explicit skip (empty string = no Binance pair)
         if bsym:
             if not (bsym.endswith("USD") or bsym.endswith("USDT")):
                 bsym = f"{bsym}USD"
@@ -645,6 +667,10 @@ def _okx_klines(base: str, bar: str, limit: int, timeout: int = 10) -> Optional[
 
 def _fetch_klines_multi(base: str, interval: str, limit: int, timeout: int = 10) -> Optional[List[List]]:
     """Try Coinbase, then Binance, then OKX for klines."""
+    # reviewed: a base no crypto venue quotes (FX/commodity series) is skipped
+    # before any request - three failing calls per cycle was measured 2026-12-17
+    if _base_asset(base) is None:
+        return None
     # Map interval to Coinbase granularity
     gran_map = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600}
     gran = gran_map.get(interval)
@@ -741,9 +767,12 @@ def momentum_cached(base: str, ttl: float = 30.0) -> Optional[dict]:
 def get_klines(symbol: str = "BTCUSDT", interval: str = "1m",
                limit: int = 60, timeout: int = 15) -> Optional[List[List]]:
     """Raw Binance klines, oldest first. Each row: [open_time, o, h, l, c, v, ...]."""
+    sym = _klines_symbol(symbol)
+    if sym is None:  # reviewed: unquoted FX/commodity series - no request, no 400 noise
+        return None
     try:
         resp = requests.get(f"{BINANCE_REST}/klines",
-                            params={"symbol": symbol, "interval": interval, "limit": limit},
+                            params={"symbol": sym, "interval": interval, "limit": limit},
                             timeout=timeout)
         resp.raise_for_status()
         return resp.json()
