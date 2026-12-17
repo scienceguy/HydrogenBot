@@ -11,6 +11,15 @@
 >   (a) Funding live accounts with real capital
 >   (b) Setting CONFIRM_LIVE=true / DRY_RUN=false for live trading
 >   (c) Placing actual live orders on production APIs
+>
+> Two additional DRY-RUN measurement blockers are named operator decisions and
+> are registered below so an unticked box remains an auditable exception rather
+> than an open or silently satisfied claim.
+
+| Exception ID | Blocked row / action | Owner | Decision needed | Compensating controls while blocked | Status / review discipline |
+|---|---|---|---|---|---|
+| OP-DEPLOY-01 | Dry-unit deployment of post-floor config hashes and restart (details below) | Human operator (sole approver) | Approve the mechanical recipe and restart, or refuse with a recorded reason | Running dry units remain on the pre-deployment code and 1.80 floor; no dry-run measurement is claimed; G10 drift is a loud warning, not a block | Active. Reviewed every Orchestrator turn with unit liveness and trade state; a copied approval is not a renewed decision |
+| OP-PYTH-KEY-01 | FX/commodity spot leg for KXEURUSD15M and 13 siblings (details below) | Human operator (provisioner), then HydrogenBot owner `ubuntu:opencode:kalshi_deepbot` | Provision a Pyth API key by reference (`~/.secrets/bw/pyth_*_api_key.json`), value never printed | Crypto dry-run path continues; FX/commodity gates cannot spot-score those series; no live action and no non-crypto claim | Active. Reviewed on each readiness sweep; key absence re-measured before this row changes status |
 
 ---
 
