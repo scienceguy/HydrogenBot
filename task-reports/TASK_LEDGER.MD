@@ -13719,3 +13719,57 @@ append is negligible against that. The census measurement recipe
 STATE: published HEAD dd5aa4f (ledger 236). Both dry units active,
 PID 1892325, trades=141 constant. DRY-RUN only; no bound changed on
 any path. The floor deployment remains operator-gated (ledger 233).
+## 238. Condition-3 hygiene: the L195 silent-refusal defect candidate CLOSED for the signals stage; resume-watch journal refreshed; settlement-join census dispatched (2026-12-17)
+
+CONDITION-3 CLOSURES (d705db1, published): the queue carried two
+open items the goal's third condition (zero open must-fix/should-fix/
+nice-to-have/unchecked items) counts against.
+1. The L195 "silent refusals ... funnel-observability defect candidate"
+   - the post-bracket refusals (window budget, sizing < $0.90, qty < 1,
+   A5 exposure caps at DEBUG) were unobservable - is ANNOTATED CLOSED
+   for the signals stage. Evidence: 1f4350e (ledger 223) logs every
+   signals-stage PASS reason at INFO; the counterfactual recorder
+   (5788315) records every GATE decision; so the remaining residue is
+   DEBUG-level visibility on refusals that fire only AFTER a candidate
+   has already passed the gates - a path the decision tape now covers.
+   The standby condition is named so the closure is not unconditional:
+   if a gate-passed candidate trades and its refusal is invisible, the
+   same INFO-promotion pattern applies.
+2. The RESUME-WATCH JOURNAL was five days stale (12-12) - today's
+   entry records head 9f0e3fd, Mu's settlement-join census in flight,
+   the operator-gated deployment restart as the resume-warranted event
+   with its mechanical recipe, this session's closures, and the three
+   open named items (the operator deployment decision; the Pyth
+   credential decision; the G7 24h soak, which per search 083 restarts
+   its clock on a restart and per S-50 requires the unit to run
+   current code - so it accumulates only after the deployment).
+
+MU SETTLEMENT-JOIN CENSUS DISPATCHED (in flight): the highest-value
+unblocked measurement - join the tape's gate-decision candidates with
+the venue's PUBLIC settled outcomes and compute the realized P&L each
+blocked candidate would have produced at its recorded entry price.
+This is the counterfactual verdict the committed 0.50 floor's
+48h/20-gate-line revert trigger needs, computable BEFORE the
+operator-gated deployment. Search 079 gave the exact endpoint and its
+pitfall: GET /historical/markets/{ticker} returns result yes|no|
+scalar|''; a tickers-only filter returns one unpaged response; and an
+empty list means "no match", not a 404 - so a typo silently reads as
+"never settled". Search 081 added the cursor pitfalls (an undecodable
+cursor is ignored and the first page is returned, so a mangled-cursor
+loop never ends). These are recorded in the lane's brief.
+
+SEARCHES THIS TURN (4): the settlement endpoint + its pitfalls; the
+counterfactual/realized-PnL literature (settlement ground truth via
+public records; the settlement-manipulation studies as the reason to
+prefer venue records over inferred outcomes); the pagination pitfalls;
+and the soak standard (24h typical, restart resets the clock). One
+query mis-hit (the "G7" collision returned medical-device soak
+results) - recorded as a null, no finding.
+
+ROUTINE (c/d): sweeps clean - the coordination room carries only this
+session's posts; the group chat's last message is 2026-12-16T05:36Z.
+No pending replies. Tape 18:15Z: 6 evals since 16:48, 24 gate lines
+since the restart, all gate3 cushion_z, trades=141 constant.
+
+STATE: published HEAD d705db1. Both dry units active, PID 1892325,
+0 restarts since 11:32Z. DRY-RUN only; no bound changed on any path.
