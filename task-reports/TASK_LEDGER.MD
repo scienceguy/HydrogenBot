@@ -3691,3 +3691,59 @@ per-knob sweep's reading), trades=141 constant, units healthy.
 
 STATE: published HEAD 37d3f58 (ledger 250-cont). DRY-RUN only; no
 bound changed on any path.
+## 253. Wilson95 intervals landed in the counterfactual replay report; the FLB literature corroborates the payoff-asymmetry reading (2026-12-17)
+
+THE CHANGE (bdc521b, tools/-only, not money-path): ledger 252's
+honest-reading rule is now ENFORCED BY THE TOOL, not just by discipline.
+Every per-bucket win rate and floor-population rate in the
+counterfactual replay report carries its Wilson 95% interval:
+- closed-form stdlib implementation (no new dependency), exact
+  endpoints pinned at k=0/k=n, Wald-collapse avoided at small n and
+  near 0/1;
+- verified against published reference values (0/10 upper 0.2775328,
+  50/100 lower 0.4038315) and the ledger-242/244 buckets: z<0.05 ->
+  [0.072, 0.272] (excludes 50% - the pin block justified), 0.50-floor
+  admitted -> [0.738, 0.817], z 0.50-0.96 -> [0.735, 0.839];
+- purely a reporting change: no pnl math, floor logic, or gate
+  behavior touched. Tests: 10 passed in tests/test_h12_bus_replay.py
+  including the new test_wilson_interval. Four source gates +
+  verify_operators (staged diff) + preflight all exit=0.
+
+THE LITERATURE CORROBORATION (searches this turn): the
+favorite-longshot bias measured on OUR venues matches the counterfactual
+arithmetic exactly.
+- GWU/CEPR Kalshi study (Burgi, Deng, Whelan; 300k+ contracts): cheap
+  contracts win far less than breakeven (<10c buyers lose >60%);
+  contracts above 50c earn only a SMALL POSITIVE pre-fee return;
+  makers do better than takers (takers lose ~32% on average, makers
+  ~10%). Our maker-path focus and the 0.50-floor's high-entry-price
+  negative mean are both consistent with this.
+- Polymarket study (arXiv 2609.12878; 588M trades, 2.48M accounts):
+  >=90c purchases earn just +0.83c per dollar (pooled); the FLB
+  magnitude depends on how contracts are grouped (parent-event
+  grouping flips the longshot tail to +4.1%) - a caution for OUR
+  grouping choices in the settlement join.
+- Edge-or-Myth (993 Polymarket bets): the favorite trade made +2.80c/$
+  before costs but +1.77c after 2026 fees and spread (t=1.90 < 2.0) -
+  the fee haircut is what kills the favorite edge, exactly our
+  executed-cent-grid-fee finding on the taker path.
+NO REPO CHANGE WARRANTED from the searches themselves: the tool change
+above IS the actionable finding; the FLB numbers are external
+corroboration of measured internal results, recorded with provenance.
+
+TWO ERRORS DIAGNOSED AND FIXED THIS TURN (routine b):
+1. The logstream sweep used 'read', an invalid subcommand (the CLI
+   exposes 'list') - the sweep was silently not happening on the first
+   attempt; fixed by using 'list' and both rooms swept clean.
+2. The new test's first run failed on MY wrong reference constant for
+   wilson(5,10) (I asserted ~0.1871; the true Wilson lower is ~0.2366
+   - 0.1871 is the 10/100 case). The test caught the author, the fix
+   was to the constant, not the code - exactly what the reference-value
+   assertions are for.
+
+ROUTINE (c/d): sweeps clean, no pending replies. Tape 22:5xZ: quiet;
+the budget-exceeded warning still fires (pre-restart, pre-batching
+code - known). Units healthy, NRestarts=0 both, trades=141 constant.
+
+STATE: published HEAD bdc521b (ledger 252 base a825a95). DRY-RUN only;
+no bound changed on any path.
