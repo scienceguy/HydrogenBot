@@ -89,10 +89,16 @@
 # since that pin (config-affecting commits incl. d2b3e28d 53-series
 # TARGET_SERIES_DEFAULT and later); the pre-wipe environment cannot be
 # reproduced, so the pin follows the unit's measured restart output.
-# NOTE: /etc/.../kalshi-dry.service.d/control.conf still carries
+# NOTE (SUPERSEDED 2026-12-17, kept for attribution): this note said
+# "/etc/.../kalshi-dry.service.d/control.conf still carries
 # DRY_REFERENCE_HASH=88141fd8d6e53c45, so the unit's startup warning
-# persists until a Tier-1/operator drop-in update (docs/OPS_CONFIG_HASH.md
-# section 7); the repo-side reference now matches the reproducible actual.
+# persists until a Tier-1/operator drop-in update". CLOSED: the drop-in
+# pins were installed to the measured actuals (7ba43e3) and re-installed
+# after the swept-config re-pin (84e60e7); the winning drop-in is
+# zz-config-hash.conf (systemd applies .d/ files lexicographically, so it
+# overrides control.conf by design), the inert control.conf value is
+# retained as recorded history, and the unit's startup line since
+# 11:32:11Z prints "matches dry reference".
 # RE-PINNED 2026-12-17 12:2xZ (Orchestrator, per AGENTS.md 4c(d) attribution):
 # the pin moved 5d9f0db24d8dbc8f -> f322223e6a14d87e because a lane's
 # config.py change - ZERO_TRADEABLE_WEBHOOK_EVERY ("Webhook cooldown for
@@ -123,9 +129,12 @@ kalshi-dry   f322223e6a14d87e    pid:hydrogenbot-kalshi-dry.service
 # --from-pid). The old pin 67ff8f5e15a80544 dates to the 2026-12-05/06
 # era (pre-a047a7a chain) and predates the recovery; the crash restart is
 # the measured event that re-resolved the unit environment.
-# NOTE: /etc/.../poly-us-dry.service.d/control.conf still carries
-# DRY_REFERENCE_HASH=67ff8f5e15a80544 - same Tier-1/operator drop-in
-# update path as the kalshi-dry row above.
+# NOTE (SUPERSEDED 2026-12-17, kept for attribution): this note said
+# "still carries DRY_REFERENCE_HASH=67ff8f5e15a80544 - same
+# Tier-1/operator drop-in update path as the kalshi-dry row above".
+# CLOSED: the winning zz-config-hash.conf drop-in now carries the
+# measured actual (7ba43e3, re-installed 84e60e7); the control.conf value
+# is inert (lexicographic precedence) and retained as history.
 poly-us-dry   a23ee211cac6318c    pid:hydrogenbot-poly-us-dry.service
 
 # The pin shipped in deploy/dropins/hydrogenbot-job-bridge.service/
