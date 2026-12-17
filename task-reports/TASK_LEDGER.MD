@@ -13636,3 +13636,86 @@ lines since 16:00, all gate3, trades=141 constant.
 
 STATE: published HEAD 052e2f4. Both dry units active, PID 1892325,
 0 restarts since 11:32Z. DRY-RUN only; no bound changed on any path.
+## 237. The counterfactual recorder landed: one JSON-lines row per gate decision (2026-12-17)
+
+PI'S DESIGN (deliverable scratch/pi_counterfactual_recorder_design_
+20261217.md, 166 lines; re-dispatched after Omega's timeout): BUILD
+the recorder - it supplies the per-z-bucket realized P&L the committed
+GATES_MIN_CUSHION_Z=0.50 floor (8692bb6) lacks, with no decision-path
+changes, one code path, and the smallest implementation.
+
+THE IMPLEMENTATION (committed below, trader.py + config.py +
+tests/test_trader.py):
+- config.py: COUNTERFACTUAL_LOG_FILE = SUPERBOT_DATA_DIR/
+  counterfactual_log.jsonl (the GATES_LOG_FILE pattern, env-overridable,
+  mode-scoped like all state).
+- trader.py _write_counterfactual_row(sig, result): one locked-append
+  JSON row per gate decision with every field the replay needs -
+  ts, ticker, side, entry_price_cents (the resting price AT decision),
+  model_probability (the candidate's own q), minutes_left, the BBO at
+  decision (yes_bid/yes_ask), the gate metrics (z, q, ev, be,
+  book_age_seconds), the decision + reasons, and settlement linkage
+  placeholders (settled_yes_cents, settlement_ts - filled later by the
+  settlement joiner once rows exist). Rotation at the 1GB cap with one
+  .1 backup, the markout log's proven pattern, locked append.
+- Called from _evaluate_signal_gate for EVERY gate decision (allow and
+  block) - the blocked rows are the counterfactual set for the floor
+  question, which is the point.
+- FAIL-OPEN: the whole write is inside a try/except that logs at debug
+  and returns - an evidence-write failure can never block or alter a
+  decision (test_counterfactual_write_failure_never_blocks_a_decision).
+
+PARITY: written from the same single code path in dry AND live, like
+GATES_LOG_FILE - the row is EVIDENCE, never a decision input, and the
+file is scoped by SUPERBOT_DATA_DIR (mode-isolated). No dry-only
+branch, no gate/sizing/order-path change; the decision path is
+byte-identical apart from the evidence write.
+
+TESTS (mutation-verified twice):
+1. test_counterfactual_row_records_every_gate_decision: the row's
+   fields, one-row-per-decision, the settlement placeholders.
+2. test_counterfactual_write_failure_never_blocks_a_decision: the
+   fail-open contract.
+3. test_gate_path_writes_the_counterfactual_row: the WIRING test -
+   mutation-verified (removing the _write_counterfactual_row call from
+   the gate path fails it). This test earned its keep: the first
+   mutation check showed the direct tests could not detect an unwired
+   call, so the wiring test was added.
+- Full suite: tests/test_trader.py + tests/test_gates.py.
+
+DURING THIS WORK, TWO ERRORS DIAGNOSED AND FIXED (routine b):
+1. The mutation-restore `git checkout -- trader.py` reverted the file
+   to the INDEX version (the 64b24af-era state) instead of the working
+   tree - losing the counterfactual edits for the second time in the
+   turn. Root cause: trader.py was not re-staged after the book-age
+   fix's commit, so the index held the old blob. Re-applied both
+   changes (verified by grep counts: _write_counterfactual_row 2,
+   _refresh_stale_book_ts 2) and the full suite passed. LESSON
+   recorded: after any `git checkout -- <path>`, verify the restore
+   against the LAST KNOWN content (grep for the symbols you expect),
+   not the exit code - same class as the sed-restore miss (ledger
+   236's neighbour).
+2. The stray .env.example in the resubmit scratch tree (found 13:48,
+   4974B vs the 24-byte .env) - preserved as evidence and excluded
+   from the computation; the package values reproduce under a
+   sanitized environment with the documented command.
+
+WHAT THE RECORDER UNLOCKS (the value case, Pi's table): the cushion
+floor's realized per-z-bucket P&L (the 48h/20-gate-line verdict's
+measured input), the entry-window classes' realized outcomes, the edge
+floor's realized outcomes, and the fill-crossing rate with actual
+fills - each from the tape, without re-running. The replay/analysis
+script is DEFERRED with the reason stated: it joins recorded rows with
+settlement outcomes, and no settled rows exist until the recorder has
+run through a settlement cycle - building the joiner against zero rows
+would be unmeasurable scaffolding.
+
+MEASURED CAVEAT (the hot path): the write is a small locked append on
+the decision path. The gate stage already performs REST calls
+(~150-300ms) and the fail-open except bounds the worst case; a file
+append is negligible against that. The census measurement recipe
+(ledger 234) will verify the hot-path effect when submissions exist.
+
+STATE: published HEAD dd5aa4f (ledger 236). Both dry units active,
+PID 1892325, trades=141 constant. DRY-RUN only; no bound changed on
+any path. The floor deployment remains operator-gated (ledger 233).
