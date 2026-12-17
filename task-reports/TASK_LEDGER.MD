@@ -13151,3 +13151,84 @@ STATE: published HEAD 7f33438. Both dry units active, 0 restarts since
 the 06:18Z watcher restart. DRY-RUN only; no bound changed on any
 path; the one knob change this session (the cushion candidate) was
 REJECTED by Tier-1 and reverted.
+## 230. Book-age fix landed (64b24af) and restarted live; two "one restart behind" items now resolved; pipe-mask preflight failure diagnosed (2026-12-17)
+
+THE BOOK-AGE FIX (Iota's design, ledger 229) is LANDED and LIVE:
+- trader.py gains _refresh_stale_book_ts: for a candidate whose recorded
+  book timestamp is stale (older than GATES_MAX_BOOK_AGE_SECONDS=5.0s),
+  ONE venue get_orderbook call is issued immediately before
+  gates.evaluate_entry and the receipt time is recorded as the book
+  timestamp. Fresh candidates cost no request; a failing or empty
+  fetch leaves the recorded timestamp so gate5 fails closed exactly as
+  before - the refresh never fabricates freshness. Scope is the
+  TIMESTAMP only: the signal's own entry price from the per-cycle BBO
+  cache is untouched, so the decision path changes only through gate5.
+- Published 64b24af (money-path self-review per 5-alt, approval
+  recorded binding the publish diff sha256, base f894d5c, 24h expiry):
+  test_trader + test_gates 191 passed 5 skipped; three focused,
+  mutation-verified tests (stale=exactly one request; fresh=zero;
+  fail-closed preserves the stale timestamp).
+- LIVE: the dry unit restarted onto the new code (documented path, PID
+  1892325). TWO items recorded last turn as "one restart behind" are now
+  RESOLVED and measured on this restart: (1) the startup line reads
+  "Config hash 5d9f0db24d8dbc8f matches dry reference" - the /etc
+  drop-in pin installed in 7ba43e3 is live and the 12-14-era warning is
+  gone; (2) 0 "klines failed" lines since the restart (the hygiene fix
+  3186c25 is live; 92 such warnings in the pre-restart slice).
+- MEASURED CAVEAT (carried in the commit): under the current
+  GATES_MIN_CUSHION_Z=1.80 floor this admits nothing (0/13 gate lines
+  clear gate3) - the change is the latency-target item (p95<500ms) and
+  gate5 hygiene, not a flow change. The external norm corroborates the
+  latency bound (search 053: order-book fetch 220-295ms + a REST recheck
+  before entry is one round trip).
+
+TWO ERRORS DIAGNOSED AND FIXED THIS TURN (routine b):
+1. The masked-pipe error, SECOND occurrence of the same class: I ran
+   `python3 tools/preflight_commit.py 2>&1 | tail -3` and the pipeline
+   returned tail's exit status, so the preflight FAILED message was
+   bypassed and the commit ran anyway on a failing gate. Fixed by the
+   sanctioned path for an UNPUBLISHED commit: git reset --soft HEAD~1,
+   re-staged, re-ran the preflight with its exit status captured into a
+   file (echo "exit=$?") - which surfaced the real failure: FOUR new
+   `if` lines without the NH3 '# reviewed: <why>' marker ON the if line
+   (the placement recorded in the runbook). The markers were added, the
+   tests re-passed, preflight went clean, and the commit was redone.
+   Rule now recorded in the KG: never pipe a gate tool before reading
+   its status; bash returns the LAST command's status unless pipefail.
+2. The runaway websearch loop from the previous turn end (386 calls,
+   every one failing tool.input-incomplete on output-token exhaustion):
+   recorded here as the diagnosed loop with the standing mitigation
+   applied (bounded search counts, text-only closure, no repeat of the
+   payload). This turn ran exactly 4 searches.
+
+SEARCHES THIS TURN (4, all 200):
+1. search_053 - Polybitrage latency table corroborates the refresh
+   bound (~220-295ms book fetch; one-round-trip recheck before entry).
+2. search_054 - bash pipeline exit semantics (pipe returns the last
+   command's status unless pipefail) - the fix rule for error 1.
+3. search_055 - Kalshi's own docs: the REST orderbook is a point-in-
+   time read that can lag seconds, so the refresh records RECEIPT time
+   (read-clock semantics) while the WS path records the venue's source
+   timestamp; the two are recorded with their own semantics and the
+   difference is bounded by the venue's documented lag. Flip condition:
+   if gate lines still block on book age after the refresh, the venue-
+   side lag is the cause and the WS stream, not a refetch, is the fix.
+4. search_056 - systemd generic docs; no new finding; no repo change
+   warranted.
+
+ROUTINE (c/d): sweeps clean - the coordination room carries only this
+session's turn-4 status post; the group chat's last message is
+2026-12-16T05:36Z (watcher status pings). No pending replies.
+(f): plan revision 18 records book-age-architecture as completed with
+the live evidence.
+
+NEXT LEVERS (all named, unchanged): the gate3 cushion floor stays the
+uniform last-mile blocker and is CLOSED at this evidence level until
+Tier-1 ratchet/hash re-pins exist (ledger 227); the Pyth FX leg stays
+blocked on the operator credential decision; the remaining in-tape
+work is accumulation and the first admitted candidate under the now-
+fresh gate5 stack.
+
+STATE: published HEAD 64b24af (local; ledger 230 publishes on top).
+Both dry units active, PID 1892325, 0 restarts since 11:31Z. DRY-RUN
+only; no bound changed on any path.
