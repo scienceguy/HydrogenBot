@@ -3643,3 +3643,51 @@ fully duplicated in ledger 244's and 246-250's entries, so nothing is
 lost.
 
 STATE: published HEAD 306b8a7. DRY-RUN only.
+## 252. The statistical discipline for the counterfactual buckets: Wilson intervals and the rule of three (2026-12-17)
+
+SEARCHES THIS TURN (2 substantive + 2 filed last turn, all filed):
+- The rule of three (diogoribeiro7 + binomcikit): with 0 events in n
+  trials, the true rate is below ~3/n with 95% one-sided confidence -
+  and the Wald interval is exactly the wrong tool at the boundary (a
+  zero-width [0,0] interval from data perfectly consistent with a
+  small positive rate). Wilson holds near nominal from a few events
+  upward; the exact Clopper-Pearson never falls below 95% at the
+  price of width.
+- Calibration-bucket intervals (brierscore.com): show N per bucket,
+  compare the predicted bucket mean to the Wilson interval, and treat
+  extreme buckets (p_hat near 0 or 1 with small N) as "insufficient
+  evidence to diagnose", not "definitely overconfident".
+
+APPLIED TO OUR COUNTERFACTUAL ARITHMETIC (the ledger-242/244 tables):
+1. The z<0.05 bucket measured 7W/41L (14.6% win). The Wilson 95%
+   interval on 7/48 is roughly [0.061, 0.272] - the catastrophic
+   reading is real (the interval excludes 50%), so the pin-risk
+   block is justified at this sample.
+2. The 0.50 floor's admitted population (427 settled, 78.0% win):
+   the Wilson interval on 333/427 is roughly [0.737, 0.817] - the
+   measured-negative mean (-0.79c) is driven by the payoff
+   asymmetry (high entry prices), not by an unreliable win rate.
+3. The z 0.50-0.96 bucket (235 settled, 79.1% win): Wilson on
+   186/235 is roughly [0.734, 0.839] - same conclusion.
+4. THE HONEST READING RULE going forward: every per-bucket number in
+   the counterfactual reports must carry its N and a Wilson interval
+   - a mean without an interval is the overinterpretation the
+   calibration literature warns about, and the small buckets (the
+   z<0.05 class at n=48, the >=0.96 class at n=12) are "insufficient
+   evidence" candidates, not verdicts.
+
+NO REPO CHANGE WARRANTED from these searches themselves: the tool
+already reports N, wins, losses, and unsettled per bucket (the raw
+inputs for a Wilson interval), and adding interval computation to the
+report is a candidate for the tool's next revision alongside the
+settlement joiner - recorded, not dispatched (the tool's own verdict
+comes from the deployment window's rows, not from more report
+formatting).
+
+ROUTINE (c/d): sweeps clean; no pending replies. Tape 22:4xZ: 3
+evals and 3 gate lines since 22:30 (NEAR +2.30c blocked at z=0.4088;
+ETH +2.39c blocked at z=0.4641 - both cushion_z, consistent with the
+per-knob sweep's reading), trades=141 constant, units healthy.
+
+STATE: published HEAD 37d3f58 (ledger 250-cont). DRY-RUN only; no
+bound changed on any path.
