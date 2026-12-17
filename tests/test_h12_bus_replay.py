@@ -125,3 +125,56 @@ def test_replay_allowed_again_after_ttl(monkeypatch):
     assert r2["ok"] is True
     assert r2.get("duplicate") is not True
     assert len(rec.calls) == 2
+
+
+class TestCounterfactualReplayTool:
+    """tools/counterfactual_replay.py: the repeatable knob-decision arithmetic.
+
+    Mutation-verified: the side-aware payoff is the part that was wrong in the
+    first draft (a NO entry's payoff is the complement of a YES entry's), so
+    both directions are pinned.
+    """
+    def _rows(self):
+        return [
+            # YES entry at 70c that settles YES: +30c
+            {"ticker": "A", "side": "yes", "entry_price_cents": 70, "cushion_z": 0.55, "fee": 0.0},
+            # YES entry at 85c that settles NO: -85c
+            {"ticker": "B", "side": "yes", "entry_price_cents": 85, "cushion_z": 0.20, "fee": 0.0},
+            # NO entry at 20c that settles NO: +80c (the complement case)
+            {"ticker": "C", "side": "no", "entry_price_cents": 20, "cushion_z": 0.03, "fee": 0.0},
+        ]
+
+    def test_side_aware_payoff(self):
+        import sys, os
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+        import counterfactual_replay as cr
+        rows = self._rows()
+        assert cr.pnl_cents(rows[0], "yes") == 30.0
+        assert cr.pnl_cents(rows[1], "no") == -85.0
+        assert cr.pnl_cents(rows[2], "no") == 80.0
+        assert cr.pnl_cents(rows[2], "yes") == -20.0, "a NO entry loses its entry price when YES settles"
+        # a fee is charged on the executed grid (fee is a dollar fraction)
+        assert cr.pnl_cents({"side": "yes", "entry_price_cents": 70, "fee": 0.02}, "yes") == 28.0
+
+    def test_floor_split_and_buckets(self):
+        import sys, os
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+        import counterfactual_replay as cr
+        rows = self._rows()
+        settlements = {"A": "yes", "B": "no", "C": "no"}
+        res = cr.replay(rows, settlements, floor=0.50)
+        b, a = res["blocked_by_floor"], res["admitted_by_floor"]
+        assert b["n"] == 2 and a["n"] == 1, "floor 0.50 blocks B and C, admits A"
+        assert b["wins"] == 1 and b["losses"] == 1
+        assert b["net_cents"] == -85.0 + 80.0 == -5.0
+        assert a["net_cents"] == 30.0
+        assert res["buckets"]["<0.05"]["n"] == 1 and res["buckets"]["0.05-0.50"]["n"] == 1
+
+    def test_unsettled_is_never_estimated(self):
+        import sys, os
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+        import counterfactual_replay as cr
+        rows = [{"ticker": "Z", "side": "yes", "entry_price_cents": 70, "cushion_z": 0.55}]
+        res = cr.replay(rows, {})  # no settlement record
+        assert res["analyzed"]["unsettled"] == 1
+        assert res["analyzed"]["net_cents"] == 0.0, "an unsettled window contributes nothing"
