@@ -408,6 +408,47 @@ def test_cycle_does_not_crash_on_unknown_balance(monkeypatch, tmp_path):
     trader.cycle(client)  # must not raise
 
 
+def test_cycle_logs_signal_pass_reasons_at_info(monkeypatch, tmp_path, caplog):
+    """Money-path observability: a signals-stage rejection must reach the tape.
+
+    Regression (Xi funnel census 2026-12-17): 98.85% of tradeable brackets
+    were killed by signals.py with ZERO log lines because trader.py logged
+    each PASS at DEBUG while the unit runs at INFO, so no A/B could see
+    which filter bound. The PASS reason must be emitted at INFO.
+    """
+    import logging
+    from market_finder import MarketInfo
+    from datetime import datetime, timezone
+
+    client = MagicMock()
+    client.get_balance.return_value = 100.0
+    client.get_positions.return_value = []
+    client.invalidate_markets.return_value = None
+
+    # minutes_left=15 -> minutes_in=0.0 -> the signals-stage Early() PASS.
+    early_mkt = MarketInfo(
+        ticker="KXBTC15M-PASSTEST", series="KXBTC15M",
+        close_time=datetime.now(timezone.utc), strike=0, strike_type="",
+        yes_bid=85, yes_ask=86, no_bid=14, no_ask=15,
+        yes_liquidity=100, no_liquidity=100, minutes_left=15.0,
+        bracket_role="MAIN",
+    )
+    monkeypatch.setattr(trader, "find_active_markets", lambda c: [early_mkt])
+    _reset_cycle_state(monkeypatch, tmp_path)
+
+    with caplog.at_level(logging.INFO, logger="trader"):
+        trader.cycle(client)  # must not raise
+
+    pass_lines = [r for r in caplog.records
+                  if "Signal PASS" in r.getMessage()
+                  and "KXBTC15M-PASSTEST" in r.getMessage()]
+    assert pass_lines, "signals-stage PASS produced no log line on the tape"
+    assert all(r.levelno == logging.INFO for r in pass_lines), (
+        "PASS reasons must be logged at INFO, not DEBUG (silent-kill defect)"
+    )
+    assert "Early" in pass_lines[0].getMessage()
+
+
 def test_hedge_contracts_are_two_decimal_fractions():
     """_evaluate_hedge floors size to Kalshi's 0.01 contract lot, not to whole."""
     from market_finder import MarketInfo

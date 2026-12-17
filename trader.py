@@ -3940,8 +3940,8 @@ def cycle(client: KalshiClient) -> None:
         for sig in se.evaluate(m, effective_cash, max_trade_override=max_trade):
             if sig.is_trade:
                 signals.append(sig)
-            elif sig.reason:
-                log.debug("Signal PASS %s — %s", ticker, sig.reason)
+            elif sig.reason:  # reviewed: INFO so the 98.85% silent signals-stage kills are measurable on the tape
+                log.info("Signal PASS %s — %s", ticker, sig.reason)
 
     state.tradeable_markets_count = len(signals)
     # reviewed: correctly update consecutive no-tradeable counter based on whether actionable signals exist
