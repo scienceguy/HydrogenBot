@@ -470,7 +470,23 @@ GATES_FEE_TAKER = _env_bool("GATES_FEE_TAKER", True)
 GATES_TIME_DECAY_ENABLED = _env_bool("GATES_TIME_DECAY_ENABLED", True)
 GATES_HIGH_GAMMA_MINUTES = _env_float("GATES_HIGH_GAMMA_MINUTES", 2.0)
 GATES_DENY_HIGH_GAMMA = _env_bool("GATES_DENY_HIGH_GAMMA", False)
-GATES_MIN_CUSHION_Z = _env_float("GATES_MIN_CUSHION_Z", 1.80)
+GATES_MIN_CUSHION_Z = _env_float("GATES_MIN_CUSHION_Z", 0.50)
+# TIER-1 RESUBMISSION (ledger 231): 1.80 -> 0.50, submitted only with the
+# full evidence chain Gamma's Tier-1 review named (scratch/cushion_resubmit
+# _package_20261217.md). Measured basis: the live tape's gate lines carry z
+# 0.0556-0.9552, so the 1.80 floor blocked 21/21 gate candidates; Mu's census
+# counts 8/32 candidates clearing 0.50 (7 clearing every remaining gate) and
+# Sigma's fill-crossing census measures a 25% crossing rate - the admitted
+# class would fill. This is a DRY-RUN measurement change (AGENTS.md 11b), not
+# a promotion: the pin-risk control is narrowed (z < 0.05 stays blocked), NOT
+# removed; the external strike table (z<1: 83.0% win, +0.18c/fill, n=1525)
+# bounds the admitted class at thin-positive expected value with zero maker
+# fee. REVERT TRIGGER (concrete): >=48h or >=20 post-change gate lines,
+# whichever first - if realized net P&L after ALL frictions on the executed
+# cent grid is not positive, or the filled-class win rate is below the
+# external 83% bound, revert to 1.80 in the same commit style. The
+# fingerprint ratchet rows and config-hash references re-pinned in this
+# change; Poly US shares the key by parity (one code path, one config).
 # Pin-risk guard: deny entries this close to expiry. Empirically (settled
 # 15M history, 92c-99c band, minutes 6-11) the realized win rate at
 # minutes_left <= 6 falls below 98% (~97-98%) while entries with 7-11 min

@@ -113,7 +113,7 @@
 # The running unit's POST-RESTART startup line (11:32:12Z, PID 1892325) still
 # printed the OLD value because it started at f894d5c+64b24af-era config, i.e.
 # BEFORE the swept 6cb9036 config addition - the pin follows the tree.
-kalshi-dry   f322223e6a14d87e    pid:hydrogenbot-kalshi-dry.service
+kalshi-dry   bd033f6d986bee51    pid:hydrogenbot-kalshi-dry.service
 
 # The live poly-us dry unit's environment (its POLYMARKET_* credentials are
 # hash-neutral: config_hash() drops key/secret-bearing names).
@@ -135,7 +135,7 @@ kalshi-dry   f322223e6a14d87e    pid:hydrogenbot-kalshi-dry.service
 # CLOSED: the winning zz-config-hash.conf drop-in now carries the
 # measured actual (7ba43e3, re-installed 84e60e7); the control.conf value
 # is inert (lexicographic precedence) and retained as history.
-poly-us-dry   a23ee211cac6318c    pid:hydrogenbot-poly-us-dry.service
+poly-us-dry   614e6f1ff01be7cc    pid:hydrogenbot-poly-us-dry.service
 
 # The pin shipped in deploy/dropins/hydrogenbot-job-bridge.service/
 # zz-config-hash.conf, equal to the pure repo .env baseline. This is the only
@@ -155,8 +155,8 @@ poly-us-dry   a23ee211cac6318c    pid:hydrogenbot-poly-us-dry.service
 # nothing hash-relevant over the repo .env). Recomputation verified STABLE 5x
 # (scripts/ops_env_hash_repro.py --check) at 41dd081bcb95cd82. Cause: a host
 # environment change after the G10 pin, not a repo/config change.
-bridge        4b6f025bfa5d8b68    env:.env
+bridge        f4d935e5c0a28edf    env:.env
 
 # The same pin measured against the live bridge unit's environment, which adds
 # nothing hash-relevant over the repo .env.
-bridge-unit   4b6f025bfa5d8b68    pid:hydrogenbot-job-bridge.service
+bridge-unit   f4d935e5c0a28edf    pid:hydrogenbot-job-bridge.service

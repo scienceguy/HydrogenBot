@@ -689,6 +689,35 @@ class TestThinCushionDenial:
         assert res.allowed is False
         assert any("cushion_z" in r for r in res.reasons)
 
+    def test_candidate_floor_admits_measured_pool_and_still_blocks_pin(self):
+        """Pins the measured 2026-12-17 cushion floor policy (ledger 227/231):
+        GATES_MIN_CUSHION_Z=0.50 admits the ZEC/BTC-class candidates the live
+        tape actually produced (z 0.51-0.59) while a spot-at-strike candidate
+        (z 0.0556, the KXXRP line) is still blocked - the pin-risk control is
+        narrowed, not removed. Revert-if-unimproved: if the tape's realized
+        net P&L does not improve, this floor goes back to 1.80."""
+        def _z_for(spot):
+            market = MockMarket(strike=95000.0, minutes_left=8.0)
+            spot_state = {"spot": spot, "sigma_per_min": 0.001, "atr_1m": 10.0}
+            with patch.object(config, "GATES_ATR_ENABLED", False), \
+                 patch.object(config, "GATES_SHADOW_MODE", False), \
+                 patch.object(config, "GATES_BOOK_AGE_ENABLED", False), \
+                 patch.object(config, "GATES_MOMENTUM_ENABLED", False):
+                return gates.evaluate_entry(
+                    market, spot_state=spot_state, orderbook=Mock(),
+                    side="yes", entry_price_cents=77)
+
+        assert config.GATES_MIN_CUSHION_Z == pytest.approx(0.50)
+        admitted = _z_for(95506.0)  # z ~ 0.506
+        assert admitted.metrics["cushion_z"] is not None
+        assert admitted.metrics["cushion_z"] >= config.GATES_MIN_CUSHION_Z
+        assert not any("cushion_z" in r for r in admitted.reasons), (
+            "the admitted pool must not be pinned - these are the candidates "
+            "the 1.80 floor blocked 13/13 on the live tape")
+        denied = _z_for(95000.556)  # z ~ 0.0556
+        assert denied.allowed is False
+        assert any("cushion_z" in r for r in denied.reasons)
+
     def test_zero_minutes_denies_with_reason_not_exception(self):
         """No time left -> gate3 denial reason, not a crash."""
         market = MockMarket(minutes_left=0.0)
