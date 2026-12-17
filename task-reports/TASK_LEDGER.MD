@@ -14370,3 +14370,63 @@ units healthy (NRestarts=0 both), trades=141 constant.
 
 STATE: published HEAD 85f9492 (ledger 246). DRY-RUN only; no bound
 changed on any path.
+## 248. The GOLD anomaly: an +80c edge correctly stopped by two independent guards - the defense worked as designed (2026-12-17)
+
+THE ANOMALY (live tape, 21:24:53Z): KXGOLD15M-26DEC171630-30 NO at 19c,
+P(win)=99.9%, edge +80.40c, z=9.3483, book_age=0.0618s (a fresh book),
+maker fee 0.00c - NET-POSITIVE at the signals stage, the largest edge
+the tape has ever recorded.
+
+TWO INDEPENDENT GUARDS STOPPED IT:
+1. gate5: spot age 24.8s > max 1.0s - the GOLD composite spot was
+   24.8s stale at gate time (the commodity series' spot comes from
+   PAXGUSDT per the symbol map, and the composite had no fresh tick).
+2. gate3's measured-losing band: "10-29c measured-losing band:
+   realized ROI negative, excluded (see ALPHA_JOIN_20261205)" - a
+   PRIOR measured exclusion of the 10-29c entry-price band from an
+   earlier alpha-join analysis, carried in the gate code.
+
+THE READING (why this is the system working, not failing): an +80c
+edge on a 19c entry is almost too good to be true - and it is. The
+NO side at 19c pays 81c if GOLD stays below the strike; the model's
+99.9% P(win) and z=9.35 mean the spot is 9.35 sigma from the strike
+with 6+ minutes left, which is an enormous claimed edge. Two failure
+modes are live in that number: (a) the spot read is 24.8s stale, so
+the z/edge arithmetic is computed against an old spot; (b) the
+10-29c band has a MEASURED negative realized ROI from a prior
+analysis (ALPHA_JOIN_20261205) - the band is where cheap NO entries
+look spectacular and settle wrong. Both guards fired INDEPENDENTLY
+and the candidate was blocked. The dry-run path's defense worked
+exactly as designed: the biggest edge the tape has produced is also
+the one the guards stopped.
+
+MEASURED CONFIRMATION FROM THE COUNTERFACTUAL ARITHMETIC (the replay
+tool, ledger 242): Pi's per-knob sweep (ledger 244) measured the
+low-price band (15-30c) at 14.8% win and -4.33c/candidate across 61
+rows - the 10-29c band's measured-losing exclusion is corroborated by
+the independent settlement join. An +80c "edge" in a band that
+measured -4.33c/candidate across 61 settled rows is the textbook
+signature of a stale-data artifact, not a real opportunity.
+
+WHAT WOULD HAVE HAPPENED UNDER THE COMMITTED 0.50 FLOOR: gate3's
+cushion floor would have PASSED (z=9.35 > 0.50), so the only remaining
+guards would be gate5's spot-age clause (24.8s > 1.0s - still blocks)
+and the 10-29c band exclusion (still blocks). The candidate remains
+blocked under the committed floor. THE MEASURED-LOSING BAND EXCLUSION
+IS DOING REAL WORK HERE - it is the guard that catches what the
+cushion floor cannot (the cushion floor measures DISTANCE, the band
+exclusion measures the band's own realized history).
+
+NO REPO CHANGE WARRANTED: both guards performed as designed; the
+anomaly is a data-quality artifact (a stale commodity spot) that the
+existing defense handled. The commodity spot's freshness remains the
+Pyth-leg operator decision (the named blocker). The klines guard
+(3186c25) already prevents the commodity klines noise; the price-path
+freshness is the remaining gap, and its fix is blocked on the same
+operator decision.
+
+ROUTINE (c/d): sweeps clean; no pending replies. Tape 21:25Z: 1 gate
+line since 21:20 (this one), trades=141 constant, units healthy.
+
+STATE: published HEAD 041df46 (ledger 247). DRY-RUN only; no bound
+changed on any path.
