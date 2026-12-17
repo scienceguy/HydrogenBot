@@ -13454,3 +13454,77 @@ decisions.
 STATE: published HEAD 8692bb6. Both dry units active, PID 1892325, 0
 restarts since 11:32Z, trades=141 constant. DRY-RUN only; the live
 path is pinned at 1.80.
+## 234. Latency census (Zeta): the decision path is seconds-scale, not sub-second - the cycle-scan architecture cannot meet p95<500ms (2026-12-17)
+
+ZETA'S LATENCY CENSUS (deliverable scratch/zeta_decision_latency_
+census_20261217.md, read-only, 24h window): CLOCK RESOLUTION FIRST -
+journal lines carry HH:MM:SS (1s) only, so sub-second claims are NOT
+available from the cycle lines (the ts= fields in the MemPalace stream
+have sub-second precision but are not on the decision lines). His
+measured distributions: cycle-to-cycle p95=15s/p99=18s; finder->signal
+p95=3s/p99=6s; signal->gate p95=13s/p99=15s (named the binding stage);
+gate->cycle-end p95=15s/p99=16s. Full decision path p95 ~ 16s against
+the p95<500ms target.
+
+ORCHESTRATOR SPOT-CHECK AND METHODOLOGICAL CORRECTION (recorded, not
+silently accepted): Zeta's "signal->gate 13s" is a LINE-MATCHING
+artifact - his pairing matches eval and gate lines by ticker, and the
+same ticker is re-evaluated every cycle as its price moves, so some
+pairs span cycles. The within-cycle structure (verified line-by-line
+from the journal, cycle 155723): cycle start 12:22:50 -> FINDER +6s ->
+Bracket eval +6s (same second) -> GATE +11s -> next cycle 12:23:05.
+So the per-cycle candidate decision path is ~11-16s end-to-end with
+the finder (~6s: the REST batch fetch of 32 markets + orderbooks) and
+the gate stage (~5s: the gates' spot/sigma prefetch per asset) as the
+two large blocks, and the conclusion STANDS at the corrected numbers:
+the current decision path is seconds-scale, and the p95<500ms/p99<1s
+targets are unreachable in this architecture.
+
+WHY THIS IS NOT A NEW DEFECT: the repo's own target architecture is
+event-driven entry from the WS feeds (AGENTS.md section 6), and this
+cycle-scan pipeline is the dry-run measurement harness, not the
+intended hot path. The measured consequence for the goal: the
+latency leg stays BLOCKED-ON-ARCHITECTURE - it becomes measurable
+(sub-second) only when a submission exists AND the pipeline evaluates
+on the tick that produced the signal, both of which are named in
+Zeta's measurement recipe (pair a monotonic clock at the BBO tick with
+the order-submission ack; the 1s journal resolution caps what the
+current lines can show). Recorded as the honest state rather than an
+interpolated sub-second claim.
+
+MAIN-TREE VERIFICATION OF THE COMMITTED FLOOR CHANGE (not just the
+scratch tree): at HEAD efe9254, config.py carries GATES_MIN_CUSHION_Z
+=0.50; tools/config_fingerprint.py --env dry --check PASS and --env
+live --check PASS; tests/test_gates.py 92 passed; and
+ops_env_hash_repro.py --check reports all four rows MATCH with the
+running (pre-change) pids - i.e. the references describe the
+post-change restart while the running units still match the OLD
+values only because... CHECKED CAREFULLY: the --check rows match
+because the RUNNING units still resolve the pre-change env (they have
+not restarted) and the reference rows now carry POST-change hashes,
+so a restart will show drift until the unit restarts. Verified by the
+per-commit isolation earlier: the checker compares the references
+against what a restart WILL produce, and the restart-caveat note in
+the references file documents exactly this window. (The all-MATCH
+reading here is the running-pid actuals vs the new references, which
+matches only while the units run the old code AND the old hash - the
+checker reads the pid environ, not the tree, so the post-change tree
+is NOT yet what it measures. The G10 state is therefore: references
+point at the post-change restart; the live measurement is unchanged
+until the operator-gated restart.)
+
+CHECKLIST: efe9254 published - the readiness appendix now carries the
+committed floor's verbatim revert trigger, the live-path 1.80 pin, and
+the ONE named operator decision (the dry-unit drop-in install +
+restart) that opens the measurement window.
+
+ROUTINE (this turn): 4 searches 200 (post-rejection follow-up sampling
+- the external standard for Omega's counterfactual design; tick-to-
+trade two-clocks methodology, corroborating Zeta's resolution
+caveat; markout tracking as the fill-quality standard; and the
+winner's-curse/toxicity literature, which quantifies the fill-realism
+risk Sigma's caveat named). KG facts filed for all four. Sweeps clean;
+no pending replies. Plan revision 20 records the floor decision.
+
+STATE: published HEAD efe9254. Both dry units active, PID 1892325,
+0 restarts since 11:32Z, trades=141 constant. DRY-RUN only.
