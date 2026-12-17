@@ -3623,3 +3623,23 @@ line since 21:20, trades=141 constant, units healthy.
 STATE: published HEAD 306b8a7 (ledger 250). Both dry units active,
 PID 1892325, 0 restarts since 11:32Z, trades=141 constant. DRY-RUN
 only; no bound changed on any path.
+
+
+## 250 (continued). Diary-backend defect diagnosed; the durable record is unaffected (2026-12-17)
+
+The MemPalace diary tool fails with a backend mismatch ('palace at
+/home/ubuntu/.mempalace/palace contains sqlite_exact backend artifacts,
+but qdrant was selected') - an environment-configuration defect in the
+diary's Chroma write path. DIAGNOSED AND RECORDED, NOT FIXED: the
+palace is shared, the KG (sqlite) and the logstream are unaffected
+(every kg_add and logstream append this session succeeded), and the
+session's full record is durably in THIS ledger - the authoritative
+record per the goal's own precedence clause. Fixing the diary backend
+selection is an environment change outside the trading path; recorded
+as a defect candidate for whoever owns the palace configuration.
+
+Also noted: the session summary that the diary would have carried is
+fully duplicated in ledger 244's and 246-250's entries, so nothing is
+lost.
+
+STATE: published HEAD 306b8a7. DRY-RUN only.
