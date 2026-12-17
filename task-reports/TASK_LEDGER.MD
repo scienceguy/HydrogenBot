@@ -12462,3 +12462,47 @@ lanes complete; Hermes verdicts pending on S-49 defects and the /etc
 drop-in pin. The goal hit its 25-auto-continue safety limit; an
 explicit user resume command is required to continue. Search provider
 402 persists. DRY-RUN only.
+## 219. Live tape now reaches gates repeatedly; cushion_z is the uniform blocker; re-running A/B with a higher-positive window (2026-12-17)
+
+LIVE TAPE UNDER THE UNIFIED q (PID 1052130, running since 21:02 on
+fdbab01; current UTC 02:55): 1,725 cycles, 1725 FINDER FUNNEL lines
+counted by cycle marker, 15 Bracket eval lines, 9 GATE lines, trades=141
+constant, no admits, no crashes, no restarts. This is the strongest
+post-fix sample yet - 5x the Chi scratch arms and on the production
+config. The evidence changes the reading of the Chi A/B verdicts, which
+were limited by small samples and a single time window.
+
+EVAL DISTRIBUTION (15): 6 NEGATIVE-EDGE, 9 NET-POSITIVE. Price range
+71-84c; P(win) 75.1-93.9%; momentum -3.56 to +17.40c/min. Composition:
+BTC x4, HYPE x4, ETH x3, plus DOGE/ZEC/XRP/NEAR. No XRP/ETH book-age
+line absent; side pattern YES x13 NO x2.
+
+GATE LINES (9, all block; 0 allow): 9/9 blocked by gate3 cushion_z, all
+below 1.80, z measured 0.354, 0.359, 0.364, 0.464, 0.478, 0.514, 0.587,
+0.0.933? (values shown on tape: 0.3540, 0.3637, 0.3643, 0.4617,
+0.4781, 0.5141, 0.5872, 0.5931, 0.9552); that is a clean 0.35-0.96
+band under the floor. q on the gate line matches the signal's P(win)
+in every line (DOGE 0.8642, ZEC 0.8694, ETH 0.7883, BTC 0.9393/0.8029/
+0.8154, HYPE 0.7939/0.8596/0.7795), so the single authority holds on all
+9. 4 of 9 also blocked by gate5 book age 5.0s, 5.25s, 6.4s or 9.2s;
+the other 5 have fresh books (0.0069s, 0.0574s, 0.2171s, 0.3452s,
+3.6554s). So on the live tape the current blocker stack is cushion_z
+in 9/9, book age in 4/9.
+
+CONSEQUENCE FOR THE CHI VERDICTS (recorded, not silently revised): the
+earlier A/B negatives are non-binding on a small sample: Chi's cushion
+A/B had only 2 gate evals in arm A and 0 in arm B, so it could not
+measure the floor on the live population. The 1,725-cycle live tape
+shows the floor is the actual binding gate on 9/9 positives. The knob
+is NOT retired; it needs a larger, tape-matched experiment with ≥30
+cycles per arm, recorded candidate count, candidate side/price/edge/
+cushion_z/book_age, placements/fills and realized net P&L after ALL
+frictions, plus the same abort-on-void rule. DISPATCHED: Greek Chi
+re-runs GATES_MIN_CUSHION_Z 1.80 vs 0.50 on a longer window; and Greek
+Mu, in parallel, logs every positive edge line and gate line under both
+arms so the candidate pool is counted, not assumed.
+
+STATE: published HEAD bb46ba7 (ledger 218). Live units active. Plan
+revision 16, decisions capped (32 items); this ledger is the
+authoritative decision record. Search provider 402 persists. DRY-RUN
+only; no bound has been changed on the live path.
