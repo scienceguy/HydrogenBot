@@ -52,11 +52,17 @@ The tape cannot grow, and the sweep cannot be re-run honestly without it.
 Each candidate lever was measured, not assumed:
 
 - spot_age 1.0s -> 5.0s (mechanism landed at e142bc7, dry value NOT set):
-  of the 223 near-misses, 2 pass cushion_z - the admits the relaxation can
-  actually produce.
-- book_age 5.0s -> 10.0s (was live 10:17Z-15:1xZ, proven inert and queued
-  for revert): of the 606 near-misses, 0 pass cushion_z; observed book
-  ages ran 0.1-3.9s, below even the old cap, across 155 cycles.
+  of the 223 near-misses that carry a cushion_z value in the gate log,
+  2 pass cushion_z >= 1.80 - the admits the relaxation can actually
+  produce. (281 is the earlier proposal's near-miss count under a
+  different definition; 223 is the intersection where cushion_z is
+  recorded, per alpha's spotage_pinrisk_interaction.md.)
+- book_age 5.0s -> 10.0s (was live 10:17Z pending revert): of the 606
+  near-misses in the 5-10s band that carry a cushion_z value, 0 pass it;
+  observed book ages ran 0.1-3.9s, below even the old cap, across 155
+  cycles with 10 decision changes. (619 is the historical 5-10s
+  rejection count under the older definition; 606 is the cushion_z-
+  carrying intersection.)
 - GATES_SHADOW_MODE (the full-path regime): the Dec 3-4 shadow-era logged
   252 would_block admits and ZERO orders - downstream filters (gate3
   cushion_z, the ML filter, LLM PICK) still block, so shadow mode does
