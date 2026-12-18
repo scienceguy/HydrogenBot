@@ -553,6 +553,11 @@ GATES_KL_BLOCK_THRESHOLD = _env_float("GATES_KL_BLOCK_THRESHOLD", 0.15)  # BLOCK
 # A stale book means the prices we're scoring against may have moved.
 GATES_BOOK_AGE_ENABLED = _env_bool("GATES_BOOK_AGE_ENABLED", True)
 GATES_MAX_BOOK_AGE_SECONDS = _env_float("GATES_MAX_BOOK_AGE_SECONDS", 5.0)
+# A stale SPOT means the model's probability itself is priced off old data.
+# Default 1.0 is today's hardcoded behavior: the knob exists so a dry-run
+# measurement can widen it (AGENTS 11b) without a code change, and only the
+# dry unit's config moves.
+GATES_MAX_SPOT_AGE_SECONDS = _env_float("GATES_MAX_SPOT_AGE_SECONDS", 1.0)
 
 # ═════════════════════════════════════════════════════════════════════
 # SESSION LIMITS (session_limits.py) — daily loss/trade caps, consecutive
@@ -1461,6 +1466,10 @@ def validate_bands():
     if GATES_MAX_BOOK_AGE_SECONDS < 0:
         errors.append(
             f"GATES_MAX_BOOK_AGE_SECONDS ({GATES_MAX_BOOK_AGE_SECONDS}) must be >= 0."
+        )
+    if GATES_MAX_SPOT_AGE_SECONDS < 0:
+        errors.append(
+            f"GATES_MAX_SPOT_AGE_SECONDS ({GATES_MAX_SPOT_AGE_SECONDS}) must be >= 0."
         )
     if not 0.0 <= MODEL_PROB_MIN <= 1.0:
         errors.append(

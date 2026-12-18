@@ -739,8 +739,11 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
             spot, feed_age = spot_with_age(asset)
             if feed_age is not None:
                 metrics["spot_age_seconds"] = feed_age
-                if feed_age > 1.0:
-                    block_reasons.append(f"gate5: spot age {feed_age:.1f}s > max 1.0s")
+                # reviewed: config-driven freshness line, default 1.0s equals the prior hardcoded cap
+                if feed_age > config.GATES_MAX_SPOT_AGE_SECONDS:
+                    block_reasons.append(
+                        f"gate5: spot age {feed_age:.1f}s > max "
+                        f"{config.GATES_MAX_SPOT_AGE_SECONDS:.1f}s")
             else:
                 block_reasons.append("gate5: spot missing valid timestamp (fail closed)")
         if atr is None:
@@ -748,7 +751,8 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
     metrics["spot"] = spot
     metrics["atr_1m"] = atr
 
-    # reviewed: every entry needs a real spot timestamp no more than 1s old
+    # reviewed: every entry needs a real spot timestamp no older than
+    # GATES_MAX_SPOT_AGE_SECONDS (default 1.0, the pre-existing behavior)
     metrics.setdefault("spot_age_seconds", None)
     if spot is None:
         block_reasons.append("gate5: spot missing (fail closed)")
@@ -767,8 +771,11 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
             if spot_age < 0:
                 block_reasons.append(
                     f"gate5: spot age {spot_age:.1f}s < 0 (future timestamp)")
-            elif spot_age > 1.0:
-                block_reasons.append(f"gate5: spot age {spot_age:.1f}s > max 1.0s")
+            # reviewed: same configured line on the spot_state timestamp path, default 1.0s preserved
+            elif spot_age > config.GATES_MAX_SPOT_AGE_SECONDS:
+                block_reasons.append(
+                    f"gate5: spot age {spot_age:.1f}s > max "
+                    f"{config.GATES_MAX_SPOT_AGE_SECONDS:.1f}s")
 
     # ── Gate 1: ATR hurdle ──────────────────────────────────────────────
     if config.GATES_ATR_ENABLED:

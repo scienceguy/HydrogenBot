@@ -1504,3 +1504,52 @@ class TestSingleProbabilityAuthority:
             r2 = gates.evaluate_entry(market, side="yes", entry_price_cents=78)
             assert r1.metrics.get("q_momentum_boost") is None
             assert abs(r1.metrics["q"] - 0.8677) < 1e-9
+
+
+class TestSpotAgeCap:
+    """GATES_MAX_SPOT_AGE_SECONDS exists so the dry-run measurement can widen
+    the spot-age line without a code change; default 1.0 is today's behavior."""
+
+    def _market(self):
+        return MockMarket(ticker="KXBTC15M-26DEC181200-00", series="KXBTC15M",
+                          strike=95000.0, yes_ask=79, yes_bid=77, no_ask=25, no_bid=21)
+
+    def _run(self, age_s):
+        now = time.time()
+        with patch.object(config, "GATES_ENABLED", True), \
+             patch.object(config, "GATES_ATR_ENABLED", False), \
+             patch.object(config, "GATES_EV_ENABLED", False), \
+             patch("gates.spot_for", return_value=96000.0):
+            return gates.evaluate_entry(
+                self._market(),
+                spot_state={"spot": 96000.0, "timestamp": now - age_s},
+                orderbook={"timestamp": now},
+                side="yes", entry_price_cents=77)
+
+    def test_default_cap_is_one_second(self):
+        """Guards against: the knob silently changing today's behavior."""
+        assert config.GATES_MAX_SPOT_AGE_SECONDS == 1.0
+        r = self._run(3.0)
+        # the observed age is wall-clock dependent on test-env latency, so the
+        # assertion is on the threshold text, not the exact age
+        assert any("spot age" in reason and "> max 1.0s" in reason
+                   for reason in r.reasons), r.reasons
+
+    def test_env_override_widens_the_line(self):
+        """Guards against: the configured value not reaching both enforcement
+        sites (the tick-bus feed_age path and the spot_state timestamp path)."""
+        with patch.object(config, "GATES_MAX_SPOT_AGE_SECONDS", 5.0):
+            r = self._run(3.0)
+            assert not any("spot age" in reason for reason in r.reasons), (
+                "a 3s-old spot must pass the widened 5.0s line"
+            )
+            r = self._run(6.0)
+            assert any("spot age" in reason and "> max 5.0s" in reason
+                       for reason in r.reasons), r.reasons
+
+    def test_negative_cap_is_a_config_error(self):
+        """Guards against: a negative threshold passing validation and then
+        blocking every candidate."""
+        with patch.object(config, "GATES_MAX_SPOT_AGE_SECONDS", -1.0):
+            with pytest.raises(ValueError, match="GATES_MAX_SPOT_AGE_SECONDS"):
+                config.validate_bands()
