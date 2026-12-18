@@ -29,6 +29,9 @@ import sys
 
 ROLL_BYTES = int(os.environ.get('RECORDER_ROLL_MB', '400')) * 1024 * 1024
 SIZE_CHECK_MS = 5000  # per-file window for the roll-cap size check
+# Oldest top-of-book row that may describe a fill's mid. 10s keeps the
+# attached mid inside the 1s/3s/10s markout horizons' own neighbourhood.
+MARKOUT_BOOK_MAX_AGE_MS = 10000
 
 def __roll__(path: str) -> None:
     """Rotate at the configured cap: path -> path.1, so a full disk never
@@ -206,6 +209,11 @@ def discover():
 class Recorder:
     def __init__(self):
         self.books = {}  # ticker -> {"yes": {cents: size}, "no": {...}}
+        # ticker -> (recv_ms, mid_cents) of the last LOGGED top-of-book row.
+        # Attached to trade rows so 1s/3s/10s post-fill markouts are computable
+        # from the recorder's own output; the age bound keeps a stale mid off
+        # a fill it did not describe.
+        self.last_top = {}
         self.files = {}
         self.books_logged = 0
         self.l2_logged = 0
@@ -459,6 +467,8 @@ class Recorder:
         }
         if self._write(series, "book", rec):
             self.books_logged += 1
+        if yb is not None and ya is not None:
+            self.last_top[ticker] = (recv_ms, (yb + ya) / 2.0)
 
     def apply_snapshot(self, msg):
         t = msg["market_ticker"]
@@ -500,6 +510,16 @@ class Recorder:
             "side": msg.get("taker_side", msg.get("side")),
             "raw": msg,
         }
+        # mid_fill / orderbook_ts let the recorded tape compute 1s/3s/10s
+        # post-fill markouts. Attached only from a top-of-book row logged at
+        # or before this fill and no older than MARKOUT_BOOK_MAX_AGE_MS; when
+        # no such row exists the keys are OMITTED, because a missing
+        # measurement is missing, never null and never 0.
+        top = self.last_top.get(t)
+        if (top is not None and top[0] <= recv_ms
+                and (recv_ms - top[0]) <= MARKOUT_BOOK_MAX_AGE_MS):
+            rec["orderbook_ts"] = top[0]
+            rec["mid_fill"] = top[1]
         if self._write(series, "trade", rec):
             self.trades_logged += 1
 
