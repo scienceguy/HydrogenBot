@@ -3914,3 +3914,48 @@ created by this correction.
 STATE: published HEAD 45315c8 (ledger 255) with the corrected git-auth
 record; this ledger entry is on top of it. DRY-RUN only; no live
 action and no bound changed.
+## 257. S-31 measurement surface landed: Kalshi latency in the token ledger, slow-200 reporting, one-day collection still open (2026-12-18)
+
+S-31 was open because we counted venue 429s but not throttling that arrives as
+slow 200s. LANDED this turn (b28c310): _TokenLedger.record accepts an
+optional elapsed attempt duration and writes latency_ms; KalshiClient._request
+times each session.request with monotonic and passes the attempt duration on
+both 2xx and 429. scripts/ratelimit_tokens.py now emits a per-endpoint table:
+n, 429s, >500ms, >1s, nearest-rank p95 and p99. Cache hits stay labelled
+cache_hit with latency_ms 0.0 and are excluded from served-latency evidence;
+untimed/legacy rows count as rows but contribute no percentile, so the report
+never fabricates a latency.
+
+WHAT IS DELIBERATELY NOT CLAIMED: S-31's verification signal is a ONE-DAY
+table produced while KALSHI_TOKEN_LEDGER_PATH is enabled for the dry unit. No
+such table exists yet, because the dry unit's /etc/hydrogenbot/kalshi.env path
+is not currently setting that variable and adding/changing an EnvironmentFile
+is an install decision tied to the unit restart/permission stack. The change
+lands the measurement machinery only; it does not claim a measured slow-200
+result. NEXT_SIGNALS.md now states this split explicitly (instrumentation
+landed, signal still open) and Polymarket stays the original throttle target.
+
+RUNTIME VERIFICATION (fixture, not live): a temporary 4-row ledger produced the
+required table - GET /markets n=3, 0 429s, 2 >500ms, 1 >1s, p95=p99=1400ms;
+POST /portfolio/orders n=1, 1 429, 0 slow. This verifies output shape and
+arithmetic, not venue behavior.
+
+SEARCHES: observability practice says record per-endpoint percentiles with N
+and status, not averages; instrumentation must include failures (a fast 429
+must not make p95 look good); bounded labels/method/endpoint/status avoid
+cardinality. Python clock guidance: monotonic/perf_counter are right for
+durations; wall-clock time.time is for timestamps. Nearest-rank percentile was
+chosen over interpolation so a small sample is described as an observed rank
+rather than an interpolated value nobody experienced.
+
+ROUTINE (b): three tool loops fixed. A malformed full-plan rewrite was replaced
+by an atomic plan_ops set_phase revision; two long gate runs were moved to
+background by the harness and I continued with independent work instead of
+polling; the first wiring test exposed stubbed-client missing fields
+(REQUEST_TIMEOUT_SECONDS, base_url) and I fixed the stub rather than the
+client. The later publication command used separate shell variables for commit
+and diff sha, avoiding the earlier nested-quote failure.
+
+STATE: instrumentation HEAD b28c310 published; S-31 queue update a9db791 on
+top; remote/local equality verified. DRY-RUN only; no pricing, gate, sizing or
+live path changed.
