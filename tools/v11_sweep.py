@@ -55,6 +55,9 @@ def shrink_edge_cents(model_prob, market_prob, lam) -> float | None:
 def select_rows(trades, min_edge_cents, lam, band):
     """Filter rows by entry band and shrunk min-edge; return (rows, diagnostics).
 
+    Boundary convention: the entry-band check is inclusive
+    (low_cents <= price <= high_cents); the min-edge check is strict
+    (edge < min_edge_cents rejects), so edge == min_edge_cents passes.
     Rows lacking model_prob or market_prob cannot be edge-evaluated: they are
     excluded and counted as edge_unmeasurable, never silently admitted.
     Rows without recorded realized P&L are unmeasured: excluded and counted.
@@ -85,7 +88,12 @@ def select_rows(trades, min_edge_cents, lam, band):
 
 
 def chronological_split(trades, oos_fraction=OOS_FRACTION):
-    """Sort by order_ts; first (1 - oos_fraction) is IS, remainder OOS."""
+    """Sort by order_ts; first (1 - oos_fraction) is IS, remainder OOS.
+
+    shortcut: string-sorted order_ts is exact only for one uniform ISO-8601
+    format (what load_trades emits); upgrade to parsed datetimes if the tape
+    ever carries mixed formats.
+    """
     ordered = sorted(trades, key=lambda t: t.get("order_ts") or "")
     cut = int(len(ordered) * (1.0 - oos_fraction))
     return ordered[:cut], ordered[cut:]
@@ -158,7 +166,9 @@ def walk_grid(oos_rows):
                     "metrics": metrics_for(selected),
                 })
     signatures = {
-        json.dumps(r["metrics"], sort_keys=True, default=str) for r in results
+        json.dumps({"diagnostics": r["diagnostics"], "metrics": r["metrics"]},
+                    sort_keys=True, default=str)
+        for r in results
     }
     if len(signatures) == 1 and results:
         for row in results:

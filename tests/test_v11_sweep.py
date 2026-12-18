@@ -127,6 +127,15 @@ def test_metrics_drawdown_pct_missing_and_dollar_drop_recorded():
     assert FAIL_DRAWDOWN in metrics["acceptance_failures"]
 
 
+def test_walk_grid_invariance_note_suppressed_when_diagnostics_differ():
+    # price=84 is inside (0.72, 0.84) but outside (0.72, 0.83), so the two
+    # bands select different populations; the invariance note must NOT fire.
+    rows = [_trade(price=84, model=0.90)] + [_trade(price=71, model=0.80)]
+    results = walk_grid(rows)
+    with_note = [r for r in results if "parameter_invariance" in r]
+    assert not with_note
+
+
 def test_metrics_early_exit_counts_pnl_but_not_win_rate():
     exit_row = _trade(pnl=-0.07, won=None)
     metrics = metrics_for([_trade(pnl=0.05, won=1), exit_row])
