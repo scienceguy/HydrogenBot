@@ -70,9 +70,13 @@ Each candidate lever was measured, not assumed:
 - cushion_z / pin risk (the binding constraint itself): a SAFETY gate;
   11b forbids relaxing it in any path, so it is not a lever.
 
-The binding constraint is therefore gate3's pin-risk population, not any
-data-freshness gate, and the dry-run relaxation route is closed by
-measurement rather than by lack of trying.
+- KXGOLD15M/derived-feed case: 19 recent-7d candidates pass pin risk naturally (10.7% of 177), split 9 band-blocked (16-27c) / 10 spot-age-blocked (73-84c, all inside the directive's favorite band); their spot values are DERIVED (gates.py:235 -> binance_feed.spot_price('GOLDUSDT'), tick_bus returns None for GOLD); those candidates are blocked by gate5 BECAUSE the derived REST price arrives 4.9-24.5s stale; admitting them would mean scoring 15-minute gold binaries on prices up to 24.5s old, which is the failure the freshness gate prevents, so they are fail-closed behavior working, not admissible flow wrongly excluded.
+
+The binding constraint is therefore not any single gate: gate3's pin-risk
+population rejects ~89% of candidates in the recent window, the only
+series whose candidates pass it is the derived-feed KXGOLD15M case above,
+and the dry-run relaxation route is closed by measurement rather than by
+lack of trying.
 
 ## What would change the verdict
 
@@ -84,5 +88,6 @@ measurement rather than by lack of trying.
 
 This document is the acceptance record for the criteria as written: on the
 measured tape, the criteria are not met, the shortfall is three independent
-measured constraints, and the honest continuation is more flow - not
-looser standards.
+measured constraints, and every available lever is now measured, including
+the derived-feed case; the tape cannot grow by any lever this
+configuration offers.
