@@ -4056,3 +4056,62 @@ merged and no trading behavior changed.
 STATE: published HEAD cfe5db1. The next unblocked phase is v11 guard
 implementation after those lane reports are reviewed. Operator blockers for
 live-only actions remain unchanged. DRY-RUN only.
+## 260. Risk module published under a mismatched commit message; calibration helper landed; execution guard staged (2026-12-18)
+
+TWO NEW PURE v11 HELPERS PUBLISHED; no strategy wiring changed:
+
+1. HEAD a1c9e9b: `v11_calibration.py` + `tests/test_v11_calibration.py`
+   - Shrinkage `(1-lambda)*P_model + lambda*P_market`, default lambda 0.25.
+   - Venue-exact net edge cents and dual floors
+     `MODEL_MIN_EDGE_CENTS=3.0`, `MIN_EV_EDGE_PCT=0.035`.
+   - Focused test: `.venv/bin/python -m pytest tests/test_v11_calibration.py -q`
+     -> `11 passed in 5.42s`.
+   - Staged gates clean: verify_source, verify_compiles, verify_undefined,
+     verify_operators, preflight_commit.
+
+2. HEAD 8b61ffa: `v11_risk.py` + `tests/test_v11_risk.py`
+   - Drawdown tiers: -3 half-size, -6 arbitrage-only, -10 hard halt.
+   - Three-loss 15-minute pause; immutable state updates.
+   - Feed watchdog: stale/unknown ages force safe_cancel; no wall-clock time.
+   - Focused test: `.venv/bin/python -m pytest tests/test_v11_risk.py -q`
+     -> `27 passed in 5.31s`.
+   - Staged gates clean on the same diff.
+
+MISMATCH RECORDED, NOT ERASED: HEAD 8b61ffa's commit subject is the Option A
+observability message, but its actual diff is only the v11 risk module files.
+Remote and local both equal `8b61ffa8ec713e59ba437a9c78b34746a212d476`; published
+history was NOT rewritten. The correct late git-auth approval was issued for that
+actual content, binding diff sha256
+`155d1dc4182b987bc77aad123093fb2e3a882a1674653eddaf85ebf9c308bf6f`, tests
+`27 passed`, gates `clean`, and an expiry. A future commit should use a subject
+that matches its diff; this entry preserves the discrepancy as evidence.
+
+3. HEAD ef5fa19: `v11_execution.py` + `tests/test_v11_execution.py`
+   - Post-only default with deterministic crossvenue arbitrage exception.
+   - Explicit YES/NO spot-move cancellation and imbalance flip.
+   - Oversized back-of-queue refusal and hard expiry cutoffs for 15m/5m/1h.
+   - Focused test: `.venv/bin/python -m pytest tests/test_v11_execution.py -q`
+     -> `29 passed in 5.46s`.
+   - Staged gates clean on the same diff.
+
+CURRENTLY UNCOMMITTED AFTER A SEPARATE FIX: an early lane edit left two
+`self._reject_counts[...]` lines mis-indented in `poly_us_trader.py`
+(inside `except` bodies). That caused collection-wide `IndentationError`
+against the whole suite. The two lines were re-indented into their `except`
+blocks and `py_compile poly_us_trader.py` passed. This is an operational fix
+recorded here because a suite that cannot import is a money-path evidence gate,
+even though it is observability-only code.
+
+ROUTINE (c/d): MemPalace coordination and opencode-mesh sweeps found no pending
+replies. Errors/tool loops fixed this turn: wrong Wilson-era date ordering in
+the v11 baseline (`26DEC...` is 2026, not 2005), ZeroDivisionError in bucket
+means, a broken indentation block in the markout read, and the two
+`poly_us_trader.py` IndentationError lines.
+
+STRATEGY STATE: no live-order path, no sizing relaxation, no dry/live parity
+break, no readiness box ticked. The v11 helpers are isolated and not wired into
+signals/gates/trader yet; the next integration decision is a separate
+money-path review.
+
+STATE: published HEADs a1c9e9b (calibration), 8b61ffa (risk, mismatched
+message/content, late approval), and ef5fa19 (execution). DRY-RUN only.
