@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from collections import defaultdict
 
@@ -83,6 +84,47 @@ def _bucket_levels(rows: list, refill: float, burst: float):
     return min_level, first_neg, n_neg
 
 
+def _percentile_nearest_rank(values: list, q: float):
+    """Nearest-rank percentile; None when there is nothing to rank."""
+    if not values:
+        return None
+    vals = sorted(v for v in values if v is not None)
+    if not vals:
+        return None
+    k = max(0, math.ceil(q * len(vals)) - 1)
+    return vals[k]
+
+
+def _latency_by_path(rows: list) -> dict:
+    """Response latency per endpoint label.
+
+    Counts the served-response rows (a cache hit made no HTTP and has
+    latency 0.0 by construction, so it is not evidence of a fast venue),
+    and reports 429s plus our own p95/p99 thresholds as counts. Percentiles
+    use nearest-rank, not interpolation, so a small sample is described
+    honestly as an observation, not a distribution.
+    """
+    out = defaultdict(lambda: {"n": 0, "n429": 0, "slow": 0, "very_slow": 0,
+                               "lat": []})
+    for r in rows:
+        if r.get("cache_hit"):
+            continue
+        key = "%s %s" % (r.get("method", "?"), r.get("path", "?"))
+        st = out[key]
+        st["n"] += 1
+        status = r.get("status")
+        if status == 429:
+            st["n429"] += 1
+        lat = r.get("latency_ms")
+        if isinstance(lat, (int, float)):
+            st["lat"].append(float(lat))
+            if float(lat) > 500.0:
+                st["slow"] += 1
+            if float(lat) > 1000.0:
+                st["very_slow"] += 1
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("ledger")
@@ -120,6 +162,16 @@ def main() -> int:
                 default_costs += 1
         print("  cost from X-RateLimit-Cost header: %d rows; documented default: %d rows"
               % (header_costs, default_costs))
+        lat = _latency_by_path(prows)
+        if lat:
+            print("  [latency by endpoint]  n | 429 | >500ms | >1s | p95ms | p99ms")
+            for key, st in sorted(lat.items(), key=lambda kv: (-kv[1]["n"], kv[0])):
+                p95 = _percentile_nearest_rank(st["lat"], 0.95)
+                p99 = _percentile_nearest_rank(st["lat"], 0.99)
+                print("    %-42s %4d | %3d | %5d | %4d | %7s | %7s"
+                      % (key, st["n"], st["n429"], st["slow"], st["very_slow"],
+                         "-" if p95 is None else "%d" % p95,
+                         "-" if p99 is None else "%d" % p99))
         cache_hits = sum(1 for r in prows if r.get("cache_hit"))
         if cache_hits:
             print("  client-cache hits (request avoided, cost 0): %d" % cache_hits)

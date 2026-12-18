@@ -90,3 +90,58 @@ def test_an_unset_ledger_path_is_a_no_op_not_a_crash(tmp_path, monkeypatch):
     led.record("GET", "/markets", 200, _Resp({"X-RateLimit-Cost": "10.0"}))
     led.close()
     assert led.rows == 0
+
+
+def test_latency_is_recorded_or_absent_not_invented(tmp_path, monkeypatch):
+    """S-31: a slow 200 must be visible; an untimed row stays None, not 0."""
+    p = _ledger_path(tmp_path, monkeypatch)
+    led = kalshi_client._TokenLedger()
+    led.record("GET", "/markets", 200, _Resp({}), elapsed=0.842)
+    led.record("GET", "/markets", 200, _Resp({}))
+    led.record("GET", "/portfolio/balance", 200, None, cache_hit=True)
+    timed, untimed, hit = [json.loads(x) for x in p.read_text().splitlines()]
+    assert timed["latency_ms"] == 842.0, timed
+    assert untimed["latency_ms"] is None, untimed
+    assert hit["latency_ms"] == 0.0 and hit["cache_hit"] is True, hit
+
+
+class _Session:
+    """The narrow surface of requests.Session _request() touches."""
+
+    def __init__(self, resp):
+        self._resp = resp
+
+    def request(self, method, url, headers=None, **kwargs):
+        return self._resp
+
+
+class _JsonResp:
+    def __init__(self, status, headers=None, payload=None):
+        self.status_code = status
+        self.headers = headers or {}
+        self._payload = payload or {}
+
+    def json(self):
+        return self._payload
+
+
+def test_request_path_records_attempt_latency(tmp_path, monkeypatch):
+    """The ledger row for a served request carries the client-side attempt time."""
+    p = _ledger_path(tmp_path, monkeypatch)
+    monkeypatch.setattr(kalshi_client.config, "REQUEST_MIN_GAP_SECONDS", 0.0)
+    monkeypatch.setattr(kalshi_client.config, "REQUEST_TIMEOUT_SECONDS", 5)
+    client = kalshi_client.KalshiClient.__new__(kalshi_client.KalshiClient)
+    client.base_url = "https://example.invalid"
+    client._lock = kalshi_client.threading.Lock()
+    client.session = _Session(_JsonResp(200, {"X-RateLimit-Cost": "10.0"}, {"ok": True}))
+    client._backoff = kalshi_client.rate_limit.Backoff(base=0.7, cap=30.0, max_attempts=5)
+    client._verified = True
+    client._last_req = kalshi_client.time.time()
+    client._last_balance_req = kalshi_client.time.time()
+    client.request_count = 0
+    monkeypatch.setattr(client, "_ensure_verified", lambda: None)
+    monkeypatch.setattr(client, "_auth_header", lambda method, path: {})
+    assert client._request("GET", "/markets") == {"ok": True}
+    row = json.loads(p.read_text().splitlines()[0])
+    assert row["status"] == 200 and row["path"] == "/markets", row
+    assert isinstance(row["latency_ms"], float) and row["latency_ms"] >= 0.0, row

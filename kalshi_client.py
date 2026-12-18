@@ -79,11 +79,14 @@ class _TokenLedger:
     def _fh_dir() -> str:
         return os.path.dirname(_TOKEN_LEDGER_PATH) or "."
 
-    def record(self, method: str, path: str, status: int, resp, cache_hit: bool = False) -> None:
+    def record(self, method: str, path: str, status: int, resp, cache_hit: bool = False,
+               elapsed: float | None = None) -> None:
         """Append one row for one response. Never raises into the hot path."""
         if not _TOKEN_LEDGER_PATH:  # reviewed: ledger disabled is the default; no path, no work
             return
         try:
+            latency_ms = 0.0 if cache_hit else (
+                None if elapsed is None else round(float(elapsed) * 1000.0, 3))
             if cache_hit:  # reviewed: a cache hit is cost 0.0 and labelled, so a saved request is not read as a served one
                 # No HTTP happened: a cache saved this request.
                 row = {"ts": time.time(), "pid": os.getpid(),
@@ -91,7 +94,7 @@ class _TokenLedger:
                        "method": method.upper(), "path": path, "status": status,
                        "bucket": "read", "cost": 0.0, "cost_src": "cache_hit",
                        "limit": None, "remaining": None, "reset": None,
-                       "cache_hit": True}
+                       "cache_hit": True, "latency_ms": latency_ms}
                 with self._lock:
                     self._handle().write(json.dumps(row) + "\n")
                     self._handle().flush()
@@ -121,6 +124,7 @@ class _TokenLedger:
                 "limit": headers.get("X-RateLimit-Limit"),
                 "remaining": headers.get("X-RateLimit-Remaining"),
                 "reset": headers.get("X-RateLimit-Reset"),
+                "latency_ms": latency_ms,
             }
             with self._lock:
                 self._handle().write(json.dumps(row) + "\n")
@@ -380,7 +384,9 @@ class KalshiClient:
             headers = self._auth_header(method, full_path)
             self.request_count += 1
             try:
+                _attempt_started = time.monotonic()
                 resp = self.session.request(method, url, headers=headers, **kwargs)
+                attempt_elapsed = time.monotonic() - _attempt_started
             except requests.RequestException as e:
                 # B5: read-only GETs retry on connection errors; writes never
                 # auto-retry (a landed POST cannot be undone — the caller owns
@@ -401,7 +407,8 @@ class KalshiClient:
                         self._last_balance_req = time.time()
                     else:
                         self._last_req = time.time()
-                _token_ledger.record(method, path, resp.status_code, resp)
+                _token_ledger.record(method, path, resp.status_code, resp,
+                                     elapsed=attempt_elapsed)
                 return resp.json()
             elif resp.status_code == 429:
                 retry_after = None
@@ -416,7 +423,8 @@ class KalshiClient:
                 log.warning("429 %s %s — backing off %.1fs (attempt %d/5)", method, path, wait, _attempt + 1)
                 # The 429 response itself carries X-RateLimit-*: record it so a
                 # throttled request counts against the bucket it hit.
-                _token_ledger.record(method, path, resp.status_code, resp)
+                _token_ledger.record(method, path, resp.status_code, resp,
+                                     elapsed=attempt_elapsed)
                 continue
             elif resp.status_code == 404:
                 log.warning("404 %s %s — resource not found", method, path)
