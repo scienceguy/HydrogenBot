@@ -208,6 +208,26 @@ def test_evaluate_opportunity_silent_rejects_are_logged(temp_trader, caplog):
     assert "test-crypto-silent-reject" in caplog.text
 
 
+def test_evaluate_opportunity_counts_rejects_for_info_summary(temp_trader):
+    """Option A (operator override 2026-12-18): rejections must increment the
+    per-class counter that cycle() emits as BRACKET_REJECT_SUMMARY at INFO.
+    The counter is the production-visible path — the per-bracket DEBUG lines
+    never reach an INFO-level unit log (poly_us_trader basicConfig pins INFO).
+    """
+    # A market with no strike/spot dies at the unmodelled gate first, which is
+    # itself one of the counted silent paths (the census's dominant class).
+    market = {
+        "slug": "test-crypto-silent-reject",
+        "question": "Will BTC reach strike?",
+        "outcomePrices": "not-json",
+    }
+    assert temp_trader.evaluate_opportunity(market) is None
+    assert temp_trader._reject_counts.get("unmodelled_no_spot_strike") == 1
+    # second rejection of the same class accumulates
+    assert temp_trader.evaluate_opportunity(market) is None
+    assert temp_trader._reject_counts.get("unmodelled_no_spot_strike") == 2
+
+
 def test_evaluate_opportunity_supports_single_price_complement(temp_trader, monkeypatch):
     monkeypatch.setattr(config, "PM_ALLOW_UNMODELLED", True)
     market = {

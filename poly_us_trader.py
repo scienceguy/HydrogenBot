@@ -878,7 +878,11 @@ class PolyUSPaperTrader:
         # path skips the venue preview once validated. Cleared on reset.
         # These must exist before _load_state/reset_state, which save state.
         self._preview_validated: set = set()
-        # L6: memo of per-slug static facts (terms/strike/symbol/end date).
+        # Per-cycle rejection-class counts (Option A observability): _reject()
+        # increments; cycle() emits the INFO summary and clears. Not a gate input.
+        self._reject_counts = {}
+
+    # L6: memo of per-slug static facts (terms/strike/symbol/end date).
         self._static_cache: dict = {}
         # L6: bounded outbox for ledger/DB writes, drained by ONE writer
         # thread. The trading thread only enqueues; flush_ledger() joins.
@@ -996,6 +1000,12 @@ class PolyUSPaperTrader:
         self._pause_cache_lock = threading.Lock()
         self._pause_cache_thread: Optional[threading.Thread] = None
         self._pause_cache_stop = threading.Event()
+
+    def _reject(self, cls, slug):
+        """Log the per-bracket rejection at DEBUG and count it for the cycle's
+        BRACKET_REJECT_SUMMARY INFO line. Observability only - no gate change."""
+        self._reject_counts[cls] = self._reject_counts.get(cls, 0) + 1
+        log.debug("BRACKET_REJECT class=%s slug=%s", cls, slug)
 
     def _seed_live_from_venue(self) -> None:
         """Seed live sizing from venue state, or close entries on any gap."""
@@ -2763,7 +2773,7 @@ class PolyUSPaperTrader:
         # score (crypto with strike + spot), unless PM_ALLOW_UNMODELLED=true (R6).
         modelable = bool(strike_val and spot and spot > 0)
         if not modelable and not getattr(config, "PM_ALLOW_UNMODELLED", False):
-            log.debug("BRACKET_REJECT class=unmodelled_no_spot_strike slug=%s", slug)  # reviewed: observability only - DEBUG per-bracket rejection line, no gate change
+            self._reject("unmodelled_no_spot_strike", slug)  # reviewed: observability only - log + count for the cycle summary, no gate change
             return None
 
         long_p = None
@@ -2792,14 +2802,14 @@ class PolyUSPaperTrader:
         if long_p is None or short_p is None:
             outcome_raw = market.get("outcomePrices")
             if not outcome_raw:
-                log.debug("BRACKET_REJECT class=no_outcome_prices slug=%s", slug)  # reviewed: observability only - DEBUG per-bracket rejection line, no gate change
+                self._reject("no_outcome_prices", slug)  # reviewed: observability only - log + count for the cycle summary, no gate change
                 return None
             prices = []
             if isinstance(outcome_raw, str):
                 try:
                     prices = json.loads(outcome_raw)
                 except Exception:
-                    log.debug("BRACKET_REJECT class=parse_error_outcome_prices slug=%s", slug)  # reviewed: observability only - DEBUG per-bracket rejection line, no gate change
+                    self._reject("parse_error_outcome_prices", slug)  # reviewed: observability only - log + count for the cycle summary, no gate change
                     return None
             elif isinstance(outcome_raw, list):
                 prices = outcome_raw
@@ -2816,7 +2826,7 @@ class PolyUSPaperTrader:
                     long_p = float(prices[0])
                     short_p = float(prices[1])
                 except (ValueError, TypeError):
-                    log.debug("BRACKET_REJECT class=bad_price_value slug=%s", slug)  # reviewed: observability only - DEBUG per-bracket rejection line, no gate change
+                    self._reject("bad_price_value", slug)  # reviewed: observability only - log + count for the cycle summary, no gate change
                     return None
             else:
                 return None
@@ -2831,7 +2841,7 @@ class PolyUSPaperTrader:
             candidates.append(("no", short_p))
 
         if not candidates:
-            log.debug("BRACKET_REJECT class=no_candidates slug=%s", slug)  # reviewed: observability only - DEBUG per-bracket rejection line, no gate change
+            self._reject("no_candidates", slug)  # reviewed: observability only - log + count for the cycle summary, no gate change
             return None
 
         side, price = candidates[0]
@@ -2839,7 +2849,7 @@ class PolyUSPaperTrader:
         # Same strike-cushion gates as the cross-venue branch (R6).
         if not self._passes_entry_gates(slug, side, terms, strike_val, spot, hours_left,
                                         sigma=(cv_edge or {}).get("vol")):
-            log.debug("BRACKET_REJECT class=entry_gates slug=%s side=%s", slug, side)  # reviewed: observability only - DEBUG per-bracket rejection line, no gate change
+            self._reject("entry_gates", slug)  # reviewed: observability only - log + count for the cycle summary, no gate change
             return None
 
         # ML fair-value confirmatory gate (opt-in via ML_MODEL_PATH).
@@ -4061,6 +4071,14 @@ class PolyUSPaperTrader:
             opp = self.evaluate_opportunity(m)
             if opp:
                 opportunities.append(opp)
+
+        # Option A observability (operator override 2026-12-18): per-class
+        # INFO summary of this cycle's silent rejections — the census-visible
+        # version of the DEBUG per-bracket lines. Summary only; the per-bracket
+        # detail stays at DEBUG. No gate, sizing or risk change.
+        for _cls, _n in sorted(self._reject_counts.items()):
+            log.info("BRACKET_REJECT_SUMMARY class=%s n=%d", _cls, _n)
+        self._reject_counts.clear()  # reviewed: summary emitted once per cycle; counter is observability-only
 
         # S-42: publish the MEASURED polled set beside the funnel that produced
         # it, so the identity can be checked instead of reconstructed. Every
