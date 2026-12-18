@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 
 from tools.v11_markouts import (
+    build_book_index,
     compute_markout,
     compute_mid_cents,
     compute_mid_prob,
@@ -292,3 +293,52 @@ if __name__ == "__main__":
     import pytest
 
     sys.exit(pytest.main(["-v", "--tb=short", __file__]))
+
+def test_build_book_index_agrees_with_linear_scan():
+    """Guards against: the bisect path selecting a different record than the
+    linear scan (same selection rule, different lookup)."""
+    recs = [
+        {"ts": 1000, "ticker": "T", "yes_bid": 49, "yes_ask": 51},
+        {"ts": 1005, "ticker": "T", "yes_bid": 49, "yes_ask": 52},
+        {"ts": 3000, "ticker": "T", "yes_bid": 50, "yes_ask": 53},
+        {"ts": 5000, "ticker": "T", "yes_bid": 51, "yes_ask": 54},
+    ]
+    index = build_book_index(recs)
+    for target in (1000, 1002, 1004, 1006, 2999, 3001, 4999, 5001, 9000):
+        for tol in (0, 2, 2000, 5000):
+            a, a_found = find_near_book(recs, target, tolerance_ms=tol)
+            b, b_found = find_near_book([], target, tolerance_ms=tol,
+                                        book_index=index)
+            assert a_found == b_found, (target, tol)
+            assert (a or {}).get("ts") == (b or {}).get("ts"), (target, tol)
+
+
+def test_compute_markout_indexed_matches_linear():
+    """Guards against: the indexed path changing a computed markout value."""
+    books = [
+        {"ts": 1000, "ticker": "T", "yes_bid": 49, "yes_ask": 51},
+        {"ts": 3000, "ticker": "T", "yes_bid": 55, "yes_ask": 57},
+        {"ts": 4000, "ticker": "T", "yes_bid": 52, "yes_ask": 58},
+    ]
+    trade = {"ticker": "T", "ts": 1000, "mid_fill": 0.50, "side": "yes",
+             "orderbook_ts": 1000}
+    index = build_book_index(books)
+    lin = compute_markout(books, trade, 3000)
+    idx = compute_markout(books, trade, 3000, book_index=index)
+    assert lin["computable"] is True
+    assert idx == lin
+
+
+def test_aggregate_markouts_groups_by_cli_label():
+    """Guards against: results stored under the int horizon instead of the
+    "+Ns" label aggregate_markouts groups by (that mismatch zeroed every
+    horizon on real data)."""
+    results = []
+    for label, adv in (("+1s", 0.5), ("+3s", -0.25), ("+10s", 0.0)):
+        results.append({"horizon": label, "computable": True, "adverse_cents": adv})
+        results.append({"horizon": label, "computable": False,
+                        "reason": "unmeasurable: mid_fill absent"})
+    agg = aggregate_markouts(results)
+    for label in ("+1s", "+3s", "+10s"):
+        assert agg["per_horizon"][label]["computable"] == 1
+        assert agg["per_horizon"][label]["total"] == 2

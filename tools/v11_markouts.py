@@ -16,6 +16,7 @@ the caller-provided directory, read-only.
 from __future__ import annotations
 
 import argparse
+import bisect
 import json
 import sys
 from collections import Counter
@@ -53,33 +54,59 @@ def compute_mid_prob(book_rec: dict) -> Optional[float]:
     return None
 
 
+def build_book_index(book_records: List[dict]) -> dict:
+    """Sort book records by ts once so lookups can bisect.
+
+    A linear scan per trade is O(trades * books): on the real recorder tape
+    (600k book rows) that is hours. Returns {"ts": [...], "recs": [...]}.
+    """
+    ordered = sorted(book_records, key=lambda r: r.get("ts", 0))
+    return {"ts": [r.get("ts", 0) for r in ordered], "recs": ordered}
+
+
 def find_near_book(
     book_records: List[dict],
     target_ts: int,
     tolerance_ms: int = BOOK_TOLERANCE_MS,
+    book_index: Optional[dict] = None,
 ) -> Tuple[Optional[dict], bool]:
     """Find the book record nearest to *target_ts* within *tolerance_ms*.
 
-    Returns ``(record, found)``.  If multiple records are equally near,
-    the one at-or-after *target_ts* is preferred ( tie-breaking rule ).
-
-    If no record falls within *tolerance_ms*, ``found`` is ``False`` and
-    ``record`` is ``None``.
+    Returns ``(record, found)``. If multiple records are equally near, the
+    one at-or-after *target_ts* is preferred. If no record falls within
+    *tolerance_ms*, ``found`` is False and ``record`` is None. Pass
+    ``book_index`` (build_book_index) for a bisected lookup; without it the
+    same selection runs as a linear scan.
     """
     best: Optional[dict] = None
     best_diff = float("inf")
     best_after = False  # prefer record at-or-after target
 
-    for rec in book_records:
-        rec_ts = rec.get("ts", 0)
+    if book_index is not None:
+        ts_list: List[int] = book_index["ts"]
+        recs: List[dict] = book_index["recs"]
+        candidates: List[Tuple[dict, int]] = [
+            (recs[i], ts_list[i]) for i in range(
+                bisect.bisect_left(ts_list, target_ts - tolerance_ms),
+                bisect.bisect_right(ts_list, target_ts + tolerance_ms),
+            )
+        ]
+    else:
+        candidates = [
+            (rec, rec.get("ts", 0)) for rec in book_records
+            if abs(rec.get("ts", 0) - target_ts) <= tolerance_ms
+        ]
+
+    for rec, rec_ts in candidates:
         diff = abs(rec_ts - target_ts)
-        if diff > tolerance_ms:
-            continue
-        # Prefer exact match, then at-or-after, then smallest diff
+        # Prefer exact match, then at-or-after, then smallest diff. The
+        # parenthesising matters: without it the second clause alone can
+        # replace a better record.
         is_after = rec_ts >= target_ts
-        if diff < best_diff or (
-            diff == best_diff and (is_after and not best_after) or (not is_after and best_after)
-        ):
+        better = diff < best_diff or (
+            diff == best_diff and is_after and not best_after
+        )
+        if better:
             best = rec
             best_diff = diff
             best_after = is_after
@@ -114,6 +141,8 @@ def compute_markout(
     book_records: List[dict],
     trade: dict,
     horizon_ms: int,
+    tolerance_ms: int = BOOK_TOLERANCE_MS,
+    book_index: Optional[dict] = None,
 ) -> dict:
     """Compute the markout for one trade at one horizon.
 
@@ -156,7 +185,9 @@ def compute_markout(
         }
 
     target_ts = fill_ts + horizon_ms
-    book_rec, found = find_near_book(book_records, target_ts)
+    book_rec, found = find_near_book(
+        book_records, target_ts, tolerance_ms, book_index
+    )
 
     if not found:
         return {
@@ -393,6 +424,7 @@ def _main_cli() -> int:
 
     # Process each trade against all horizons
     all_results: List[dict] = []
+    book_index_cache: dict = {}
 
     for trade in all_trades:
         # Determine which series this trade belongs to
@@ -407,10 +439,21 @@ def _main_cli() -> int:
                 book_recs = recs
                 break
 
-        # Compute markout for each horizon
+        # Compute markout for each horizon through the series index so the
+        # lookup is a bisect rather than a scan of every book record.
+        index = book_index_cache.get(id(book_recs))
+        if index is None:
+            index = build_book_index(book_recs)
+            book_index_cache[id(book_recs)] = index
         for horizon_ms in HORIZONS_MS:
-            result = compute_markout(book_recs, trade, horizon_ms)
-            result["horizon"] = horizon_ms
+            result = compute_markout(
+                book_recs, trade, horizon_ms,
+                tolerance_ms=args.tolerance_ms, book_index=index,
+            )
+            # aggregate_markouts groups by the "+Ns" LABEL, so the label is
+            # what must be stored - storing the int made every row fall out
+            # of every horizon bucket (measured: totals all 0 on real data).
+            result["horizon"] = "+%ds" % (horizon_ms // 1000)
             all_results.append(result)
 
     # Aggregate
