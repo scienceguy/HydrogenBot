@@ -2309,21 +2309,47 @@ class LocalDB:
     # H8: latency measurement
     def record_latency(self, stage: str, duration_ms: float,
                        event_id: str = "", venue: str = "", mode: str = "") -> bool:
-        """Record a latency measurement for a pipeline stage."""
+        """Record a latency measurement for a pipeline stage.
+
+        On transient lock contention the INSERT is retried a bounded number
+        of times (up to 3 attempts, 0.5s apart) before giving up: lane
+        gamma's measured root cause of the h8h9 flaky test is a silently
+        swallowed INSERT error (an OperationalError under lock contention)
+        that drops the latency row entirely. The swallow-with-log semantics
+        are preserved for anything that still fails after the retries - no
+        re-raise, no behavior change to what is written, same code path in
+        dry and live.
+        """
         conn = self._get_conn()
+        attempts = 3
         with self._lock:
-            try:
-                conn.execute(
-                    "INSERT INTO latency_measurements "
-                    "(stage, duration_ms, event_id, venue, mode) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (stage, duration_ms, event_id, venue, mode))
-                conn.commit()
-                self.maybe_prune()
-                return True
-            except Exception as e:
-                log.warning("record_latency(%s) error: %s", stage, e)
-                return False
+            for attempt in range(attempts):
+                try:
+                    conn.execute(
+                        "INSERT INTO latency_measurements "
+                        "(stage, duration_ms, event_id, venue, mode) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        (stage, duration_ms, event_id, venue, mode))
+                    conn.commit()
+                    self.maybe_prune()
+                    return True
+                except sqlite3.OperationalError as e:
+                    # reviewed: retry ONLY transient lock/busy errors; a
+                    # persistent failure after N attempts still swallows with
+                    # a log, never re-raises into the caller
+                    transient = ("locked" in str(e).lower()
+                                 or "busy" in str(e).lower())
+                    if not transient or attempt == attempts - 1:
+                        log.warning("record_latency(%s) error: %s", stage, e)
+                        return False
+                    log.warning(
+                        "record_latency(%s) transient lock, retry %d/%d: %s",
+                        stage, attempt + 1, attempts, e)
+                    time.sleep(0.5)
+                except Exception as e:
+                    log.warning("record_latency(%s) error: %s", stage, e)
+                    return False
+        return False
 
     # J8: alert history for scheduled jobs de-duplication
     def record_alert_sent(self, job_name: str, alert_key: str,
