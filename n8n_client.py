@@ -67,7 +67,7 @@ MAX_OUTBOX_ATTEMPTS = config.N8N_OUTBOX_MAX_ATTEMPTS
 # Per-lane per-attempt timeouts (connect, read) in seconds. Always bounded.
 CRITICAL_WEBHOOK_TIMEOUT = (1.0, 10.0)
 NORMAL_WEBHOOK_TIMEOUT = (1.0, 8.0)
-TELEMETRY_WEBHOOK_TIMEOUT = (1.0, 3.0)
+TELEMETRY_WEBHOOK_TIMEOUT = (1.0, 9.0)  # R328: 3.0->9.0, n8n event-loop stalls 5-19s (delta sweep evt_20261218T021551)
 _LANE_TIMEOUTS = {"critical": CRITICAL_WEBHOOK_TIMEOUT,
                   "normal": NORMAL_WEBHOOK_TIMEOUT,
                   "telemetry": TELEMETRY_WEBHOOK_TIMEOUT}
