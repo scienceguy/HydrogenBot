@@ -3959,3 +3959,43 @@ and diff sha, avoiding the earlier nested-quote failure.
 STATE: instrumentation HEAD b28c310 published; S-31 queue update a9db791 on
 top; remote/local equality verified. DRY-RUN only; no pricing, gate, sizing or
 live path changed.
+## 258. Polymarket slow-200 lane dispatched; S-31 instrumentation split recorded (2026-12-18)
+
+SEARCHES THIS TURN (four, task-relevant, no provider failover needed):
+1. Third-party instrumentation practice: instrument at the library's own
+   boundary/dispatch seam, not by sprinkling timers through public wrappers.
+   Applied to Polymarket: the SDK centralizes through
+   polymarket_us.PolymarketUS._request, so a subclass seam covers every
+   resource call without changing endpoint call sites.
+2. Throttle-vs-rate-limit distinction: 429 is a hard rejection; throttling is
+   rising latency on otherwise successful responses. Client-side detection
+   therefore belongs where latency and status are observed together, not from
+   a 429 count alone.
+3. Append-only JSONL recorder practice: one bounded row per event, fail-open
+   into the caller, never secrets/query/body values, and a missing row means
+   missing evidence rather than a zero measurement.
+4. Nearest-rank percentile: use ceil(q*n), clamped to [1,n], with an empty
+   sample returning no percentile. Interpolation is a different definition and
+   can report a value no request experienced.
+
+WORK DISPATCHED: one beta implementation lane for the Polymarket half of
+S-31 - a latency ledger through the SDK's _request seam, gated by
+POLYMARKET_LATENCY_LEDGER_PATH, plus a report of n/errors/429/>500ms/>1s and
+nearest-rank p95/p99. Its constraints are instrumentation-only: no pricing,
+gate, sizing, order, credential, retry, timeout, or dry/live parity change.
+The lane was told not to commit, push, touch the checklist or ledger, or stage
+other lanes.
+
+WHAT IS NOT CLAIMED: no Polymarket latency table exists yet, and no live
+result is inferred. The Kalshi half remains instrumentation-landed with its
+one-day report still open pending the install-gated ledger-path env. The
+operator-gated deployment and the Pyth credential remain the named blockers.
+
+ROUTINE (b): this dispatch fragment carried no new trading-path failure. The
+two session tool hazards already applied remain recorded in ledgers 256/257:
+the invalid refresh-header flag invocation (corrected by using the focused
+tests rather than guessing required arguments) and the nested-quote approval
+delay (corrected by computing SHA variables outside the quoted argument).
+
+STATE: published HEAD a669348 before this entry. DRY-RUN only; no pricing,
+gate, sizing, or live path touched by this record.
