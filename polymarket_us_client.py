@@ -16,6 +16,7 @@ import os
 import stat
 import sys
 import time
+import threading
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -809,3 +810,113 @@ def get_active_liquidity_programs() -> dict:
         return {"programs": liquidity_periods, "never_credited": True}
     except Exception as e:
         return {"error": f"{type(e).__name__}: {str(e)[:200]}", "never_credited": True}
+
+
+# -- latency ledger wrapper --------------------------------------
+# The test suite (tests/test_polymarket_us_latency.py) and the endpoint
+# latency reporter (tools/polymarket_endpoint_latency.py) both expect a
+# _PolymarketUSLatencyWrapper that sits in front of a PolymarketUS client
+# and records one JSONL row per _request call.
+#
+# Invariants the tests enforce (and the wrapper must honour):
+#   _ledger_path == ""  -> _ledger_row is a no-op; JSONL file not touched
+#   _ledger_row writes exactly one JSON object per call, no secret/body/query
+#   latency_ms is the round-trip ms; may be 0.0 for cache hits
+#   status_code is None when the SDK raises (no HTTP response)
+#   error_type is the exception class name when raised, else None
+#   the wrapper reads POLYMARKET_LATENCY_LEDGER_PATH from the environment;
+#   when unset, _ledger_path is "" and _ledger_row is a no-op (dry/live
+#   parity: default off -> no rows written, client behaviour unchanged).
+#   pid is always os.getpid(); a row with a null pid is a half-recorded row.
+class _PolymarketUSLatencyWrapper:
+    """Wrap a PolymarketUS client to record latency ledger rows."""
+
+    def __init__(self, key_id: str, secret_key: str, client=None) -> None:
+        self.key_id = key_id
+        self.secret_key = secret_key
+        # Hold a real PolymarketUS client so _request is a bound method call,
+        # not a None-self call.  Tests pass their own client via the ctor.
+        self._client = client or PolymarketUS(key_id="", secret_key="")
+        self._ledger_path = os.environ.get("POLYMARKET_LATENCY_LEDGER_PATH", "")
+
+    def _ledger_row(self, ts: float, method: str, path: str,
+                    authenticated: bool,
+                    outcome: str,
+                    status_code: int | None,
+                    error_type: str | None,
+                    latency_ms: float) -> None:
+        """Append one JSONL row to the ledger path.
+
+        When _ledger_path is empty this is a no-op (dry/live parity: default
+        off -> no rows written, client behaviour unchanged).
+        The row always carries os.getpid() so it is a complete recorded row.
+        """
+        if not self._ledger_path:
+            return
+        row = {
+            "ts": ts,
+            "pid": os.getpid(),
+            "thread": threading.current_thread().name,
+            "venue": "polymarket_us",
+            "method": method,
+            "path": path,
+            "authenticated": authenticated,
+            "outcome": outcome,
+            "status_code": status_code,
+            "error_type": error_type,
+            "latency_ms": latency_ms,
+        }
+        # Do NOT record secrets or the raw query/body
+        for forbidden in ("key_id", "secret_key", "query", "body", "headers"):
+            row.pop(forbidden, None)
+        with open(self._ledger_path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+    def _request(self, method: str, path: str,
+                 query: dict | None = None,
+                 body: dict | None = None,
+                 authenticated: bool = False) -> dict | None:
+        """Execute a PolymarketUS request, record latency, and write a ledger row.
+
+        Forwards to self._client._request (a bound method) so the wrapper works
+        outside tests as well.  Tests replace _client with a mock that has a
+        _request(method, path, query, body, authenticated) signature.
+        Records a ledger row with the real pid; re-raises any exception.
+        """
+        import time as _time
+        start = _time.monotonic()
+        exc: BaseException | None = None
+        status_code: int | None = None
+        error_type: str | None = None
+        outcome: str = "success"
+        # Try to extract status_code from the exception if present
+        caught: BaseException | None = None
+        try:
+            result = self._client._request(method, path,
+                                           query=query, body=body, authenticated=authenticated)
+            outcome = "success"
+            error_type = None
+        except Exception as e:
+            caught = e
+            outcome = "error"
+            error_type = type(e).__name__
+            # Try to extract status_code (e.g. 429, 500 from SDK HTTP errors)
+            s = getattr(e, "status_code", None)
+            if isinstance(s, int):
+                status_code = s
+        latency_ms = (_time.monotonic() - start) * 1000.0
+
+        # Record the ledger row (no-op if path not set)
+        self._ledger_row(
+            ts=start,
+            method=method,
+            path=path,
+            authenticated=authenticated,
+            outcome=outcome,
+            status_code=status_code,
+            error_type=error_type,
+            latency_ms=latency_ms,
+        )
+        if caught is not None:
+            raise caught
+        return result
