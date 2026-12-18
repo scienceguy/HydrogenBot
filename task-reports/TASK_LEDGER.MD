@@ -3999,3 +3999,60 @@ delay (corrected by computing SHA variables outside the quoted argument).
 
 STATE: published HEAD a669348 before this entry. DRY-RUN only; no pricing,
 gate, sizing, or live path touched by this record.
+## 259. v11 baseline landed and splits early exits from settlement wins (2026-12-18)
+
+PUBLISHED HEAD cfe5db1 after 724b3de (ledger 259 record on top).
+
+V11 BASELINE TOOL: tools/v11_loss_attribution.py + docs/v11_loss_attribution.md.
+It reads the dry-run DBs read-only and separates:
+- 118 settled buy-to-settlement rows: $5.1772, 103W/15L, profit factor 1.555.
+- 23 early-exit rows: $-7.2200.
+- Kalshi 141-row baseline total: $-2.0428.
+- 1 recovered Poly US fill: $0.02, reported separately, not merged into the 141.
+
+KEY PARSER CORRECTIONS: Kalshi tickers are year-first (`26DEC051900` =
+2026-12-05 19:00 ET), and Poly US slugs carry venue/asset/timeframe plus a
+`YYYY-MM-DD-HHMMz` close suffix. The baseline now parses both correctly.
+
+CALIBRATION STATUS: only 69 of 118 settled rows have an adjacent LLM signal.
+On that SELECTED subset mean P_model is 0.5799, observed win rate is 0.8116,
+and derived clipped lambda is 1.0. This is diagnostic only: early exits are
+excluded and the subset is post-gate selected, so it is not a v11 default.
+
+MEASURED GAP: 1s/3s/10s post-fill mid markouts are UNMEASURED because BBO or
+orderbook snapshot rows are absent for the historical window. Terminal
+settlement markouts exist (118 rows) but do not measure adverse selection.
+
+SEARCHES THIS TURN (4): probability-calibration/shrinkage evidence across
+Kalshi and Polymarket; maker queue position, fill toxicity, and cancel-on-
+move practice; tiered daily-loss/drawdown circuit breakers and loss-streak
+cooldowns; walk-forward validation requiring frozen params on chained OOS
+windows. No repo change was made from the searches themselves.
+
+ERRORS FIXED THIS TURN:
+1. The first baseline run failed on division by zero when a bucket had no
+   model rows. Fixed to emit a dash rather than invent a mean.
+2. The second run had an indentation/syntax break in the markout JSONL loop.
+   Fixed before proceeding; no avoid of masking status.
+3. The date parser initially produced 2005 because it read the Kalshi year
+   field as two digits after century. Corrected to year-first for 2026.
+4. The first report misstated `-2.0228` total by including the recovered Poly
+   fill. Fixed to report the Kalshi ledger baseline and the Poly fill
+   separately.
+
+VALIDATION: .venv/bin/python -m pytest tests/test_v11_loss_attribution.py -q
+-> 5 passed in 5.61s. verify_source.py, verify_compiles.py,
+verify_undefined.py, verify_operators.py and preflight_commit.py all clean
+on the staged diff. Git-auth approval bind sha256
+9cda808a8e9b575a9655346b063b4643b96b2795bfeeb0e80d1c09e92c85f1ab.
+
+ROUTINE (c/d): MemPalace logstream coordination and opencode-mesh group chat
+swept; no pending replies to the Orchestrator.
+
+STRATEGY DISPATCH: four dry-run-only lanes are running for separate guard
+modules (calibration, execution, risk, readiness-gap audit). No lane was
+merged and no trading behavior changed.
+
+STATE: published HEAD cfe5db1. The next unblocked phase is v11 guard
+implementation after those lane reports are reviewed. Operator blockers for
+live-only actions remain unchanged. DRY-RUN only.
