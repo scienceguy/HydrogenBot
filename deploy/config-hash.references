@@ -155,7 +155,16 @@ poly-us-dry   614e6f1ff01be7cc    pid:hydrogenbot-poly-us-dry.service
 # nothing hash-relevant over the repo .env). Recomputation verified STABLE 5x
 # (scripts/ops_env_hash_repro.py --check) at 41dd081bcb95cd82. Cause: a host
 # environment change after the G10 pin, not a repo/config change.
-bridge        f4d935e5c0a28edf    env:.env
+# RE-PINNED 2026-12-18 (Orchestrator, executed UTC 11:2xZ): the bridge pin is
+# 64acf861368cb88c, recomputed with the repo's own tool in the CANONICAL host
+# environment (PATH from /etc/environment, HOME=/home/ubuntu, LANG=C.UTF-8) and
+# verified STABLE 5x (scripts/ops_env_hash_repro.py --from-env .env, dry_run=true).
+# The intervening value 02795fec5a163a90 (lane gamma) was recomputed inside a
+# subagent session whose PATH differed from the host's (the checker merges the
+# CALLER's PATH/HOME/LANG with the .env rows), so it reproduced only in that
+# session. Lesson recorded in the ledger: this pin is environment-sensitive, so
+# it is recomputed from the host environment only, never from a lane session.
+bridge        64acf861368cb88c    env:.env
 
 # The same pin measured against the live bridge unit's environment, which adds
 # nothing hash-relevant over the repo .env.

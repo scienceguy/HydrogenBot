@@ -191,6 +191,10 @@ PM_EDGE_MARGIN_CENTS = _env_float("PM_EDGE_MARGIN_CENTS", 0.5)
 # Fallback (non-cross-venue) entries need a model to score the market. Set
 # PM_ALLOW_UNMODELLED=true to also trade markets with no strike/spot (R6).
 PM_ALLOW_UNMODELLED = _env_bool("PM_ALLOW_UNMODELLED", False)
+# Interior two-boundary Range bucket pricer (momentum lane np1/np2). Default
+# off; the trader additionally refuses it in live_mode until the range A/B
+# has been run and reviewed.
+RANGE_PRICER_ENABLED = _env_bool("RANGE_PRICER_ENABLED", False)
 
 # Paper fill model (A3): "taker" (default) fills at the best ask + slippage
 # with the taker fee, matching today's behaviour. "maker" fills only when a
@@ -350,16 +354,13 @@ TARGET_SERIES_DEFAULT = [
         "KXUSDMYR15M", "KXUSDPHP15M", "KXUSDPLN15M", "KXUSDSGD15M", "KXUSDTHB15M",
         "KXUSDTRY15M", "KXUSDTWD15M", "KXUSDZAR15M", "KXINX15M", "KXNDQ15M",
         "KXDJIA15M", "KX5YRRATE15M", "KXKPOWMID15M",
+        "KX10YRRATE15M", "KX2YRRATE15M", "KX30YRRATE15M",
+        "KXAUDUSD15M", "KXBRENT15M", "KXCOPPER15M", "KXCRYPTOLEAD15M",
+        "KXEURUSD15M", "KXGBPUSD15M", "KXUSDCAD15M", "KXUSDJPY15M",
+        "KXUSDMXN15M", "KXNATGAS15M", "KXSILVER15M",
+        "KXWTI15M",
 ]
 
-    # ── PRUNE-PROPOSAL (momentum lane 2026-12-17, Tier-1 PENDING) ────────
-    # Removed by measurement on the 5.5h post-restart tape (census #3 /
-    # docs/EARLY_ZONE_REMEASURE_POST_RESTART.md): each series produced >=2
-    # spot/strike rejects AFTER the entry window and zero Bracket evals, so
-    # the spot gate can never clear for it. Measured removable attributable
-    # flow: 607/999 lines (60.8%), Early 174/252 (69%), spot/strike 85/88 (97%).
-    # To restore a series: re-add it above and supply its spot feed.
-    #   KXCRYPTOLEAD15M (categorical spot undefined), KXWTI15M (commodity, no feed), KXBRENT15M (commodity, no feed), KXNATGAS15M (commodity, no feed), KXCOPPER15M (commodity, no feed), KXSILVER15M (commodity, no feed), KXEURUSD15M (FX, no feed), KXGBPUSD15M (FX, no feed), KXAUDUSD15M (FX, no feed), KXUSDCAD15M (FX, no feed), KXUSDJPY15M (FX, no feed), KXUSDMXN15M (FX, no feed), KX10YRRATE15M (rates, no feed), KX2YRRATE15M (rates, no feed), KX30YRRATE15M (rates, no feed)
 
 TARGET_SERIES_MAJOR = ["KXBTC15M", "KXETH15M", "KXSOL15M"]
 BOOTSTRAP_MAJOR_ONLY = _env_bool("BOOTSTRAP_MAJOR_ONLY", True)
