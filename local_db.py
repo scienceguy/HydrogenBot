@@ -1124,6 +1124,52 @@ class LocalDB:
                     log.warning("insert_outbox_event(%s) error: %s", event_type, e)
                 return None
 
+    def insert_gate_log(self, rec: dict) -> bool:
+        """Insert one row into the gate_log table.
+
+        Called from gates.py:_write_log() when a gate-decision sink is registered.
+        When no sink is registered the caller (gates.py) still writes the JSONL
+        record only — this method is a no-op via the sink-default-off path.
+
+        The record dict should contain at least: ticker, side, decision.
+        Optional keys: reasons_json (list), metrics_json (dict), ts (epoch iso).
+
+        Returns True when the row was newly inserted, False when the DB write
+        failed (the JSONL record in gates.log is unaffected — it is written
+        before this call and its failure is already handled separately).
+        """
+        # Whitelist: only known gate_log columns to prevent schema drift / NULL injection
+        _GATE_LOG_COLUMNS = {
+            "ts", "ticker", "side", "decision", "reasons_json", "metrics_json"
+        }
+        data = {k: v for k, v in rec.items() if k in _GATE_LOG_COLUMNS}
+        # The *_json columns hold serialized JSON: a list/dict value would
+        # bind raw to sqlite and raise, so encode it here (a str passes
+        # through unchanged because warnings/errors already JSON-encoded).
+        for key in ("reasons_json", "metrics_json"):
+            value = data.get(key)
+            if value is not None and not isinstance(value, str):
+                data[key] = json.dumps(value, default=str)
+        if not data.get("ticker") or not data.get("side") or not data.get("decision"):
+            log.warning(
+                "insert_gate_log: missing required fields ticker/side/decision"
+            )
+            return False
+
+        conn = self._get_conn()
+        with self._lock:
+            try:
+                columns = list(data.keys())
+                placeholders = ", ".join(["?" for _ in columns])
+                values = [data.get(c) for c in columns]
+                sql = f"INSERT INTO gate_log ({', '.join(columns)}) VALUES ({placeholders})"
+                conn.execute(sql, values)
+                conn.commit()
+                return True
+            except Exception as e:
+                log.warning("insert_gate_log error for %s: %s", rec.get("ticker", "?"), e)
+                return False
+
     def get_pending_outbox_events(self, limit: int = 100,
                                   lane: Optional[str] = None) -> List[Dict[str, Any]]:
         """Return pending outbox events whose next_attempt_at <= now, ordered by

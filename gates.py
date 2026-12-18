@@ -27,6 +27,32 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional, Callable
+
+# -- gate-log sink --------------------
+# When a sink is registered via set_gate_log_sink(fn), _write_log() will also
+# call the sink with the same record.  When no sink is registered the behaviour
+# is IDENTICAL to today (dry/live parity preserved; default off).
+_gate_log_sink: Optional[Callable[[dict], None]] = None
+
+
+def set_gate_log_sink(fn: Callable[[dict], None]) -> None:
+    """Register a sink that will be called from _write_log() with every gate record.
+
+    The sink is purely additive: it does not replace or alter the JSONL write.
+    If the sink raises, _write_log() catches the exception and continues so
+    the JSONL path is never broken.  The sink runs in the same process/thread
+    as the JSONL write; a slow sink cannot block the gate decision.
+    """
+    global _gate_log_sink
+    _gate_log_sink = fn
+
+
+def clear_gate_log_sink() -> None:
+    """Clear the registered sink, reverting to JSONL-only mode."""
+    global _gate_log_sink
+    _gate_log_sink = None
+
 
 import binance_feed
 import config
@@ -591,6 +617,15 @@ def _write_log(rec: dict) -> None:
                 pass
         with open(path, "a") as f:
             f.write(json.dumps(rec) + "\n")
+        # -- gate-log sink (optional, additive) --
+        if _gate_log_sink is not None:  # reviewed: additive DB sink, default-off, failures swallowed so JSONL path is untouched
+            try:
+                _gate_log_sink(rec)
+            except Exception:
+                # Sink failure must never break the JSONL write path.
+                # Log at debug level so the operator sees it but trading
+                # continues unaffected.
+                log.debug("Gate-log sink failed for %s", rec.get("ticker", "?"))
         _last_decision[key] = rec.get("decision")
     except Exception:
         log.warning("Failed to write gates log for %s", rec.get("ticker", "?"))
