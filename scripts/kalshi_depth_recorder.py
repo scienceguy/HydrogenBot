@@ -468,7 +468,11 @@ class Recorder:
         if self._write(series, "book", rec):
             self.books_logged += 1
         if yb is not None and ya is not None:
-            self.last_top[ticker] = (recv_ms, (yb + ya) / 2.0)
+            # PROBABILITY units: the markout tool's contract is probability
+            # (mid_fill/100 == book-derived mid). Storing cents here measured
+            # a 2834-cent mean adverse move on the first real sample - that
+            # number was the unit mismatch itself, not a markout.
+            self.last_top[ticker] = (recv_ms, (yb + ya) / 200.0)
 
     def apply_snapshot(self, msg):
         t = msg["market_ticker"]

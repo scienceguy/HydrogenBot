@@ -54,7 +54,7 @@ def test_trade_carries_mid_and_orderbook_ts_from_fresh_book(tmp_path, monkeypatc
     trade = _rows(tmp_path, "trade")[-1]
     assert trade["orderbook_ts"] == 1764840002000
     # best yes bid 60c; no bids 41c/39c map to asks 59c/61c, best ask 59c
-    assert trade["mid_fill"] == 59.5
+    assert trade["mid_fill"] == 0.595
 
 
 def test_trade_without_any_book_row_omits_markout_keys(tmp_path, monkeypatch):
@@ -83,7 +83,7 @@ def test_trade_boundary_age_attaches_markout_keys(tmp_path, monkeypatch):
     rec.log_trade(dict(TRADE), 1764840002000 + MOD.MARKOUT_BOOK_MAX_AGE_MS)
     trade = _rows(tmp_path, "trade")[-1]
     assert trade["orderbook_ts"] == 1764840002000
-    assert trade["mid_fill"] == 59.5
+    assert trade["mid_fill"] == 0.595
 
 
 def test_existing_trade_fields_unchanged(tmp_path, monkeypatch):
