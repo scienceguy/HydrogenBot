@@ -342,27 +342,25 @@ POLY_VENUE_RECON_TOLERANCE_DOLLARS = _env_float("POLY_VENUE_RECON_TOLERANCE_DOLL
 # MARKET TARGETING (from kalshi_live_bot — expanded series list)
 # ═════════════════════════════════════════════════════════════════════
 TARGET_SERIES_DEFAULT = [
-    # Crypto (spot feeds live: Binance/Coinbase)
-    "KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M", "KXDOGE15M",
-    "KXBNB15M", "KXHYPE15M", "KXZEC15M", "KXNEAR15M", "KXADA15M",
-    "KXBCH15M", "KXTON15M", "KXCRYPTOCOMP15M", "KXCRYPTOLEAD15M",
-    # Commodities
-    "KXWTI15M", "KXBRENT15M", "KXNATGAS15M", "KXGOLD15M", "KXSILVER15M",
-    "KXPALLADIUM15M", "KXPLATINUM15M", "KXCOFFEE15M", "KXCOPPER15M",
-    # FX
-    "KXEURUSD15M", "KXGBPUSD15M", "KXAUDUSD15M", "KXUSDCAD15M",
-    "KXUSDCNH15M", "KXUSDCNY15M", "KXUSDCZK15M", "KXUSDHKD15M",
-    "KXUSDHUF15M", "KXUSDIDR15M", "KXUSDINR15M", "KXUSDJPY15M",
-    "KXUSDKRW15M", "KXUSDMXN15M", "KXUSDMYR15M", "KXUSDPHP15M",
-    "KXUSDPLN15M", "KXUSDSGD15M", "KXUSDTHB15M", "KXUSDTRY15M",
-    "KXUSDTWD15M", "KXUSDZAR15M",
-    # Indices
-    "KXINX15M", "KXNDQ15M", "KXDJIA15M",
-    # Rates (bucket under 'KX' in risk.market_asset: leading-digit regex)
-    "KX10YRRATE15M", "KX2YRRATE15M", "KX30YRRATE15M", "KX5YRRATE15M",
-    # Special
-    "KXKPOWMID15M",
+        "KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M", "KXDOGE15M",
+        "KXBNB15M", "KXHYPE15M", "KXZEC15M", "KXNEAR15M", "KXADA15M",
+        "KXBCH15M", "KXTON15M", "KXCRYPTOCOMP15M", "KXGOLD15M", "KXPALLADIUM15M",
+        "KXPLATINUM15M", "KXCOFFEE15M", "KXUSDCNH15M", "KXUSDCNY15M", "KXUSDCZK15M",
+        "KXUSDHKD15M", "KXUSDHUF15M", "KXUSDIDR15M", "KXUSDINR15M", "KXUSDKRW15M",
+        "KXUSDMYR15M", "KXUSDPHP15M", "KXUSDPLN15M", "KXUSDSGD15M", "KXUSDTHB15M",
+        "KXUSDTRY15M", "KXUSDTWD15M", "KXUSDZAR15M", "KXINX15M", "KXNDQ15M",
+        "KXDJIA15M", "KX5YRRATE15M", "KXKPOWMID15M",
 ]
+
+    # ── PRUNE-PROPOSAL (momentum lane 2026-12-17, Tier-1 PENDING) ────────
+    # Removed by measurement on the 5.5h post-restart tape (census #3 /
+    # docs/EARLY_ZONE_REMEASURE_POST_RESTART.md): each series produced >=2
+    # spot/strike rejects AFTER the entry window and zero Bracket evals, so
+    # the spot gate can never clear for it. Measured removable attributable
+    # flow: 607/999 lines (60.8%), Early 174/252 (69%), spot/strike 85/88 (97%).
+    # To restore a series: re-add it above and supply its spot feed.
+    #   KXCRYPTOLEAD15M (categorical spot undefined), KXWTI15M (commodity, no feed), KXBRENT15M (commodity, no feed), KXNATGAS15M (commodity, no feed), KXCOPPER15M (commodity, no feed), KXSILVER15M (commodity, no feed), KXEURUSD15M (FX, no feed), KXGBPUSD15M (FX, no feed), KXAUDUSD15M (FX, no feed), KXUSDCAD15M (FX, no feed), KXUSDJPY15M (FX, no feed), KXUSDMXN15M (FX, no feed), KX10YRRATE15M (rates, no feed), KX2YRRATE15M (rates, no feed), KX30YRRATE15M (rates, no feed)
+
 TARGET_SERIES_MAJOR = ["KXBTC15M", "KXETH15M", "KXSOL15M"]
 BOOTSTRAP_MAJOR_ONLY = _env_bool("BOOTSTRAP_MAJOR_ONLY", True)
 BOOTSTRAP_THRESHOLD_DOLLARS = _env_float("BOOTSTRAP_THRESHOLD_DOLLARS", 9.5)
