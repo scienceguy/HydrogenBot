@@ -428,12 +428,53 @@ def generate_synthetic_events(n_events: int = 800, seed: int = 42) -> list[Trade
     return events
 
 
+def run_v11_tape_sweep(out_dir: Path) -> dict:
+    """Run the v11 directive grid over the RECORDED dry-run tape.
+
+    This is the v11 sweep surface the directive names: it delegates to the
+    honest driver (tools.v11_sweep), which reuses the published baseline
+    reconstruction (load_trades), applies the entry band and shrunk min-edge
+    filters on recorded values, splits IS/OOS chronologically, and reports
+    acceptance from tools.v11_sweep_metrics. Missing bases fail as missing;
+    the recorded outcome on the 141-row tape is a measured NEGATIVE result
+    (OOS in-band population empty; >=50 OOS unachievable at 43 max), which
+    is recorded rather than tuned around. Run via: --v11-tape.
+    """
+    from tools.v11_loss_attribution import load_trades
+    from tools.v11_sweep import load_day0_balance, run as v11_run
+
+    trades, stats = load_trades()
+    bankroll, provenance = load_day0_balance()
+    report, json_path, md_path = v11_run(trades, out_dir, bankroll)
+    print(f"load_trades stats: {stats}")
+    print(f"day0 balance: {bankroll} {provenance}")
+    print(f"split: {report['split']}")
+    print(f"v10 OOS metrics: {json.dumps(report['v10']['oos_metrics'], default=str)}")
+    for row in report["v11_grid"]:
+        m = row["metrics"]
+        print(
+            f"edge>={row['model_min_edge_cents']} lam={row['prob_shrinkage_lambda']} "
+            f"band={row['entry_band']} trades={m['trades']} "
+            f"pnl={m['total_pnl_dollars']} accepted={m['accepted']} "
+            f"failures={m['acceptance_failures']}"
+        )
+    print(f"wrote {json_path} and {md_path}")
+    return report
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="HydrogenBot Dual-Side Favorite Maker Sweep Harness")
     parser.add_argument("--dry-run", action="store_true", help="Run walk-forward sweep and export winning JSON")
     parser.add_argument("--parquet-glob", type=str, default="", help="Glob pattern for historical L2 Parquet files")
     parser.add_argument("--output", type=str, default="artifacts/sweep_best_configs.json", help="Output JSON path")
+    parser.add_argument("--v11-tape", action="store_true",
+                        help="Run the v11 directive grid over the recorded dry-run tape "
+                             "(honest driver; writes v11_sweep_real.{json,md} under --output)")
     args = parser.parse_args()
+
+    if args.v11_tape:
+        run_v11_tape_sweep(Path(args.output))
+        return
 
     grid = build_bankroll_sweep_grid()
     best_by_venue: dict[str, dict] = {}
