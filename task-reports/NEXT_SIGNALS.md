@@ -1515,6 +1515,12 @@ VERIFICATION SIGNAL: calls-per-window for the BRTI endpoint, before and after, a
 resulting token cost of the five-day attempt set at both rates.
 
 ## S-31 - COUNT SLOW REQUESTS, NOT ONLY 429s: POLYMARKET THROTTLES BY DELAYING (round 48)
+STATUS (2026-12-18): instrumentation LANDED for the KALSHI client at b28c310 -
+_token_ledger rows carry latency_ms and scripts/ratelimit_tokens.py prints the
+required per-endpoint table (n, 429, >500ms, >1s, p95, p99 nearest-rank). Still
+OPEN until a one-day report is taken with KALSHI_TOKEN_LEDGER_PATH enabled for
+the dry unit and the table is recorded. The POLYMARKET side remains the original
+throttle question; the same latency field is not yet recorded there.
 MEASURED EXTERNALLY (docs.polymarket.com/api-reference/rate-limits): "The limits on this page
 are IP-based and enforced using Cloudflare's throttling system. When you exceed the limit
 for any endpoint, requests are throttled (delayed/queued) rather than immediately
