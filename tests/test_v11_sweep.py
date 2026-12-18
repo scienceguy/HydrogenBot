@@ -8,8 +8,7 @@ import json
 import pytest
 
 from tools.v11_sweep import (
-    DRAWDOWN_PCT_MISSING,
-    PNL_PCT_MISSING,
+    BANKROLL_MISSING,
     chronological_split,
     metrics_for,
     run,
@@ -103,28 +102,42 @@ def test_metrics_profit_factor_and_total_from_recorded_pnl():
     assert metrics["trades"] == 2
 
 
-def test_metrics_pnl_pct_missing_fails_acceptance_even_when_ideal():
-    # 60 in-band winners plus one small loss: every criterion with a recorded
-    # basis passes; pnl_pct still fails because no equity denominator exists.
+def test_metrics_without_bankroll_fail_percent_criteria():
+    # 60 in-band winners plus one small loss: with no recorded bankroll the
+    # two percent criteria must fail as missing, never as zero.
     rows = [_trade(pnl=0.01, won=1) for _ in range(59)] + [_trade(pnl=-0.005, won=0)]
     metrics = metrics_for(rows)
-    assert metrics["pnl_pct"] is None
-    assert metrics["pnl_pct_missing_reason"] == PNL_PCT_MISSING
     assert metrics["trades"] == 60
-    assert metrics["band_win_rate"] == pytest.approx(59 / 60)
-    assert metrics["profit_factor"] == pytest.approx(0.59 / 0.005)
+    assert metrics["pnl_pct"] is None
+    assert metrics["pnl_pct_missing_reason"] == BANKROLL_MISSING
+    assert metrics["max_drawdown_pct_missing_reason"] == BANKROLL_MISSING
     assert metrics["accepted"] is False
-    assert metrics["acceptance_failures"] == [FAIL_PNL_PCT, FAIL_DRAWDOWN]
+    assert set(metrics["acceptance_failures"]) == {FAIL_PNL_PCT, FAIL_DRAWDOWN}
 
 
-def test_metrics_drawdown_pct_missing_and_dollar_drop_recorded():
-    # peak +0.10 then trough -0.01: dollar drawdown 0.11, but a PERCENT of
-    # equity is not computable without a recorded equity base.
+def test_metrics_with_bankroll_basis_are_exact():
+    total = 59 * 0.01 - 0.005
+    rows = [_trade(pnl=0.01, won=1) for _ in range(59)] + [_trade(pnl=-0.005, won=0)]
+    metrics = metrics_for(rows, bankroll=100.0)
+    assert metrics["bankroll_dollars"] == 100.0
+    assert metrics["pnl_pct"] == pytest.approx(total / 100.0 * 100.0)
+    assert metrics["pnl_pct_missing_reason"] is None
+    assert metrics["max_drawdown_pct"] == pytest.approx(0.005 / 100.0 * 100.0)
+    assert metrics["max_drawdown_pct_missing_reason"] is None
+    # With a stated basis every criterion has a computable value, and all
+    # five are met by this synthetic population: the acceptance gate itself
+    # is not the blocker on the real tape, the tape is.
+    assert metrics["accepted"] is True
+    assert metrics["acceptance_failures"] == []
+
+
+def test_metrics_dollar_drop_without_bankroll_stays_dollars():
+    # peak +0.10 then trough -0.01: dollar drawdown 0.11; the percent stays
+    # missing because no bankroll was supplied.
     metrics = metrics_for([_trade(pnl=0.10), _trade(pnl=-0.11), _trade(pnl=0.005)])
-    assert metrics["max_drawdown_pct"] is None
-    assert metrics["max_drawdown_pct_missing_reason"] == DRAWDOWN_PCT_MISSING
     assert metrics["max_drawdown_dollars"] == pytest.approx(0.11)
-    assert FAIL_DRAWDOWN in metrics["acceptance_failures"]
+    assert metrics["max_drawdown_pct"] is None
+    assert metrics["max_drawdown_pct_missing_reason"] == BANKROLL_MISSING
 
 
 def test_walk_grid_invariance_note_suppressed_when_diagnostics_differ():
@@ -152,6 +165,24 @@ def test_metrics_empty_population_fails_everything():
     assert metrics["max_drawdown_pct"] is None
     assert metrics["accepted"] is False
     assert len(metrics["acceptance_failures"]) == 5
+    assert metrics["pnl_pct_missing_reason"] == BANKROLL_MISSING
+
+
+def test_metrics_empty_population_with_bankroll_has_no_drawdown():
+    # Empty selection must not compute drawdown 0.0: it is undefined, and a
+    # 0.0 would pass the <2.5% criterion on zero trades.
+    metrics = metrics_for([], bankroll=100.0)
+    assert metrics["max_drawdown_pct"] is None
+    assert metrics["max_drawdown_pct_missing_reason"] == "no_trades"
+    assert metrics["max_drawdown_dollars"] == pytest.approx(0.0)
+    assert metrics["accepted"] is False
+
+
+def test_metrics_early_exit_dollar_drop_uses_recorded_pnl_only():
+    metrics = metrics_for([_trade(pnl=0.05, won=1), _trade(pnl=-0.07, won=None)],
+                          bankroll=100.0)
+    assert metrics["max_drawdown_dollars"] == pytest.approx(0.07)
+    assert metrics["max_drawdown_pct"] == pytest.approx(0.07)
 
 
 def test_walk_grid_has_18_rows():

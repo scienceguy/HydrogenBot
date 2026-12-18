@@ -8,8 +8,10 @@ Honest reconstruction rules:
   23 early exits). Early exits are included with their recorded P&L.
 - Rows without recorded realized P&L are UNMEASURED: excluded from every
   metric, counted in diagnostics, never zero-filled.
-- pnl_pct has no recorded equity denominator on this tape; it is None and
-  therefore FAILS acceptance rather than being fabricated.
+- Percent metrics use the single recorded day-0 paper bankroll (the
+  day0_balance table) as their stated basis; when that row is absent the
+  percent is None and FAILS acceptance rather than being fabricated, and it
+  is never defaulted to 1.0 to make numbers flow.
 - IS/OOS split is chronological on order_ts: first 70% IS, last 30% OOS.
 - v10 is the recorded unfiltered tape (no band/edge filter); its parameter
   values are not recoverable from this tree and are reported as missing.
@@ -21,11 +23,12 @@ Honest reconstruction rules:
 from __future__ import annotations
 
 import json
+import sqlite3
 import sys
 from collections import Counter
 from pathlib import Path
 
-from tools.v11_loss_attribution import load_trades
+from tools.v11_loss_attribution import KALSHI_DB, load_trades
 from tools.v11_sweep_metrics import (
     V11_ENTRY_BAND_GRID,
     V11_MIN_EDGE_CENTS_GRID,
@@ -37,8 +40,34 @@ from tools.v11_sweep_metrics import (
 
 OOS_FRACTION = 0.30
 V10_PARAMETERS = "v10_parameters_missing"
-PNL_PCT_MISSING = "no_recorded_equity_denominator"
-DRAWDOWN_PCT_MISSING = "percent_drawdown_needs_recorded_equity_base"
+BANKROLL_MISSING = "no_recorded_equity_denominator"
+
+
+def load_day0_balance():
+    """Read the recorded Kalshi paper bankroll, read-only.
+
+    Returns (balance_or_None, provenance_dict). None when the row or table
+    is absent: a missing bankroll must fail a percent metric as missing,
+    never default to 1.0 to make percentages flow.
+    """
+    if not KALSHI_DB.exists():
+        return None, {"source": "db_missing", "recorded_at": None}
+    conn = sqlite3.connect(f"file:{KALSHI_DB}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute(
+            "SELECT venue, balance, source, recorded_at FROM day0_balance"
+            " WHERE venue = 'kalshi' LIMIT 1"
+        ).fetchone()
+    except sqlite3.Error:
+        return None, {"source": "day0_balance_unreadable", "recorded_at": None}
+    finally:
+        conn.close()
+    if row is None or row["balance"] is None:
+        return None, {"source": "day0_balance_empty", "recorded_at": None}
+    return float(row["balance"]), {
+        "source": row["source"], "recorded_at": row["recorded_at"],
+    }
 
 
 def shrink_edge_cents(model_prob, market_prob, lam) -> float | None:
@@ -99,12 +128,15 @@ def chronological_split(trades, oos_fraction=OOS_FRACTION):
     return ordered[:cut], ordered[cut:]
 
 
-def metrics_for(rows):
+def metrics_for(rows, bankroll=None):
     """Compute acceptance metrics from recorded values only.
 
     band_win_rate uses settled rows only (market_won 0/1); early-exit rows
     have no market outcome and are counted as win_rate_unmeasurable while
-    still contributing their recorded P&L.
+    still contributing their recorded P&L. Percent metrics use the single
+    recorded day-0 paper bankroll as their basis and stay None when it is
+    absent; the bankroll is one recorded number, not a time series, so a
+    percent here is tape-level, not point-in-time equity.
     """
     pnls = [float(r["realized_pnl_dollars"]) for r in rows]
     cumulative = []
@@ -133,25 +165,36 @@ def metrics_for(rows):
         "trades": len(rows),
         "total_pnl_dollars": round(total, 6),
         "pnl_pct": None,
-        "pnl_pct_missing_reason": PNL_PCT_MISSING,
+        "pnl_pct_missing_reason": BANKROLL_MISSING,
         "profit_factor": profit_factor(pnls),
         "band_win_rate": rate,
         "band_win_rate_n": band_n,
         "win_rate_unmeasurable": win_unmeasurable,
-        # A percent-of-equity drawdown is not computable without a recorded
-        # equity base; reporting a dollar drop under the percent criterion
-        # would be a fabricated number, so it fails as missing instead.
         "max_drawdown_pct": None,
-        "max_drawdown_pct_missing_reason": DRAWDOWN_PCT_MISSING,
+        "max_drawdown_pct_missing_reason": BANKROLL_MISSING,
         "max_drawdown_dollars": round(dd, 6),
     }
+    if not cumulative:
+        # No trades means the drawdown is undefined, not 0.0; a zero would
+        # pass the <2.5% criterion on an empty population.
+        metrics["max_drawdown_pct"] = None
+        metrics["max_drawdown_pct_missing_reason"] = "no_trades"
+    if bankroll is not None and bankroll > 0:
+        # Basis is the single recorded day-0 paper bankroll, not a time
+        # series; every percent below therefore carries that stated basis.
+        metrics["bankroll_dollars"] = bankroll
+        metrics["pnl_pct"] = round(total / bankroll * 100.0, 6)
+        metrics["pnl_pct_missing_reason"] = None
+        if cumulative:
+            metrics["max_drawdown_pct"] = round(dd / bankroll * 100.0, 6)
+            metrics["max_drawdown_pct_missing_reason"] = None
     accepted, failures = meets_v11_acceptance(metrics)
     metrics["accepted"] = accepted
     metrics["acceptance_failures"] = failures
     return metrics
 
 
-def walk_grid(oos_rows):
+def walk_grid(oos_rows, bankroll=None):
     """Walk the directive grid over OOS rows; disclose parameter invariance."""
     results = []
     for min_edge in V11_MIN_EDGE_CENTS_GRID:
@@ -163,7 +206,7 @@ def walk_grid(oos_rows):
                     "prob_shrinkage_lambda": lam,
                     "entry_band": list(band),
                     "diagnostics": diag,
-                    "metrics": metrics_for(selected),
+                    "metrics": metrics_for(selected, bankroll),
                 })
     signatures = {
         json.dumps({"diagnostics": r["diagnostics"], "metrics": r["metrics"]},
@@ -179,7 +222,7 @@ def walk_grid(oos_rows):
     return results
 
 
-def run(trades, out_dir):
+def run(trades, out_dir, bankroll=None):
     """Full sweep from reconstructed trades; writes JSON + Markdown."""
     kalshi = [t for t in trades if t.get("venue") == "kalshi"]
     is_rows, oos_rows = chronological_split(kalshi)
@@ -190,14 +233,19 @@ def run(trades, out_dir):
             "is_rows": len(is_rows),
             "oos_rows": len(oos_rows),
         },
+        "bankroll": {
+            "dollars": bankroll,
+            "basis": "recorded day0_balance kalshi paper bankroll; one number,"
+            " not a time series, so every percent is tape-level",
+        },
         "v10": {
             "parameters": V10_PARAMETERS,
             "note": "v10 is the recorded unfiltered tape (all measurable rows)",
             "oos_metrics": metrics_for([
                 t for t in oos_rows if t.get("realized_pnl_dollars") is not None
-            ]),
+            ], bankroll),
         },
-        "v11_grid": walk_grid(oos_rows),
+        "v11_grid": walk_grid(oos_rows, bankroll),
     }
     out_dir.mkdir(parents=True, exist_ok=True)
     json_path = out_dir / "v11_sweep_real.json"
@@ -230,8 +278,10 @@ def run(trades, out_dir):
 def main() -> int:
     out_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/tmp/opencode")
     trades, stats = load_trades()
-    report, json_path, md_path = run(trades, out_dir)
+    bankroll, provenance = load_day0_balance()
+    report, json_path, md_path = run(trades, out_dir, bankroll)
     print(f"load_trades stats: {stats}")
+    print(f"day0 balance: {bankroll} {provenance}")
     print(f"split: {report['split']}")
     print(f"v10 OOS metrics: {json.dumps(report['v10']['oos_metrics'], default=str)}")
     for row in report["v11_grid"]:
