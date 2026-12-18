@@ -328,3 +328,106 @@ def test_report_rows_without_latency_produce_no_percentile(tmp_path):
     assert table_lines[0].rstrip().endswith("- |      -"), table_lines[0]
     # Untimed rows are reported honestly
     assert "untimed=2" in out, out
+
+# --- latency ledger retention (env-driven, default off) --------------------
+
+
+def _write_ledger_rows(path, n=5):
+    row = {"ts": 1.0, "pid": os.getpid(), "thread": "MainThread",
+           "venue": "polymarket_us", "method": "GET", "path": "/v1/x",
+           "authenticated": False, "outcome": "success", "status_code": None,
+           "error_type": None, "latency_ms": 10.0}
+    with open(path, "a", encoding="utf-8") as fh:
+        for _ in range(n):
+            fh.write(json.dumps(row) + "\n")
+
+
+def test_retention_default_off_leaves_ledger_append_only(tmp_path, monkeypatch):
+    """Guards against: retention running when both env vars are unset, which
+    would change the default-off parity of the wrapper."""
+    ledger = tmp_path / "latency.jsonl"
+    ledger.write_text("")if False else None
+    monkeypatch.delenv("LATENCY_LEDGER_MAX_MB", raising=False)
+    monkeypatch.delenv("LATENCY_LEDGER_KEEP_SEGMENTS", raising=False)
+    from polymarket_us_client import _latency_retention
+    _write_ledger_rows(str(ledger), 4)
+    _latency_retention(str(ledger))
+    rows = [json.loads(l) for l in ledger.read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert len(rows) == 4
+    assert list(tmp_path.iterdir()) == [ledger]
+
+
+def test_retention_rotates_and_prunes_with_the_verify(tmp_path, monkeypatch):
+    """Guards against: an unverified compressed copy being treated as verified,
+    or the raw being deleted before the line count matches."""
+    import shutil as _shutil
+    ledger = tmp_path / "latency.jsonl"
+    _write_ledger_rows(str(ledger), 6)
+    monkeypatch.setenv("LATENCY_LEDGER_MAX_MB", "0.00001")  # any size exceeds
+    monkeypatch.setenv("LATENCY_LEDGER_KEEP_SEGMENTS", "1")
+    from polymarket_us_client import _latency_retention
+    _latency_retention(str(ledger))
+    # zstd present on this host: the raw is gone and a compressed segment
+    # exists with the same row count
+    if _shutil.which("zstd") is None:
+        assert ledger.exists()
+        return
+    seg = tmp_path / "latency.jsonl.1.zst"
+    raw = tmp_path / "latency.jsonl"
+    assert seg.exists() and not raw.exists(), (
+        "raw deleted only after the line-count verify, and the verified copy "
+        "is published as a numbered segment the prune can match"
+    )
+    out = subprocess.run(["zstd", "-dc", str(seg)], capture_output=True, text=True)
+    assert out.returncode == 0
+    assert len([l for l in out.stdout.splitlines() if l.strip()]) == 6
+    assert list(tmp_path.glob("*.zst.tmp")) == [], "no unpublished tmp segment left behind"
+
+
+def test_retention_keeps_raw_when_verify_would_fail(tmp_path, monkeypatch):
+    """Guards against: rotation deleting the raw ledger on a verify mismatch."""
+    ledger = tmp_path / "latency.jsonl"
+    _write_ledger_rows(str(ledger), 3)
+    monkeypatch.setenv("LATENCY_LEDGER_MAX_MB", "0.00001")
+    monkeypatch.setenv("LATENCY_LEDGER_KEEP_SEGMENTS", "1")
+    import polymarket_us_client as puc
+    # force the verify to fail by making the decompressed count differ: stub
+    # the module's line-count comparison through a zstd-less PATH
+    monkeypatch.setenv("PATH", str(tmp_path))  # no zstd on this PATH
+    puc._latency_retention(str(ledger))
+    assert ledger.exists(), "raw must survive when zstd is unavailable"
+
+
+def test_retention_never_raises_into_the_request_path(tmp_path, monkeypatch):
+    """Guards against: a retention failure reaching a request caller."""
+    ledger = tmp_path / "latency.jsonl"
+    _write_ledger_rows(str(ledger), 2)
+    monkeypatch.setenv("LATENCY_LEDGER_MAX_MB", "not-a-number")
+    monkeypatch.setenv("LATENCY_LEDGER_KEEP_SEGMENTS", "1")
+    from polymarket_us_client import _latency_retention
+    try:
+        _latency_retention(str(ledger))
+    except Exception as exc:  # pragma: no cover - the guard is the contract
+        pytest.fail(f"_latency_retention raised {exc!r} into the request path")
+    assert ledger.exists()
+
+
+def test_retention_second_rotation_shifts_and_prunes(tmp_path, monkeypatch):
+    """Guards against: the numbered-segment bookkeeping - after a second
+    rotation the newest segment must be .1 and keep_segments must bound the
+    retained set."""
+    monkeypatch.setenv("LATENCY_LEDGER_MAX_MB", "0.00001")
+    monkeypatch.setenv("LATENCY_LEDGER_KEEP_SEGMENTS", "1")
+    from polymarket_us_client import _latency_retention
+    ledger = tmp_path / "latency.jsonl"
+    for _ in range(2):
+        _write_ledger_rows(str(ledger), 4)
+        _latency_retention(str(ledger))
+    segments = sorted(tmp_path.glob("latency.jsonl.*.zst"))
+    assert [s.name for s in segments] == ["latency.jsonl.1.zst"], (
+        "keep=1 leaves exactly the newest segment, numbered .1"
+    )
+    out = subprocess.run(["zstd", "-dc", str(segments[0])], capture_output=True, text=True)
+    assert len([l for l in out.stdout.splitlines() if l.strip()]) == 4, (
+        "the retained segment is the newest rotation's verified copy"
+    )

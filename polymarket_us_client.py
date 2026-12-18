@@ -871,6 +871,9 @@ class _PolymarketUSLatencyWrapper:
             row.pop(forbidden, None)
         with open(self._ledger_path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+            fh.flush()
+        # Retention rotation (off when env vars are unset; default preserves today's behaviour)
+        _latency_retention(self._ledger_path)
 
     def _request(self, method: str, path: str,
                  query: dict | None = None,
@@ -920,3 +923,210 @@ class _PolymarketUSLatencyWrapper:
         if caught is not None:
             raise caught
         return result
+
+def _latency_retention(ledger_path):
+    """Env-driven retention for the latency ledger.
+
+    Reads LATENCY_LEDGER_MAX_MB and LATENCY_LEDGER_KEEP_SEGMENTS from the
+    process environment.  When LATENCY_LEDGER_MAX_MB is set and the active
+    ledger file exceeds that many mebibytes, the file is rotated: compressed
+    with zstd (same flags as recorder_retention.py), the decompressed line
+    count is verified against the raw, and only on verify success is the raw
+    file deleted.  Compressed segments beyond LATENCY_LEDGER_KEEP_SEGMENTS
+    (newest kept) are deleted afterwards.
+
+    Default off: when both env vars are unset or non-positive, this is a
+    no-op and the wrapper behaves identically to today (unbounded append,
+    zero overhead when the path is not set).
+
+    Failure modes: never raises into the request path.  A compression
+    failure, verify mismatch, or delete error is logged at WARNING level
+    and the rotation is skipped for this cycle; the raw ledger file remains
+    available for operator inspection.
+
+    RACE HONESTY: this function is best-effort.  Two processes appending to
+    the same ledger file may interleave writes at the line level, and a
+    concurrent rotation may compress a file that has a partially-written last
+    line.  The line-count verify (counting newline-terminated rows on both
+    raw and decompressed sides) will detect a mismatch and keep the raw file
+    so the operator can inspect it.  The ledger is per-unit, so cross-unit
+    contention is not a concern.
+    """
+    import logging
+    import os
+    import subprocess
+
+    try:
+        max_mb = float(os.environ.get("LATENCY_LEDGER_MAX_MB", "0") or 0)
+        keep_segments = int(os.environ.get("LATENCY_LEDGER_KEEP_SEGMENTS", "0") or 0)
+    except (TypeError, ValueError) as exc:
+        # A malformed env value is an operator error, never a request-path
+        # defect: log it and behave as default-off.
+        logging.getLogger(__name__).warning(
+            "LATENCY_RETAIN_ENV_BAD max_mb=%r keep_segments=%r err=%s",
+            os.environ.get("LATENCY_LEDGER_MAX_MB"),
+            os.environ.get("LATENCY_LEDGER_KEEP_SEGMENTS"), exc,
+        )
+        return
+
+    # Default off
+    if max_mb <= 0 or keep_segments <= 0:
+        return
+
+    # Check zstd availability
+    zstd_bin = "zstd"
+    try:
+        subprocess.run(
+            [zstd_bin, "--version"], stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, timeout=10, check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        # zstd unavailable: silent no-op, never a write-path defect
+        return
+
+    threshold = int(max_mb * 1024.0 * 1024.0)
+
+    if not os.path.exists(ledger_path):
+        return
+    if os.path.getsize(ledger_path) < threshold:
+        return
+
+    # Compress
+    compressed_path = ledger_path + ".zst.tmp"
+    try:
+        subprocess.run(
+            [zstd_bin, "-q", "-f", "-3", ledger_path, "-o", compressed_path],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=3600, check=True,
+        )
+    except (subprocess.CalledProcessError, OSError) as exc:
+        logging.getLogger(__name__).warning(
+            "LATENCY_RETAIN_COMPRESS_FAIL path=%s err=%s", ledger_path, exc,
+        )
+        try:
+            os.unlink(compressed_path)
+        except OSError:
+            pass
+        return
+
+    # Verify line counts
+    # Count raw newlines
+    raw_line_count = 0
+    try:
+        with open(ledger_path, "rb") as f:
+            for line in f:
+                if line.endswith(b"\n"):
+                    raw_line_count += 1
+    except OSError as exc:
+        logging.getLogger(__name__).warning(
+            "LATENCY_RETAIN_VERIFY_RAW_COUNT_FAIL path=%s err=%s", ledger_path, exc,
+        )
+        try:
+            os.unlink(compressed_path)
+        except OSError:
+            pass
+        return
+
+    # Count decompressed newlines
+    zst_line_count = 0
+    try:
+        proc = subprocess.Popen(
+            [zstd_bin, "-dc", compressed_path], stdout=subprocess.PIPE,
+        )
+        if proc.stdout is None:
+            raise OSError("no stdout pipe from zstd")
+        for chunk in iter(lambda: proc.stdout.read(1 << 20), b""):
+            zst_line_count += chunk.count(b"\n")
+        proc.stdout.close()
+        rc = proc.wait()
+        if rc != 0:
+            raise subprocess.CalledProcessError(rc, [zstd_bin, "-dc", compressed_path])
+    except (OSError, subprocess.CalledProcessError) as exc:
+        logging.getLogger(__name__).warning(
+            "LATENCY_RETAIN_VERIFY_ZST_COUNT_FAIL path=%s err=%s", ledger_path, exc,
+        )
+        try:
+            os.unlink(compressed_path)
+        except OSError:
+            pass
+        # Do NOT delete raw on verify failure; keep it for operator inspection
+        return
+
+    if zst_line_count != raw_line_count:
+        logging.getLogger(__name__).warning(
+            "LATENCY_RETAIN_VERIFY_MISMATCH path=%s raw_lines=%d zst_lines=%d",
+            ledger_path, raw_line_count, zst_line_count,
+        )
+        try:
+            os.unlink(compressed_path)
+        except OSError:
+            pass
+        return
+
+    # Verify passed: delete raw
+    try:
+        os.unlink(ledger_path)
+    except OSError as exc:
+        logging.getLogger(__name__).warning(
+            "LATENCY_RETAIN_DELETE_RAW_FAIL path=%s err=%s", ledger_path, exc,
+        )
+        try:
+            os.unlink(compressed_path)
+        except OSError:
+            pass
+        return
+
+    # Publish the verified segment as a numbered history (<base>.1.zst), the
+    # same convention recorder_retention.py uses; older numbered segments
+    # shift up by one so the newest stays at .1. Without this rename the
+    # segment stayed named .zst.tmp and the prune below never matched it, so
+    # nothing was ever retained (measured: no .zst after a rotation).
+    try:
+        existing = []
+        for name in os.listdir(os.path.dirname(ledger_path) or "."):
+            if not name.startswith(os.path.basename(ledger_path) + "."):
+                continue
+            rest = name[len(os.path.basename(ledger_path)) + 1:]
+            if rest[:-4].isdigit() and rest.endswith(".zst"):
+                existing.append(int(rest[:-4]))
+        for idx in sorted(existing, reverse=True):
+            os.rename(ledger_path + "." + str(idx) + ".zst",
+                      ledger_path + "." + str(idx + 1) + ".zst")
+        os.rename(compressed_path, ledger_path + ".1.zst")
+    except OSError as exc:
+        logging.getLogger(__name__).warning(
+            "LATENCY_RETAIN_PUBLISH_FAIL path=%s err=%s", compressed_path, exc,
+        )
+
+    # Prune old segments beyond keep_segments
+    if keep_segments > 0:
+        ledger_dir = os.path.dirname(ledger_path) or "."
+        base_name = os.path.basename(ledger_path)
+        zst_segments = []
+        try:
+            for name in os.listdir(ledger_dir):
+                if not name.startswith(base_name + "."):
+                    continue
+                rest = name[len(base_name) + 1:]
+                if not rest.endswith(".zst"):
+                    continue
+                num_str = rest[:-4]
+                if not num_str.isdigit():
+                    continue
+                idx = int(num_str)
+                if idx >= 1:
+                    zst_segments.append((idx, os.path.join(ledger_dir, name)))
+        except OSError:
+            pass
+        # Segments are numbered newest=.1 (older numbers grow), so the
+        # highest indices are the oldest: a reverse sort puts the oldest
+        # first and everything beyond the newest keep_segments must go.
+        zst_segments.sort(key=lambda x: x[0], reverse=True)
+        if len(zst_segments) > keep_segments:
+            for idx, zst_path in zst_segments[:-keep_segments]:
+                try:
+                    os.unlink(zst_path)
+                except OSError as exc:
+                    logging.getLogger(__name__).warning(
+                        "LATENCY_RETAIN_PRUNE_FAIL path=%s err=%s", zst_path, exc,
+                    )
