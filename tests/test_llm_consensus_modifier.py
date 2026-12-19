@@ -51,7 +51,7 @@ def test_layers_ordered_fastest_first():
     names = [l["name"] for l in llm_eval._ordered_layers()]
     measured = [llm_eval.LAYER_MEASURED_SECONDS[n] for n in names]
     assert measured == sorted(measured), names
-    assert names[0] == "groq_qwen"          # 0.20s measured
+    assert names[0] == "nvidia_bolt"      # 0.69s measured
     assert names[-1] == "nvidia_lightning"  # 24.1s measured, not working
 
 
@@ -63,16 +63,16 @@ def test_fastest_layer_used_first_then_falls_back(monkeypatch):
 
     def fake(layer, messages, deadline=None):
         calls.append(layer["name"])
-        if layer["name"] == "groq_qwen":
+        if layer["name"] == "nvidia_bolt":
             return None  # fastest layer is down
         return dict(OK)
 
     with patch.object(llm_eval, "_call_layer", side_effect=fake):
         result = llm_eval.evaluate_trade({"ticker": "K", "side": "yes",
                                           "entry_price": 90})
-    assert calls[0] == "groq_qwen"                 # tried fastest first
+    assert calls[0] == "nvidia_bolt"                 # tried fastest first
     assert result is not None                       # no block on a dead layer
-    assert "groq_qwen" not in result["layer"]
+    assert "nvidia_bolt" not in result["layer"]
     assert result["probability_of_net_profit"] == pytest.approx(0.80)
 
 
@@ -94,6 +94,11 @@ def test_http200_unparseable_is_a_failure_and_does_not_block():
 
 def test_unparseable_layer_failure_proceeds_on_survivors(monkeypatch):
     monkeypatch.setattr(config, "LLM_CONSENSUS_QUORUM", 4)  # try every layer
+    monkeypatch.setattr(config, "LLM_TIER1_FAILOVER_ENABLED", True)
+    # Clear any prior circuit-breaker / rotation state so failures actually record
+    llm_eval._layer_failures.clear()
+    llm_eval._layer_skip_until.clear()
+    llm_eval._model_rotation_skip_until.clear()
 
     def fake(layer, messages, deadline=None):
         # the dead Lightning layer: unparseable chain-of-thought, always None
@@ -112,6 +117,11 @@ def test_unparseable_layer_failure_proceeds_on_survivors(monkeypatch):
 def test_per_layer_budget_bounds_one_slow_layer(monkeypatch):
     """A single layer cannot consume the whole deadline: it gets
     min(LLM_LAYER_BUDGET_SECONDS, remaining) as its own deadline."""
+    # Reset any circuit-breaker / rotation state from prior tests so layers
+    # are tried fresh.
+    llm_eval._layer_failures.clear()
+    llm_eval._layer_skip_until.clear()
+    llm_eval._model_rotation_skip_until.clear()
     seen = {}
 
     def fake(layer, messages, deadline=None):
@@ -123,7 +133,7 @@ def test_per_layer_budget_bounds_one_slow_layer(monkeypatch):
     with patch.object(llm_eval, "_call_layer", side_effect=fake):
         llm_eval.evaluate_trade({"ticker": "K", "side": "yes",
                                  "entry_price": 90})
-    assert 0.0 < seen["groq_qwen"] <= 2.0
+    assert 0.0 < seen["nvidia_bolt"] <= 2.0
 
 
 # ---------- 3. modifier changes size/rank, never permission ----------
@@ -229,7 +239,7 @@ def test_override_still_clears_a_real_verdict(monkeypatch):
 def test_calibration_row_pairs_outcome_with_modifier(tmp_path, monkeypatch):
     path = tmp_path / "llm_calibration.jsonl"
     monkeypatch.setattr(config, "LLM_CALIBRATION_FILE", str(path))
-    layers = [{"layer": "groq_qwen", "model": "m", "prob": 0.9, "conf": 0.8}]
+    layers = [{"layer": "nvidia_bolt", "model": "m", "prob": 0.9, "conf": 0.8}]
     assert llm_eval.record_outcome("KXBTC15M-1", 0.9, 0.8, True,
                                    layers=layers, candidate_class="yes-90c",
                                    modifier=0.3, spread=0.1,

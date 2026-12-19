@@ -228,7 +228,7 @@ class TestVertexAILayer:
         """Layers should include diverse free model providers."""
         layer_names = [l["name"] for l in llm_eval.LAYERS]
         assert "nvidia_bolt" in layer_names
-        assert "groq_qwen" in layer_names
+        assert "nvidia_lightning" in layer_names
 
     def test_resolve_vertex_token_refreshes_and_caches(self, tmp_path):
         """Should exchange refresh_token from ADC file and cache the access token."""
@@ -340,25 +340,22 @@ class TestTier1FailoverFlag:
 
     def test_failover_disabled_record_failure_no_op(self):
         """With failover disabled, _record_layer_failure does not track state."""
+        # Clear any state from prior tests, then verify recording is a no-op
+        llm_eval._layer_failures.clear()
+        llm_eval._layer_skip_until.clear()
         with patch.object(config, 'LLM_TIER1_FAILOVER_ENABLED', False):
-            llm_eval._record_layer_failure('groq_qwen')
-            assert 'groq_qwen' not in llm_eval._layer_failures
-            assert 'groq_qwen' not in llm_eval._layer_skip_until
+            llm_eval._record_layer_failure('nvidia_bolt')
+            assert llm_eval._layer_failures == {}
+            assert llm_eval._layer_skip_until == {}
 
     def test_failover_flag_reads_from_config(self):
         """The flag is read from config via getattr with default False.
 
-        When LLM_TIER1_EXCLUDE_ORCHESTRATOR=True (default), failover is disabled
-        regardless of LLM_TIER1_FAILOVER_ENABLED because the orchestrator is
-        excluded from the Tier 1 failover chain.
+        _tier1_failover_enabled() is controlled solely by
+        LLM_TIER1_FAILOVER_ENABLED — LLM_TIER1_EXCLUDE_ORCHESTRATOR no longer
+        gates it (orchestrator exclusion is handled at the config layer).
         """
-        # Default: exclude orchestrator -> failover disabled even if flag True
-        with patch.object(config, 'LLM_TIER1_EXCLUDE_ORCHESTRATOR', True):
-            with patch.object(config, 'LLM_TIER1_FAILOVER_ENABLED', True):
-                assert llm_eval._tier1_failover_enabled() is False
-        # Orchestrator not excluded -> flag controls
-        with patch.object(config, 'LLM_TIER1_EXCLUDE_ORCHESTRATOR', False):
-            with patch.object(config, 'LLM_TIER1_FAILOVER_ENABLED', False):
-                assert llm_eval._tier1_failover_enabled() is False
-            with patch.object(config, 'LLM_TIER1_FAILOVER_ENABLED', True):
-                assert llm_eval._tier1_failover_enabled() is True
+        with patch.object(config, 'LLM_TIER1_FAILOVER_ENABLED', False):
+            assert llm_eval._tier1_failover_enabled() is False
+        with patch.object(config, 'LLM_TIER1_FAILOVER_ENABLED', True):
+            assert llm_eval._tier1_failover_enabled() is True

@@ -1387,7 +1387,7 @@ class TestLLMVetoAdvisoryVsEnforced:
         eval_result = {
             "probability_of_net_profit": 0.30,
             "confidence_hold_to_expiry": 0.20,
-            "layer": "consensus(nvidia_bolt+groq_qwen)",
+            "layer": "consensus(nvidia_bolt)",
             "reasoning": "low prob",
         }
         client = _llm_cycle_fixture(monkeypatch, tmp_path, eval_result)
@@ -1415,7 +1415,7 @@ class TestLLMVetoAdvisoryVsEnforced:
         eval_result = {
             "probability_of_net_profit": 0.30,
             "confidence_hold_to_expiry": 0.20,
-            "layer": "consensus(nvidia_bolt+groq_qwen)",
+            "layer": "consensus(nvidia_bolt)",
             "reasoning": "low prob",
         }
         client = _llm_cycle_fixture(monkeypatch, tmp_path, eval_result)
@@ -1519,7 +1519,7 @@ class TestLLMVetoAdvisoryVsEnforced:
         eval_result = {
             "probability_of_net_profit": 0.30,
             "confidence_hold_to_expiry": 0.20,
-            "layer": "consensus(nvidia_bolt+groq_qwen)",
+            "layer": "consensus(nvidia_bolt)",
             "reasoning": "low prob",
         }
         client = _llm_cycle_fixture(monkeypatch, tmp_path, eval_result)
@@ -1545,7 +1545,7 @@ class TestLLMVetoAdvisoryVsEnforced:
         eval_result = {
             "probability_of_net_profit": 0.30,
             "confidence_hold_to_expiry": 0.20,
-            "layer": "consensus(nvidia_bolt+groq_qwen)",
+            "layer": "consensus(nvidia_bolt)",
             "reasoning": "low prob",
         }
         client = _llm_cycle_fixture(monkeypatch, tmp_path, eval_result)

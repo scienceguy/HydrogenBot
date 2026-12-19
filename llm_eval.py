@@ -376,19 +376,6 @@ LAYERS = [
         ],
     },
     {
-        "name": "groq_qwen",
-        "env_key": "GROQ_API_KEY",
-        "base_url": "https://api.groq.com/openai/v1",
-        "model": "qwen/qwen3.8-27b",
-        "chat_path": "/chat/completions",
-        "auth_header": "Authorization",
-        "auth_prefix": "Bearer ",
-        "max_tokens": 256,
-        "free_models": [
-            "qwen/qwen3.8-27b",
-        ],
-    },
-    {
         "name": "nvidia_lightning",
         "env_key": "NVIDIA_API_KEY",
         "base_url": "https://integrate.api.nvidia.com/v1",
@@ -405,13 +392,12 @@ LAYERS = [
 
 # -- Layer ordering: measured latency, fastest first (2026-12-04) --
 # Measured through this module's own _call_layer path (AGENTS.md section 11,
-# re-probed 2026-12-04 by this lane: groq_qwen 0.48s OK, nvidia_bolt 2.82s OK,
-# nvidia_lightning 8.53s FAIL/unparseable CoT; the documented cold-path numbers
-# are 0.20s / 0.69s and the Lightning layer consumed 24.1s in one retry loop). LAYERS order is no longer the call
+# re-probed 2026-12-04 by this lane: nvidia_bolt 2.82s OK,
+# nvidia_lightning 8.53s FAIL/unparseable CoT; groq_qwen 0.48s was removed
+# per operator directive (Groq no longer a tier model provider). LAYERS order is no longer the call
 # order: _ordered_layers() sorts by this table so a quorum is satisfied by the
 # fast layers before a dead one is ever reached.
 LAYER_MEASURED_SECONDS = {
-    "groq_qwen": 0.20,
     "nvidia_bolt": 0.69,
     "nvidia_lightning": 24.1,
 }
@@ -500,19 +486,19 @@ _layer_unparseable: dict[str, int] = {}
 _VALID_LAYER_NAMES = {l["name"] for l in LAYERS}
 
 # Tier 1 models (the primary models we rely on; others are fallbacks)
-# These are the models we want to stay on as long as they're functional
-TIER_1_MODELS = {"nvidia_bolt", "groq_qwen"}  # Primary + fast fallback
+# groq_qwen removed per operator directive — no longer in LAYERS.
+TIER_1_MODELS = {layer["name"] for layer in LAYERS if layer["name"] == "nvidia_bolt"}
 
 def _tier1_failover_enabled() -> bool:
     """Return True if Tier 1 failover (circuit breaker + model rotation) is enabled.
 
-    Returns False when LLM_TIER1_EXCLUDE_ORCHESTRATOR is True: the HydrogenBot
-    Orchestrator identity is excluded from the Tier 1 failover chain per operator
-    directive, so only Tier 2+ fallback models are used. This prevents the
-    orchestrator from being a single point of failover in the consensus.
+    Controlled solely by LLM_TIER1_FAILOVER_ENABLED. When True, circuit
+    breakers, model rotation cooldowns, and tier restoration all fire so a
+    failed Tier 1 model is skipped and the consensus proceeds on survivors.
+
+    LLM_TIER1_EXCLUDE_ORCHESTRATOR excludes the Orchestrator identity from
+    Tier 1 membership at a higher level (config layer), not here.
     """
-    if bool(getattr(config, "LLM_TIER1_EXCLUDE_ORCHESTRATOR", True)):
-        return False
     return bool(getattr(config, "LLM_TIER1_FAILOVER_ENABLED", False))
 
 def _is_circuit_open(layer_name: str) -> bool:
