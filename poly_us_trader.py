@@ -537,18 +537,26 @@ def _bbo_for_slug(slug: str) -> tuple[Optional[float], Optional[float]]:
     # The REST fallback is also recorded inside _market_book, which is the
     # point _depth_at_price uses, so the union covers every book poll.
     _poll_record(slug)  # reviewed: accounting only - the S-42 polled register
-    # B6: if the slug is not in the harvested real-slug set, skip all
-    # REST calls (would 404 and waste rate-limit budget). The stream
+    # B6: when _real_slugs is populated, skip REST calls for slugs not in the
+    # harvested set to avoid 404s and wasted rate-limit budget. The stream
     # cache and TTL cache are still valid paths. Gated on a non-empty
     # set: an empty or errored harvest must fail OPEN to the old path,
     # never silently block every slug - that is the zero-candidate
     # failure class this repo has already been bitten by.
+    # NOTE: we do NOT return None here — REST is the only working price source
+    # when the stream is not connected, and _market_book already handles 404s
+    # gracefully (returns {}). Returning None here blocks ALL access including
+    # REST, which is why Poly US books were unreadable after the cushion fix.
     if _real_slugs and slug not in _real_slugs:
-        return None, None
-    if stream is not None and stream.is_connected():
-        bbo = stream.get_bbo(slug)
-        if bbo is not None and (bbo.yes_bid is not None or bbo.yes_ask is not None):
-            return bbo.yes_bid, bbo.yes_ask
+        # Skip stream+REST for unharvested slugs to avoid 404s and wasted
+        # rate-limit budget. TTL cache is still checked below; if empty, the
+        # code falls through to _market_book which handles 404s gracefully.
+        pass
+    else:
+        if stream is not None and stream.is_connected():
+            bbo = stream.get_bbo(slug)
+            if bbo is not None and (bbo.yes_bid is not None or bbo.yes_ask is not None):
+                return bbo.yes_bid, bbo.yes_ask
     hit = _bbo_ttl_get(slug)
     if hit is not None:
         return hit

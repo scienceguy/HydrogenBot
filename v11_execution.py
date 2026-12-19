@@ -24,8 +24,12 @@ POST_ONLY_DEFAULT = True
 SPOT_MOVE_CANCEL_PCT = 0.0008
 BOOK_IMBALANCE_FLOOR = -0.35
 QUEUE_DEPTH_CAP = 500
-# Expiry cutoffs in minutes-left before expiry, keyed by exact timeframe.
-EXPIRY_CUTOFFS_SECONDS = {"15m": 120, "5m": 45, "1h": 300}
+# Expiry cutoffs in seconds before expiry, keyed by exact timeframe.
+# entry_time_allowed_minutes_left converts to minutes to compare against
+# the minutes-left it receives (12s = 0.2min pre-settlement buffer for 15m,
+# aligned with ENTRY_WINDOW_END_MIN=14.8 elapsed → 0.2min left).
+# 45s = 0.75min, 300s = 5.0min.
+EXPIRY_CUTOFFS_SECONDS = {"15m": 12, "5m": 45, "1h": 300}
 # Tiny float epsilon so exact-threshold boundaries cancel despite binary
 # representation error (e.g. 100.0 - 99.92 = 0.07999... < 0.08).
 _FLOAT_EPS = 1e-12
@@ -211,6 +215,9 @@ def entry_time_allowed_minutes_left(
     if not _is_number(minutes_left):
         return (False, TIME_INVALID_MINUTES)
     ml = float(minutes_left)
-    if ml <= float(cutoff):
+    # Cutoffs are stored in seconds (EXPIRY_CUTOFFS_SECONDS); convert to
+    # minutes so the comparison against minutes_left is dimensionally correct.
+    cutoff_min = float(cutoff) / 60.0
+    if ml <= cutoff_min:
         return (False, TIME_BLOCKED)
     return (True, TIME_ALLOWED)

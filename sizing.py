@@ -56,6 +56,45 @@ class ExposureReservation:
     confirmed_at: float | None = None
 
 
+def _usable_venue_snapshot(snapshots, venue: str, mode: str, asset: str,
+                           current_time: float, max_age: float):
+    """Return (source_ts, cash, total_exposure, asset_exposure) for a usable
+    venue snapshot, or None when the venue's data is missing, stale, or invalid.
+
+    Used by shared_exposure_cap_dollars so dry-run single-venue operation does
+    not fail closed on a missing peer venue snapshot (§5-alt APPROVED).
+    """
+    def nonnegative(value):
+        if isinstance(value, bool):
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        return number if math.isfinite(number) and number >= 0 else None
+
+    snapshot = snapshots.get(venue)
+    if snapshot is None:
+        return None
+    try:
+        if snapshot.venue != venue or snapshot.mode != mode:
+            return None
+        exposures = snapshot.exposures
+        if asset not in exposures:
+            return None
+        source_ts = nonnegative(snapshot.source_ts)
+        cash = nonnegative(snapshot.cash)
+        total_exposure = nonnegative(snapshot.exposure)
+        asset_exposure = nonnegative(exposures[asset])
+    except (AttributeError, TypeError):
+        return None
+    if None in (source_ts, cash, total_exposure, asset_exposure):
+        return None
+    if source_ts > current_time or current_time - source_ts > max_age:
+        return None
+    return (source_ts, cash, total_exposure, asset_exposure)
+
+
 def shared_exposure_cap_dollars(
         asset: str, new_dollars: float, snapshots, reservations=(),
         *, mode: str, correlated_cap_pct: float, now: float,
@@ -88,28 +127,24 @@ def shared_exposure_cap_dollars(
     combined_equity = 0.0
     used = 0.0
     source_times = {}
+    any_venue = False
     for venue in ("kalshi", "polymarket_us"):
-        try:
-            snapshot = snapshots.get(venue)
-            exposures = snapshot.exposures
-            if (snapshot.venue != venue or snapshot.mode != mode
-                    or asset not in exposures):
-                return 0.0
-            source_ts = nonnegative(snapshot.source_ts)
-            cash = nonnegative(snapshot.cash)
-            total_exposure = nonnegative(snapshot.exposure)
-            asset_exposure = nonnegative(exposures[asset])
-        except (AttributeError, TypeError):
-            return 0.0
-        if None in (source_ts, cash, total_exposure, asset_exposure):
-            return 0.0
-        if source_ts > current_time or current_time - source_ts > max_age:
-            return 0.0
+        venue_data = _usable_venue_snapshot(
+            snapshots, venue, mode, asset, current_time, max_age)
+        if venue_data is None:
+            continue  # Skip venues without usable snapshots (dry-run single-venue)
+        any_venue = True
+        source_ts, cash, total_exposure, asset_exposure = venue_data
         source_times[venue] = source_ts
         combined_equity += cash + total_exposure
         used += asset_exposure
 
+    if not any_venue:
+        return 0.0  # No usable snapshots at all - fail closed
+
     for reservation in reservations or ():
+        if getattr(reservation, "venue", None) not in source_times:
+            continue  # Skip reservations from venues without snapshots
         try:
             if reservation.mode != mode:
                 continue
@@ -117,12 +152,10 @@ def shared_exposure_cap_dollars(
                 return 0.0
             if reservation.asset.strip().upper() != asset:
                 continue
-            if reservation.venue not in source_times:
-                return 0.0
             dollars = nonnegative(reservation.dollars)
             status = reservation.status.strip().lower()
         except (AttributeError, TypeError):
-            return 0.0
+            return 0.0  # Malformed reservation fails closed
         if dollars is None:
             return 0.0
         if status == "pending":

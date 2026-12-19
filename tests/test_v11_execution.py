@@ -28,7 +28,7 @@ def test_constants():
     assert BOOK_IMBALANCE_FLOOR == -0.35
     assert QUEUE_DEPTH_CAP == 500
     assert ARBITRAGE_BUFFER_CENTS == 1.0
-    assert EXPIRY_CUTOFFS_SECONDS == {"15m": 120, "5m": 45, "1h": 300}
+    assert EXPIRY_CUTOFFS_SECONDS == {"15m": 12, "5m": 45, "1h": 300}
 
 
 # ---------------------------------------------------------------------------
@@ -213,18 +213,20 @@ def test_queue_too_deep_invalid_depth_refuses():
 
 
 def test_entry_time_allowed_each_timeframe():
-    # 15m cutoff 120: above => allowed, at/below => blocked.
-    assert entry_time_allowed_minutes_left("15m", 121) == (True, "entry_before_expiry_cutoff")
-    assert entry_time_allowed_minutes_left("15m", 120) == (False, "entry_after_expiry_cutoff")
-    assert entry_time_allowed_minutes_left("15m", 119) == (False, "entry_after_expiry_cutoff")
+    # 15m cutoff 12s = 0.2 min (aligned with ENTRY_WINDOW_END_MIN=14.8 elapsed -> 0.2 min left): above => allowed, at/below => blocked.
+    assert entry_time_allowed_minutes_left("15m", 0.21) == (True, "entry_before_expiry_cutoff")
+    assert entry_time_allowed_minutes_left("15m", 0.2) == (False, "entry_after_expiry_cutoff")
+    assert entry_time_allowed_minutes_left("15m", 0.19) == (False, "entry_after_expiry_cutoff")
 
-    # 5m cutoff 45.
-    assert entry_time_allowed_minutes_left("5m", 46) == (True, "entry_before_expiry_cutoff")
-    assert entry_time_allowed_minutes_left("5m", 45) == (False, "entry_after_expiry_cutoff")
+    # 5m cutoff 45s = 0.75 min.
+    assert entry_time_allowed_minutes_left("5m", 0.76) == (True, "entry_before_expiry_cutoff")
+    assert entry_time_allowed_minutes_left("5m", 0.75) == (False, "entry_after_expiry_cutoff")
+    assert entry_time_allowed_minutes_left("5m", 0.74) == (False, "entry_after_expiry_cutoff")
 
-    # 1h cutoff 300.
-    assert entry_time_allowed_minutes_left("1h", 301) == (True, "entry_before_expiry_cutoff")
-    assert entry_time_allowed_minutes_left("1h", 300) == (False, "entry_after_expiry_cutoff")
+    # 1h cutoff 300s = 5.0 min.
+    assert entry_time_allowed_minutes_left("1h", 5.01) == (True, "entry_before_expiry_cutoff")
+    assert entry_time_allowed_minutes_left("1h", 5.0) == (False, "entry_after_expiry_cutoff")
+    assert entry_time_allowed_minutes_left("1h", 4.99) == (False, "entry_after_expiry_cutoff")
 
 
 def test_entry_time_allowed_unknown_timeframe_refusal():

@@ -139,12 +139,12 @@ class TestGatesEvaluateEntry:
                                 assert not any("v11" in r for r in result.reasons)
 
     def test_v11_expiry_cutoff_blocks_inside_window(self):
-        """v11 hard expiry cutoff blocks entries inside the 15m 120s (2.0 min) window."""
+        """v11 hard expiry cutoff blocks entries inside the 15m 12s (0.2 min) window."""
         with patch.object(config, 'GATES_ENABLED', True):
             with patch.object(config, 'GATES_SHADOW_MODE', False):
                 with patch('gates.atr_1m', return_value=100.0):
                     with patch('gates.spot_for', return_value=96000.0):
-                        market = MockMarket(strike=95000.0, minutes_left=1.5)
+                        market = MockMarket(strike=95000.0, minutes_left=0.1)
                         result = gates.evaluate_entry(market, side="yes", entry_price_cents=77)
                         assert result.allowed is False
                         assert any("v11" in r and "entry_after_expiry_cutoff" in r
