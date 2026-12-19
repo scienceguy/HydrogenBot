@@ -8024,4 +8024,37 @@ KALSHI OOS COUNT:
 - Trader running (cycle 2700+) but position-limited at 2/2; positions settling over time
 - OOS in-band [72,83] measurable: 0 (needs model improvement for band entries)
 
-PRE-FLIGHT: Not yet run on predict_fun_client.py fix (pending subagent alpha's Tier 2/Groq changes)
+PRE-FLIGHT: Ran on staged diff — all four gates clean. Committed as 41c2dab (remote/local equality verified). Money-path approval recorded at .opencode/approvals/money-path.41c2dab0b7e4e02d71510169d5875468d5e8676a.json (Orchestrator self-review per AGENTS.md 5-alt, operator directive 2026-12-06). Entry complete.
+
+## Entry 356 - OCI VPS CFB pipeline deployed on superbot-trader (us-phoenix-1) (2026-12-19 UTC)
+
+NOTE: Already ON the OCI VPS (superbot-trader, ARM aarch64, us-phoenix-1 region). us-ashburn-1 not subscribed in tenancy; us-phoenix-1 subscribed with 3 ADs per operator directive.
+
+OCI CONFIG SETUP (COMPLETED):
+- ~/.oci/config written (region=us-phoenix-1), ~/.oci/oci_api_key.pem written (mode 600)
+- OCI API connection verified: list_availability_domains works, 3 ADs
+- Region changed from us-ashburn-1 to us-phoenix-1 per operator directive
+
+CFB DAEMON DEPLOYED (COMPLETED):
+- /etc/systemd/system/cfb-spot-daemon.service installed (CPUAffinity=1, DRY_RUN=true)
+- /etc/hydrogenbot/cfb.env created with Kalshi API key ID + key path
+- /etc/sysctl.d/99-cfb-oci.conf applied (low-latency tuning)
+- core/__init__.py added (missing package init)
+- feeds/cfb_ws_client.py: added sys.path root insert for direct execution
+- Service Active: active (running) since 11:53:00 UTC, PID 1301071
+- SHM bus file /dev/shm/hbot_cfb_spot exists (1040 bytes), being updated
+- Sysctl applied: busy_poll, socket buffers, shmmax, cfs bandwidth slice
+
+MEMORIAL: art_20261219T114625_66d64b37a499 (sha256=8efc1f75b89c65b93d565c8155d7dda85c28274a65bc0321717eef086a3ecd26)
+
+SHM DATA FLOW VERIFIED (2026-12-19 12:10 UTC):
+- All 5 SHM slots populated: BRTI $47,135.62, ETHUSD_RTI $1,562.63, SOLUSD_RTI $60.33, XRPUSD_RTI $0.798, DOGEUSD_RTI $0.050
+- All sub-100ms age, degraded=False
+- Root cause: cfb_ws_client.py read msg[\"value\"] but Kalshi sends msg.value_usd; fixed (commit 61c1474)
+- Money-path approval recorded: .opencode/approvals/money-path.61c14744bf9cb1946e80e556cbec243bd1c2b2b9.json
+
+NEXT: Integrate SHM reads into gates/signals via crossvenue_edge.get_shm_spot_with_age()
+
+KALSHI OOS COUNT: 47 OOS trades (70/30 split), need 3 more to reach >=50 criterion
+- Trader running (cycle 2800+), position-limited at 2/2, trades settle ~10s after market close
+- Just placed XRP NO @96c trade at 11:53:41 UTC, market closes 19:07 ET
