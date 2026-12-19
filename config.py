@@ -126,6 +126,13 @@ KALSHI_PRIVATE_KEY_CONTENT = os.environ.get("KALSHI_PRIVATE_KEY", "")
 KALSHI_BASE_URL = os.environ.get("KALSHI_BASE_URL", "https://external-api.kalshi.com/trade-api/v2")
 KALSHI_ALLOW_NONSTANDARD_URL = _env_bool("KALSHI_ALLOW_NONSTANDARD_URL", False)
 
+# Predict.fun credentials and base URL (read-only market data).
+# Testnet (api-testnet.predict.fun) works without an API key for market data;
+# mainnet requires PREDICT_FUN_API_KEY. Defaults to testnet so the dry trader
+# can run without credentials.
+PREDICT_FUN_API_KEY = _env_str("PREDICT_FUN_API_KEY", "")
+PREDICT_FUN_BASE_URL = os.environ.get("PREDICT_FUN_BASE_URL", "https://api-testnet.predict.fun/v1")
+
 # Polymarket US credentials
 POLYMARKET_KEY_ID = _env_str("POLYMARKET_KEY_ID", "")
 POLYMARKET_SECRET_KEY = _env_str("POLYMARKET_SECRET_KEY", "")

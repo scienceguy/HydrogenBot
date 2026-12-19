@@ -259,13 +259,44 @@ class BinanceUSDryTrader:
     # -- Market scanning ------------------------------------------------------
 
     def scan_markets(self) -> list[dict]:
-        """Fetch markets from Predict.fun REST API."""
+        """Fetch crypto markets from Predict.fun REST API (CRYPTO_UP_DOWN variant).
+
+        Filters to crypto up/down markets only — the variant that trades on
+        crypto asset price movements. Non-crypto markets are excluded.
+        """
         try:
-            markets = self.predict_client.get_markets()
-            return markets if isinstance(markets, list) else []
+            markets = self.predict_client.get_crypto_markets()
+            if not isinstance(markets, list):
+                return []
+            self._record_market_stats(markets)
+            return markets
         except Exception as e:
-            log.warning("Failed to fetch Predict.fun markets: %s", type(e).__name__)
+            log.warning("Failed to fetch Predict.fun crypto markets: %s", type(e).__name__)
             return []
+
+    def _record_market_stats(self, markets: list[dict]) -> None:
+        """Log per-asset crypto market statistics for flow monitoring."""
+        from collections import Counter
+
+        asset_counts: Counter[str] = Counter()
+        price_ranges: dict[str, list[float]] = {}
+        for m in markets:
+            static = _slug_static(m.get("id") or m.get("slug") or "", m)
+            asset = static.get("asset")
+            if asset:
+                asset_counts[asset] += 1
+                yes_price = static.get("yes_price")
+                if yes_price is not None:
+                    price_ranges.setdefault(asset, []).append(yes_price)
+
+        if asset_counts:
+            stats = " | ".join(
+                f"{asset}: {n} markets"
+                + (f", yes-price {min(ps):.2f}-{max(ps):.2f}" if asset in price_ranges else "")
+                for asset, n in asset_counts.most_common()
+                for ps in [price_ranges.get(asset, [])]
+            )
+            log.info("Crypto market stats: %s", stats)
 
     def evaluate_opportunity(self, market: dict) -> dict | None:
         """Evaluate a Predict.fun market for a tradeable opportunity.

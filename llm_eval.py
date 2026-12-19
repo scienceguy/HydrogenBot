@@ -497,12 +497,15 @@ def model_overrides_consensus(model_confidence, threshold=0.90):
     return conf >= float(threshold)
 
 # ── Circuit breaker for failing LLM layers ──
-CIRCUIT_BREAKER_THRESHOLD = 3   # consecutive failures before skipping a layer
+CIRCUIT_BREAKER_THRESHOLD = 5   # consecutive failures before skipping a layer (increased for stability)
 # Cooldown should be <= LLM_EVAL_DEADLINE_SECONDS so a skipped layer can
-# retry on the next cycle. Default 25s.
-CIRCUIT_BREAKER_COOLDOWN = 25.0
+# retry on the next cycle. Default 60s (increased from 25s for stability).
+CIRCUIT_BREAKER_COOLDOWN = 60.0
 _layer_failures: dict[str, int] = {}
 _layer_skip_until: dict[str, float] = {}
+# Track successful evaluations for functional activity detection
+_layer_successes: dict[str, int] = {}
+_layer_last_success: dict[str, float] = {}
 # HTTP-200 responses whose content did not parse (a 200 with empty or
 # chain-of-thought content). Counted as a layer FAILURE like a timeout or an
 # error status: the breaker opens on it and the consensus proceeds on the
@@ -510,6 +513,10 @@ _layer_skip_until: dict[str, float] = {}
 _layer_unparseable: dict[str, int] = {}
 
 _VALID_LAYER_NAMES = {l["name"] for l in LAYERS}
+
+# Tier 1 models (the primary models we rely on; others are fallbacks)
+# These are the models we want to stay on as long as they're functional
+TIER_1_MODELS = {"nvidia_bolt", "groq_qwen"}  # Primary + fast fallback
 
 def _is_circuit_open(layer_name: str) -> bool:
     """Return True if the layer is currently skipped due to repeated failures."""
@@ -538,7 +545,7 @@ def _record_layer_failure(layer_name: str) -> None:
         )
 
 def _record_layer_success(layer_name: str) -> None:
-    """Reset failure count on a successful call."""
+    """Reset failure count on a successful call; track functional activity."""
     if layer_name not in _VALID_LAYER_NAMES:
         return
     if layer_name in _layer_failures:
@@ -547,12 +554,22 @@ def _record_layer_success(layer_name: str) -> None:
         _layer_skip_until.pop(layer_name, None)
     if layer_name in _model_rotation_skip_until:
         _model_rotation_skip_until.pop(layer_name, None)
+    # Track functional activity for Tier 1 stability
+    _layer_successes[layer_name] = _layer_successes.get(layer_name, 0) + 1
+    _layer_last_success[layer_name] = time.time()
 
 # ── Model rotation cooldown for Tier 1 failover ──
-# When a model tier fails over (the system moves from Tier 1 to a backup
-# tier), the failed tier is locked out for LLM_MODEL_ROTATION_COOLDOWN_SECONDS
-# (default 480s) to prevent tier flapping. Independent of the circuit breaker.
+# When a Tier 1 model fails and we fall back to a Tier 2+ model,
+# the failed Tier 1 model is locked out for LLM_MODEL_ROTATION_COOLDOWN_SECONDS
+# (default 480s = 8 minutes) to prevent tier flapping.
+# This is independent of the circuit breaker and only triggers on Tier 1 -> Tier 2+ failover.
 _model_rotation_skip_until: dict[str, float] = {}
+
+# Minimum successful evaluations required before a Tier 1 model can be re-promoted
+TIER_1_RESTORATION_THRESHOLD = 3
+
+# Track which Tier 1 models have been demoted and their restoration progress
+_tier1_demoted: dict[str, int] = {}  # layer_name -> successful evals since demotion
 
 
 def _is_model_in_rotation_cooldown(layer_name: str) -> bool:
@@ -569,21 +586,54 @@ def _is_model_in_rotation_cooldown(layer_name: str) -> bool:
 
 
 def _record_model_rotation_failover(layer_name: str) -> None:
-    """Lock out a model tier for the rotation cooldown after a failover.
+    """Lock out a Tier 1 model for the rotation cooldown after a failover to Tier 2+.
 
-    Called when a layer fails and the system falls back to a lower-priority
-    tier. The failed tier stays out for LLM_MODEL_ROTATION_COOLDOWN_SECONDS
+    Called when a Tier 1 layer fails and the system falls back to a lower-priority
+    tier. The failed Tier 1 model stays out for LLM_MODEL_ROTATION_COOLDOWN_SECONDS
     (default 480s) so the consensus doesn't flap between tiers on every
-    transient failure.
+    transient failure. Only Tier 1 models trigger this.
     """
     if layer_name not in _VALID_LAYER_NAMES:
         return
+    if layer_name not in TIER_1_MODELS:
+        # Only Tier 1 models trigger rotation cooldown
+        return
     cooldown = float(getattr(config, "LLM_MODEL_ROTATION_COOLDOWN_SECONDS", 480.0))
     _model_rotation_skip_until[layer_name] = time.time() + cooldown
+    _tier1_demoted[layer_name] = 0  # Reset restoration counter
     log.warning(
-        "LLM model rotation failover: layer %s locked out for %.0fs",
+        "LLM Tier 1 model rotation failover: %s locked out for %.0fs (Tier 1 -> Tier 2+ failover)",
         layer_name, cooldown,
     )
+
+
+def _record_tier1_successful_eval(layer_name: str) -> None:
+    """Track successful evaluations for demoted Tier 1 models.
+
+    When a demoted Tier 1 model gets enough successful evaluations
+    (TIER_1_RESTORATION_THRESHOLD), it becomes eligible for re-promotion
+    after the cooldown expires.
+    """
+    if layer_name not in TIER_1_MODELS:
+        return
+    if layer_name in _tier1_demoted:
+        _tier1_demoted[layer_name] = _tier1_demoted.get(layer_name, 0) + 1
+        if _tier1_demoted[layer_name] >= TIER_1_RESTORATION_THRESHOLD:
+            # Model has proven stability; cooldown will expire naturally
+            log.info(
+                "Tier 1 model %s has %d successful evaluations since demotion, "
+                "eligible for re-promotion after cooldown expires",
+                layer_name, _tier1_demoted[layer_name]
+            )
+
+
+def _is_tier1_model_eligible_for_restoration(layer_name: str) -> bool:
+    """Check if a demoted Tier 1 model has proven stability for re-promotion."""
+    if layer_name not in TIER_1_MODELS:
+        return False
+    if layer_name not in _tier1_demoted:
+        return False  # Not demoted
+    return _tier1_demoted[layer_name] >= TIER_1_RESTORATION_THRESHOLD
 
 
 def _build_messages(system_prompt: str, user_prompt: str) -> list:

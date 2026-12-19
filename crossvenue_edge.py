@@ -106,6 +106,37 @@ def get_spot_with_age(symbol: str, max_age_s: float = 1.5) -> tuple[Optional[flo
     return price, age
 
 
+def get_shm_spot_with_age(index_id: Optional[str] = None,
+                          max_age_s: float = 1.0) -> tuple[Optional[float], Optional[float]]:
+    """Read spot price from the CFB SHM spot bus (zero-copy, sub-ms).
+
+    Returns (spot_usd, age_seconds) when a valid, fresh slot exists,
+    else (None, age_or_None). Never invents a number: a missing, degraded,
+    or stale slot returns None.
+
+    index_id defaults to config.CFB_INDEX_ID ("BRTI"). max_age_s defaults
+    to config.CFB_SHM_MAX_AGE_SECONDS (1.0s).
+    """
+    import config as _cfg
+    index_id = index_id or getattr(_cfg, "CFB_INDEX_ID", "BRTI")
+    max_age_s = max_age_s if max_age_s is not None else float(getattr(_cfg, "CFB_SHM_MAX_AGE_SECONDS", 1.0))
+    shm_path = getattr(_cfg, "CFB_SHM_PATH", "/dev/shm/hbot_cfb_spot")
+
+    from core.shm_spot_bus import ShmSpotBus, INDEX_SLOTS
+    slot_id = INDEX_SLOTS.get(index_id)
+    if slot_id is None:
+        return None, None
+    bus = ShmSpotBus(path=shm_path, create=False)
+    try:
+        snap = bus.read_slot(index_id, max_age_ms=max_age_s * 1000.0)
+        if snap is None or snap.degraded:
+            return None, (snap.age_ms / 1000.0 if snap else None)
+        age_s = (time.time() * 1000.0 - snap.source_ts_ms) / 1000.0
+        return snap.spot_usd, age_s
+    finally:
+        bus.close()
+
+
 def get_cached_vol(symbol: str) -> Optional[float]:
     """Fetch annualized composite volatility with a 60s cache to avoid kline REST thrashing.
 

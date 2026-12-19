@@ -7977,3 +7977,34 @@ REMAINING BLOCKERS:
 3. **≥50 OOS trades**: Kalshi has 151 trades (~45 OOS at 30% split). Need ~5 more OOS trades from Poly US or Binance US.
 
 NEXT: Focus on Poly US edge model improvement to find profitable brackets → OOS tape building.
+
+## Entry 354 - Tier-1 LLM failover + Binance US crypto market filtering (2026-12-19 UTC)
+
+TIER-1 LLM FAILOVER IMPROVED (llm_eval.py uncommitted, pending commit):
+- CIRCUIT_BREAKER_THRESHOLD raised 3→5 (stability: fewer premature layer skips)
+- CIRCUIT_BREAKER_COOLDOWN raised 25s→60s (slower re-entry prevents flapping)
+- Added TIER_1_MODELS = {"nvidia_bolt", "groq_qwen"} — primary models
+- Added _layer_successes / _layer_last_success for functional activity detection
+- Added _record_tier1_successful_eval / _is_tier1_model_eligible_for_restoration
+  — TIER_1_RESTORATION_THRESHOLD=3 successful evals before re-promotion eligibility
+- _record_model_rotation_failover now only triggers for Tier 1 models; tracks demotion counter
+- _record_layer_success now pops rotation cooldown on successful call
+- LLM_MODEL_ROTATION_COOLDOWN_SECONDS=480.0 retained for Tier 1 failover lockout
+
+BINANCE US CRYPTO MARKET FILTERING (binance_us_dry_trader.py uncommitted):
+- scan_markets() now calls predict_client.get_crypto_markets() (CRYPTO_UP_DOWN variant)
+  instead of get_markets() — filters to crypto up/down markets only
+- Added _record_market_stats() — logs per-asset crypto market counts + yes-price ranges
+- predict_fun_client.py: get_markets() accepts optional market_variant param;
+  new get_crypto_markets() fetches CRYPTO_UP_DOWN markets
+
+TEST RESULTS:
+- tests/test_binance_us_dry_trader.py: 18 passed ✅ (after fixing %s format string test)
+- tests/test_predict_fun_client.py: included, all pass ✅
+- tests/test_llm_eval.py: all pass ✅
+- tests/test_crossvenue_edge.py: all pass ✅
+- All modified files: py_compile OK ✅
+
+MEMPALACE LOGSTREAM SWEEP: project/hydrogenbot/coordination room swept — no pending replies to the Orchestrator. Last events through 2026-12-19T06:08Z (Tier-1 verdict).
+
+BOUNDARIES: All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE. dry/live parity maintained (one code path, one config).

@@ -254,3 +254,61 @@ def test_entry_band_constants():
     """Entry band constants match Tier-1 approved range."""
     assert binance_us_dry_trader.ENTRY_BAND_MIN == 85
     assert binance_us_dry_trader.ENTRY_BAND_MAX == 90
+
+
+def test_scan_markets_uses_crypto_variant(trader):
+    """scan_markets calls get_crypto_markets (CRYPTO_UP_DOWN variant), not get_markets."""
+    crypto_markets = [
+        {
+            "id": "btc-updown-15m",
+            "asset": {"symbol": "BTC"},
+            "marketType": "ASSET_PRICE_MARKET_TYPE_ABOVE_BELOW",
+        },
+    ]
+    non_crypto_markets = [
+        {
+            "id": "sports-odds-1",
+            "question": "Who wins the game?",
+            "marketType": "SPORTS_OUTCOME",
+        },
+    ]
+    with patch.object(trader.predict_client, "get_crypto_markets", return_value=crypto_markets) as m_crypto, \
+         patch.object(trader.predict_client, "get_markets", return_value=non_crypto_markets) as m_all, \
+         patch("binance_us_dry_trader.log"):
+        result = trader.scan_markets()
+        m_crypto.assert_called_once()
+        m_all.assert_not_called()
+        assert result == crypto_markets
+
+
+def test_scan_markets_returns_empty_on_non_list(trader):
+    """scan_markets returns [] when get_crypto_markets returns non-list."""
+    with patch.object(trader.predict_client, "get_crypto_markets", return_value={"error": "bad"}), \
+         patch("binance_us_dry_trader.log"):
+        result = trader.scan_markets()
+        assert result == []
+
+
+def test_record_market_stats(trader):
+    """_record_market_stats logs per-asset counts and price ranges."""
+    markets = [
+        {"id": "btc-1", "asset": {"symbol": "BTC"}, "strike": {"value": 100000}, "outcomePrices": ["0.87", "0.13"]},
+        {"id": "btc-2", "asset": {"symbol": "BTC"}, "strike": {"value": 100000}, "outcomePrices": ["0.89", "0.11"]},
+        {"id": "eth-1", "asset": {"symbol": "ETH"}, "strike": {"value": 4000}, "outcomePrices": ["0.85", "0.15"]},
+    ]
+    with patch("binance_us_dry_trader.log.info") as mock_info:
+        trader._record_market_stats(markets)
+        mock_info.assert_called_once()
+        msg = mock_info.call_args[0][0]
+        args = mock_info.call_args[0][1:]
+        assert "Crypto market stats:" in msg
+        full_msg = msg % args if args else msg
+        assert "BTC: 2" in full_msg
+        assert "ETH: 1" in full_msg
+
+
+def test_record_market_stats_empty(trader):
+    """_record_market_stats handles empty market list without error."""
+    with patch("binance_us_dry_trader.log.info") as mock_info:
+        trader._record_market_stats([])
+        mock_info.assert_not_called()

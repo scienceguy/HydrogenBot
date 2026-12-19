@@ -1,14 +1,15 @@
 """
 predict_fun_client.py - read-only client for Predict.fun prediction markets API.
 
-REST: GET https://api.predict.fun/v1/markets (public, no auth required)
-WebSocket: wss://ws.predict.fun/ws with x-api-key header, topic web3_prediction_orderbook_{marketId}
+REST: GET {config.PREDICT_FUN_BASE_URL}/markets
+WebSocket: {config.PREDICT_FUN_WS_URL} with x-api-key header, topic predictOrderbook/{marketId}
 
 Read-only by construction: this module exposes no order-placement,
 order-cancel or order-replace method. Live orders remain an operator-gated
 action outside this repo path.
 
 Credential precedence: PREDICT_FUN_API_KEY env -> ~/.secrets/bw/predict_fun_api.json -> "".
+Defaults to testnet (api-testnet.predict.fun) which needs no API key for market data.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ import config
 
 log = logging.getLogger(__name__)
 
-BASE_URL = "https://api.predict.fun/v1"
+BASE_URL = config.PREDICT_FUN_BASE_URL
 WS_URL = "wss://ws.predict.fun/ws"
 
 _BW_DIR = Path(os.environ.get("BW_DIR", str(Path.home() / ".secrets/bw")))
@@ -71,12 +72,27 @@ class PredictFunClient:
 
     # -- Markets --------------------------------------------------------------
 
-    def get_markets(self) -> list[dict]:
-        """GET /markets - list all prediction markets. Read-only."""
-        resp = self.session.get(f"{BASE_URL}/markets", timeout=10)
+    def get_markets(self, market_variant: str = "") -> list[dict]:
+        """GET /markets - list all prediction markets. Read-only.
+
+        Args:
+            market_variant: Optional filter for market variant (e.g., "CRYPTO_UP_DOWN" for crypto up/down markets).
+                            Empty string returns all markets.
+        """
+        params = {}
+        if market_variant:
+            params["marketVariant"] = market_variant
+        resp = self.session.get(f"{BASE_URL}/markets", params=params, timeout=10)
         if resp.status_code != 200:
             raise RuntimeError(f"GET /markets: {resp.status_code} {resp.text[:200]}")
         return resp.json()
+
+    def get_crypto_markets(self) -> list[dict]:
+        """GET /markets?marketVariant=CRYPTO_UP_DOWN - fetch only crypto up/down markets.
+
+        Returns markets with marketType ASSET_PRICE_MARKET_TYPE_ABOVE_BELOW for crypto assets.
+        """
+        return self.get_markets(market_variant="CRYPTO_UP_DOWN")
 
     def get_market(self, market_id: str) -> dict | None:
         """GET /markets/{id} - single market detail. Read-only."""
