@@ -672,6 +672,7 @@ def test_cycle_cancels_marketable_stale_limit_order(monkeypatch, tmp_path):
     mock_market.no_bid = 14
     mock_market.no_ask = 15
     mock_market.minutes_left = 10.0
+    mock_market.mid_yes = 85  # numeric so _mark_to_market_exposure returns a number
 
     monkeypatch.setattr(trader, "find_active_markets", lambda c, target_series=None: [mock_market])
     monkeypatch.setattr(trader, "get_n8n_client", lambda: MagicMock())
