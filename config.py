@@ -881,7 +881,7 @@ MAX_CONTRACTS_CAP = _env_int("MAX_CONTRACTS_CAP", 10000)
 CONTRACTS_PER_BALANCE_UNIT = _env_float("CONTRACTS_PER_BALANCE_UNIT", 10.0)
 # 2, not 3+: BTC/ETH/SOL/XRP/DOGE move together, so concurrent 15M positions are
 # one correlated crypto bet, not diversification.
-MAX_OPEN_POSITIONS = _env_int("MAX_OPEN_POSITIONS", 2)
+MAX_OPEN_POSITIONS = _env_int("MAX_OPEN_POSITIONS", 4)
 MAX_ORDERS_PER_CYCLE = _env_int("MAX_ORDERS_PER_CYCLE", 2)
 MIN_ORDER_GAP_SECONDS = _env_float("MIN_ORDER_GAP_SECONDS", 10.0)
 MAX_ORDERS_PER_DAY = _env_int("MAX_ORDERS_PER_DAY", 50)
