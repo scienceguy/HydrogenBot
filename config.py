@@ -1040,6 +1040,24 @@ ARB_SCAN_INTERVAL_S = _env_float("ARB_SCAN_INTERVAL_S", 5.0)
 REST_READ_CACHE_TTL_S = _env_float("REST_READ_CACHE_TTL_S", 3.0)
 
 # ══════════════════════════════════════════════════════════════════════
+# CF BENCHMARKS RTI SPOT BUS (OCI VPS, us-ashburn-1)
+# Zero-copy shared memory between cfb-spot-daemon and HydrogenBot workers.
+# See config/cfb_indices.yaml and deploy/cfb-spot-daemon.service.
+# ══════════════════════════════════════════════════════════════════════
+# Path of the zero-copy SHM spot bus (/dev/shm/hbot_cfb_spot).
+CFB_SHM_PATH = _env_str("CFB_SHM_PATH", "/dev/shm/hbot_cfb_spot")
+# Stale threshold: a slot older than this many ms is treated as degraded
+# (no trade, never guess a price from stale data).
+CFB_SHM_STALE_MS = _env_float("CFB_SHM_STALE_MS", 450.0)
+# When true, gates/signals read spot from the SHM bus instead of the REST
+# feed. Enables sub-millisecond tick-to-quote on the OCI VPS.
+CFB_SHM_ENABLED = _env_bool("CFB_SHM_ENABLED", False)
+# Per-asset index ID used by gates/signals to resolve the SHM slot.
+CFB_INDEX_ID = _env_str("CFB_INDEX_ID", "BRTI")
+# Max age (seconds) for a SHM spot read before the gate falls back to REST.
+CFB_SHM_MAX_AGE_SECONDS = _env_float("CFB_SHM_MAX_AGE_SECONDS", 1.0)
+
+# ══════════════════════════════════════════════════════════════════════
 # OBSERVABILITY
 # ══════════════════════════════════════════════════════════════════════
 ZERO_TRADEABLE_ALERT_CYCLES = _env_int("ZERO_TRADEABLE_ALERT_CYCLES", 10)
@@ -1183,6 +1201,11 @@ LLM_CONSENSUS_QUORUM = _env_int("LLM_CONSENSUS_QUORUM", 3)  # number of models a
 # Per-layer hard budget so one dead/slow layer cannot consume the deadline
 # (measured: the dead Lightning layer burned 24.1s in one retry loop).
 LLM_LAYER_BUDGET_SECONDS = _env_float("LLM_LAYER_BUDGET_SECONDS", 5.0)
+# Model rotation cooldown for Tier 1 failover (seconds). When the primary
+# model tier fails over to a backup tier, the failed tier is locked out for
+# this long before being retried, preventing tier flapping. Default 480s
+# (8 minutes) per operator directive.
+LLM_MODEL_ROTATION_COOLDOWN_SECONDS = _env_float("LLM_MODEL_ROTATION_COOLDOWN_SECONDS", 480.0)
 # Modifier: confidence delta = gain * 2 * (avg_prob - 0.5), clamped to
 # +/- gain. Dry/live parity: one code path, this knob exists in both modes.
 LLM_MODIFIER_ENABLED = _env_bool("LLM_MODIFIER_ENABLED", True)

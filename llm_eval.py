@@ -434,13 +434,15 @@ LAYER_MEASURED_SECONDS = {
 def _ordered_layers():
     """LAYERS sorted by measured latency (fastest first), dead layers dropped.
 
-    A layer whose circuit breaker is open is dropped here rather than tried:
-    the survivors carry the consensus. An unknown layer (no measurement yet)
-    sorts last at the deadline value so a newly added layer cannot displace a
-    known-fast one before it has evidence.
+    A layer whose circuit breaker is open or whose model rotation cooldown is
+    active is dropped here rather than tried: the survivors carry the consensus.
+    An unknown layer (no measurement yet) sorts last at the deadline value so a
+    newly added layer cannot displace a known-fast one before it has evidence.
     """
     default = float(getattr(config, "LLM_EVAL_DEADLINE_SECONDS", 25.0))
-    live = [l for l in LAYERS if not _is_circuit_open(l["name"])]
+    live = [l for l in LAYERS
+            if not _is_circuit_open(l["name"])
+            and not _is_model_in_rotation_cooldown(l["name"])]
     return sorted(live,
                   key=lambda l: LAYER_MEASURED_SECONDS.get(l["name"], default))
 
@@ -543,6 +545,46 @@ def _record_layer_success(layer_name: str) -> None:
         _layer_failures.pop(layer_name, None)
     if layer_name in _layer_skip_until:
         _layer_skip_until.pop(layer_name, None)
+    if layer_name in _model_rotation_skip_until:
+        _model_rotation_skip_until.pop(layer_name, None)
+
+# ── Model rotation cooldown for Tier 1 failover ──
+# When a model tier fails over (the system moves from Tier 1 to a backup
+# tier), the failed tier is locked out for LLM_MODEL_ROTATION_COOLDOWN_SECONDS
+# (default 480s) to prevent tier flapping. Independent of the circuit breaker.
+_model_rotation_skip_until: dict[str, float] = {}
+
+
+def _is_model_in_rotation_cooldown(layer_name: str) -> bool:
+    """Return True if the layer is locked out by a Tier 1 failover rotation."""
+    if layer_name not in _VALID_LAYER_NAMES:
+        return False
+    skip_until = _model_rotation_skip_until.get(layer_name, 0.0)
+    if skip_until <= 0:
+        return False
+    if time.time() >= skip_until:
+        _model_rotation_skip_until.pop(layer_name, None)
+        return False
+    return True
+
+
+def _record_model_rotation_failover(layer_name: str) -> None:
+    """Lock out a model tier for the rotation cooldown after a failover.
+
+    Called when a layer fails and the system falls back to a lower-priority
+    tier. The failed tier stays out for LLM_MODEL_ROTATION_COOLDOWN_SECONDS
+    (default 480s) so the consensus doesn't flap between tiers on every
+    transient failure.
+    """
+    if layer_name not in _VALID_LAYER_NAMES:
+        return
+    cooldown = float(getattr(config, "LLM_MODEL_ROTATION_COOLDOWN_SECONDS", 480.0))
+    _model_rotation_skip_until[layer_name] = time.time() + cooldown
+    log.warning(
+        "LLM model rotation failover: layer %s locked out for %.0fs",
+        layer_name, cooldown,
+    )
+
 
 def _build_messages(system_prompt: str, user_prompt: str) -> list:
     return [
@@ -848,12 +890,16 @@ def _evaluate_trade_uncached(signal_info: dict) -> Optional[Dict[str, Any]]:
                     break
             else:
                 _record_layer_failure(layer_name)
+                if layer_idx == 1:
+                    _record_model_rotation_failover(layer_name)
                 log.info("LLM layer %s FAILED after %.2fs (budget %.1fs) - "
                          "consensus proceeds on the survivors",
                          layer_name, time.time() - started, layer_budget)
         except Exception as e:
             last_error = e
             _record_layer_failure(layer_name)
+            if layer_idx == 1:
+                _record_model_rotation_failover(layer_name)
             log.debug("Layer %s failed: %s", layer_name, e)
             continue
 

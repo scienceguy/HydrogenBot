@@ -1,0 +1,56 @@
+# CF Benchmarks RTI index configuration for the cfb-spot-daemon.
+# Maps CF Benchmarks index ID -> HydrogenBot SHM slot -> OCI vCPU pin.
+# OCI directive: vCPU 1 for cfb-spot-daemon, vCPU 2-3 for HydrogenBot workers.
+#
+# 5Hz channel (up to 5 ticks/sec): BRTI, ETHUSD_RTI, SOLUSD_RTI, XRPUSD_RTI, DOGEUSD_RTI
+# 1Hz channel (once/sec): all other indices below.
+
+indices:
+  # Slot 0 — BTC (BRTI), 5Hz
+  - index_id: "BRTI"
+    slot: 0
+    symbol: "BTC"
+    channel: "cfbenchmarks_value_5hz"
+
+  # Slot 1 — ETH, 5Hz
+  - index_id: "ETHUSD_RTI"
+    slot: 1
+    symbol: "ETH"
+    channel: "cfbenchmarks_value_5hz"
+
+  # Slot 2 — SOL, 5Hz
+  - index_id: "SOLUSD_RTI"
+    slot: 2
+    symbol: "SOL"
+    channel: "cfbenchmarks_value_5hz"
+
+  # Slot 3 — XRP, 5Hz
+  - index_id: "XRPUSD_RTI"
+    slot: 3
+    symbol: "XRP"
+    channel: "cfbenchmarks_value_5hz"
+
+  # Slot 4 — DOGE, 5Hz
+  - index_id: "DOGEUSD_RTI"
+    slot: 4
+    symbol: "DOGE"
+    channel: "cfbenchmarks_value_5hz"
+
+  # Slot 5-15 — reserved for 1Hz indices (ADA, BNB, etc.) if needed later
+  - index_id: "ADAUSD_RTI"
+    slot: 5
+    symbol: "ADA"
+    channel: "cfbenchmarks_value"
+  - index_id: "BNBUSD_RTI"
+    slot: 6
+    symbol: "BNB"
+    channel: "cfbenchmarks_value"
+
+# Latency budgets (ms)
+latency_budget_ms:
+  tick_to_quote_p95: 50
+  tick_to_wire_p95: 150
+
+# SHM bus
+shm_path: "/dev/shm/hbot_cfb_spot"
+stale_threshold_ms: 450

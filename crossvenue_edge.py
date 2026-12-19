@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from typing import Dict, Any, Optional, Sequence, Tuple
 
 import binance_feed
+import config
 from gbm import GBMParams, gbm_probability_yes_wins
 try:
     import tick_bus
@@ -70,11 +71,19 @@ def get_cached_spot(symbol: str) -> Optional[float]:
 def get_spot_with_age(symbol: str, max_age_s: float = 1.5) -> tuple[Optional[float], Optional[float]]:
     """H6: sub-second spot for the resting-order guard.
 
-    Prefers the live tick bus (Binance WS + Coinbase WS) for sub-second spot.
-    Returns (price, age_seconds) when the tick is fresher than `max_age_s`,
-    else (None, age) so the caller can report `feed_stale`. Falls back to
-    binance_feed if the tick bus is unavailable.
+    Prefers the CFB SHM spot bus when CFB_SHM_ENABLED is true (sub-ms
+    tick-to-quote on the OCI VPS), then the live tick bus (Binance WS +
+    Coinbase WS), then binance_feed REST. Returns (price, age_seconds) when
+    the tick is fresher than `max_age_s`, else (None, age) so the caller can
+    report `feed_stale`.
     """
+    if getattr(config, "CFB_SHM_ENABLED", False):
+        try:
+            price, age = get_shm_spot_with_age(symbol, max_age_s)
+            if price is not None:
+                return price, age
+        except Exception:
+            pass
     if TICK_BUS_AVAILABLE:
         try:
             base = symbol.upper()

@@ -1,0 +1,42 @@
+[Unit]
+Description=CF Benchmarks RTI spot daemon (zero-copy SHM bus)
+Documentation=file:///tmp/opencode/HydrogenBot/feeds/cfb_ws_client.py
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=ubuntu
+Group=superbot
+WorkingDirectory=/tmp/opencode/HydrogenBot
+EnvironmentFile=-/etc/hydrogenbot/cfb.env
+Environment=DRY_RUN=true
+Environment=KALSHI_CONFIRM_LIVE=false
+Environment=POLY_CONFIRM_LIVE=false
+Environment=SUPERBOT_DATA_DIR=/var/lib/hydrogenbot
+Environment=SUPERBOT_LOCAL_DB_PATH=/var/lib/hydrogenbot/cfb_local.db
+Environment=TMPDIR=/var/lib/hydrogenbot/tmp/cfb
+# CPU pinning per OCI directive: vCPU 1 for cfb-spot-daemon,
+# vCPU 2-3 for HydrogenBot strategy workers (separate service units).
+CPUAffinity=1
+# No CPU quota — pinned vCPU runs unrestricted for sub-5us SHM reads.
+CPUQuota=100%
+ExecStart=/tmp/opencode/HydrogenBot/.venv/bin/python /tmp/opencode/HydrogenBot/feeds/cfb_ws_client.py
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=90
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/dev/shm /var/lib/hydrogenbot /var/lib/superbot/mempalace
+PrivateTmp=true
+LimitNOFILE=65536
+MemoryMax=512M
+UMask=0007
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
