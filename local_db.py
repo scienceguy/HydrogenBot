@@ -2064,8 +2064,8 @@ class LocalDB:
                             or not math.isfinite(dollars) or dollars <= 0):
                         conn.rollback()
                         return False
-                    if any(asset not in snapshot.exposures
-                           for snapshot in snapshots.values()):
+                    venue_snapshot = snapshots.get(venue)
+                    if venue_snapshot is None or asset not in venue_snapshot.exposures:
                         conn.rollback()
                         return False
                     from sizing import ExposureReservation, shared_exposure_cap_dollars
