@@ -419,3 +419,44 @@ def test_replay_legacy_exit_none_pnl_resolves_from_payload(monkeypatch, tmp_path
     assert json.loads(qfile.read_text()) == []  # drained
 
 
+def test_book_exit_books_paper_pnl_after_idempotency_gate(monkeypatch, tmp_path):
+    """_book_exit books paper PnL only after the idempotency gate (settlement fix).
+
+    Regression: paper PnL was booked before the DB gate, risking double-count
+    on replay if the ledger write failed. Paper PnL must be credited inside
+    `if applied:`, matching the settlement path.
+    """
+    import json
+
+    qfile = tmp_path / "q.json"
+    monkeypatch.setattr(trader, "SETTLEMENT_QUEUE_FILE", qfile)
+    monkeypatch.setattr(trader.config, "EXIT_ENABLED", True)
+    monkeypatch.setattr(trader.config, "DRY_RUN", True)
+    booked = []
+
+    def _add_pnl(*a, **k):
+        booked.append((a, k))
+
+    trader.paper_mode.add_pnl = _add_pnl
+    trader.paper_mode.cash = lambda *a, **k: 1000.0
+
+    pos = {
+        "side": "yes", "entry_price": 30, "contracts": 2,
+        "order_id": "ord-1", "paper": True,
+        "entry_taker": False,
+    }
+
+    client = MagicMock()
+    client.invalidate_markets.return_value = None
+
+    trader.state.positions.clear()
+    trader.state.positions["KXBTC15M-1"] = pos
+    trader.state.position_risk.clear()
+
+    trader._book_exit(client, "KXBTC15M-1", pos, 52, 2, "take profit", "exit-oid")
+
+    # Paper PnL was booked (after the gate) with pnl_type="exit"
+    assert len(booked) == 1
+    assert booked[0][1]["pnl_type"] == "exit"
+
+

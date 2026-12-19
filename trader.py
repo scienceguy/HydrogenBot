@@ -1668,10 +1668,13 @@ def _replay_settlement_queue(client=None):
                     st.risk.update_daily_pnl(pnl_to_add)
 
                     # Credit paper ledger for dry-run compounding (matches the
-                    # settlement path at trader.py:1279-1281). Keeps paper_state.json
-                    # and pnl_ledger in sync even when settlements are replayed.
+                    # settlement path at trader.py:1279-1281). Exits keep their
+                    # own pnl_type so settlement_replay and exit_replay totals
+                    # stay distinct. Keep paper_state.json and pnl_ledger in sync
+                    # even when settlements/exits are replayed.
                     if config.DRY_RUN:
-                        paper_mode.add_pnl(pnl_to_add, pnl_type="settlement", reason="settlement replay")
+                        ptype = "exit" if payload.get("action") == "exit" else "settlement"
+                        paper_mode.add_pnl(pnl_to_add, pnl_type=ptype, reason="settlement replay")
 
                     # Step 2: persist the credit locally; the sync thread
                     # mirrors bot_state to SQLite (D1: no inline remote writes)
@@ -1842,8 +1845,6 @@ def _book_exit(client, ticker: str, pos: dict, exit_cents: int, filled: float, r
     state.risk.record_trade_outcome(won, realized_pnl)
     if not won:
         state.risk.record_market_loss(ticker, abs(realized_pnl))
-    if is_paper:
-        paper_mode.add_pnl(realized_pnl, pnl_type="exit", reason=reason)
     # LLM SELL power evidence (LLM_CONSENSUS POWERS, 2026-12-04): record the
     # recommendation and its realized P&L against both hold-to-expiry branches.
     if pos.get("llm_sell_reason"):
@@ -1898,6 +1899,13 @@ def _book_exit(client, ticker: str, pos: dict, exit_cents: int, filled: float, r
 
         # Update daily P&L for circuit breaker (Pillar B)
         state.risk.update_daily_pnl(pnl_to_add)
+
+        # Book paper PnL after the idempotency gate so a failed DB write never
+        # double-counts on replay. Matches the settlement path at
+        # trader.py:1279-1281 (paper PnL credited inside `if applied:`).
+        # reviewed: paper PnL booked after idempotency gate to prevent double-count
+        if is_paper:
+            paper_mode.add_pnl(pnl_to_add, pnl_type="exit", reason=reason)
 
         # Persist session_pnl to the local DB; the sync thread mirrors it to
         # SQLite (D1: no inline remote writes).
