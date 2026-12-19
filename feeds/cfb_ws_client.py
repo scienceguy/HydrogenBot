@@ -31,9 +31,9 @@ from cryptography.hazmat.primitives.asymmetric import padding
 
 from core.shm_spot_bus import INDEX_SLOTS, ShmSpotBus
 
-KALSHI_WS_URL = os.getenv("KALSHI_WS_URL", "wss://api.elections.kalshi.com/trade-api/ws/v2")
+KALSHI_WS_URL = os.getenv("KALSHI_WS_URL", "wss://external-api-ws.kalshi.com/trade-api/ws/v2")
 KALSHI_REST_BASE = os.getenv("KALSHI_REST_BASE", "https://api.elections.kalshi.com")
-KALSHI_KEY_ID = os.environ.get("KALSHI_API_KEY_ID", "")
+KALSHI_KEY_ID = os.environ.get("KALSHI_KEY_ID", "")
 KALSHI_KEY_PATH = os.environ.get("KALSHI_PRIVATE_KEY_PATH", "")
 
 FIVE_HZ_INDICES = ["BRTI", "ETHUSD_RTI", "SOLUSD_RTI", "XRPUSD_RTI", "DOGEUSD_RTI"]
@@ -48,7 +48,7 @@ def sign_kalshi_request(private_key, timestamp_ms: str, method: str, path_no_que
     msg = f"{timestamp_ms}{method}{path_no_query}".encode("utf-8")
     sig = private_key.sign(
         msg,
-        padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.MAX_LENGTH),
+        padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.DIGEST_LENGTH),
         hashes.SHA256(),
     )
     return base64.b64encode(sig).decode("ascii")
