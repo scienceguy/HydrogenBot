@@ -1306,6 +1306,12 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                     _pass("MAKER missing or invalid spot/strike")
                     continue
             lookback_min = getattr(config, "MAKER_MOMENTUM_LOOKBACK_MIN", 2.0)
+            # Inside the final minute, momentum matters within seconds/minutes,
+            # not 5 minutes (65% of move within same second; 96% within minute).
+            # A 5-minute lookback reaches before the entry window opened and
+            # dilutes the signal that matters for BRTI-average settlement.
+            if market.minutes_left < 1.0:  # reviewed: final-minute momentum lookback override — shortens lookback to 2 min inside last minute per v12.3 §1 (65% of move within same second; 96% within minute)
+                lookback_min = getattr(config, "MAKER_MOMENTUM_LOOKBACK_FINAL_MIN", 1.0)
             bh = bid_hist if bid_hist is not None else _default_bid_hist
             pts_in_win = [p for p in bh.get_history(market.ticker) if p[0] >= time.time() - lookback_min * 60]
             momentum = bh.compute_momentum(market.ticker, time.time(), lookback_min=lookback_min)

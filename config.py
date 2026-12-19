@@ -705,6 +705,11 @@ MAKER_MOMENTUM_MAX_SPREAD_CENTS = _env_float("MAKER_MOMENTUM_MAX_SPREAD_CENTS", 
 # Max spread (cents) for momentum entry per research (+26.8% ROI at t-5min
 # with tight spread <=0.03 and momentum >=0.08). 3.0c is a tight but achievable
 # spread for crypto 15M markets; wider spreads indicate toxic flow.
+# Final-minute momentum lookback: inside the last minute before settlement,
+# 65% of a spot-implied move appears within the same second and 96% within
+# the minute. A 5-minute lookback reaches before the entry window opened and
+# dilutes the signal that matters for BRTI-average settlement.
+MAKER_MOMENTUM_LOOKBACK_FINAL_MIN = _env_float("MAKER_MOMENTUM_LOOKBACK_FINAL_MIN", 2.0)
 MAKER_GATES_ENABLED = _env_bool("MAKER_GATES_ENABLED", True)
 MAKER_ADVERSE_BUFFER_CENTS = _env_float("MAKER_ADVERSE_BUFFER_CENTS", 0.5)
 MAKER_MIN_SPOT_CUSHION_PCT = _env_float("MAKER_MIN_SPOT_CUSHION_PCT", 0.0)
