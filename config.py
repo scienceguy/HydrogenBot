@@ -413,16 +413,16 @@ SKEW_ENTRY_MAX = _env_int("SKEW_ENTRY_MAX", 97)
 # (scripts/hf_gate_index.py; scripts/measure_edge.py --minutes 6 11).
 # ~28% of windows reach 95-99c at minutes 6-11; VPS candle DB:
 # measure_edge --minutes 6 11 -> 18 in-band quotes. T15-04.
-ENTRY_WINDOW_START_MIN = _env_float("ENTRY_WINDOW_START_MIN", 6.0)
-ENTRY_WINDOW_END_MIN = _env_float("ENTRY_WINDOW_END_MIN", 11.0)
-# Favourite-maker price band: 85-99c only (operator pivot 2026-12-19, restricting
-# Entry band: YES maker price must be in [70, 85]c per operator pivot
+ENTRY_WINDOW_START_MIN = _env_float("ENTRY_WINDOW_START_MIN", 12.5)
+ENTRY_WINDOW_END_MIN = _env_float("ENTRY_WINDOW_END_MIN", 14.8)
+# Favourite-maker price band: 80-99c (operator pivot 2026-12-19, restricting
+# Entry band: YES maker price must be in [80, 99]c per operator pivot
 # (2026-12-03). OOS >=85c NO band measured +$0.3272 (47/49 wins) was the
-# prior 95-99c era config; pivot widened to capture 70-85c favourite band.
+# prior 95-99c era config; pivot widened to capture 80-99c favourite band.
 # Approved by Operator with Hermes as default approval authority.
 # Keep ENTRY_BAND_MIN/MAX in sync with MIN_YES_PRICE_CENTS/MAX_YES_PRICE_CENTS.
-MIN_YES_PRICE_CENTS = _env_int("MIN_YES_PRICE_CENTS", 70)
-MAX_YES_PRICE_CENTS = _env_int("MAX_YES_PRICE_CENTS", 85)
+MIN_YES_PRICE_CENTS = _env_int("MIN_YES_PRICE_CENTS", 80)
+MAX_YES_PRICE_CENTS = _env_int("MAX_YES_PRICE_CENTS", 99)
 MID_TARGET_CENTS = _env_int("MID_TARGET_CENTS", 50)
 MID_TOLERANCE_CENTS = _env_int("MID_TOLERANCE_CENTS", 2)
 
@@ -694,11 +694,17 @@ ML_PROB_MIN = _env_float("ML_PROB_MIN", 0.50)
 AGGRESSIVE_FILL = _env_bool("AGGRESSIVE_FILL", False)
 # Momentum-maker mode controls (opt-in / configurable via .env.momentum_maker)
 MAKER_MOMENTUM_ENABLED = _env_bool("MAKER_MOMENTUM_ENABLED", True)
-MAKER_MOMENTUM_MIN_SLOPE = _env_float("MAKER_MOMENTUM_MIN_SLOPE", 0.0)
-# Was 0.5 - lowered to 0.0 because late-window 85-99c NO markets have near-zero
-# momentum (price near certainty) but are still profitable (OOS: +$0.3272, 47/49 wins).
-# The edge gate (MODEL_MIN_EDGE_CENTS) and calibration still filter unprofitable trades.
-MAKER_MOMENTUM_LOOKBACK_MIN = _env_float("MAKER_MOMENTUM_LOOKBACK_MIN", 2.0)
+MAKER_MOMENTUM_MIN_SLOPE = _env_float("MAKER_MOMENTUM_MIN_SLOPE", 0.08)
+# Was 0.0 - raised to 0.08 per momentum entry research (+26.8% ROI at t-5min
+# with tight spread <=0.03 and momentum >=0.08 c/min).
+# Late-window 80-99c NO markets have near-zero momentum but are still profitable;
+# the edge gate (MODEL_MIN_EDGE_CENTS) still filters unprofitable trades.
+MAKER_MOMENTUM_LOOKBACK_MIN = _env_float("MAKER_MOMENTUM_LOOKBACK_MIN", 5.0)
+# Was 2.0 - raised to 5.0 for t-5min momentum entry per research finding.
+MAKER_MOMENTUM_MAX_SPREAD_CENTS = _env_float("MAKER_MOMENTUM_MAX_SPREAD_CENTS", 3.0)
+# Max spread (cents) for momentum entry per research (+26.8% ROI at t-5min
+# with tight spread <=0.03 and momentum >=0.08). 3.0c is a tight but achievable
+# spread for crypto 15M markets; wider spreads indicate toxic flow.
 MAKER_GATES_ENABLED = _env_bool("MAKER_GATES_ENABLED", True)
 MAKER_ADVERSE_BUFFER_CENTS = _env_float("MAKER_ADVERSE_BUFFER_CENTS", 0.5)
 MAKER_MIN_SPOT_CUSHION_PCT = _env_float("MAKER_MIN_SPOT_CUSHION_PCT", 0.0)
@@ -740,10 +746,10 @@ ORDER_TIME_IN_FORCE = _env_str("ORDER_TIME_IN_FORCE", "immediate_or_cancel")
 # do not widen this one to "look better" without re-running scripts/measure_edge.py
 # and reporting per-DISTINCT-MARKET numbers. The 15-55c AGENTS.md "Optimal
 # Parameters" band is significantly NEGATIVE on this larger sample.
-# Favourite-maker price band: 70-85c (operator pivot 2026-12-03). Keep in
+# Favourite-maker price band: 80-99c (operator pivot 2026-12-19). Keep in
 # sync with MIN_YES_PRICE_CENTS/MAX_YES_PRICE_CENTS.
-ENTRY_BAND_MIN = _env_int("ENTRY_BAND_MIN", 70)
-ENTRY_BAND_MAX = _env_int("ENTRY_BAND_MAX", 85)
+ENTRY_BAND_MIN = _env_int("ENTRY_BAND_MIN", 80)
+ENTRY_BAND_MAX = _env_int("ENTRY_BAND_MAX", 99)
 MAX_NO_ENTRY_CENTS = _env_int("MAX_NO_ENTRY_CENTS", 99)
 MIN_NO_ENTRY_CENTS = _env_int("MIN_NO_ENTRY_CENTS", 85)
 # YES favourites enabled; NO favourites disabled by default to prevent mean-reversion short traps (opt-in via ALLOW_NO_BUYS=true)
@@ -1224,6 +1230,12 @@ LLM_MODIFIER_SPREAD_MAX = _env_float("LLM_MODIFIER_SPREAD_MAX", 0.25)
 LLM_MODEL_OVERRIDE_ENABLED = _env_bool("LLM_MODEL_OVERRIDE_ENABLED", True)
 LLM_MODEL_OVERRIDE_PROB = _env_float("LLM_MODEL_OVERRIDE_PROB", 0.90)
 LLM_TIER1_FAILOVER_ENABLED = _env_bool("LLM_TIER1_FAILOVER_ENABLED", False)
+LLM_TIER1_EXCLUDE_ORCHESTRATOR = _env_bool("LLM_TIER1_EXCLUDE_ORCHESTRATOR", True)
+# Exclude the HydrogenBot Orchestrator identity from the Tier 1 failover chain
+# per operator directive. When True, Tier 1 circuit breaker + rotation cooldown
+# are bypassed for orchestrator-run evaluations; only Tier 2+ fallback models
+# are used, preventing the orchestrator from being a single point of failover.
+# Default True: orchestrator is always excluded from Tier 1 failover.
 # LLM rate limiting
 LLM_REQUEST_TIMEOUT = _env_int("LLM_REQUEST_TIMEOUT", 20)
 LLM_MAX_RETRIES = _env_int("LLM_MAX_RETRIES", 2)

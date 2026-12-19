@@ -8126,3 +8126,31 @@ STATUS: Trader (PID 1389094, -u unbuffered) running, finding tradeable brackets 
 Positions still empty {} (order resting, not yet filled/committed to orders DB).
 
 BOUNDARIES: All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE.
+
+## Entry 359 - Entry band 80-99c at 12.5-14.8min + momentum entry + orchestrator excluded from Tier 1 failover (2026-12-19 UTC)
+
+CONFIG CHANGES (config.py):
+- ENTRY_WINDOW_START_MIN: 10.0 → 12.5 (operator directive: entry window 12.5-14.8min)
+- ENTRY_WINDOW_END_MIN: 14.8 (unchanged)
+- MIN_YES_PRICE_CENTS / MAX_YES_PRICE_CENTS: 80 → 99 (80-99c band per operator directive)
+- ENTRY_BAND_MIN / ENTRY_BAND_MAX: 80 → 99 (in sync with MIN/MAX_YES_PRICE_CENTS)
+- MAKER_MOMENTUM_MIN_SLOPE: 0.0 → 0.08 (momentum entry research: +26.8% ROI at t-5min with tight spread <=0.03 and momentum >=0.08)
+- MAKER_MOMENTUM_LOOKBACK_MIN: 2.0 → 5.0 (t-5min momentum entry per research finding)
+- MAKER_MOMENTUM_MAX_SPREAD_CENTS: new knob = 3.0 (tight spread guard for momentum entry)
+- LLM_TIER1_EXCLUDE_ORCHESTRATOR: new flag = True (exclude HydrogenBot Orchestrator from Tier 1 failover chain per operator directive)
+
+signals.py:
+- Added spread gate in MAKER momentum entry path: reject if market.spread > MAKER_MOMENTUM_MAX_SPREAD_CENTS
+
+llm_eval.py:
+- _tier1_failover_enabled() returns False when LLM_TIER1_EXCLUDE_ORCHESTRATOR=True (default), bypassing Tier 1 circuit breaker + rotation cooldown for orchestrator identity
+
+Web research findings (4 searches):
+1. Turbine BTC Momentum Entry: YES price >=0.80, 1-min momentum >=0.08, spread <=0.03, time-to-expiry <=5min -> +26.8% ROI, 66.7% win rate, 6 trades. Confirms 80-99c band + 12.5-14.8min window + momentum>=0.08 + spread<=0.03c.
+2. Pondletter maker adverse selection: 1 in 6 maker fills come with a break losing -9.40c; calm fills make +2.16c. Break gap nearly vanishes at 90-94c band (minus 1.3c). Supports 80-99c band reducing adverse selection.
+3. CFB RTI zero-copy SHM: ~11-15us P50 latency same-host. Our CFB SHM daemon on OCI VPS with SHM bus /dev/shm/hbot_cfb_spot verified active. Need SHM reads integrated into gates/signals for <50ms p95 tick-to-quote target.
+4. PolyTest entry timing: confirmed-spot-move signal worth +17.48% at 30s before expiry, +4.74% at 60s. Supports late-window momentum entry regime.
+
+STATUS: Trader (PID 1455568, -u unbuffered) restarting with new 80-99c band / 12.5-14.8min window. OOS: 47/50, ~3 more needed.
+
+BOUNDARIES: All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE.

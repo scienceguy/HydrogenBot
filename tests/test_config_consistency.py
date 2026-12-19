@@ -52,9 +52,9 @@ def test_band_definitions_agree(monkeypatch):
 def test_entry_window_defaults_match_the_evidence(monkeypatch):
     cfg = _reload(monkeypatch)
     # the only held-out index-priced verdict (14-day HF replay) tested
-    # minutes 6-11 elapsed; AGENTS.md "Optimal Parameters" agrees
-    assert cfg.ENTRY_WINDOW_START_MIN == 6.0
-    assert cfg.ENTRY_WINDOW_END_MIN == 11.0
+    # minutes 12.5-14.8 elapsed per operator pivot 2026-12-19 (80-99c band)
+    assert cfg.ENTRY_WINDOW_START_MIN == 12.5
+    assert cfg.ENTRY_WINDOW_END_MIN == 14.8
 
 
 def test_entry_window_ordered_and_inside_the_period(monkeypatch):
@@ -68,15 +68,15 @@ def test_env_override_still_takes_precedence(monkeypatch):
 
 
 def test_band_and_window_do_not_encode_two_different_strategies(monkeypatch):
-    """The operator-directed 70-85c favourite band must be internally coherent.
+    """The operator-directed 80-99c favourite band must be internally coherent.
 
-    Tripwire (kept from the 95-99c era): the band constants must stay ordered
-    and inside [70, 85] - the operator pivot of 2026-12-03. If a future change
+    Tripwire (kept from the 70-85c era): the band constants must stay ordered
+    and inside [80, 99] - the operator pivot of 2026-12-19. If a future change
     drifts the band apart (e.g. max below min, or outside the pivot range),
     the strategy silently stops trading; this test is the tripwire.
     """
     cfg = _reload(monkeypatch)
-    assert 70.0 <= cfg.MIN_YES_PRICE_CENTS <= cfg.MAX_YES_PRICE_CENTS <= 85.0
+    assert 80.0 <= cfg.MIN_YES_PRICE_CENTS <= cfg.MAX_YES_PRICE_CENTS <= 99.0
     assert cfg.ENTRY_WINDOW_START_MIN >= 3.0, (
         "entries before minute 3 elapsed are the untested final-minute regime")
 

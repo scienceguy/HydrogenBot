@@ -504,7 +504,15 @@ _VALID_LAYER_NAMES = {l["name"] for l in LAYERS}
 TIER_1_MODELS = {"nvidia_bolt", "groq_qwen"}  # Primary + fast fallback
 
 def _tier1_failover_enabled() -> bool:
-    """Return True if Tier 1 failover (circuit breaker + model rotation) is enabled."""
+    """Return True if Tier 1 failover (circuit breaker + model rotation) is enabled.
+
+    Returns False when LLM_TIER1_EXCLUDE_ORCHESTRATOR is True: the HydrogenBot
+    Orchestrator identity is excluded from the Tier 1 failover chain per operator
+    directive, so only Tier 2+ fallback models are used. This prevents the
+    orchestrator from being a single point of failover in the consensus.
+    """
+    if bool(getattr(config, "LLM_TIER1_EXCLUDE_ORCHESTRATOR", True)):
+        return False
     return bool(getattr(config, "LLM_TIER1_FAILOVER_ENABLED", False))
 
 def _is_circuit_open(layer_name: str) -> bool:

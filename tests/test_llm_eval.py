@@ -332,7 +332,8 @@ class TestTier1FailoverFlag:
 
     def test_failover_enabled_circuit_opens_after_threshold(self):
         """When enabled, circuit opens after CIRCUIT_BREAKER_THRESHOLD failures."""
-        with patch.object(config, 'LLM_TIER1_FAILOVER_ENABLED', True):
+        with patch.object(config, 'LLM_TIER1_FAILOVER_ENABLED', True), \
+             patch.object(config, 'LLM_TIER1_EXCLUDE_ORCHESTRATOR', False):
             for _ in range(llm_eval.CIRCUIT_BREAKER_THRESHOLD):
                 llm_eval._record_layer_failure('nvidia_bolt')
             assert llm_eval._is_circuit_open('nvidia_bolt') is True
@@ -345,8 +346,19 @@ class TestTier1FailoverFlag:
             assert 'groq_qwen' not in llm_eval._layer_skip_until
 
     def test_failover_flag_reads_from_config(self):
-        """The flag is read from config via getattr with default False."""
-        with patch.object(config, 'LLM_TIER1_FAILOVER_ENABLED', False):
-            assert llm_eval._tier1_failover_enabled() is False
-        with patch.object(config, 'LLM_TIER1_FAILOVER_ENABLED', True):
-            assert llm_eval._tier1_failover_enabled() is True
+        """The flag is read from config via getattr with default False.
+
+        When LLM_TIER1_EXCLUDE_ORCHESTRATOR=True (default), failover is disabled
+        regardless of LLM_TIER1_FAILOVER_ENABLED because the orchestrator is
+        excluded from the Tier 1 failover chain.
+        """
+        # Default: exclude orchestrator -> failover disabled even if flag True
+        with patch.object(config, 'LLM_TIER1_EXCLUDE_ORCHESTRATOR', True):
+            with patch.object(config, 'LLM_TIER1_FAILOVER_ENABLED', True):
+                assert llm_eval._tier1_failover_enabled() is False
+        # Orchestrator not excluded -> flag controls
+        with patch.object(config, 'LLM_TIER1_EXCLUDE_ORCHESTRATOR', False):
+            with patch.object(config, 'LLM_TIER1_FAILOVER_ENABLED', False):
+                assert llm_eval._tier1_failover_enabled() is False
+            with patch.object(config, 'LLM_TIER1_FAILOVER_ENABLED', True):
+                assert llm_eval._tier1_failover_enabled() is True

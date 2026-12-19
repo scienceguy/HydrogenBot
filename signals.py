@@ -23,6 +23,7 @@ from typing import Literal, Optional, List
 import config
 import fees
 import gates
+import v11_calibration
 from market_finder import MarketInfo
 from model import model_probability_from_market, edge_cents
 from risk import RiskManager
@@ -625,10 +626,10 @@ REGIME_UNKNOWN = "unknown"
 # - Volatile: ATR > 2x median historical ATR
 # - Entry thresholds per regime (how far from 50c the favourite must be)
 REGIME_ENTRY_THRESHOLDS = {
-    REGIME_TRENDING: 70,      # Lower threshold in trending markets
-    REGIME_RANGING: 75,       # Higher threshold in ranging markets  
-    REGIME_VOLATILE: 80,      # Highest threshold in volatile markets
-    REGIME_UNKNOWN: 75,       # Default threshold
+    REGIME_TRENDING: 85,      # 85-99c band only (late-window profitable region)
+    REGIME_RANGING: 85,       # 85-99c band only
+    REGIME_VOLATILE: 85,      # 85-99c band only
+    REGIME_UNKNOWN: 85,       # 85-99c band only
 }
 
 # Regime decay: how quickly regime is re-evaluated (minutes)
@@ -1016,16 +1017,16 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
     # model_prob * 100 > entry_price + fees provide asymmetric positive EV.
     underdog_min = getattr(config, "UNDERDOG_ENTRY_MIN", 15)
     underdog_max = getattr(config, "UNDERDOG_ENTRY_MAX", entry_min - 1)
-    if config.ALLOW_NO_BUYS and no_ask and entry_min <= no_ask <= entry_max:
-        cands.append(("NO", "no", no_ask))
-    if config.ALLOW_YES_BUYS and yes_ask and entry_min <= yes_ask <= entry_max:
-        cands.append(("YES", "yes", yes_ask))
+    if config.ALLOW_NO_BUYS and na_cand and entry_min <= na_cand <= entry_max:
+        cands.append(("NO", "no", na_cand))
+    if config.ALLOW_YES_BUYS and ya_cand and entry_min <= ya_cand <= entry_max:
+        cands.append(("YES", "yes", ya_cand))
     # Underdog YES: low price, high GBM prob = asymmetric positive EV
     if config.ALLOW_YES_BUYS and yes_ask and underdog_min <= yes_ask <= underdog_max:
         cands.append(("YES", "yes", yes_ask))
     # Underdog NO: low price, high GBM prob for NO = asymmetric positive EV
-    if config.ALLOW_NO_BUYS and no_ask and underdog_min <= no_ask <= underdog_max:
-        cands.append(("NO", "no", no_ask))
+    if config.ALLOW_NO_BUYS and na_cand and underdog_min <= na_cand <= underdog_max:
+        cands.append(("NO", "no", na_cand))
 
     if not cands:
         _pass(f"No favourite in {entry_min}-{entry_max}c (no_ask={no_ask} yes_ask={yes_ask})")
@@ -1196,7 +1197,45 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                 _pass("Final-minute pricer: no model probability")
                 continue
             trade_prob = model_prob if direction == "YES" else (1.0 - model_prob)
-            
+
+            # v11: shrinkage toward market mid + fee-adjusted net edge floor.
+            # Opt-in via config.V11_GUARDS_ENABLED (default False -> byte-identical
+            # behavior). The v11 baselines (MODEL_MIN_EDGE_CENTS=3.0,
+            # MIN_EV_EDGE_PCT=0.035, lambda=0.25, adverse buffer 0.5c) differ
+            # from repo defaults and are a sizing-bound/risk-cap change needing
+            # Tier 1 review before being enabled via config/env.
+            if getattr(config, "V11_GUARDS_ENABLED", False):
+                _market_p = (market.mid_yes or entry_c) / 100.0
+                _lam = float(getattr(config, "PROB_SHRINKAGE_LAMBDA",
+                                     v11_calibration.DEFAULT_SHRINKAGE_LAMBDA))
+                _v11_fee = float(fee_cents)
+                _v11_buf = float(getattr(config, "V11_ADVERSE_BUFFER_CENTS", 0.5))
+                _v11_eligible = v11_calibration.is_entry_eligible(
+                    model_prob=trade_prob,
+                    market_p=_market_p,
+                    entry_price_cents=entry_c,
+                    min_edge_cents=float(getattr(config, "MODEL_MIN_EDGE_CENTS", 0.0)),
+                    min_ev_edge_pct=float(getattr(config, "MIN_EV_EDGE_PCT", 0.05)),
+                    venue_fee_cents=_v11_fee,
+                    adverse_buffer_cents=_v11_buf,
+                    lam=_lam,
+                )
+                if not _v11_eligible:
+                    _cal_p = v11_calibration.shrink_probability(trade_prob, _market_p, lam=_lam)
+                    _edge_c = v11_calibration.net_edge_cents(_cal_p, entry_c, _v11_fee, _v11_buf)
+                    n_cands = _size(entry_c, max_dollars, max_contracts, win_prob=trade_prob,
+                                    total_balance=max_dollars / config.BALANCE_PCT_PER_TRADE if config.BALANCE_PCT_PER_TRADE > 0 else 0,
+                                    aggressive_fill=True)
+                    results.append(TradeSignal(
+                        "PASS", side, entry_c, n_cands, 0.0,
+                        f"v11 ineligible: shrunk P={_cal_p*100:.1f}% net edge={_edge_c:+.2f}c "
+                        f"(min {getattr(config,'MODEL_MIN_EDGE_CENTS',0.0)}c / "
+                        f"EV {getattr(config,'MIN_EV_EDGE_PCT',0.05)*100:.1f}%)",
+                        market,
+                        win_prob=trade_prob,
+                    ))
+                    continue
+
             # High-EV hurdle for taker: model prob >= 0.96
             # reviewed: MODEL_PROB_MIN gate prevents EV collapse per backtest evidence
             # Underdog entries (15-45c) where EV positive are allowed below MODEL_PROB_MIN
@@ -1247,10 +1286,25 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                 strike = float(market.strike) if market.strike else None
             except (TypeError, ValueError):
                 strike = None
-            if (spot_price is None or not math.isfinite(spot_price) or spot_price <= 0
-                    or strike is None or not math.isfinite(strike) or strike <= 0):
-                _pass("MAKER missing or invalid spot/strike")
-                continue
+            # If spot or strike is missing, use the other as a proxy.
+            # For binary "up or down" markets, the strike is the opening price;
+            # if we don't have it, use spot as a proxy (at-the-money assumption).
+            if (spot_price is None or not math.isfinite(spot_price) or spot_price <= 0):
+                if strike is not None and math.isfinite(strike) and strike > 0:
+                    spot_price = strike
+                elif maker_price_c is not None and maker_price_c > 0:
+                    spot_price = maker_price_c / 100.0
+                else:
+                    _pass("MAKER missing or invalid spot/strike")
+                    continue
+            if (strike is None or not math.isfinite(strike) or strike <= 0):
+                if spot_price is not None and math.isfinite(spot_price) and spot_price > 0:
+                    strike = spot_price
+                elif maker_price_c is not None and maker_price_c > 0:
+                    strike = maker_price_c / 100.0
+                else:
+                    _pass("MAKER missing or invalid spot/strike")
+                    continue
             lookback_min = getattr(config, "MAKER_MOMENTUM_LOOKBACK_MIN", 2.0)
             bh = bid_hist if bid_hist is not None else _default_bid_hist
             pts_in_win = [p for p in bh.get_history(market.ticker) if p[0] >= time.time() - lookback_min * 60]
@@ -1271,6 +1325,17 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                         market,
                     ))
                     continue
+            max_spread = float(getattr(config, "MAKER_MOMENTUM_MAX_SPREAD_CENTS", 3.0))
+            if market.spread is not None and market.spread > max_spread:
+                n_cands = _size(maker_price_c, max_dollars, max_contracts,
+                                total_balance=max_dollars / config.BALANCE_PCT_PER_TRADE if config.BALANCE_PCT_PER_TRADE > 0 else 0,
+                                aggressive_fill=False)
+                results.append(TradeSignal(
+                    "PASS", side, maker_price_c, n_cands, 0.0,
+                    f"MAKER spread {market.spread}c > max {max_spread}c for momentum entry",
+                    market,
+                ))
+                continue
             min_cushion = float(getattr(config, "MAKER_MIN_SPOT_CUSHION_PCT", 0.0012))
             if min_cushion > 0 and spot_price is not None:
                 signed_cushion = ((spot_price - strike) / strike) if direction == "YES" else ((strike - spot_price) / strike)
