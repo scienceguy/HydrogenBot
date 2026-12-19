@@ -77,6 +77,25 @@ try:
 except ImportError:
     BRTI_TRACKER_AVAILABLE = False
 
+# T15-12: CF Benchmarks RTI SHM spot bus — sub-ms zero-copy reads for
+# <50ms p95 tick-to-quote latency. Primary spot source; tick_bus/binance_feed
+# are fallbacks when the SHM daemon is unavailable or degraded.
+try:
+    from crossvenue_edge import get_shm_spot_with_age
+    SHM_SPOT_AVAILABLE = True
+except ImportError:
+    SHM_SPOT_AVAILABLE = False
+
+# Asset -> CF Benchmarks RTI index ID mapping (matches INDEX_SLOTS in
+# core/shm_spot_bus.py and config/cfb_indices.yaml).
+_ASSET_TO_INDEX_ID = {
+    "BTC": "BRTI",
+    "ETH": "ETHUSD_RTI",
+    "SOL": "SOLUSD_RTI",
+    "XRP": "XRPUSD_RTI",
+    "DOGE": "DOGEUSD_RTI",
+}
+
 log = logging.getLogger(__name__)
 
 # Series handled by the gates. Every one of these has a Binance spot and
@@ -220,11 +239,21 @@ def sweep_caches(max_age_seconds: float = 3600.0) -> int:
 def spot_for(asset: str) -> float | None:
     """Median venue spot price, cached for GATES_SPOT_CACHE_SECONDS.
 
-    Prefers the event-driven tick bus (Binance WS + Coinbase WS) for
-    subsecond spot with ATR/sigma computed incrementally from ticks. Falls back
-    to binance_feed REST composite if tick bus is unavailable.
+    Prefers the CF Benchmarks RTI SHM spot bus (zero-copy, sub-ms reads) for
+    <50ms p95 tick-to-quote latency. Falls back to the event-driven tick bus
+    (Binance WS + Coinbase WS), then binance_feed REST composite if SHM is
+    unavailable or degraded.
     """
-    # T15-10: tick bus is the primary spot source; binance_feed is the fallback.
+    # T15-12: SHM spot bus is the primary spot source (sub-ms reads).
+    if SHM_SPOT_AVAILABLE:
+        try:
+            index_id = _ASSET_TO_INDEX_ID.get(asset.upper(), asset.upper())
+            price, age = get_shm_spot_with_age(index_id, max_age_s=1.0)
+            if price is not None:
+                return price
+        except Exception as e:
+            log.debug("SHM spot read failed for %s: %s", asset, e)
+    # T15-10: tick bus is the secondary spot source.
     if TICK_BUS_AVAILABLE:
         try:
             price = tick_bus.spot_price(asset)
