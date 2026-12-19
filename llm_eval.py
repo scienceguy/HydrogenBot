@@ -503,8 +503,14 @@ _VALID_LAYER_NAMES = {l["name"] for l in LAYERS}
 # These are the models we want to stay on as long as they're functional
 TIER_1_MODELS = {"nvidia_bolt", "groq_qwen"}  # Primary + fast fallback
 
+def _tier1_failover_enabled() -> bool:
+    """Return True if Tier 1 failover (circuit breaker + model rotation) is enabled."""
+    return bool(getattr(config, "LLM_TIER1_FAILOVER_ENABLED", False))
+
 def _is_circuit_open(layer_name: str) -> bool:
     """Return True if the layer is currently skipped due to repeated failures."""
+    if not _tier1_failover_enabled():
+        return False
     if layer_name not in _VALID_LAYER_NAMES:
         return False
     skip_until = _layer_skip_until.get(layer_name, 0.0)
@@ -519,6 +525,8 @@ def _is_circuit_open(layer_name: str) -> bool:
 
 def _record_layer_failure(layer_name: str) -> None:
     """Increment failure count; open circuit if threshold reached."""
+    if not _tier1_failover_enabled():
+        return
     if layer_name not in _VALID_LAYER_NAMES:
         return
     _layer_failures[layer_name] = _layer_failures.get(layer_name, 0) + 1

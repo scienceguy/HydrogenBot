@@ -1224,6 +1224,7 @@ LLM_MODIFIER_SPREAD_MAX = _env_float("LLM_MODIFIER_SPREAD_MAX", 0.25)
 # cannot block a model-confident trade, and cannot create one either).
 LLM_MODEL_OVERRIDE_ENABLED = _env_bool("LLM_MODEL_OVERRIDE_ENABLED", True)
 LLM_MODEL_OVERRIDE_PROB = _env_float("LLM_MODEL_OVERRIDE_PROB", 0.90)
+LLM_TIER1_FAILOVER_ENABLED = _env_bool("LLM_TIER1_FAILOVER_ENABLED", False)
 # LLM rate limiting
 LLM_REQUEST_TIMEOUT = _env_int("LLM_REQUEST_TIMEOUT", 20)
 LLM_MAX_RETRIES = _env_int("LLM_MAX_RETRIES", 2)

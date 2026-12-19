@@ -312,3 +312,41 @@ class TestVerdictCache:
         assert llm_eval.evaluate_trade(self._signal()) is None
         assert llm_eval.evaluate_trade(self._signal()) is None
         assert len(calls) == 2 and not llm_eval._verdict_cache
+
+
+class TestTier1FailoverFlag:
+    """Tests for the LLM_TIER1_FAILOVER_ENABLED feature flag.
+
+    When False (default): the circuit breaker is bypassed — all layers are
+    always tried regardless of consecutive failures.
+    When True: the circuit breaker operates normally.
+    """
+
+    def test_failover_disabled_default_circuit_never_opens(self):
+        """Default: LLM_TIER1_FAILOVER_ENABLED is False, circuit never opens."""
+        with patch.object(config, 'LLM_TIER1_FAILOVER_ENABLED', False):
+            for _ in range(5):
+                llm_eval._record_layer_failure('nvidia_bolt')
+            assert llm_eval._is_circuit_open('nvidia_bolt') is False
+            assert 'nvidia_bolt' not in llm_eval._layer_skip_until
+
+    def test_failover_enabled_circuit_opens_after_threshold(self):
+        """When enabled, circuit opens after CIRCUIT_BREAKER_THRESHOLD failures."""
+        with patch.object(config, 'LLM_TIER1_FAILOVER_ENABLED', True):
+            for _ in range(llm_eval.CIRCUIT_BREAKER_THRESHOLD):
+                llm_eval._record_layer_failure('nvidia_bolt')
+            assert llm_eval._is_circuit_open('nvidia_bolt') is True
+
+    def test_failover_disabled_record_failure_no_op(self):
+        """With failover disabled, _record_layer_failure does not track state."""
+        with patch.object(config, 'LLM_TIER1_FAILOVER_ENABLED', False):
+            llm_eval._record_layer_failure('groq_qwen')
+            assert 'groq_qwen' not in llm_eval._layer_failures
+            assert 'groq_qwen' not in llm_eval._layer_skip_until
+
+    def test_failover_flag_reads_from_config(self):
+        """The flag is read from config via getattr with default False."""
+        with patch.object(config, 'LLM_TIER1_FAILOVER_ENABLED', False):
+            assert llm_eval._tier1_failover_enabled() is False
+        with patch.object(config, 'LLM_TIER1_FAILOVER_ENABLED', True):
+            assert llm_eval._tier1_failover_enabled() is True
