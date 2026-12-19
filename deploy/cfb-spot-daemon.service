@@ -31,8 +31,8 @@ StandardOutput=journal
 StandardError=journal
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=/dev/shm /var/lib/hydrogenbot /var/lib/superbot/mempalace
-PrivateTmp=true
+ReadWritePaths=/dev/shm /tmp/opencode/HydrogenBot /var/lib/hydrogenbot /var/lib/superbot/mempalace
+# No PrivateTmp: code lives under /tmp/opencode/HydrogenBot which must be visible
 LimitNOFILE=65536
 MemoryMax=512M
 UMask=0007
