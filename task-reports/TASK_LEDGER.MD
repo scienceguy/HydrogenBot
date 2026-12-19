@@ -8379,3 +8379,36 @@ BOUNDARIES: All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE.
 ### Boundaries
 - All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE, no live account funded.
 - No risk cap or sizing bound loosened (§5-alt APPROVED). Dry/live parity preserved.
+
+## Entry 365 - CF Benchmarks RTI spot oracle deployed on OCI VPS (us-phoenix-1) (2026-12-19 UTC)
+
+### Deployment
+- OCI VPS at 129.146.63.250 (us-phoenix-1), Ubuntu 24.04 ARM64
+- Credentials retrieved from Bitwarden vault (OCI API Key, OCI VPS Login, OCI VPS SSH Key)
+- OCI CLI configured with tenancy/user/fingerprint/region
+- Kalshi API key deployed to /home/ubuntu/.secrets/kalshi_private.pem
+- cfb-spot-daemon.service deployed as systemd unit, enabled and running
+
+### Fixes applied to cfb_ws_client.py (commit fa7bef6)
+1. Fixed KALSHI_KEY_ID env var name: was `KALSHI_API_KEY_ID` → `KALSHI_KEY_ID` (matching .env)
+2. Fixed WebSocket URL: was `wss://api.elections.kalshi.com/trade-api/ws/v2` → `wss://external-api-ws.kalshi.com/trade-api/ws/v2` (matching kalshi_ws.py)
+3. Fixed PSS salt length: was `padding.PSS.MAX_LENGTH` → `padding.PSS.DIGEST_LENGTH` (matching kalshi_ws.py auth)
+
+### Verification
+- cfb-spot-daemon.service active and running on OCI VPS
+- SHM at /dev/shm/hbot_cfb_spot has live data for all 5 indices
+- All spot prices fresh (<100ms old), degraded=False
+- WebSocket connection authenticated successfully with Kalshi
+
+### Gates integration
+- gates.py spot_for() reads CF Benchmarks RTI SHM spot bus as primary spot source (commit f3db50f)
+- crossvenue_edge.get_spot_with_age() uses SHM when CFB_SHM_ENABLED=true (.env updated)
+- CFB_SHM_ENABLED=true added to .env
+
+### Remaining
+- Markets not yet in 12.5-14.8min entry window (~5.5min elapsed)
+- OOS count: 15-16 of >=50 target
+
+### Boundaries
+- All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE, no live account funded.
+- No risk cap or sizing bound loosened (§5-alt APPROVED). Dry/live parity preserved.
