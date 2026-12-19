@@ -218,6 +218,16 @@ _discovery_lists_cache: dict = {}
 _discovery_lists_lock = threading.Lock()
 
 
+# A8: TTL cache for event-scan results so the updown-15m + per-symbol
+# event searches (search_events + get_event_by_slug) are not repeated on
+# every 15s cycle. Without this, scan_markets burns 50+ venue requests
+# per cycle even when no market state changed, blowing the 40-request
+# per-cycle budget. Event data is relatively stable within a minute.
+_EVENT_SCAN_TTL_SECONDS = float(getattr(config, "POLY_EVENT_SCAN_TTL_SECONDS", 60))
+_event_scan_cache: dict = {}
+_event_scan_lock = threading.Lock()
+
+
 def _discovery_lists_get() -> Optional[dict]:
     """Merged crypto+general list tree, or None when absent or older than the TTL."""
     with _discovery_lists_lock:
@@ -234,6 +244,25 @@ def _discovery_lists_get() -> Optional[dict]:
 def _discovery_lists_put(tree: dict) -> None:
     with _discovery_lists_lock:
         _discovery_lists_cache["tree"] = (time.monotonic(), tree)
+
+
+def _event_scan_get() -> Optional[dict]:
+    """Cached event-scan results, or None when absent or older than the TTL."""
+    with _event_scan_lock:
+        hit = _event_scan_cache.get("tree")
+        if hit is None:
+            return None
+        stored_at, tree = hit
+        if (time.monotonic() - stored_at) > _EVENT_SCAN_TTL_SECONDS:
+            _event_scan_cache.pop("tree", None)
+            return None
+        return tree
+
+
+def _event_scan_put(tree: dict) -> None:
+    with _event_scan_lock:
+        _event_scan_cache["tree"] = (time.monotonic(), tree)
+
 
 # A9: run-path lock retries (systemd restart races); --reset uses a single try.
 _LOCK_ATTEMPTS = 5
@@ -2190,46 +2219,54 @@ class PolyUSPaperTrader:
             _discovery_lists_put(markets_by_slug)
 
         # 3. Fetch active fast-expiring crypto threshold & up/down markets via events
-        # 3b. 15m updown markets: ONE "updown 15m" search returns every live
-        # 15m event across all underlyings (measured 2026-12-14: btc, eth,
-        # sol, xrp, gold, silver, wti, natgas). The old per-symbol loop with
-        # events[:4] was rank-fragile (ETH's 15m event crowded out by a
-        # sports event) and structurally missed XRP and commodities.
-        try:
-            self._note_request(1)
-            events = polymarket_us_client.search_events("updown 15m")
-            for ev in events:
-                ev_slug = ev.get("slug", "")
-                if "updown-15m" not in ev_slug:
-                    continue  # keep only the 15m family; 5m filtered below too
-                self._note_request(1)
-                ev_full = polymarket_us_client.get_event_by_slug(ev_slug)
-                for m in ev_full.get("event", {}).get("markets", []):
-                    m_slug = m.get("slug")
-                    if m_slug and not m.get("closed", False):
-                        markets_by_slug[m_slug] = m
-        except Exception as e:
-            log.debug("Failed updown-15m event search: %s", type(e).__name__)
-        # 3c. Per-symbol fallback for non-15m fast markets (hourly/daily
-        # updown), same symbols as before plus XRP and metals.
-        for symbol in ("BTC", "ETH", "SOL", "XRP", "GOLD", "SILVER"):
+        # Events path is TTL-cached (see _event_scan_get). Within the TTL both the
+        # updown-15m search and the per-symbol fallbacks are skipped; past it both
+        # re-fetch. Event data is relatively stable within a minute, so a 60s TTL
+        # removes ~30-40 venue requests per cycle (A8).
+        cached_events = _event_scan_get()
+        if cached_events is not None:
+            for m in cached_events:
+                m_slug = m.get("slug")
+                if m_slug:
+                    markets_by_slug[m_slug] = m
+        else:
+            event_markets: list = []
             try:
                 self._note_request(1)
-                events = polymarket_us_client.search_events(symbol)
-                for ev in events[:8]:  # Top 8 events per symbol (was 4: rank-fragile)
-                    ev_slug = ev.get("slug")
-                    if not ev_slug or "updown-5m" in ev_slug or "-5m-" in ev_slug:
-                        continue
-                    if "updown-15m" in ev_slug:
-                        continue  # already covered by the 3b single search
+                events = polymarket_us_client.search_events("updown 15m")
+                for ev in events:
+                    ev_slug = ev.get("slug", "")
+                    if "updown-15m" not in ev_slug:
+                        continue  # keep only the 15m family; 5m filtered below too
                     self._note_request(1)
                     ev_full = polymarket_us_client.get_event_by_slug(ev_slug)
                     for m in ev_full.get("event", {}).get("markets", []):
                         m_slug = m.get("slug")
                         if m_slug and not m.get("closed", False):
                             markets_by_slug[m_slug] = m
+                            event_markets.append(m)
             except Exception as e:
-                log.debug("Failed %s event search: %s", symbol, type(e).__name__)
+                log.debug("Failed updown-15m event search: %s", type(e).__name__)
+            for symbol in ("BTC", "ETH", "SOL", "XRP", "GOLD", "SILVER"):
+                try:
+                    self._note_request(1)
+                    events = polymarket_us_client.search_events(symbol)
+                    for ev in events[:8]:  # Top 8 events per symbol (was 4: rank-fragile)
+                        ev_slug = ev.get("slug")
+                        if not ev_slug or "updown-5m" in ev_slug or "-5m-" in ev_slug:
+                            continue
+                        if "updown-15m" in ev_slug:
+                            continue  # already covered by the 3b single search
+                        self._note_request(1)
+                        ev_full = polymarket_us_client.get_event_by_slug(ev_slug)
+                        for m in ev_full.get("event", {}).get("markets", []):
+                            m_slug = m.get("slug")
+                            if m_slug and not m.get("closed", False):
+                                markets_by_slug[m_slug] = m
+                                event_markets.append(m)
+                except Exception as e:
+                    log.debug("Failed %s event search: %s", symbol, type(e).__name__)
+            _event_scan_put(event_markets)
 
         return list(markets_by_slug.values())
 
