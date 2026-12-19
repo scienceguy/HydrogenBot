@@ -440,6 +440,27 @@ def find_active_markets(client: KalshiClient, extra_band=None, target_series=Non
         all_mains.extend(mains)
         all_hedges.extend(hedges)
 
+    # Early skip: if no market could possibly be in the entry window this cycle,
+    # skip orderbook fetches to save API requests (avoids hitting per-cycle budget).
+    # Entry window applies to minutes_in = 15.0 - minutes_left, so a market is
+    # potentially tradeable when (15.0 - ENTRY_WINDOW_END_MIN) <= minutes_left <=
+    # (15.0 - ENTRY_WINDOW_START_MIN).
+    min_left_for_entry = 15.0 - config.ENTRY_WINDOW_END_MIN
+    max_left_for_entry = 15.0 - config.ENTRY_WINDOW_START_MIN
+    any_in_window = any(
+        ml is not None and min_left_for_entry <= ml <= max_left_for_entry
+        for _, _, ml, _ in all_mains
+    )
+    if not any_in_window:
+        log.info("No markets in entry window (%.1f-%.1fmin elapsed) — skipping orderbook fetches",
+                 config.ENTRY_WINDOW_START_MIN, config.ENTRY_WINDOW_END_MIN)
+        counters.tradeable = 0
+        criteria_type = "Taker criteria" if config.AGGRESSIVE_FILL else "Maker-only criteria"
+        counters.log_summary(criteria_type)
+        log.info("Available markets: %d | In-band brackets: %d (%s: ask %d-%dc, liq>=5; window %.1f-%.1fmin applied later by signals)",
+                 total_available, 0, criteria_type, MIN_P, MAX_P, config.ENTRY_WINDOW_START_MIN, config.ENTRY_WINDOW_END_MIN)
+        return _MarketResult([], total_available=total_available, tradable_count=0, extra=())
+
     # Fetch orderbooks for ALL mains from the /markets fetch (not just those
     # passing the stale band filter). Stale prices from /markets can mis-filter:
     # a market that passes on stale data gets an orderbook fetch; one that fails

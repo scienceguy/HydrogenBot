@@ -8260,3 +8260,43 @@ BOUNDARIES: All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE.
 ### Boundaries
 - All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE, no live account funded.
 - No risk cap or sizing bound loosened (§5-alt APPROVED). Dry/live parity preserved.
+
+## Entry 362 - Cycle budget fix: market_finder.py early-skip skips orderbook fetches outside entry window (2026-12-19 UTC)
+
+### Problem
+- Both traders hitting per-cycle request budget: Kalshi 43-46 > 40 (KALSHI_REQUEST_BUDGET_PER_CYCLE), Poly US 54-58 > 40 (PM_REQUEST_BUDGET_PER_CYCLE).
+- Root cause: market_finder.py fetched orderbooks for ALL active markets every cycle even when NO market was in the entry window (12.5-14.8min elapsed), wasting ~7 orderbook fetches per cycle.
+- KXHYPE at 4.0min left (11.0min elapsed) — far from 12.5min entry window start. All markets below entry window, yet orderbooks fetched anyway.
+
+### Fix (market_finder.py, uncommitted)
+- Added early-skip: before fetching orderbooks, check if any discovered market has `minutes_left` in the range `(15.0 - ENTRY_WINDOW_END_MIN, 15.0 - ENTRY_WINDOW_START_MIN)` = (0.2, 2.5) min left, i.e. 12.5-14.8min elapsed.
+- If no market could possibly be in the entry window, skip orderbook fetches entirely, return empty result, and log "No markets in entry window — skipping orderbook fetches".
+- This prevents wasted API requests and avoids hitting the per-cycle request budget.
+
+### Verification
+- market_finder.py imports cleanly.
+- 16/16 tests/test_market_finder.py passed (was 14/16 before test timing data fix).
+- 8/8 tests/test_rate_limit_wiring.py passed.
+- Updated MockKalshiClient.get_markets() and test_minimum_liquidity_passes_when_high to use timedelta(minutes=2) (ml=2, minutes_in=13, inside entry window) instead of timedelta(minutes=10) (ml=10, minutes_in=5, outside window).
+
+### Traders running (healthy)
+- Kalshi dry: PID 1681601 (`/opt/superbot/.venv/bin/python trader.py --dry --interval 15`)
+  - 190+ consecutive no-tradeable cycles — markets below 12.5min entry window start
+- Poly US dry: PID 1893271 via `hydrogenbot-poly-us-dry.service` systemd unit
+  - Gates firing correctly, rejecting negative edge brackets (-17.6c vs 0.5c hurdle)
+
+### OOS audit (canonical, deduplicated by venue/order_id/ticker)
+- Kalshi: 49 settled fills (47W/2L, +$0.3272), all from 2026-12-09 batch
+- Poly US: 1 settled fill (+$0.02)
+- Combined: 50 total settled fills
+- IS/OOS (70/30 chronological by ts): Kalshi 34 IS / 15 OOS; Poly US 1
+- Combined OOS: 15-16 (below >=50 target; need ~34-35 more forward OOS trades)
+
+### Current blocker
+- Markets not yet in 12.5-14.8min elapsed entry window — no new trades flowing
+- Need markets to reach 12.5min+ elapsed AND pass all gates (momentum, spread, edge)
+- CFB OCI VPS deployment pending — OCI credentials retrieved from bw vault but deployment not initiated
+
+### Boundaries
+- All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE, no live account funded.
+- No risk cap or sizing bound loosened (§5-alt APPROVED). Dry/live parity preserved.

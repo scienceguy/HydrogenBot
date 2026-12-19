@@ -19,7 +19,7 @@ class MockKalshiClient:
     def get_markets(self, series_ticker=None, status="open", limit=50):
         """Return mock markets for a series."""
         now = datetime.now(timezone.utc)
-        close_time = now + timedelta(minutes=10)
+        close_time = now + timedelta(minutes=2)
         
         markets = []
         for i, ticker in enumerate([f"{series_ticker}-26NOV090415-15", f"{series_ticker}-26NOV090430-30"]):
@@ -376,7 +376,7 @@ class TestMarketFinderSignalQuality:
                 "ticker": "KXBTC15M-26NOV090415-15",
                 "series_ticker": "KXBTC15M",
                 "status": "active",
-                "close_time": (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat(),
+                "close_time": (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat(),
                 "floor_strike": 95000.0,
                 "yes_bid_dollars": "0.75",
                 "yes_ask_dollars": "0.77",
