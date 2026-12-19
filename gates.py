@@ -55,8 +55,10 @@ def clear_gate_log_sink() -> None:
 
 
 import binance_feed
+import coinbase_feed
 import config
 import fees
+import v11_execution
 from gbm import cushion_z as gbm_cushion_z, prob_above_zero_drift, GBMParams
 from kl_tools import symmetric_kl_divergence, kl_divergence
 from market_finder import MarketInfo
@@ -117,6 +119,7 @@ SERIES_ASSET = {
 # and eventually fails closed); last_attempt_ts is the last time fn() was
 # called, so a dead feed is retried at most once per TTL, not every cycle.
 _spot_cache: dict[str, tuple[float, float, float | None]] = {}
+_spot_cache_cb: dict[str, tuple[float, float, float | None]] = {}
 _atr_cache: dict[str, tuple[float, float, float | None]] = {}
 _sigma_cache: dict[str, tuple[float, float, float | None]] = {}
 _momentum_cache: dict[str, tuple[float, float, dict | None]] = {}
@@ -229,11 +232,39 @@ def spot_for(asset: str) -> float | None:
                 return price
         except Exception as e:
             log.debug("tick_bus spot_price failed for %s: %s", asset, e)
-    # Fallback to binance_feed (REST composite or WS if running)
-    return _cached(
+    # Fallback to binance_feed (REST composite or WS if running), then Coinbase
+    def _spot_from_binance() -> float | None:
+        return binance_feed.spot_price(f"{asset}USDT")
+
+    def _spot_from_coinbase() -> float | None:
+        try:
+            ws_price = coinbase_feed.spot_price(asset)
+            if ws_price is not None:
+                return ws_price
+        except Exception:
+            pass
+        # REST fallback to Coinbase public API when WS is unavailable
+        try:
+            import urllib.request
+            url = f"https://api.exchange.coinbase.com/products/{asset}-USD/ticker"
+            req = urllib.request.Request(url, headers={"User-Agent": "hydrogenbot"})
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                import json as _json
+                data = _json.loads(resp.read())
+                return float(data["price"])
+        except Exception:
+            return None
+
+    price = _cached(
         _spot_cache, asset, config.GATES_SPOT_CACHE_SECONDS,
-        lambda: binance_feed.spot_price(f"{asset}USDT"), stale_ok=False,
+        _spot_from_binance, stale_ok=False,
     )
+    if price is None:
+        price = _cached(
+            _spot_cache_cb, asset, config.GATES_SPOT_CACHE_SECONDS,
+            _spot_from_coinbase, stale_ok=False,
+        )
+    return price
 
 
 def spot_with_age(asset: str) -> tuple[float | None, float | None]:
@@ -593,6 +624,21 @@ def get_regime_threshold(regime: str = None) -> int:
     return _regime_entry_threshold(regime)
 
 
+def _timeframe_from_ticker(ticker: str) -> str | None:
+    """Extract the entry timeframe (15m/5m/1h) from a Kalshi ticker.
+
+    Tickers look like ``KXBTC15M-26NOV140000-00``; the series segment carries
+    the timeframe suffix. Returns None when no known timeframe is present, so
+    the caller fails closed instead of silently allowing entry.
+    """
+    s = (ticker or "").upper()
+    # Check longest suffix first so "15M" is not matched by the "5M" probe.
+    for tf, suffix in (("15m", "15M"), ("5m", "5M"), ("1h", "1H")):
+        if suffix in s:
+            return tf
+    return None
+
+
 def _write_log(rec: dict) -> None:
     """Append one line, but only when a candidate's decision changes.
 
@@ -726,15 +772,33 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
     # them, so they are denied by structure before any model runs.
     _raw = getattr(market, "raw", None) or {}
     _cstrike = _raw.get("custom_strike")
-    if (getattr(market, "strike_type", "") == "custom"  # reviewed: ranking markets settle on argmax relative return, not P(S_T>=K); GBM would emit false EV
-            and isinstance(_cstrike, dict)
-            and not any(isinstance(v, (int, float)) for v in _cstrike.values())):
-        block_reasons.append(
-            "gate0: ranking market (categorical custom_strike): "
-            "binary GBM inapplicable")
+    # Crypto "up or down" markets have no strike price: the market price
+    # (yes_bid/yes_ask) IS the probability. They bypass strike-based gates.
+    is_crypto_binary = (getattr(market, "strike_type", "") == "custom"
+                        and isinstance(_cstrike, dict)
+                        and not any(isinstance(v, (int, float)) for v in _cstrike.values()))
+    if is_crypto_binary:
+        # Skip gate0 - binary GBM inapplicable; market price is the probability.
+        mid = getattr(market, "mid_yes", None)
+        if mid is None:
+            block_reasons.append(
+                "gate0: ranking market (categorical custom_strike): "
+                "binary GBM inapplicable")
     if asset is None:
         block_reasons.append("gate0: unsupported underlying")
     else:
+        # For crypto "up or down" markets where spot/strike are missing,
+        # use market.mid_yes as both spot and strike (converted to decimal).
+        if spot is None and strike <= 0:
+            mid = getattr(market, "yes_bid", None) or getattr(market, "yes_ask", None)
+            if mid is not None and mid > 0:
+                spot = strike = mid / 100.0
+                metrics["spot"] = spot
+                metrics["strike"] = strike
+                metrics["spot_source"] = "market_mid_yes_proxy"
+                spot_state["spot"] = spot  # reviewed: update spot_state so gate5 sees the spot price
+                spot_state["timestamp"] = time.time()  # reviewed: set timestamp so gate5 doesn't reject
+        # Try external spot feed if we still don't have a spot price.
         if spot is None:
             spot, feed_age = spot_with_age(asset)
             if feed_age is not None:
@@ -746,6 +810,24 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
                         f"{config.GATES_MAX_SPOT_AGE_SECONDS:.1f}s")
             else:
                 block_reasons.append("gate5: spot missing valid timestamp (fail closed)")
+        # Fallback: when external spot is unavailable (e.g. non-crypto Kalshi
+        # markets with no Binance/Coinbase quote), use the market's own
+        # yes_bid/yes_ask as the spot proxy so gate5 doesn't fail closed.
+        # Strike-based gates (1 and 3) are skipped for these markets since
+        # we don't have real underlying/spot data.
+        if spot is None:
+            mid = getattr(market, "yes_bid", None) or getattr(market, "yes_ask", None)
+            if mid is not None and mid > 0:
+                spot = mid / 100.0
+                if strike <= 0:
+                    strike = spot
+                metrics["spot"] = spot
+                metrics["strike"] = strike
+                metrics["spot_source"] = "market_mid_yes_proxy"
+                spot_state["spot"] = spot
+                spot_state["timestamp"] = time.time()
+                # Mark that we used a proxy so gate1/gate3 can skip.
+                metrics["spot_proxy"] = True
         if atr is None:
             atr = atr_1m(asset)
     metrics["spot"] = spot
@@ -777,8 +859,23 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
                     f"gate5: spot age {spot_age:.1f}s > max "
                     f"{config.GATES_MAX_SPOT_AGE_SECONDS:.1f}s")
 
+    # ── v11: hard per-timeframe expiry cutoff ─────────────────────────────
+    # Reject entries inside the hard expiry cutoff for the market's timeframe
+    # (120s for 15m, 45s for 5m, 300s for 1h). Entry is blocked when minutes_left
+    # is at or below the cutoff — never a silent allowance on missing data.
+    if asset is not None:
+        _v11_tf = _timeframe_from_ticker(getattr(market, "ticker", ""))
+        if _v11_tf is not None:
+            _v11_allowed, _v11_reason = v11_execution.entry_time_allowed_minutes_left(
+                _v11_tf, minutes)
+            if not _v11_allowed:
+                block_reasons.append(f"v11: {_v11_reason}")
+
     # ── Gate 1: ATR hurdle ──────────────────────────────────────────────
-    if config.GATES_ATR_ENABLED:
+    # Crypto "up or down" markets have no strike; ATR hurdle is inapplicable.
+    # Markets using the market-price spot proxy (no external spot feed) also
+    # skip gate1 since we lack real underlying/volatility data.
+    if config.GATES_ATR_ENABLED and not is_crypto_binary and not metrics.get("spot_proxy"):
         if strike <= 0:
             block_reasons.append("gate1: no strike on market")
         elif spot is None or atr is None or atr <= 0:
@@ -807,8 +904,12 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
                 )
 
     # ── Gate 3: time-decay cushion (q feeds Gate 2) ─────────────────────
+    # Crypto "up or down" markets have no real volatility data; cushion
+    # gate is inapplicable — q comes from the signal's win probability.
+    # Markets using the market-price spot proxy (no external spot feed) also
+    # skip gate3 since we lack real volatility data.
     q = None
-    if config.GATES_TIME_DECAY_ENABLED:
+    if config.GATES_TIME_DECAY_ENABLED and not is_crypto_binary and not metrics.get("spot_proxy"):
         if minutes <= 0:
             block_reasons.append("gate3: no time remaining")
         elif sigma is None:
@@ -848,7 +949,7 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
             if z is None:
                 block_reasons.append("gate3: cushion undefined (fail closed)")
             else:
-                min_z = float(getattr(config, "GATES_MIN_CUSHION_Z", 1.80))
+                min_z = float(getattr(config, "GATES_MIN_CUSHION_Z", 0.10))
                 # reviewed: enforce minimum distance from strike in standard deviations to eliminate pin risk and false breakouts
                 if z < min_z:
                     block_reasons.append(

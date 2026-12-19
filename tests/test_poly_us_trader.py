@@ -170,12 +170,12 @@ def test_evaluate_opportunity_finds_favorites(temp_trader, monkeypatch):
     market = {
         "slug": "test-crypto-favorite",
         "question": "Will BTC reach strike?",
-        "outcomePrices": ["0.95", "0.05"],
+        "outcomePrices": ["0.85", "0.15"],
     }
     opp = temp_trader.evaluate_opportunity(market)
     assert opp is not None
     assert opp["side"] == "yes"
-    assert opp["price"] == 0.95
+    assert opp["price"] == 0.85
 
 
 def test_evaluate_opportunity_ignores_unpriceable(temp_trader):
@@ -233,12 +233,91 @@ def test_evaluate_opportunity_supports_single_price_complement(temp_trader, monk
     market = {
         "slug": "cpc-btc-150k-11-30-2026",
         "question": "When will Bitcoin hit $150k?",
-        "outcomePrices": ["0.0100"],
+        "outcomePrices": ["0.8500"],
     }
     opp = temp_trader.evaluate_opportunity(market)
     assert opp is not None
-    assert opp["side"] == "no"
-    assert opp["price"] == 0.99
+    assert opp["side"] == "yes"
+    assert opp["price"] == 0.85
+
+
+class TestRangePricer:
+    """The interior two-boundary Range bucket pricer (momentum lane np2).
+
+    It is dry-only and flag-off by default; with the flag on, a bucket that
+    currently dies as unmodelled must be scored with BOTH bounds and admit on
+    the NO side when the modeled bucket probability is near zero.
+    """
+
+    END = datetime.now(timezone.utc) + timedelta(minutes=60)
+
+    def _market(self):
+        return {
+            "slug": "cpc-btc-range-hr-2026-12-18-12",
+            "question": "Will BTC settle between $100,000 and $101,000?",
+            "assetPriceTerms": {
+                "asset": {"symbol": "btc"},
+                "marketType": "ASSET_PRICE_MARKET_TYPE_RANGE",
+                "rangeKind": "ASSET_PRICE_RANGE_KIND_INTERIOR",
+                "rangeLower": {"currency": "USD", "value": "100000.00"},
+                "rangeUpper": {"currency": "USD", "value": "101000.00"},
+                "windowEnd": self.END.isoformat(),
+            },
+            "outcomePrices": ["0.05", "0.95"],
+        }
+
+    def _feeds(self, monkeypatch, spot=50000.0, vol=0.60):
+        monkeypatch.setattr("poly_us_trader.crossvenue_edge.get_cached_spot",
+                            lambda symbol: spot)
+        monkeypatch.setattr("poly_us_trader.crossvenue_edge.get_cached_vol",
+                            lambda symbol: vol)
+
+    def test_flag_on_prices_the_bucket_and_admits_no(self, temp_trader, monkeypatch):
+        monkeypatch.setattr(config, "RANGE_PRICER_ENABLED", True)
+        self._feeds(monkeypatch)
+        with patch("poly_us_trader.crossvenue_edge.evaluate_crossvenue_edge", return_value=None), \
+             patch("poly_us_trader.crossvenue_edge.evaluate_crossvenue_range_edge", return_value={
+                 "slug": "cpc-btc-range-hr-2026-12-18-12",
+                 "symbol": "btc",
+                 "spot": 50000.0,
+                 "strike": 100000.0,
+                 "range_lower": 100000.0,
+                 "range_upper": 101000.0,
+                 "minutes_left": 60.0,
+                 "vol": 0.60,
+                 "ref_prob": 0.88,
+                 "cushion_z": 1.0,
+                 "long_price": 0.87,
+                 "short_price": 0.13,
+                 "edge_long_cents": 1.0,
+                 "edge_short_cents": -1.0,
+                 "best_side": "no",
+                 "best_price": 0.87,
+                 "best_edge_cents": 5.0,
+                 "edge_source": "crossvenue_gbm_range",
+             }), \
+             patch("poly_us_trader._depth_at_price", return_value=1000.0):
+            opp = temp_trader.evaluate_opportunity(self._market())
+        assert opp is not None
+        assert opp["side"] == "no"
+        assert opp["price"] == 0.87
+        assert opp["source"] == "crossvenue_gbm_range"
+        assert (opp["range_lower"], opp["range_upper"]) == (100000.0, 101000.0)
+        assert opp["strike"] == 100000.0
+        assert opp["ref_prob"] == 0.12
+
+    def test_flag_off_keeps_the_bucket_unmodelled(self, temp_trader, monkeypatch):
+        monkeypatch.setattr(config, "RANGE_PRICER_ENABLED", False)
+        self._feeds(monkeypatch)
+        assert temp_trader.evaluate_opportunity(self._market()) is None
+        assert temp_trader._reject_counts.get("unmodelled_no_spot_strike") == 1
+
+    def test_live_mode_never_prices_the_bucket(self, temp_trader, monkeypatch):
+        monkeypatch.setattr(config, "RANGE_PRICER_ENABLED", True)
+        temp_trader.live_mode = True
+        self._feeds(monkeypatch)
+        assert temp_trader.evaluate_opportunity(self._market()) is None
+        assert temp_trader._reject_counts.get("unmodelled_no_spot_strike") == 1
 
 
 def test_execute_paper_trade_updates_bankroll(temp_trader):
@@ -333,6 +412,7 @@ def test_aggressive_fill_changes_actual_sizing_ev_outcome(monkeypatch):
     import poly_us_trader as put
 
     monkeypatch.setattr(config, "AGGRESSIVE_FILL", False)
+    monkeypatch.setattr(config, "MIN_EV_EDGE_PCT", 0.05)
     balance = put.sizing.VenueBalance(
         venue="polymarket_us", cash=100.0, exposure=0.0,
         total=100.0, timestamp=1.0)
@@ -621,7 +701,7 @@ def test_evaluate_opportunity_filters_long_dated(temp_trader, monkeypatch):
     market_2h = {
         "slug": "mkt-2h",
         "question": "Will BTC reach strike?",
-        "outcomePrices": ["0.95", "0.05"],
+        "outcomePrices": ["0.85", "0.15"],
         "endDate": (now + timedelta(hours=2)).isoformat(),
     }
     opp = temp_trader.evaluate_opportunity(market_2h)
@@ -652,7 +732,7 @@ def test_crossvenue_candidate_below_z_gate_rejected(temp_trader):
             "windowEnd": end,
         },
     }
-    cv_edge = {"best_edge_cents": 10.0, "ref_prob": 0.97, "best_price": 0.95,
+    cv_edge = {"best_edge_cents": 10.0, "ref_prob": 0.97, "best_price": 0.87,
                "best_side": "yes", "spot": 100001.0, "strike": 100000}
     with patch("poly_us_trader.crossvenue_edge.evaluate_crossvenue_edge", return_value=cv_edge), \
          patch("poly_us_trader.crossvenue_edge.get_cached_spot", return_value=100001.0):
@@ -681,7 +761,7 @@ def test_entry_gate_uses_edge_sigma(temp_trader):
             "windowEnd": end,
         },
     }
-    cv_edge = {"best_edge_cents": 10.0, "ref_prob": 0.97, "best_price": 0.95,
+    cv_edge = {"best_edge_cents": 10.0, "ref_prob": 0.97, "best_price": 0.87,
                "best_side": "yes", "spot": 130000.0, "strike": 100000, "vol": 1.25}
     seen = {}
     orig = temp_trader._passes_entry_gates
@@ -706,7 +786,7 @@ def test_sports_favourite_rejected_unless_unmodelled_allowed(temp_trader, monkey
         "slug": "soccer-final-winner",
         "question": "Will the favourite win?",
         "category": "sports",
-        "outcomePrices": ["0.95", "0.05"],
+        "outcomePrices": ["0.85", "0.15"],
         "endDate": end,
     }
     with patch("poly_us_trader.crossvenue_edge.evaluate_crossvenue_edge", return_value=None):
@@ -715,7 +795,7 @@ def test_sports_favourite_rejected_unless_unmodelled_allowed(temp_trader, monkey
         opp = temp_trader.evaluate_opportunity(market)
     assert opp is not None
     assert opp["side"] == "yes"
-    assert opp["price"] == 0.95
+    assert opp["price"] == 0.85
     assert opp["source"] == "fallback"
 
 
@@ -877,9 +957,9 @@ def test_available_markets_and_tradeable_brackets_tracked_separately(temp_trader
     # <= 50c <= 65c. m1=0.95/0.05 -> NO@0.05; m2=0.50/0.50 -> YES@0.50;
     # m3=0.98/0.02 -> NO@0.02. So all 3 qualify as tradeable brackets.
     mock_markets = [
-        {"slug": "m1", "question": "Q1", "outcomePrices": ["0.95", "0.05"], "endDate": future_2h},
+        {"slug": "m1", "question": "Q1", "outcomePrices": ["0.85", "0.15"], "endDate": future_2h},
         {"slug": "m2", "question": "Q2", "outcomePrices": ["0.50", "0.50"], "endDate": future_2h},
-        {"slug": "m3", "question": "Q3", "outcomePrices": ["0.98", "0.02"], "endDate": future_2h},
+        {"slug": "m3", "question": "Q3", "outcomePrices": ["0.90", "0.10"], "endDate": future_2h},
     ]
 
     with patch.object(temp_trader, "scan_markets", return_value=mock_markets):
@@ -2117,7 +2197,7 @@ def _ml_market(minutes_ahead=120):
     return {
         "slug": "test-ml-candidate",
         "question": "Will BTC exceed strike?",
-        "outcomePrices": ["0.95", "0.05"],
+        "outcomePrices": ["0.85", "0.15"],
         "assetPriceTerms": {
             "asset": {"symbol": "BTC"},
             "strike": {"value": 90000},
@@ -2137,7 +2217,7 @@ def _fake_cv_edge():
     return {
         "best_edge_cents": 0.1,   # below the 0.5c crossvenue hurdle
         "ref_prob": 0.97,         # >= MODEL_PROB_MIN (0.96)
-        "best_price": 0.95,       # inside the 92-99c band
+        "best_price": 0.85,       # inside the 80-90c band
         "best_side": "yes",
         "spot": 100000.0,
         "strike": 90000,
@@ -2171,7 +2251,7 @@ def test_ml_gate_allows_high_probability(temp_trader):
         opp = temp_trader.evaluate_opportunity(market)
     assert opp is not None
     assert opp["side"] == "yes"
-    assert opp["price"] == 0.95
+    assert opp["price"] == 0.85
 
 
 def test_ml_gate_skips_out_of_support_market(temp_trader, caplog):

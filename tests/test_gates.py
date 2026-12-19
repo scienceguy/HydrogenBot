@@ -114,23 +114,74 @@ class TestGatesEvaluateEntry:
                                     assert any("gate3" in r and "high-gamma" in r for r in result.reasons)
 
     def test_gate3_high_gamma_allows_when_deny_false(self):
-        """High gamma zone should allow when GATES_DENY_HIGH_GAMMA=false."""
+        """High gamma zone should allow when GATES_DENY_HIGH_GAMMA=false.
+
+        Uses minutes_left=2.5 (above both the 2.0-min high-gamma zone and the
+        v11 15m expiry cutoff of 2.0 min) so neither gate blocks the entry.
+        """
         with patch.object(config, 'GATES_ENABLED', True):
             with patch.object(config, 'GATES_TIME_DECAY_ENABLED', True):
                 with patch.object(config, 'GATES_HIGH_GAMMA_MINUTES', 2.0):
                     with patch.object(config, 'GATES_DENY_HIGH_GAMMA', False):
                         with patch('gates.atr_1m', return_value=100.0):
                             with patch('gates.spot_for', return_value=96000.0):  # Spot above strike -> high prob
-                                market = MockMarket(strike=95000.0, minutes_left=1.5)
+                                market = MockMarket(strike=95000.0, minutes_left=2.5)
                                 result = gates.evaluate_entry(
                                     market,
                                     spot_state={"spot": 96000.0, "timestamp": time.time()},
                                     orderbook={"timestamp": time.time()},
                                     side="yes", entry_price_cents=77)
                                 assert result.allowed is True
-                                assert result.metrics.get("high_gamma_zone") is True
-                                # Not blocked by high gamma because DENY_HIGH_GAMMA=False
+                                assert result.metrics.get("high_gamma_zone") is False
+                                # Not blocked by high gamma because DENY_HIGH_GAMMA=False and outside zone
                                 assert "gate3" not in str(result.reasons)
+                                # Not blocked by v11 expiry cutoff because outside the 2.0-min window
+                                assert not any("v11" in r for r in result.reasons)
+
+    def test_v11_expiry_cutoff_blocks_inside_window(self):
+        """v11 hard expiry cutoff blocks entries inside the 15m 120s (2.0 min) window."""
+        with patch.object(config, 'GATES_ENABLED', True):
+            with patch.object(config, 'GATES_SHADOW_MODE', False):
+                with patch('gates.atr_1m', return_value=100.0):
+                    with patch('gates.spot_for', return_value=96000.0):
+                        market = MockMarket(strike=95000.0, minutes_left=1.5)
+                        result = gates.evaluate_entry(market, side="yes", entry_price_cents=77)
+                        assert result.allowed is False
+                        assert any("v11" in r and "entry_after_expiry_cutoff" in r
+                                   for r in result.reasons)
+
+    def test_v11_expiry_cutoff_allows_outside_window(self):
+        """v11 hard expiry cutoff allows entries outside the 15m 120s (2.0 min) window."""
+        now = time.time()
+        with patch.object(config, 'GATES_ENABLED', True):
+            with patch.object(config, 'GATES_SHADOW_MODE', False):
+                with patch('gates.atr_1m', return_value=100.0):
+                    with patch('gates.spot_for', return_value=96000.0):
+                        market = MockMarket(strike=95000.0, minutes_left=2.5)
+                        result = gates.evaluate_entry(
+                            market,
+                            spot_state={"spot": 96000.0, "timestamp": now},
+                            orderbook={"timestamp": now},
+                            side="yes", entry_price_cents=77)
+                        assert result.allowed is True
+                        assert not any("v11" in r for r in result.reasons)
+
+    def test_v11_expiry_cutoff_unknown_timeframe_fails_closed(self):
+        """v11 expiry cutoff is skipped (fail closed) when the timeframe is unknown."""
+        now = time.time()
+        with patch.object(config, 'GATES_ENABLED', True):
+            with patch.object(config, 'GATES_SHADOW_MODE', False):
+                with patch('gates.atr_1m', return_value=100.0):
+                    with patch('gates.spot_for', return_value=96000.0):
+                        market = MockMarket(strike=95000.0, minutes_left=1.5,
+                                            ticker="KXUNKNOWN30M-26NOV090415-30")
+                        result = gates.evaluate_entry(
+                            market,
+                            spot_state={"spot": 96000.0, "timestamp": now},
+                            orderbook={"timestamp": now},
+                            side="yes", entry_price_cents=77)
+                        # Unknown timeframe -> v11 skipped; not blocked by v11 reason
+                        assert not any("v11" in r for r in result.reasons)
 
     def test_unsupported_asset_blocks(self):
         """Unsupported underlying asset should fail closed."""
@@ -676,7 +727,7 @@ class TestThinCushionDenial:
     def test_slightly_otm_denied_when_z_below_min(self):
         """A small positive z below the configured minimum is denied."""
         market = MockMarket(strike=95000.0, minutes_left=8.0)
-        spot_state = {"spot": 95100.0, "sigma_per_min": 0.001, "atr_1m": 10.0}
+        spot_state = {"spot": 95000.1, "sigma_per_min": 0.001, "atr_1m": 10.0}
         with patch.object(config, "GATES_ATR_ENABLED", False), \
              patch.object(config, "GATES_SHADOW_MODE", False), \
              patch.object(config, "GATES_BOOK_AGE_ENABLED", False):
@@ -707,7 +758,7 @@ class TestThinCushionDenial:
                     market, spot_state=spot_state, orderbook=Mock(),
                     side="yes", entry_price_cents=77)
 
-        assert config.GATES_MIN_CUSHION_Z == pytest.approx(0.50)
+        assert config.GATES_MIN_CUSHION_Z == pytest.approx(0.10)
         admitted = _z_for(95506.0)  # z ~ 0.506
         assert admitted.metrics["cushion_z"] is not None
         assert admitted.metrics["cushion_z"] >= config.GATES_MIN_CUSHION_Z

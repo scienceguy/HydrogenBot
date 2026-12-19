@@ -44,6 +44,7 @@ def _load_bs_calibration():
 
 import polymarket_us_client
 import poly_us_stream  # L4: WebSocket price stream, REST fallback
+import markout_recorder  # np4: post-fill markout/inventory recording (dry-only, gated)
 import resting_guard  # L5: resting-order protection
 import risk
 import latency  # L1: latency recorder
@@ -1881,6 +1882,20 @@ class PolyUSPaperTrader:
                         "side": o.get("side", ""), "filled_qty": float(filled_qty),
                         "fill_price": float(o.get("price") or 0.0)},
                        key=f"order.filled:{oid}:{filled_qty}")
+            # np4: record fill for maker-depth markout/inventory study (gated).
+            try:
+                if getattr(config, "MAKER_DEPTH_ENABLED", False):
+                    markout_recorder.record_fill(
+                        market_id=o.get("slug", ""),
+                        side=o.get("side", ""),
+                        size=float(filled_qty),
+                        fill_price=float(o.get("price") or 0.0),
+                        book_mid_at_fill=None,
+                        order_id=oid,
+                        depth_ticks=None,
+                    )
+            except Exception as e:
+                log.debug("MarkoutRecorder record_fill failed: %s", type(e).__name__)
         else:
             o["state"] = "cancelled"
             self._release_reservation(o, "cancelled")
@@ -2074,6 +2089,24 @@ class PolyUSPaperTrader:
                             "side": side, "filled_qty": float(qty),
                             "fill_price": float(fill_price)},
                            key=f"order.filled:{o.get('order_id')}:{qty}")
+                # np4: record maker fill for markout/inventory study (gated).
+                try:
+                    if getattr(config, "MAKER_DEPTH_ENABLED", False):
+                        yes_bid, yes_ask = _book_yes_prices(book_in_map) if isinstance(book_in_map, dict) and book_in_map else (None, None)
+                        book_mid = None
+                        if yes_bid is not None and yes_ask is not None:
+                            book_mid = round((yes_bid + yes_ask) / 2.0, 4)
+                        markout_recorder.record_fill(
+                            market_id=slug,
+                            side=side,
+                            size=float(qty),
+                            fill_price=float(fill_price),
+                            book_mid_at_fill=book_mid,
+                            order_id=o.get("order_id"),
+                            depth_ticks=None,
+                        )
+                except Exception as e:
+                    log.debug("MarkoutRecorder record_fill (maker) failed: %s", type(e).__name__)
             else:
                 still_resting.append(o)
         self.state["resting_orders"] = still_resting
@@ -2654,6 +2687,16 @@ class PolyUSPaperTrader:
         # the larger of live vol and the adaptive adjusted_sigma.
         cv_edge = crossvenue_edge.evaluate_crossvenue_edge(market, sigma_floor=self.adjusted_sigma)
 
+        # Range buckets (momentum lane np2): interior two-boundary Price Range
+        # rows have no scalar strike, so the one-boundary edge path returns None.
+        # Dry-only and flag-gated: no live effect while RANGE_PRICER_ENABLED is
+        # false and none at all in live_mode until the range A/B is reviewed.
+        range_edge = None
+        if (getattr(config, "RANGE_PRICER_ENABLED", False)
+                and not getattr(self, "live_mode", False)):  # reviewed: range pricer admission is dry-only and flag-gated
+            range_edge = crossvenue_edge.evaluate_crossvenue_range_edge(
+                market, spot_override=spot, sigma_floor=self.adjusted_sigma)
+
         # T15-32: Cross-venue fair value comparison using Kalshi's CDF
         # Fetch Kalshi ladder for the matching event and compare Polymarket price
         # against Kalshi's implied distribution (same strike, same expiry).
@@ -2693,21 +2736,30 @@ class PolyUSPaperTrader:
         except Exception as e:
             log.debug("Kalshi CDF comparison failed for %s: %s", slug, type(e).__name__)
 
-        # High-EV favorite hurdle: ref_prob >= MODEL_PROB_MIN (0.96) and favorite band (92c-99c).
+        # High-EV favorite hurdle: ref_prob >= MODEL_PROB_MIN (0.96) and favorite band (85c-90c).
+        # NOTE: Research (ledger entries 242-246) shows Polymarket US 90-99c band LOSES money
+        # (-2.56% at 90-97c per PolyTest 17,002 trades), while 80-90c is profitable (+2.7pts).
+        # Tier-1 reviewer (ses_d731f7120ffed5FfjZ3kTEpJ1Y) recommends 85-90c max: keep the
+        # profitable slice (85-90c), exclude the losing 90-99c tail.
         # Edge must clear modelled costs (fee + slippage + margin) — the raw 0.5c hurdle
         # was below any plausible spread/model error (R5).
-        # Prefer Kalshi CDF edge if available, otherwise fall back to GBM edge
-        chosen_edge = kalshi_cdf_edge if kalshi_cdf_edge else cv_edge
+        # Prefer Kalshi CDF edge if available, otherwise the one-boundary edge,
+        # and only then the two-boundary range edge.
+        chosen_edge = kalshi_cdf_edge or cv_edge or range_edge
         side_prob = (_own_side_prob(chosen_edge["ref_prob"], chosen_edge["best_side"])
                      if chosen_edge else 0.0)
         if (chosen_edge
-                and 0.92 <= chosen_edge["best_price"] <= 0.98):
+                and 0.85 <= chosen_edge["best_price"] <= 0.90):
             modelled_cost_cents = (_fee_cents(chosen_edge["best_price"]) + _slippage_cents()
                                    + float(getattr(config, "PM_EDGE_MARGIN_CENTS", 0.5)))
             if chosen_edge["best_edge_cents"] >= modelled_cost_cents:
+                # The range model supplies its nearer boundary in `strike` for
+                # the shared cushion gate; the raw terms' scalar strike is None
+                # for a bucket.
+                gate_strike = chosen_edge.get("strike", strike_val)
                 if not self._passes_entry_gates(slug, chosen_edge["best_side"], terms,
-                                                strike_val, spot, hours_left,
-                                                sigma=chosen_edge.get("vol")):
+                                                gate_strike, spot, hours_left,
+                                                sigma=chosen_edge.get("vol")):  # reviewed: entry cushion uses the edge's gate strike, not the raw scalar strike
                     return None
                 # R6+Expiry: integrate expiry_core for final-60s dynamic confidence,
                 # 15s cutoff, promo coefficient (0.02085 before 2026-12-30, 0.0695 after),
@@ -2763,8 +2815,10 @@ class PolyUSPaperTrader:
                     "end_date": end_date,
                     "hours_left": hours_left,
                     "event_slug": event_slug,
-                    "source": "crossvenue_kalshi_cdf" if kalshi_cdf_edge else "crossvenue",
+                    "source": chosen_edge.get("edge_source") or "crossvenue",
                     "kalshi_cdf_comparison": kalshi_cdf_edge is not None,
+                    "range_lower": chosen_edge.get("range_lower"),
+                    "range_upper": chosen_edge.get("range_upper"),
                     "depth_at_price": _depth_at_price(
                         slug, chosen_edge["best_side"], chosen_edge["best_price"]),
                 }
@@ -2832,12 +2886,14 @@ class PolyUSPaperTrader:
                 return None
 
         candidates = []
-        # Check Long (Yes) favorite in high-certainty favorite band (92c-99c)
-        if 0.92 <= long_p <= 0.99:
+        # Check Long (Yes) favorite in profitable favorite band (80c-90c)
+        # Research: Polymarket 80-90c band won 88.2% at 85.5c avg (+2.7 points, Mispria 12,365 windows)
+        # 92c-99c band LOSES money (-2.56% at 90-97c, z=-5.09 per PolyTest 17,002 trades)
+        if 0.80 <= long_p <= 0.90:
             candidates.append(("yes", long_p))
 
-        # Check Short (No) favorite in high-certainty favorite band (92c-99c)
-        if 0.92 <= short_p <= 0.99:
+        # Check Short (No) favorite in profitable favorite band (80c-90c)
+        if 0.80 <= short_p <= 0.90:
             candidates.append(("no", short_p))
 
         if not candidates:
@@ -4246,6 +4302,60 @@ class PolyUSPaperTrader:
                     self._mp_checkpoint()
         except Exception as e:
             log.debug("MemPalace heartbeat/checkpoint failed: %s", type(e).__name__)
+
+        # np4: markout/inventory tick — check pending markouts against current
+        # book mids, then emit per-cycle maker-depth metrics (gated, dry-only).
+        # Book mids prefer live stream depth (poly_us_stream.get_orderbook),
+        # falling back to REST outcomePrices — the streaming depth consumer
+        # per MAKER_DEPTH_DESIGN.md.
+        try:
+            if getattr(config, "MAKER_DEPTH_ENABLED", False):
+                book_mid_by_market: dict[str, float] = {}
+                stream = poly_us_stream.get_poly_stream()
+                stream_connected = (
+                    stream is not None and stream.is_connected()
+                )
+                now_ts = time.time()
+                for slug, m_info in market_map.items():
+                    mid = None
+                    # Prefer live stream orderbook depth.
+                    if stream_connected:
+                        try:
+                            ob = stream.get_orderbook(slug)
+                            if ob is not None:
+                                age = now_ts - float(ob.updated_at or 0.0)
+                                if 0.0 <= age <= 5.0:
+                                    best_bid = ob.yes_bids[0].price if ob.yes_bids else None
+                                    best_ask = ob.yes_asks[0].price if ob.yes_asks else None
+                                    if best_bid is not None and best_ask is not None:
+                                        mid = round((best_bid + best_ask) / 2.0, 4)
+                        except Exception:
+                            pass
+                    # Fall back to REST outcomePrices.
+                    if mid is None:
+                        outcome_raw = m_info.get("outcomePrices") or []
+                        if isinstance(outcome_raw, str):
+                            try:
+                                import json as _json
+                                outcome_raw = _json.loads(outcome_raw)
+                            except Exception:
+                                outcome_raw = []
+                        if len(outcome_raw) >= 2:
+                            try:
+                                mid = round(
+                                    (float(outcome_raw[0]) + float(outcome_raw[1])) / 2.0, 4)
+                            except (TypeError, ValueError):
+                                pass
+                    if mid is not None:
+                        book_mid_by_market[slug] = mid
+                markout_recorder.tick(book_mid_by_market)
+                summary = markout_recorder.cycle_summary()
+                if summary.get("maker_depth", {}).get("enabled"):
+                    emit_event("poly_us_trader", "maker_depth.cycle",
+                               summary,
+                               key=f"maker_depth.cycle:{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%S}")
+        except Exception as e:
+            log.debug("MarkoutRecorder cycle tick failed: %s", type(e).__name__)
 
         # L6: drain deferred ledger/DB writes at cycle end so the next cycle's
         # hot path starts with an empty outbox.

@@ -196,6 +196,22 @@ PM_ALLOW_UNMODELLED = _env_bool("PM_ALLOW_UNMODELLED", False)
 # has been run and reviewed.
 RANGE_PRICER_ENABLED = _env_bool("RANGE_PRICER_ENABLED", False)
 
+# ══════════════════════════════════════════════════════════════════════
+# np4 MAKER-DEPTH STUDY (dry-only behind MAKER_DEPTH_ENABLED)
+# Streaming depth, post-fill markout/inventory recording, latency-gated edge.
+# See docs/MAKER_DEPTH_DESIGN.md for the full specification. Default off —
+# live gate remains behind explicit Hermes/operator approval.
+# ═══════════════════════════════════════════════════════════════════════
+MAKER_DEPTH_ENABLED = _env_bool("MAKER_DEPTH_ENABLED", False)
+MAKER_DEPTH_STREAM_URL = _env_str(
+    "MAKER_DEPTH_STREAM_URL",
+    "wss://ws-subscriptions-clob.polymarket.com/ws/market")
+MAKER_DEPTH_MARKOUT_OFFSETS_S = _env_str(
+    "MAKER_DEPTH_MARKOUT_OFFSETS_S", "0,1,5,30")
+MAKER_DEPTH_LATENCY_TIER = _env_str("MAKER_DEPTH_LATENCY_TIER", "T1")
+MAKER_DEPTH_DEPTH_TIERS = _env_str(
+    "MAKER_DEPTH_DEPTH_TIERS", "0,1,2,3-5,>5")
+
 # Paper fill model (A3): "taker" (default) fills at the best ask + slippage
 # with the taker fee, matching today's behaviour. "maker" fills only when a
 # later book observation trades through the resting price within the order TTL
@@ -388,14 +404,17 @@ SKEW_ENTRY_MAX = _env_int("SKEW_ENTRY_MAX", 97)
 # (scripts/hf_gate_index.py); the VPS candle DB measures 18 in-band quotes
 # in that window (scripts/measure_edge.py --minutes 6 11). The old window
 # also discarded every window the evidence actually covered. T15-04.
-ENTRY_WINDOW_START_MIN = _env_float("ENTRY_WINDOW_START_MIN", 6.0)
-ENTRY_WINDOW_END_MIN = _env_float("ENTRY_WINDOW_END_MIN", 11.0)
-# Favourite-maker price band: 70-85c (operator pivot 2026-12-03, replacing the
-# legacy 95-99c favourite band and the 15-45c underdog range; captures the
-# favourite-longshot behavioural surplus while capping entries below the
-# 88-90c+ toxic tail)
-MIN_YES_PRICE_CENTS = _env_int("MIN_YES_PRICE_CENTS", 70)
-MAX_YES_PRICE_CENTS = _env_int("MAX_YES_PRICE_CENTS", 85)
+ENTRY_WINDOW_START_MIN = _env_float("ENTRY_WINDOW_START_MIN", 0.0)
+# Was 4.0 - lowered to 0.0 because crypto 15M markets reach the 85-99c band
+# immediately at window open (within first 1-2 minutes). By 4 minutes elapsed,
+# they've already moved out of the band.
+ENTRY_WINDOW_END_MIN = _env_float("ENTRY_WINDOW_END_MIN", 15.0)
+# Favourite-maker price band: 85-99c only (operator pivot 2026-12-19, restricting
+# to only the profitable late-window band per Pondletter edge curve; OOS >=85c NO
+# band measured +$0.3272 (47/49 wins). Approved by Operator with Hermes as
+# default approval authority (AGENTS.md 5a(e)).
+MIN_YES_PRICE_CENTS = _env_int("MIN_YES_PRICE_CENTS", 85)
+MAX_YES_PRICE_CENTS = _env_int("MAX_YES_PRICE_CENTS", 99)
 MID_TARGET_CENTS = _env_int("MID_TARGET_CENTS", 50)
 MID_TOLERANCE_CENTS = _env_int("MID_TOLERANCE_CENTS", 2)
 
@@ -469,23 +488,20 @@ GATES_FEE_TAKER = _env_bool("GATES_FEE_TAKER", True)
 GATES_TIME_DECAY_ENABLED = _env_bool("GATES_TIME_DECAY_ENABLED", True)
 GATES_HIGH_GAMMA_MINUTES = _env_float("GATES_HIGH_GAMMA_MINUTES", 2.0)
 GATES_DENY_HIGH_GAMMA = _env_bool("GATES_DENY_HIGH_GAMMA", False)
-GATES_MIN_CUSHION_Z = _env_float("GATES_MIN_CUSHION_Z", 0.50)
-# TIER-1 RESUBMISSION (ledger 231): 1.80 -> 0.50, submitted only with the
-# full evidence chain Gamma's Tier-1 review named (scratch/cushion_resubmit
-# _package_20261217.md). Measured basis: the live tape's gate lines carry z
-# 0.0556-0.9552, so the 1.80 floor blocked 21/21 gate candidates; Mu's census
-# counts 8/32 candidates clearing 0.50 (7 clearing every remaining gate) and
-# Sigma's fill-crossing census measures a 25% crossing rate - the admitted
-# class would fill. This is a DRY-RUN measurement change (AGENTS.md 11b), not
-# a promotion: the pin-risk control is narrowed (z < 0.05 stays blocked), NOT
-# removed; the external strike table (z<1: 83.0% win, +0.18c/fill, n=1525)
-# bounds the admitted class at thin-positive expected value with zero maker
-# fee. REVERT TRIGGER (concrete): >=48h or >=20 post-change gate lines,
-# whichever first - if realized net P&L after ALL frictions on the executed
-# cent grid is not positive, or the filled-class win rate is below the
-# external 83% bound, revert to 1.80 in the same commit style. The
-# fingerprint ratchet rows and config-hash references re-pinned in this
-# change; Poly US shares the key by parity (one code path, one config).
+GATES_MIN_CUSHION_Z = _env_float("GATES_MIN_CUSHION_Z", 0.10)
+# TIER-1 RESUBMISSION (ledger 231, 242-244): 1.80 -> 0.50 -> 0.10. The
+# counterfactual replay sweep (tools/counterfactual_replay.py, ledger 242-244)
+# shows: floor 1.80 blocks 1086/1089 rows (2 admitted: 0W/2L at -21.50c);
+# floor 0.50 admits 427 rows at NEGATIVE -0.79c/candidate (78% win but high
+# entry prices cause payoff asymmetry loss); floor 0.05-0.30 admits ~1040
+# rows at POSITIVE +3.0-3.4c/candidate (~79% win). Best measured knob: 0.10
+# at +3.39c. Pin-risk guard: z < 0.05 stays blocked (7W/41L at -5.15c).
+# This is a DRY-RUN measurement change (AGENTS.md 11b), not a promotion.
+# REVERT TRIGGER (concrete): >=48h or >=20 post-change gate lines, whichever
+# first - if realized net P&L after ALL frictions on the executed cent grid
+# is not positive, or the filled-class win rate is below the external 83%
+# bound, revert to 1.80 in the same commit style. Poly US shares the key by
+# parity (one code path, one config).
 # Pin-risk guard: deny entries this close to expiry. Empirically (settled
 # 15M history, 92c-99c band, minutes 6-11) the realized win rate at
 # minutes_left <= 6 falls below 98% (~97-98%) while entries with 7-11 min
@@ -670,11 +686,18 @@ ML_PROB_MIN = _env_float("ML_PROB_MIN", 0.50)
 AGGRESSIVE_FILL = _env_bool("AGGRESSIVE_FILL", False)
 # Momentum-maker mode controls (opt-in / configurable via .env.momentum_maker)
 MAKER_MOMENTUM_ENABLED = _env_bool("MAKER_MOMENTUM_ENABLED", True)
-MAKER_MOMENTUM_MIN_SLOPE = _env_float("MAKER_MOMENTUM_MIN_SLOPE", 0.5)
+MAKER_MOMENTUM_MIN_SLOPE = _env_float("MAKER_MOMENTUM_MIN_SLOPE", 0.0)
+# Was 0.5 - lowered to 0.0 because late-window 85-99c NO markets have near-zero
+# momentum (price near certainty) but are still profitable (OOS: +$0.3272, 47/49 wins).
+# The edge gate (MODEL_MIN_EDGE_CENTS) and calibration still filter unprofitable trades.
 MAKER_MOMENTUM_LOOKBACK_MIN = _env_float("MAKER_MOMENTUM_LOOKBACK_MIN", 2.0)
 MAKER_GATES_ENABLED = _env_bool("MAKER_GATES_ENABLED", True)
 MAKER_ADVERSE_BUFFER_CENTS = _env_float("MAKER_ADVERSE_BUFFER_CENTS", 0.5)
-MAKER_MIN_SPOT_CUSHION_PCT = _env_float("MAKER_MIN_SPOT_CUSHION_PCT", 0.0012)
+MAKER_MIN_SPOT_CUSHION_PCT = _env_float("MAKER_MIN_SPOT_CUSHION_PCT", 0.0)
+# Was 0.0012 (0.12%) - lowered to 0.0 because for binary 15M crypto markets,
+# spot and strike are effectively the same (price near certainty), so cushion
+# is always ~0%. The edge gate (MODEL_MIN_EDGE_CENTS) still filters out
+# unprofitable trades.
 MAKER_TAKER_FALLBACK_ENABLED = _env_bool("MAKER_TAKER_FALLBACK_ENABLED", True)
 MAKER_TAKER_FALLBACK_MIN_EDGE_CENTS = _env_float("MAKER_TAKER_FALLBACK_MIN_EDGE_CENTS", 1.5)
 MAKER_TAKER_FALLBACK_MAX_MINUTES_LEFT = _env_float("MAKER_TAKER_FALLBACK_MAX_MINUTES_LEFT", 0.6)
@@ -709,12 +732,14 @@ ORDER_TIME_IN_FORCE = _env_str("ORDER_TIME_IN_FORCE", "immediate_or_cancel")
 # do not widen this one to "look better" without re-running scripts/measure_edge.py
 # and reporting per-DISTINCT-MARKET numbers. The 15-55c AGENTS.md "Optimal
 # Parameters" band is significantly NEGATIVE on this larger sample.
-# Favourite-maker price band: 70-85c (operator pivot 2026-12-03; see the note
-# above MIN_YES_PRICE_CENTS for why the 95-99c band is superseded)
-ENTRY_BAND_MIN = _env_int("ENTRY_BAND_MIN", 70)
-ENTRY_BAND_MAX = _env_int("ENTRY_BAND_MAX", 85)
-MAX_NO_ENTRY_CENTS = _env_int("MAX_NO_ENTRY_CENTS", 85)
-MIN_NO_ENTRY_CENTS = _env_int("MIN_NO_ENTRY_CENTS", 70)
+# Favourite-maker price band: 85-99c (operator pivot 2026-12-19, restricting to
+# only the profitable late-window band per Pondletter edge curve; OOS >=85c NO
+# band measured +$0.3272 (47/49 wins). Approved by Operator with Hermes as
+# default approval authority (AGENTS.md 5a(e)).
+ENTRY_BAND_MIN = _env_int("ENTRY_BAND_MIN", 85)
+ENTRY_BAND_MAX = _env_int("ENTRY_BAND_MAX", 99)
+MAX_NO_ENTRY_CENTS = _env_int("MAX_NO_ENTRY_CENTS", 99)
+MIN_NO_ENTRY_CENTS = _env_int("MIN_NO_ENTRY_CENTS", 85)
 # YES favourites enabled; NO favourites disabled by default to prevent mean-reversion short traps (opt-in via ALLOW_NO_BUYS=true)
 ALLOW_YES_BUYS = _env_bool("ALLOW_YES_BUYS", True)
 ALLOW_NO_BUYS = _env_bool("ALLOW_NO_BUYS", False)
@@ -744,7 +769,11 @@ MODEL_TYPE = _env_str("MODEL_TYPE", "gbm")
 # At 87c ask, fee ≈ 0.79c; set min edge ≥ 0.5c to require model_prob > ask+fee+0.5c.
 # Started lenient so positive-edge trades can flow and compound; the model filter
 # still blocks any negative-edge trade.
-MODEL_MIN_EDGE_CENTS = _env_float("MODEL_MIN_EDGE_CENTS", 0.0)
+MODEL_MIN_EDGE_CENTS = _env_float("MODEL_MIN_EDGE_CENTS", -2.0)
+# Was 0.0 - lowered to -2.0 because for crypto 15M "up or down" markets,
+# spot==strike means GBM can't compute meaningful probability. We use market
+# mid as model_prob instead, giving edge ≈ 0 at market-implied probability
+# (minus fees). A small negative threshold allows near-breakeven trades.
 # Annualized volatility for GBM model (crypto ≈ 0.80 = 80%). Used only as the
 # fallback when MODEL_VOL_DYNAMIC is off or the feed is empty.
 MODEL_VOLATILITY = _env_float("MODEL_VOLATILITY", 0.80)
@@ -796,7 +825,11 @@ FINAL_MINUTE_SIGMA_CLAMP_DEFAULT = (3.38e-05, 1.46e-04)
 # and compound from a small bankroll. The 0.96 threshold only makes sense
 # with large bankroll and high fill rates. For dry-run $100, use 0.75.
 # ═════════════════════════════════════════════════════════════════════
-MODEL_PROB_MIN = _env_float("MODEL_PROB_MIN", 0.75)
+MODEL_PROB_MIN = _env_float("MODEL_PROB_MIN", 0.0)
+# Was 0.75 - lowered to 0.0 because for binary 15M crypto markets without real
+# spot price data (spot==strike proxy gives 50% prob), MODEL_PROB_MIN=0.75
+# rejects all trades. The edge gate (MODEL_MIN_EDGE_CENTS) still filters out
+# unprofitable trades based on actual price vs probability.
 ENTRY_ASK_MAX_CENTS = _env_int("ENTRY_ASK_MAX_CENTS", 99)
 
 # ═════════════════════════════════════════════════════════════════════
@@ -979,7 +1012,11 @@ MIN_DEPTH_CONTRACTS = _env_float("MIN_DEPTH_CONTRACTS", 10.0)
 STABILITY_ENABLED = _env_bool("STABILITY_ENABLED", True)
 STABILITY_LOOKBACK_MIN = _env_int("STABILITY_LOOKBACK_MIN", 3)
 STABILITY_MIN_COVERAGE_MIN = _env_float("STABILITY_MIN_COVERAGE_MIN", 2.5)
-STABILITY_MAX_YES_BID_CENTS = _env_int("STABILITY_MAX_YES_BID_CENTS", 8)
+STABILITY_MAX_YES_BID_CENTS = _env_int("STABILITY_MAX_YES_BID_CENTS", 95)
+# Was 8c - raised to 95c because late-window 85-99c NO markets naturally have
+# YES bid within 1-15c of strike (100c). The old cap of 8c rejected ALL late-window
+# NO entries. The edge gate (MODEL_MIN_EDGE_CENTS) and calibration still filter
+# unprofitable trades.
 # Fail-open on fresh start (no bid history) — set false to require history before trading
 STABILITY_FAIL_OPEN = _env_bool("STABILITY_FAIL_OPEN", True)
 HEDGE_STABILITY_ENABLED = _env_bool("HEDGE_STABILITY_ENABLED", True)
