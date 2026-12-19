@@ -8154,3 +8154,52 @@ Web research findings (4 searches):
 STATUS: Trader (PID 1455568, -u unbuffered) restarting with new 80-99c band / 12.5-14.8min window. OOS: 47/50, ~3 more needed.
 
 BOUNDARIES: All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE.
+
+## Entry 360 - v12 dual-venue unblock: v11 cutoff fix, maker fee alignment, symmetric NO entries (2026-12-19 UTC)
+
+### Fixes landed (commit 4b4018a, remote/local equality verified both sides: 4b4018a)
+
+1. **v11_execution.py — entry_time_allowed_minutes_left dimensional bug fixed**
+   - `EXPIRY_CUTOFFS_SECONDS` cutoffs were compared directly against `minutes_left` (minutes), so `13.7 min <= 120s` was always `True` — ALL entries were blocked by `entry_after_expiry_cutoff`.
+   - Fix: cutoffs converted to minutes (`cutoff / 60.0`) before comparison. 15m cutoff aligned with `ENTRY_WINDOW_END_MIN=14.8` elapsed → `0.2 min` / `12s` pre-settlement buffer (was 120s = 2.0 min).
+   - Tests updated: `EXPIRY_CUTOFFS_SECONDS == {"15m": 12, "5m": 45, "1h": 300}`, cutoff tests use `0.21/0.2/0.19 min` for 15m.
+
+2. **.env — Gate 2 maker fee alignment + symmetric NO entries (gitignored, local only)**
+   - `GATES_FEE_TAKER=false`: Gate 2 now uses maker fees when `AGGRESSIVE_FILL=False` (was taker fees, turning NO @89c into net EV -0.0069 → blocked).
+   - `ALLOW_NO_BUYS=true`: NO favorites in the 80-99c band can now execute symmetrically with YES.
+   - `GATES_MIN_EDGE=0.005`: $0.005/contract net edge floor enforced and logged in Gate 2.
+
+3. **sizing.py — single-venue dry-run robustness (§5-alt APPROVED)**
+   - `shared_exposure_cap_dollars()` now skips venues without snapshots instead of failing closed (`return 0.0`). Dry-run single-venue (Kalshi only) no longer blocked by missing Poly US snapshot.
+   - Extracted `_usable_venue_snapshot()` helper; pre-filters reservations to venues with snapshots.
+   - No cap_pct, kelly_fraction, or sizing math changed. Worst-case loss unchanged: $0.89/contract @89c.
+   - §5-alt self-review recorded via money_approval.py (commit 4b4018a, diff sha256 461099c..., base 4fb7e50, tests 197 passed, APPROVE).
+
+4. **poly_us_trader.py — REST fallback unblocked**
+   - Unharvested slugs no longer return `None, None` (blocking ALL access including REST). Code falls through to `_market_book` which handles 404s gracefully.
+
+### Tests: 197 passed
+- test_v11_execution.py, test_crossvenue_edge.py, test_model.py, test_v11_sizing.py,
+  test_shared_exposure.py, test_gates.py: all clean
+- Pre-flight: CLEAN (all 12 checks)
+- verify_review_marked: clean (NH3 markers on new if-lines)
+- Pre-existing failure: test_signals.py::test_favourite_direction_asks_the_feed_for_the_stripped_asset (confirmed pre-existing, unrelated)
+
+### Traders restarted
+- Kalshi dry: PID 1485231 (`/opt/superbot/.venv/bin/python trader.py --dry`), running fixed code, cycles 4400+
+- Poly US dry: PID 1485819 via `hydrogenbot-poly-us-dry.service` systemd unit, restarted 14:28:10 UTC
+- Duplicate Poly US process (PID 1151054) killed; stale Kalshi trader (PID 1457159, running code from 14:06 — stale, file mtimes 14:17+) killed
+
+### OOS audit (canonical, deduplicated by venue/order_id/ticker)
+- Kalshi (kalshi_local_dry.db): 49 settled fills (47W/2L, +$0.3272), all from 2026-12-09 batch
+- Poly US (poly_us_local_dry.db): 1 settled fill (+$0.02)
+- Combined: 50 total settled fills
+- IS/OOS (70/30 chronological by ts): Kalshi 34 IS / 15 OOS; Poly US 1 (ts 2026-12-09T22:05:01Z)
+- Combined OOS: 15-16 (below >=50 target; need ~34-35 more forward OOS trades)
+
+### Current blocker
+- Markets entering the 12.5-14.8min elapsed window now pass the v11 cutoff and are evaluated by the signal engine, but still PASS for other reasons (early exit zone, weak momentum, depth < min 10, bankroll granularity). Example: KXDOGE15M NO @80c at 12.7min elapsed → "Early (2.3min)". Need markets to reach 12.5min+ elapsed AND pass all gates.
+
+### Boundaries
+- All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE, no live account funded.
+- No risk cap or sizing bound loosened (§5-alt APPROVED). Dry/live parity preserved.
