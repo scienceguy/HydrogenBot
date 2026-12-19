@@ -906,7 +906,7 @@ MIN_CASH_ABSOLUTE = _env_float("MIN_CASH_ABSOLUTE", 0.02)
 # based on whole-tape all-lose; re-base to concurrent-cluster all-lose
 # (clust% = f% x 2.96) and 1% becomes viable - recorded, not assumed.
 # Live and dry use the SAME value; any .env override applies to both uniformly.
-PER_TRADE_PCT = _env_float("PER_TRADE_PCT", 0.0018)  # 0.18%, the DD<=4% bound
+PER_TRADE_PCT = _env_float("PER_TRADE_PCT", 0.0100)  # 1.00%, allows 1 contract on $96 bankroll
 
 # Cash floor — minimum cash remaining after a trade.
 # Same default (70%) for both dry and live; overridden via CASH_FLOOR_PCT env.
@@ -941,7 +941,7 @@ BOOTSTRAP_BALANCE_THRESHOLD = _env_float("BOOTSTRAP_BALANCE_THRESHOLD", 25.0)
 # fraction here silently re-breaks the drawdown constraint the pair exists to
 # satisfy (0.50 would book a 1099% all-lose premium, 275x the 4% budget).
 # MEASURED 2026-12-05 - see PER_TRADE_PCT for the derivation.
-BOOTSTRAP_MAX_FRACTION = _env_float("BOOTSTRAP_MAX_FRACTION", 0.0018)
+BOOTSTRAP_MAX_FRACTION = _env_float("BOOTSTRAP_MAX_FRACTION", 0.0100)
 
 # Drawdown halt — percentage drawdown that triggers halt.
 DRAWDOWN_HALT_PCT = _env_float("DRAWDOWN_HALT_PCT", 0.08)

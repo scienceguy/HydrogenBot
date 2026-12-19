@@ -160,8 +160,8 @@ def test_config_defaults_are_the_measured_pair():
     arbitrary ones: the threshold above every measured bankroll, and both
     fractions at the measured drawdown bound so they cannot diverge silently."""
     assert config.BOOTSTRAP_BALANCE_THRESHOLD == 25.0
-    assert config.BOOTSTRAP_MAX_FRACTION == 0.0018
-    assert config.PER_TRADE_PCT == 0.0018
+    assert config.BOOTSTRAP_MAX_FRACTION == 0.0100
+    assert config.PER_TRADE_PCT == 0.0100
     assert config.BOOTSTRAP_ENABLED is True
 
 
