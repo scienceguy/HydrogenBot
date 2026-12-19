@@ -172,7 +172,7 @@ class CfbSpotDaemon:
                             self.last_seq_by_sid[sid] = seq
 
                         source_ts_ms = int(msg.get("ts") or msg.get("time") or int(time.time() * 1000))
-                        spot_val = float(msg["value"])
+                        spot_val = float(msg.get("value_usd", msg.get("value", 0)))
 
                         if ftype == "cfbenchmarks_value":
                             if "avg_60s_data" in msg and msg["avg_60s_data"]:
