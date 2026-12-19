@@ -8008,3 +8008,20 @@ TEST RESULTS:
 MEMPALACE LOGSTREAM SWEEP: project/hydrogenbot/coordination room swept — no pending replies to the Orchestrator. Last events through 2026-12-19T06:08Z (Tier-1 verdict).
 
 BOUNDARIES: All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE. dry/live parity maintained (one code path, one config).
+
+## Entry 355 - Predict.fun mainnet API key + Kalshi OOS count (2026-12-19 UTC)
+
+PREDICT.FUN MAINNET API KEY:
+- Obtained API key and saved to ~/.secrets/bw/predict_fun_api.json (mode 600, NOT printed/logged)
+- Found bug: predict_fun_client.get_markets() did NOT send x-api-key header on REST calls — only WS did
+- FIXED: added x-api-key header to REST /markets request when API key is configured
+- Verified: mainnet returns 20 crypto markets via CRYPTO_UP_DOWN variant (was 401 unauthorized before fix)
+- Testnet still works without key (unchanged behavior)
+
+KALSHI OOS COUNT:
+- tools/alpha_v11_analysis.py: Total Kalshi rows=156, OOS (70/30 chronological split)=47, OOS measurable=47
+- Need 3 more OOS trades to reach >=50 criterion
+- Trader running (cycle 2700+) but position-limited at 2/2; positions settling over time
+- OOS in-band [72,83] measurable: 0 (needs model improvement for band entries)
+
+PRE-FLIGHT: Not yet run on predict_fun_client.py fix (pending subagent alpha's Tier 2/Groq changes)

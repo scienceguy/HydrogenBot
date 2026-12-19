@@ -389,19 +389,6 @@ LAYERS = [
         ],
     },
     {
-        "name": "groq_allam",
-        "env_key": "GROQ_API_KEY",
-        "base_url": "https://api.groq.com/openai/v1",
-        "model": "allam-2-7b",
-        "chat_path": "/chat/completions",
-        "auth_header": "Authorization",
-        "auth_prefix": "Bearer ",
-        "max_tokens": 256,
-        "free_models": [
-            "allam-2-7b",
-        ],
-    },
-    {
         "name": "nvidia_lightning",
         "env_key": "NVIDIA_API_KEY",
         "base_url": "https://integrate.api.nvidia.com/v1",
@@ -418,15 +405,13 @@ LAYERS = [
 
 # -- Layer ordering: measured latency, fastest first (2026-12-04) --
 # Measured through this module's own _call_layer path (AGENTS.md section 11,
-# re-probed 2026-12-04 by this lane: groq_qwen 0.48s OK, groq_allam 0.51s OK,
-# nvidia_bolt 2.82s OK, nvidia_lightning 8.53s FAIL/unparseable CoT; the
-# documented cold-path numbers are 0.20s / 0.41s / 0.69s and the Lightning
-# layer consumed 24.1s in one retry loop). LAYERS order is no longer the call
+# re-probed 2026-12-04 by this lane: groq_qwen 0.48s OK, nvidia_bolt 2.82s OK,
+# nvidia_lightning 8.53s FAIL/unparseable CoT; the documented cold-path numbers
+# are 0.20s / 0.69s and the Lightning layer consumed 24.1s in one retry loop). LAYERS order is no longer the call
 # order: _ordered_layers() sorts by this table so a quorum is satisfied by the
 # fast layers before a dead one is ever reached.
 LAYER_MEASURED_SECONDS = {
     "groq_qwen": 0.20,
-    "groq_allam": 0.41,
     "nvidia_bolt": 0.69,
     "nvidia_lightning": 24.1,
 }

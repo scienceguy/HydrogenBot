@@ -82,7 +82,10 @@ class PredictFunClient:
         params = {}
         if market_variant:
             params["marketVariant"] = market_variant
-        resp = self.session.get(f"{BASE_URL}/markets", params=params, timeout=10)
+        headers = {"Accept": "application/json"}
+        if self._api_key:
+            headers["x-api-key"] = self._api_key
+        resp = self.session.get(f"{BASE_URL}/markets", params=params, headers=headers, timeout=10)
         if resp.status_code != 200:
             raise RuntimeError(f"GET /markets: {resp.status_code} {resp.text[:200]}")
         return resp.json()
