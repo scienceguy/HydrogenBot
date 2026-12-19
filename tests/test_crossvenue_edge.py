@@ -4,6 +4,10 @@ Unit tests for crossvenue_edge.py.
 
 from datetime import datetime, timezone, timedelta
 from unittest.mock import patch
+from statistics import NormalDist
+import math
+
+import pytest
 
 import crossvenue_edge
 
@@ -51,6 +55,84 @@ def test_evaluate_crossvenue_edge_missing_terms():
     }
     res = crossvenue_edge.evaluate_crossvenue_edge(market)
     assert res is None
+
+
+def _range_d2_expected(spot, lower, upper, minutes, vol):
+    """Independent terminal range probability from the lognormal settlement."""
+    T = minutes / (365.0 * 24.0 * 60.0)
+
+    def d2(strike):
+        return ((math.log(spot / strike) +
+                 (0.05 - 0.5 * vol * vol) * T) /
+                (vol * math.sqrt(T)))
+
+    return NormalDist().cdf(d2(lower)) - NormalDist().cdf(d2(upper))
+
+
+def _range_market():
+    end_time = datetime.now(timezone.utc) + timedelta(minutes=60)
+    return {
+        "slug": "cpc-btc-range-hr-2026-12-18-12",
+        "assetPriceTerms": {
+            "asset": {"symbol": "btc"},
+            "marketType": "ASSET_PRICE_MARKET_TYPE_RANGE",
+            "rangeKind": "ASSET_PRICE_RANGE_KIND_INTERIOR",
+            "rangeLower": {"currency": "USD", "value": "99000.00"},
+            "rangeUpper": {"currency": "USD", "value": "101000.00"},
+            "windowEnd": end_time.isoformat(),
+        },
+        "outcomePrices": ["0.02", "0.98"],
+    }
+
+
+def test_extract_asset_and_range_reads_both_bounds():
+    symbol, lower, upper, end_dt = crossvenue_edge.extract_asset_and_range(_range_market())
+    assert symbol == "BTC"
+    assert (lower, upper) == (99000.0, 101000.0)
+    assert end_dt is not None
+
+
+def test_extract_asset_and_range_refuses_open_tail_and_bad_bounds():
+    market = _range_market()
+    market["assetPriceTerms"]["rangeUpper"] = None
+    assert crossvenue_edge.extract_asset_and_range(market) == (None, None, None, None)
+    market = _range_market()
+    market["assetPriceTerms"]["rangeUpper"] = 98000.0
+    assert crossvenue_edge.extract_asset_and_range(market) == (None, None, None, None)
+
+
+def test_evaluate_crossvenue_range_edge_is_two_boundary_digital():
+    market = _range_market()
+    spot, lower, upper = 100000.0, 99000.0, 101000.0
+    minutes_left = 60.0
+    vol = 0.60
+    with patch("crossvenue_edge.get_cached_vol", return_value=vol):
+        res = crossvenue_edge.evaluate_crossvenue_range_edge(
+            market, spot_override=spot,
+            index_bias_bps=0.0, index_dispersion=0.0)
+    assert res is not None
+    assert (res["range_lower"], res["range_upper"]) == (lower, upper)
+    assert res["edge_source"] == "crossvenue_gbm_range"
+    assert res["ref_prob"] == pytest.approx(
+        _range_d2_expected(spot, lower, upper, minutes_left, vol), abs=1e-3)
+    assert res["best_side"] == "yes"
+    assert res["best_price"] == 0.02
+    assert res["best_edge_cents"] == pytest.approx(
+        (_range_d2_expected(spot, lower, upper, minutes_left, vol) - 0.02) * 100.0,
+        abs=0.01)
+
+
+def test_evaluate_crossvenue_range_edge_uses_nearer_boundary_for_gating():
+    market = _range_market()
+    market["assetPriceTerms"]["rangeLower"] = 98000.0
+    market["assetPriceTerms"]["rangeUpper"] = 120000.0
+    spot = 119000.0
+    with patch("crossvenue_edge.get_cached_vol", return_value=0.60):
+        res = crossvenue_edge.evaluate_crossvenue_range_edge(
+            market, spot_override=spot,
+            index_bias_bps=0.0, index_dispersion=0.0)
+    assert res is not None
+    assert res["strike"] == 120000.0
 
 
 def test_kalshi_implied_prob_at_strike_interpolates():

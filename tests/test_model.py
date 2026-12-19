@@ -163,3 +163,71 @@ def test_no_time_left_prices_against_the_index_level():
     assert model.gbm_probability_yes_wins(58900.0, 58900.0, 0.0, 0.80) == 1.0
     assert model.gbm_probability_yes_wins(58900.0, 58900.0, 0.0, 0.80,
                                           index_bias_bps=-13.15) == 0.0
+
+
+# --- range buckets: terminal digital N(upper) - N(lower) ----------------------
+def _range_expected(spot, lower, upper, minutes, vol):
+    T = minutes / (365.0 * 24.0 * 60.0)
+
+    def d2(strike):
+        return (math.log(spot / strike) + (0.05 - 0.5 * vol * vol) * T) / (vol * math.sqrt(T))
+
+    # _black_scholes_d2_probability is P(S_T >= K); the interior range is
+    # the lower boundary's upper-tail probability minus the upper boundary's.
+    return NormalDist().cdf(d2(lower)) - NormalDist().cdf(d2(upper))
+
+
+def test_gbm_range_probability_is_two_boundary_digital():
+    """A range bucket is the difference of the two upper-tail probabilities,
+    not two independently clamped one-boundary calls."""
+    spot, lower, upper, minutes, vol = 100.0, 99.99, 100.01, 15.0, 0.80
+    p = model.gbm_probability_range_yes_wins(spot, lower, upper, minutes, vol)
+    assert p == pytest.approx(_range_expected(spot, lower, upper, minutes, vol),
+                              abs=1e-12)
+    assert 0.0 < p < 1.0
+
+
+def test_gbm_range_far_tail_stays_zero():
+    """The underflowed far-tail bucket must not be raised to the one-boundary
+    0.001 collar: that is a phantom edge, and it is what two separately
+    clamped one-boundary calls would produce."""
+    spot, lower, upper, minutes, vol = 100.0, 110.0, 111.0, 15.0, 0.80
+    p = model.gbm_probability_range_yes_wins(spot, lower, upper, minutes, vol)
+    assert p == 0.0
+
+
+def test_gbm_range_expiry_uses_inclusive_bounds():
+    assert model.gbm_probability_range_yes_wins(100.0, 99.0, 101.0, 0.0) == 1.0
+    assert model.gbm_probability_range_yes_wins(101.0, 99.0, 101.0, 0.0) == 1.0
+    assert model.gbm_probability_range_yes_wins(102.0, 99.0, 101.0, 0.0) == 0.0
+    assert model.gbm_probability_range_yes_wins(98.0, 99.0, 101.0, 0.0) == 0.0
+
+
+def test_gbm_range_refuses_invalid_inputs():
+    with pytest.raises(ValueError, match="range lower bound"):
+        model.gbm_probability_range_yes_wins(100.0, 102.0, 101.0, 5.0)
+    with pytest.raises(ValueError, match="range bounds must be positive"):
+        model.gbm_probability_range_yes_wins(100.0, 0.0, 101.0, 5.0)
+    with pytest.raises(ValueError, match="positive spot price"):
+        model.gbm_probability_range_yes_wins(0.0, 99.0, 101.0, 5.0)
+
+
+def test_model_probability_range_requires_both_bounds():
+    class FakeMarket:
+        mid_yes = 80.0
+    with pytest.raises(ValueError, match="range requires lower_strike and upper_strike"):
+        model.model_probability_from_market(
+            FakeMarket(), model_type="range", spot_price=100.0,
+            lower_strike=None, upper_strike=None, minutes_left=5.0)
+
+
+def test_model_probability_range_uses_the_two_boundary_path():
+    class FakeMarket:
+        mid_yes = 80.0
+    spot, lower, upper, minutes, vol = 100.0, 99.0, 101.0, 15.0, 0.80
+    p = model.model_probability_from_market(
+        FakeMarket(), model_type="range", spot_price=spot,
+        lower_strike=lower, upper_strike=upper, minutes_left=minutes,
+        volatility=vol, seconds_into_final_minute=0)
+    assert p == pytest.approx(_range_expected(spot, lower, upper, minutes, vol),
+                              abs=1e-12)

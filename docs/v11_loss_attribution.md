@@ -1,6 +1,6 @@
 # HydrogenBot v11 Loss Attribution - recorded dry/paper trades
 
-- Generated UTC: `2026-12-18T03:07:54+00:00`
+- Generated UTC: `2026-12-18T05:58:41+00:00`
 - Scope: read-only baseline only. No strategy code was changed.
 - Source DBs: `/var/lib/hydrogenbot/kalshi_local_dry.db`, `/var/lib/hydrogenbot/poly_us_local_dry.db`.
 - Source markout log: `/var/lib/hydrogenbot/logs/kalshi-markout.jsonl`.

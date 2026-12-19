@@ -29,6 +29,22 @@ log = logging.getLogger(__name__)
 _NORMAL = NormalDist()
 
 
+def _black_scholes_d2_probability(index_spot: float, strike: float, years: float,
+                                  sigma: float, risk_free_rate: float) -> float:
+    """Unclamped P(S_T >= K) under lognormal settlement. The one-boundary
+    public functions apply their own production collar; leaving this helper
+    unclamped keeps a two-boundary range from double-clamping each tail."""
+    if years <= 0 or sigma <= 0:
+        return 1.0 if index_spot >= strike else 0.0
+    try:
+        d2 = (math.log(index_spot / strike) +
+              (risk_free_rate - 0.5 * sigma * sigma) * years) / \
+             (sigma * math.sqrt(years))
+        return _NORMAL.cdf(d2)
+    except (ValueError, OverflowError):
+        return 0.5
+
+
 def gbm_probability_yes_wins(spot_price: float, strike: float,
                              minutes_left: float,
                              volatility_annualized: float = 0.80,
@@ -75,13 +91,8 @@ def gbm_probability_yes_wins(spot_price: float, strike: float,
     sigma = math.sqrt(volatility_annualized ** 2 + sigma_idx ** 2)
     if T <= 0 or sigma <= 0:
         return 1.0 if index_spot >= strike else 0.0
-    try:
-        d2 = (math.log(index_spot / strike) +
-              (risk_free_rate - 0.5 * sigma * sigma) * T) / \
-             (sigma * math.sqrt(T))
-        base_prob = _NORMAL.cdf(d2)
-    except (ValueError, OverflowError):
-        return 0.5
+    base_prob = _black_scholes_d2_probability(
+        index_spot, strike, T, sigma, risk_free_rate)
 
     # Pure Black-Scholes lognormal diffusion probability without orderbook momentum distortion
     return max(0.001, min(0.999, base_prob))
@@ -89,6 +100,59 @@ def gbm_probability_yes_wins(spot_price: float, strike: float,
 
 # Alias for callers expecting gbm_probability
 gbm_probability = gbm_probability_yes_wins
+
+
+def gbm_probability_range_yes_wins(spot_price: float, lower_strike: float,
+                                   upper_strike: float,
+                                   minutes_left: float,
+                                   volatility_annualized: float = 0.80,
+                                   risk_free_rate: float = 0.05,
+                                   index_bias_bps: float = 0.0,
+                                   index_dispersion: float = 0.0) -> float:
+    """Probability settlement lands inside [lower_strike, upper_strike].
+
+    Terminal two-boundary digital under the same lognormal settlement
+    distribution as the one-boundary path:
+
+        P(lower <= S_T <= upper) = N(d2(upper)) - N(d2(lower))
+
+    The settlement index shift and cross-venue dispersion terms match
+    gbm_probability_yes_wins. The one collared probability is applied after
+    the subtraction, never to each tail, so a far-tail bucket is not turned
+    into a phantom edge.
+
+    Range bounds are inclusive; the tie probability of a continuous diffusion
+    is zero at an interior boundary, so no endpoint mass is added.
+    """
+    if lower_strike <= 0 or upper_strike <= 0:
+        raise ValueError(
+            f"range bounds must be positive (got lower={lower_strike!r}, "
+            f"upper={upper_strike!r})")
+    if lower_strike >= upper_strike:
+        raise ValueError(
+            "range lower bound must be strictly below upper bound "
+            f"(got lower={lower_strike!r}, upper={upper_strike!r})")
+    if spot_price <= 0:
+        raise ValueError(
+            f"range pricing requires a positive spot price (got {spot_price!r})")
+
+    index_spot = spot_price * (1.0 + (index_bias_bps or 0.0) / 10_000.0)
+    if minutes_left <= 0:
+        return 1.0 if lower_strike <= index_spot <= upper_strike else 0.0
+
+    T = minutes_left / (365.0 * 24.0 * 60.0)
+    sigma_idx = (index_dispersion or 0.0) * math.sqrt(365.0 * 24.0 * 60.0)
+    sigma = math.sqrt(volatility_annualized ** 2 + sigma_idx ** 2)
+    if T <= 0 or sigma <= 0:
+        return 1.0 if lower_strike <= index_spot <= upper_strike else 0.0
+
+    lower_prob = _black_scholes_d2_probability(
+        index_spot, lower_strike, T, sigma, risk_free_rate)
+    upper_prob = _black_scholes_d2_probability(
+        index_spot, upper_strike, T, sigma, risk_free_rate)
+    # No 0.001 collar: clamping an underflowed far-tail bucket up to 0.001 is
+    # a phantom edge. A true zero range probability must stay zero.
+    return max(0.0, min(1.0, lower_prob - upper_prob))
 
 
 def momentum_adjusted_probability(mid_yes_cents: float,
@@ -179,6 +243,8 @@ def taker_fee_cents_at(ask_cents: int, contracts: float = 1.0,
 def model_probability_from_market(market, model_type: str = "gbm",
                                   spot_price: float | None = None,
                                   strike: float | None = None,
+                                  lower_strike: float | None = None,
+                                  upper_strike: float | None = None,
                                   minutes_left: float = 0.0,
                                   volatility: float = 0.80,
                                   momentum_cents_per_min: float = 0.0,
@@ -204,6 +270,24 @@ def model_probability_from_market(market, model_type: str = "gbm",
         index_dispersion = getattr(config, "MODEL_INDEX_DISPERSION_FRAC", 0.0)
 
     final_minute_enabled = getattr(config, "FINAL_MINUTE_PRICER_ENABLED", False)
+
+    # Range buckets are a separate terminal digital, not a one-boundary
+    # variant: price them with both bounds and the same final-minute lock path.
+    if model_type == "range":
+        if spot_price is None or lower_strike is None or upper_strike is None:
+            raise ValueError(
+                "range requires lower_strike and upper_strike "
+                f"(got lower={lower_strike!r}, upper={upper_strike!r})")
+        if minutes_left <= 0:
+            index_spot = spot_price * (1.0 + (index_bias_bps or 0.0) / 10_000.0)
+            return 1.0 if lower_strike <= index_spot <= upper_strike else 0.0
+        independent = gbm_probability_range_yes_wins(
+            spot_price, lower_strike, upper_strike, minutes_left,
+            volatility, index_bias_bps=index_bias_bps,
+            index_dispersion=index_dispersion)
+        if independent <= 0.0 or independent >= 1.0:
+            return independent
+        return locked_share_probability(independent * 100.0, seconds_into_final_minute)
 
     mid = market.mid_yes
     if mid is None:
@@ -231,6 +315,13 @@ def model_probability_from_market(market, model_type: str = "gbm",
             if minutes_left <= 0:
                 index_spot = spot_price * (1.0 + (index_bias_bps or 0.0) / 10_000.0)
                 return 1.0 if index_spot >= strike else 0.0
+            # When spot==strike (crypto "up or down" markets), GBM gives 0.5
+            # regardless of market price. Use market yes_bid as probability instead
+            # (it's the market's implied probability in cents).
+            if spot_price == strike:
+                mid = getattr(market, "yes_bid", None) or getattr(market, "yes_ask", None)
+                if mid is not None and mid > 0:
+                    return mid / 100.0
             independent = gbm_probability_yes_wins(
                 spot_price, strike, minutes_left, volatility,
                 index_bias_bps=index_bias_bps,
@@ -240,7 +331,7 @@ def model_probability_from_market(market, model_type: str = "gbm",
         # path without ws interference.
 
     # Unknown model types are rejected early.
-    if model_type not in ("gbm", "raw_mid", "locked_share", "momentum"):
+    if model_type not in ("gbm", "raw_mid", "locked_share", "momentum", "range"):
         raise ValueError(f"unknown model_type: {model_type!r}")
 
     # Flag is ON: ws may be provided by the pricer pipeline.

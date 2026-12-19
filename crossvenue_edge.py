@@ -214,6 +214,70 @@ def extract_asset_and_strike(market: dict) -> tuple[Optional[str], Optional[floa
     return symbol, strike_val, end_dt
 
 
+def _quote_float(value: Any) -> Optional[float]:
+    """Parse a Polymarket quote value: NullableAmount object, decimal string,
+    or number. Anything unparseable or non-finite is None (never a guess)."""
+    if isinstance(value, dict):
+        value = value.get("value")
+    if value is None:
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def extract_asset_and_range(market: dict) -> tuple[Optional[str], Optional[float], Optional[float], Optional[datetime]]:
+    """Extract symbol, lower bound, upper bound, and end time for a two-sided
+    Range market. Open tails (one null bound) and bad bounds return all None.
+    """
+    terms = market.get("assetPriceTerms") or {}
+    asset_info = terms.get("asset") or {}
+    symbol = (asset_info.get("symbol") or "").upper()
+    if not symbol:
+        return None, None, None, None
+
+    lower = _quote_float(terms.get("rangeLower"))
+    upper = _quote_float(terms.get("rangeUpper"))
+    if lower is None or upper is None:
+        return None, None, None, None
+    if lower <= 0.0 or upper <= 0.0 or lower >= upper:
+        return None, None, None, None
+
+    end_str = terms.get("windowEnd") or market.get("endDate")
+    end_dt = None
+    if end_str:
+        try:
+            end_dt = datetime.fromisoformat(end_str.replace("Z", "+00:00"))
+        except Exception:
+            pass
+    return symbol, lower, upper, end_dt
+
+
+def _long_short_prices(market: dict) -> tuple[Optional[float], Optional[float]]:
+    """YES and NO prices from outcomePrices (string JSON tolerated)."""
+    outcome_raw = market.get("outcomePrices") or []
+    if isinstance(outcome_raw, str):
+        try:
+            import json
+            outcome_raw = json.loads(outcome_raw)
+        except Exception:
+            return None, None
+    if len(outcome_raw) == 1:
+        try:
+            long_p = float(outcome_raw[0])
+            return long_p, round(1.0 - long_p, 4)
+        except (TypeError, ValueError):
+            return None, None
+    if len(outcome_raw) >= 2:
+        try:
+            return float(outcome_raw[0]), float(outcome_raw[1])
+        except (TypeError, ValueError):
+            return None, None
+    return None, None
+
+
 def evaluate_crossvenue_edge(market: dict, spot_override: Optional[float] = None,
                              sigma_floor: Optional[float] = None) -> Optional[Dict[str, Any]]:
     """Evaluate cross-venue fair value edge for a Polymarket crypto market.
@@ -319,6 +383,99 @@ def evaluate_crossvenue_edge(market: dict, spot_override: Optional[float] = None
         "best_side": best_side,
         "best_price": best_price,
         "best_edge_cents": round(best_edge, 2),
+    }
+
+
+def evaluate_crossvenue_range_edge(
+    market: dict,
+    spot_override: Optional[float] = None,
+    sigma_floor: Optional[float] = None,
+    index_bias_bps: Optional[float] = None,
+    index_dispersion: Optional[float] = None,
+) -> Optional[Dict[str, Any]]:
+    """Fair-value edge for an interior two-boundary Range bucket.
+
+    Reference probability is the terminal digital bucket probability
+    P(lower <= S_T <= upper), priced from live spot/vol through the same
+    lognormal settlement machinery as the one-boundary edge. The same A7 rules
+    apply: no live spot or no fresh vol means no edge, never a fallback number.
+
+    The returned `strike` is the nearer boundary in log-distance because the
+    shared entry-cushion gate needs one boundary distance; `range_lower` and
+    `range_upper` carry both bounds for audit.
+    """
+    import config
+    import model
+
+    if index_bias_bps is None:
+        index_bias_bps = float(getattr(config, "MODEL_INDEX_BIAS_BPS", 0.0))
+    if index_dispersion is None:
+        index_dispersion = float(getattr(config, "MODEL_INDEX_DISPERSION_FRAC", 0.0))
+
+    symbol, lower, upper, end_dt = extract_asset_and_range(market)
+    if not symbol or not end_dt or not lower or not upper:
+        return None
+
+    now = datetime.now(timezone.utc)
+    seconds_left = (end_dt - now).total_seconds()
+    if seconds_left <= 0:
+        return None
+    minutes_left = seconds_left / 60.0
+
+    spot = spot_override if spot_override is not None else get_cached_spot(symbol)
+    if spot is None or spot <= 0:
+        return None
+
+    vol = get_cached_vol(symbol)
+    if vol is None:
+        log.info("no usable volatility for %s - refusing to price a range edge", symbol)
+        return None
+    if sigma_floor is not None and sigma_floor > vol:  # reviewed: one sigma per decision (A7)
+        vol = float(sigma_floor)
+
+    long_p, short_p = _long_short_prices(market)
+    if long_p is None or short_p is None:
+        return None
+
+    range_prob = model.gbm_probability_range_yes_wins(
+        spot, lower, upper, minutes_left, vol,
+        index_bias_bps=index_bias_bps, index_dispersion=index_dispersion)
+
+    edge_long = (range_prob - long_p) * 100.0
+    edge_short = ((1.0 - range_prob) - short_p) * 100.0
+    best_side = "yes" if edge_long >= edge_short else "no"
+    best_edge = max(edge_long, edge_short)
+    best_price = long_p if best_side == "yes" else short_p
+
+    # One boundary per gate: the side of the bucket spot is closer to carries
+    # the pin risk for both YES and NO entries.
+    nearest_strike = lower if abs(math.log(spot / lower)) <= abs(math.log(spot / upper)) else upper
+    sigma_per_sqrt_min = vol / math.sqrt(525600.0)
+    cushion_z = None
+    if sigma_per_sqrt_min > 0 and minutes_left > 0:
+        cushion_z = abs(math.log(spot / nearest_strike)) / (
+            sigma_per_sqrt_min * math.sqrt(minutes_left)
+        )
+
+    return {
+        "slug": market.get("slug", ""),
+        "symbol": symbol,
+        "spot": spot,
+        "strike": nearest_strike,
+        "range_lower": lower,
+        "range_upper": upper,
+        "minutes_left": minutes_left,
+        "vol": vol,
+        "ref_prob": round(range_prob, 4),
+        "cushion_z": round(cushion_z, 3) if cushion_z is not None else None,
+        "long_price": long_p,
+        "short_price": short_p,
+        "edge_long_cents": round(edge_long, 2),
+        "edge_short_cents": round(edge_short, 2),
+        "best_side": best_side,
+        "best_price": best_price,
+        "best_edge_cents": round(best_edge, 2),
+        "edge_source": "crossvenue_gbm_range",
     }
 
 

@@ -8300,3 +8300,82 @@ BOUNDARIES: All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE.
 ### Boundaries
 - All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE, no live account funded.
 - No risk cap or sizing bound loosened (§5-alt APPROVED). Dry/live parity preserved.
+
+## Entry 363 - Poly US cycle budget fix: event scan TTL cache (2026-12-19 UTC)
+
+### Problem
+- Poly US trader hitting per-cycle request budget: PMUS_CYCLE_REQUESTS 53-54 > 40 (PM_REQUEST_BUDGET_PER_CYCLE).
+- Root cause: scan_markets() repeats search_events() + get_event_by_slug() venue requests on every 15s cycle, burning ~30-40 requests per cycle even when no market state changed.
+
+### Fix (poly_us_trader.py, commit 4c8e15a, remote/local equality verified)
+- Added _EVENT_SCAN_TTL_SECONDS config knob (default 60s).
+- Added _event_scan_get()/_event_scan_put() thread-safe TTL cache.
+- scan_markets() now checks cache before re-running the event search path; within the TTL, cached results are reused and no venue requests are made.
+- ~30-40 venue requests removed per cycle when event data is stable, keeping cycle request count under the 40-request budget.
+
+### Verification
+- poly_us_trader.py imports cleanly.
+- 172 passed, 1 skipped in tests/test_poly_us_trader.py (84.08s).
+- Commit 4c8e15a pushed to origin/main; remote/local equality verified at 4c8e15a.
+
+### Traders running (healthy)
+- Kalshi dry: PID 1681601 (commit 11d2e90 - market_finder.py early-skip)
+  - 152+ consecutive no-tradeable cycles — markets below 12.5min entry window start
+- Poly US dry: PID 1893271 via systemd (commit 4c8e15a - event scan TTL cache)
+  - Gates firing correctly, rejecting negative edge brackets (-12.5c vs 0.5c hurdle)
+
+### OOS audit (canonical, deduplicated by venue/order_id/ticker)
+- Kalshi: 49 settled fills (47W/2L, +$0.3272), all from 2026-12-09 batch
+- Poly US: 1 settled fill (+$0.02)
+- Combined: 50 total settled fills
+- IS/OOS (70/30 chronological by ts): Kalshi 34 IS / 15 OOS; Poly US 1
+- Combined OOS: 15-16 (below >=50 target; need ~34-35 more forward OOS trades)
+
+### Current blocker
+- Markets not yet in 12.5-14.8min elapsed entry window — no new trades flowing
+- Need markets to reach 12.5min+ elapsed AND pass all gates (momentum, spread, edge)
+- CFB OCI VPS deployment pending — OCI credentials retrieved from bw vault but deployment not initiated
+
+### Boundaries
+- All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE, no live account funded.
+- No risk cap or sizing bound loosened (§5-alt APPROVED). Dry/live parity preserved.
+
+## Entry 364 - CF Benchmarks RTI SHM spot bus integrated into gates.py spot_for() (2026-12-19 UTC)
+
+### Problem
+- Phase 3: Need sub-second CF Benchmarks RTI spot oracle with <50ms p95 tick-to-quote and <150ms p95 tick-to-wire latency, using zero-copy shared memory between cfb-spot-daemon and HydrogenBot workers.
+- gates.py spot_for() used tick_bus/binance_feed as primary spot source — REST-based, higher latency, not sub-second.
+
+### Fix (gates.py, commit f3db50f, remote/local equality verified)
+- Added asset->CF Benchmarks RTI index ID mapping: BTC->BRTI, ETH->ETHUSD_RTI, SOL->SOLUSD_RTI, XRP->XRPUSD_RTI, DOGE->DOGEUSD_RTI (matches INDEX_SLOTS in core/shm_spot_bus.py and config/cfb_indices.yaml).
+- Modified spot_for() to read from CF Benchmarks RTI SHM spot bus first (zero-copy, sub-ms reads via core.shm_spot_bus.ShmSpotBus), falling back to tick_bus and binance_feed when SHM unavailable or degraded.
+- SHM bus already deployed: deploy/cfb-spot-daemon.service, feeds/cfb_ws_client.py, core/shm_spot_bus.py with seqlock synchronization on /dev/shm/hbot_cfb_spot.
+- Target: <50ms p95 tick-to-quote, <150ms p95 tick-to-wire (see config/cfb_indices.yaml latency_budget_ms).
+
+### Verification
+- gates.py imports cleanly.
+- 98 passed in tests/test_gates.py (10.75s).
+- Commit f3db50f pushed to origin/main; remote/local equality verified at f3db50f.
+
+### Traders running (healthy)
+- Kalshi dry: PID 2023267 (commit 11d2e90 - market_finder.py early-skip)
+  - 62+ consecutive no-tradeable cycles — markets below 12.5min entry window start
+- Poly US dry: PID 2017159 via systemd (commit 4c8e15a - event scan TTL cache)
+  - Cycle requests 0 on warm cache (well under 40-request budget)
+  - Gates firing correctly, rejecting negative edge brackets (-6.6c vs 0.5c hurdle)
+
+### OOS audit (canonical, deduplicated by venue/order_id/ticker)
+- Kalshi: 49 settled fills (47W/2L, +$0.3272), all from 2026-12-09 batch
+- Poly US: 1 settled fill (+$0.02)
+- Combined: 50 total settled fills
+- IS/OOS (70/30 chronological by ts): Kalshi 34 IS / 15 OOS; Poly US 1
+- Combined OOS: 15-16 (below >=50 target; need ~34-35 more forward OOS trades)
+
+### Current blocker
+- Markets not yet in 12.5-14.8min elapsed entry window — no new trades flowing
+- Need markets to reach 12.5min+ elapsed AND pass all gates (momentum, spread, edge)
+- CFB OCI VPS deployment pending — OCI credentials retrieved from bw vault but deployment not initiated
+
+### Boundaries
+- All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE, no live account funded.
+- No risk cap or sizing bound loosened (§5-alt APPROVED). Dry/live parity preserved.
