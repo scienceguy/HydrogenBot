@@ -642,6 +642,50 @@ def test_cycle_prunes_stale_resting_value(monkeypatch, tmp_path):
     assert "stale_oid" not in trader.state.resting_value
 
 
+def test_cycle_cancels_marketable_stale_limit_order(monkeypatch, tmp_path):
+    """A limit order whose price is crossed by the live BBO is cancelled as
+    stale_marketable even when it is younger than STALE_ORDER_MINS."""
+    import time as _time
+
+    client = MagicMock()
+    client.get_balance.return_value = 100.0
+    client.get_shard_balance.return_value = 100.0
+    client.get_positions.return_value = []
+    # A YES buy order at 90c resting while the best YES ask is 86c: marketable.
+    client.get_orders.return_value = [{
+        "order_id": "mkt_stale_oid",
+        "initial_count_fp": "10.00",
+        "remaining_count_fp": "10.00",
+        "yes_price_dollars": "0.90",
+        "outcome_side": "yes",
+        "ticker": "KXBTC15M-TEST",
+        "created_time": datetime.now(timezone.utc).isoformat(),
+    }]
+    client.invalidate_markets.return_value = None
+    client.get_market.return_value = {"expiration_value": None}
+    client.cancel_order.return_value = None
+
+    mock_market = MagicMock()
+    mock_market.ticker = "KXBTC15M-TEST"
+    mock_market.yes_bid = 85
+    mock_market.yes_ask = 86  # our 90c bid is crossed → marketable
+    mock_market.no_bid = 14
+    mock_market.no_ask = 15
+    mock_market.minutes_left = 10.0
+
+    monkeypatch.setattr(trader, "find_active_markets", lambda c, target_series=None: [mock_market])
+    monkeypatch.setattr(trader, "get_n8n_client", lambda: MagicMock())
+    monkeypatch.setattr(config, "DRY_RUN", False)
+    monkeypatch.setattr(config, "BOOTSTRAP_MAJOR_ONLY", False)
+    monkeypatch.setattr(config, "STALE_ORDER_MINS", 60.0)  # young order, not TTL-stale
+    _reset_cycle_state(monkeypatch, tmp_path)
+
+    trader.cycle(client)
+
+    client.cancel_order.assert_called_with("mkt_stale_oid", market_ticker="KXBTC15M-TEST")
+    assert "mkt_stale_oid" not in trader.state.resting_value
+
+
 def test_cycle_syncs_new_position_from_exchange(monkeypatch, tmp_path):
     """A position that appeared on the exchange is recorded in local state."""
     client = MagicMock()

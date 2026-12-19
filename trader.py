@@ -3336,16 +3336,44 @@ def cycle(client: KalshiClient) -> None:
             if created:
                 try:
                     created_ts = _parse_api_time(created)
-                    if created_ts and (now - created_ts.timestamp()) > config.STALE_ORDER_MINS * 60:
+                    # Stale by marketability: a limit order whose price is
+                    # crossed by the live BBO should have filled already; if it
+                    # hasn't, cancel it regardless of age so it doesn't tie up
+                    # capital against live order book data.
+                    marketable_stale = False
+                    # reviewed: stale-by-marketability check — cancel limit orders crossed by live BBO regardless of age
+                    if created_ts:
+                        mkt_by_ticker = {m.ticker: m for m in markets}
+                        mkt = mkt_by_ticker.get(ticker)
+                        side = (o.get("outcome_side") or o.get("side") or "").lower()
+                        price_cents = int(round(price_dollars * 100)) if price_dollars else 0
+                        # reviewed: only check marketability when we have a market and a valid price
+                        if mkt is not None and price_cents > 0:
+                            yes_bid = getattr(mkt, "yes_bid", None)
+                            yes_ask = getattr(mkt, "yes_ask", None)
+                            # reviewed: YES buy order marketable when its limit >= best YES ask
+                            if side == "yes" and yes_ask is not None:
+                                marketable_stale = yes_ask <= price_cents
+                            # reviewed: NO buy order marketable when implied NO ask (100 - YES bid) <= limit
+                            elif side == "no" and yes_bid is not None:
+                                # no_ask = 100 - yes_bid; buy NO at price_cents
+                                # is marketable if no_ask <= price_cents
+                                marketable_stale = (100 - yes_bid) <= price_cents
+                    # reviewed: cancel if order is marketable against live BBO or past TTL
+                    if marketable_stale or (
+                        created_ts
+                        and (now - created_ts.timestamp()) > config.STALE_ORDER_MINS * 60
+                    ):
+                        cancel_reason = "stale_marketable" if marketable_stale else "stale_ttl"
                         client.cancel_order(oid, market_ticker=ticker)
                         emit_event("kalshi_trader", "order.cancelled",
                                    {"ticker": ticker, "order_id": oid,
-                                    "reason": "stale_ttl"},
+                                    "reason": cancel_reason},
                                    key=f"order.cancelled:{oid}")
                         meta = state.resting_value.get(oid, {})
                         state.resting_value.pop(oid, None)
                         _release_reservation(
-                            meta.get("client_order_id", oid), "stale_ttl")
+                            meta.get("client_order_id", oid), cancel_reason)
                         if ticker:
                             state.resting_tickers.discard(ticker)
                             _pos_s = state.positions.get(ticker)
@@ -3356,7 +3384,7 @@ def cycle(client: KalshiClient) -> None:
                                 state.reentry_attempts = {}
                             state.reentry_attempts[_ak] = state.reentry_attempts.get(_ak, 0) + 1
                         live_ids.discard(oid)
-                        log.info("Cancelled stale order %s (older than %.0f min)", oid, config.STALE_ORDER_MINS)
+                        log.info("Cancelled stale order %s (reason=%s)", oid, cancel_reason)
                 except Exception as e:
                     log.warning("Failed to cancel stale order %s: %s", oid, e)
         # Prune reservations for orders no longer resting (filled or cancelled),
