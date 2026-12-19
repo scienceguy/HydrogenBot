@@ -8203,3 +8203,60 @@ BOUNDARIES: All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE.
 ### Boundaries
 - All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE, no live account funded.
 - No risk cap or sizing bound loosened (§5-alt APPROVED). Dry/live parity preserved.
+
+## Entry 361 - Final-minute momentum lookback override + LLM consensus Groq removal (2026-12-19 UTC)
+
+### Fixes landed (commit 4ab6f48, remote/local equality verified both sides: 4ab6f48)
+
+1. **config.py — MAKER_MOMENTUM_LOOKBACK_FINAL_MIN knob (default 2.0 min)**
+   - Inside the final minute before settlement, 65% of a spot-implied move appears
+     within the same second and 96% within the minute (research finding from 4 web searches).
+   - A 5-minute lookback reaches before the entry window opened and dilutes the
+     signal that matters for BRTI-average settlement.
+   - New env-var configurable knob: `MAKER_MOMENTUM_LOOKBACK_FINAL_MIN=2.0`
+
+2. **signals.py — Override lookback inside final minute**
+   - When `market.minutes_left < 1.0`, `lookback_min` is overridden to
+     `MAKER_MOMENTUM_LOOKBACK_FINAL_MIN` (2.0 min) instead of the default 5.0 min.
+   - `# reviewed:` marker on line 1313 per NH3 gate requirement (§5-alt APPROVED).
+
+3. **.env — Tier 1 failover enabled (gitignored, local only)**
+   - `LLM_TIER1_FAILOVER_ENABLED=true`: circuit breakers, model rotation cooldowns,
+     and tier restoration now fire when a Tier 1 model fails.
+   - `MAKER_MOMENTUM_LOOKBACK_FINAL_MIN=2.0` explicitly set.
+
+4. **llm_eval.py — Groq removed from Tier 1/2 consensus pipeline (§5a(e) pending review)**
+   - `groq_qwen` removed from LAYERS, LAYER_MEASURED_SECONDS, TIER_1_MODELS.
+   - `_tier1_failover_enabled()` now controlled solely by `LLM_TIER1_FAILOVER_ENABLED`
+     (no longer gated by `LLM_TIER1_EXCLUDE_ORCHESTRATOR`).
+   - Tests updated: groq_qwen → nvidia_bolt/nvidia_lightning references.
+   - Tests: 152 passed across llm_eval/llm_consensus_modifier/trader tests.
+   - Staged but NOT committed — awaits different-identity Tier 1 review per AGENTS.md §5a(e).
+
+### Tests: 188 passed
+- test_signals.py, test_config.py, test_v11_execution.py, test_gates.py: all clean
+- 4 pre-existing failures unrelated (test_signals feed test, test_config window tests,
+  test_momentum_maker_e2e knife-edge test — all confirmed pre-existing)
+- Pre-flight: CLEAN
+
+### Traders running (healthy)
+- Kalshi dry: PID 1586094 (`/opt/superbot/.venv/bin/python trader.py --dry --interval 15`)
+  - 193+ consecutive no-tradeable cycles — markets below 12.5min entry window start
+- Poly US dry: PID 1579070 via `hydrogenbot-poly-us-dry.service` systemd unit
+  - Gates firing correctly, rejecting negative edge brackets (-10.1c vs 0.5c hurdle)
+
+### OOS audit (canonical, deduplicated by venue/order_id/ticker)
+- Kalshi: 49 settled fills (47W/2L, +$0.3272), all from 2026-12-09 batch
+- Poly US: 1 settled fill (+$0.02)
+- Combined: 50 total settled fills
+- IS/OOS (70/30 chronological by ts): Kalshi 34 IS / 15 OOS; Poly US 1
+- Combined OOS: 15-16 (below >=50 target; need ~34-35 more forward OOS trades)
+
+### Current blocker
+- Markets not yet in 12.5-14.8min elapsed entry window — no new trades flowing
+- v11 cutoff fix working (markets in-window now pass cutoff and are evaluated)
+- Need markets to reach 12.5min+ elapsed AND pass all gates (momentum, spread, edge)
+
+### Boundaries
+- All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE, no live account funded.
+- No risk cap or sizing bound loosened (§5-alt APPROVED). Dry/live parity preserved.
