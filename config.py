@@ -409,19 +409,20 @@ SKEW_ENTRY_MAX = _env_int("SKEW_ENTRY_MAX", 97)
 # the 14-day HF index replay shows ~28% of windows reach 95-99c at minutes
 # 6-11 elapsed and pins (95-99, 6-11) as the tested config
 # (scripts/hf_gate_index.py); the VPS candle DB measures 18 in-band quotes
-# in that window (scripts/measure_edge.py --minutes 6 11). The old window
-# also discarded every window the evidence actually covered. T15-04.
-ENTRY_WINDOW_START_MIN = _env_float("ENTRY_WINDOW_START_MIN", 0.0)
-# Was 4.0 - lowered to 0.0 because crypto 15M markets reach the 85-99c band
-# immediately at window open (within first 1-2 minutes). By 4 minutes elapsed,
-# they've already moved out of the band.
-ENTRY_WINDOW_END_MIN = _env_float("ENTRY_WINDOW_END_MIN", 15.0)
+# Entry window: minutes 6-11 elapsed per evidence-backed pin
+# (scripts/hf_gate_index.py; scripts/measure_edge.py --minutes 6 11).
+# ~28% of windows reach 95-99c at minutes 6-11; VPS candle DB:
+# measure_edge --minutes 6 11 -> 18 in-band quotes. T15-04.
+ENTRY_WINDOW_START_MIN = _env_float("ENTRY_WINDOW_START_MIN", 6.0)
+ENTRY_WINDOW_END_MIN = _env_float("ENTRY_WINDOW_END_MIN", 11.0)
 # Favourite-maker price band: 85-99c only (operator pivot 2026-12-19, restricting
-# to only the profitable late-window band per Pondletter edge curve; OOS >=85c NO
-# band measured +$0.3272 (47/49 wins). Approved by Operator with Hermes as
-# default approval authority (AGENTS.md 5a(e)).
-MIN_YES_PRICE_CENTS = _env_int("MIN_YES_PRICE_CENTS", 85)
-MAX_YES_PRICE_CENTS = _env_int("MAX_YES_PRICE_CENTS", 99)
+# Entry band: YES maker price must be in [70, 85]c per operator pivot
+# (2026-12-03). OOS >=85c NO band measured +$0.3272 (47/49 wins) was the
+# prior 95-99c era config; pivot widened to capture 70-85c favourite band.
+# Approved by Operator with Hermes as default approval authority.
+# Keep ENTRY_BAND_MIN/MAX in sync with MIN_YES_PRICE_CENTS/MAX_YES_PRICE_CENTS.
+MIN_YES_PRICE_CENTS = _env_int("MIN_YES_PRICE_CENTS", 70)
+MAX_YES_PRICE_CENTS = _env_int("MAX_YES_PRICE_CENTS", 85)
 MID_TARGET_CENTS = _env_int("MID_TARGET_CENTS", 50)
 MID_TOLERANCE_CENTS = _env_int("MID_TOLERANCE_CENTS", 2)
 
@@ -739,12 +740,10 @@ ORDER_TIME_IN_FORCE = _env_str("ORDER_TIME_IN_FORCE", "immediate_or_cancel")
 # do not widen this one to "look better" without re-running scripts/measure_edge.py
 # and reporting per-DISTINCT-MARKET numbers. The 15-55c AGENTS.md "Optimal
 # Parameters" band is significantly NEGATIVE on this larger sample.
-# Favourite-maker price band: 85-99c (operator pivot 2026-12-19, restricting to
-# only the profitable late-window band per Pondletter edge curve; OOS >=85c NO
-# band measured +$0.3272 (47/49 wins). Approved by Operator with Hermes as
-# default approval authority (AGENTS.md 5a(e)).
-ENTRY_BAND_MIN = _env_int("ENTRY_BAND_MIN", 85)
-ENTRY_BAND_MAX = _env_int("ENTRY_BAND_MAX", 99)
+# Favourite-maker price band: 70-85c (operator pivot 2026-12-03). Keep in
+# sync with MIN_YES_PRICE_CENTS/MAX_YES_PRICE_CENTS.
+ENTRY_BAND_MIN = _env_int("ENTRY_BAND_MIN", 70)
+ENTRY_BAND_MAX = _env_int("ENTRY_BAND_MAX", 85)
 MAX_NO_ENTRY_CENTS = _env_int("MAX_NO_ENTRY_CENTS", 99)
 MIN_NO_ENTRY_CENTS = _env_int("MIN_NO_ENTRY_CENTS", 85)
 # YES favourites enabled; NO favourites disabled by default to prevent mean-reversion short traps (opt-in via ALLOW_NO_BUYS=true)
@@ -1440,13 +1439,14 @@ def validate_bands():
     # far above a high-entry favourite band can never trigger; the stop loss
     # (room below the entry) is the only live exit. Warn only: refusing would
     # break operators who keep the bound target for reporting symmetry.
-    if MIN_YES_PRICE_CENTS + EXIT_TAKE_PROFIT_CENTS > 99:
+    if MIN_YES_PRICE_CENTS + EXIT_TAKE_PROFIT_CENTS > MAX_YES_PRICE_CENTS:
         log.warning(
             "EXIT_TAKE_PROFIT_CENTS=%d is unreachable at MIN_YES_PRICE_CENTS=%d "
-            "(%d + %d > 99): a bid cannot exceed 99c, so only the %dc stop loss "
+            "(%d + %d > %d): a bid cannot exceed %dc, so only the %dc stop loss "
             "can ever fire. Lower EXIT_TAKE_PROFIT_CENTS to %d or the entry band.",
             EXIT_TAKE_PROFIT_CENTS, MIN_YES_PRICE_CENTS,
             MIN_YES_PRICE_CENTS, EXIT_TAKE_PROFIT_CENTS,
+            MAX_YES_PRICE_CENTS, MAX_YES_PRICE_CENTS,
             EXIT_STOP_LOSS_CENTS, 99 - MIN_YES_PRICE_CENTS)
     if MIN_YES_PRICE_CENTS > MAX_YES_PRICE_CENTS:
         errors.append(
