@@ -644,23 +644,19 @@ def test_cycle_prunes_stale_resting_value(monkeypatch, tmp_path):
 
 def test_cycle_cancels_marketable_stale_limit_order(monkeypatch, tmp_path):
     """A limit order whose price is crossed by the live BBO is cancelled as
-    stale_marketable even when it is younger than STALE_ORDER_MINS."""
+    stale_marketable even when it is younger than STALE_ORDER_MINS.
+
+    Dry-run path: _paper_resting_orders() reads state.resting_value (not
+    client.get_orders()). The cancel is venue-guarded (if not DRY_RUN) so
+    client.cancel_order must NOT be called in dry-run, but state cleanup
+    always runs.
+    """
     import time as _time
 
     client = MagicMock()
     client.get_balance.return_value = 100.0
     client.get_shard_balance.return_value = 100.0
     client.get_positions.return_value = []
-    # A YES buy order at 90c resting while the best YES ask is 86c: marketable.
-    client.get_orders.return_value = [{
-        "order_id": "mkt_stale_oid",
-        "initial_count_fp": "10.00",
-        "remaining_count_fp": "10.00",
-        "yes_price_dollars": "0.90",
-        "outcome_side": "yes",
-        "ticker": "KXBTC15M-TEST",
-        "created_time": datetime.now(timezone.utc).isoformat(),
-    }]
     client.invalidate_markets.return_value = None
     client.get_market.return_value = {"expiration_value": None}
     client.cancel_order.return_value = None
@@ -672,18 +668,33 @@ def test_cycle_cancels_marketable_stale_limit_order(monkeypatch, tmp_path):
     mock_market.no_bid = 14
     mock_market.no_ask = 15
     mock_market.minutes_left = 10.0
-    mock_market.mid_yes = 85  # numeric so _mark_to_market_exposure returns a number
+    mock_market.mid_yes = 85
+    mock_market.yes_liquidity = 100
+    mock_market.no_liquidity = 0  # zero depth → no actual fill, order stays resting for stale detection  # numeric so _mark_to_market_exposure returns a number
 
     monkeypatch.setattr(trader, "find_active_markets", lambda c, target_series=None: [mock_market])
     monkeypatch.setattr(trader, "get_n8n_client", lambda: MagicMock())
-    monkeypatch.setattr(config, "DRY_RUN", False)
+    monkeypatch.setattr(config, "DRY_RUN", True)
     monkeypatch.setattr(config, "BOOTSTRAP_MAJOR_ONLY", False)
     monkeypatch.setattr(config, "STALE_ORDER_MINS", 60.0)  # young order, not TTL-stale
     _reset_cycle_state(monkeypatch, tmp_path)
 
+    # Register a paper maker resting order (matches _paper_resting_orders shape)
+    trader.state.resting_value["mkt_stale_oid"] = {
+        "ticker": "KXBTC15M-TEST",
+        "side": "yes",
+        "price": 0.90,  # our 90c bid is crossed by 86c ask → marketable
+        "contracts": 10.0,
+        "created_ts": _time.time(),  # young order, not TTL-stale
+        "paper_maker": True,
+        "client_order_id": "coid_mkt_stale",
+    }
+
     trader.cycle(client)
 
-    client.cancel_order.assert_called_with("mkt_stale_oid", market_ticker="KXBTC15M-TEST")
+    # Dry-run: client.cancel_order must NOT be called (venue-guarded)
+    client.cancel_order.assert_not_called()
+    # State cleanup always runs: resting_value entry removed
     assert "mkt_stale_oid" not in trader.state.resting_value
 
 

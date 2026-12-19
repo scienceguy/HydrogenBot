@@ -3365,11 +3365,18 @@ def cycle(client: KalshiClient) -> None:
                         and (now - created_ts.timestamp()) > config.STALE_ORDER_MINS * 60
                     ):
                         cancel_reason = "stale_marketable" if marketable_stale else "stale_ttl"
-                        client.cancel_order(oid, market_ticker=ticker)
-                        emit_event("kalshi_trader", "order.cancelled",
-                                   {"ticker": ticker, "order_id": oid,
-                                    "reason": cancel_reason},
-                                   key=f"order.cancelled:{oid}")
+                        # reviewed: venue cancel only in live mode; dry-run skips the venue call but still cleans state
+                        if not config.DRY_RUN:
+                            try:
+                                client.cancel_order(oid, market_ticker=ticker)
+                                state._cached_orders_ts = 0.0
+                                state._cached_cash_ts = 0.0
+                                emit_event("kalshi_trader", "order.cancelled",
+                                           {"ticker": ticker, "order_id": oid,
+                                            "reason": cancel_reason},
+                                           key=f"order.cancelled:{oid}")
+                            except Exception as e:
+                                log.debug("Could not cancel resting order %s: %s", oid, e)
                         meta = state.resting_value.get(oid, {})
                         state.resting_value.pop(oid, None)
                         _release_reservation(
