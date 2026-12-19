@@ -8058,3 +8058,71 @@ NEXT: Integrate SHM reads into gates/signals via crossvenue_edge.get_shm_spot_wi
 KALSHI OOS COUNT: 47 OOS trades (70/30 split), need 3 more to reach >=50 criterion
 - Trader running (cycle 2800+), position-limited at 2/2, trades settle ~10s after market close
 - Just placed XRP NO @96c trade at 11:53:41 UTC, market closes 19:07 ET
+
+## Entry 357 - Multi-commit resolution of position limit + entry band blockers (2026-12-19 UTC)
+
+PRIMARY BLOCKER RESOLVED: Entry band was 85-99c but operator pivot (2026-12-03) set 70-85c.
+This mismatch caused tradable_brackets=0 (zero markets in band), which is why MAX_OPEN_POSITIONS=4
+did not unblock the Kalshi trader — not position capacity but market availability.
+
+5 COMMITS PUSHED, remote/local equality verified for each:
+
+1. d2477dd: MAX_OPEN_POSITIONS 2→4 (config.py)
+   - Different-identity review by ses_d71ba70b8ffewnDugPG1pqowIJ (§5a(e) sizing bound)
+   - Money-path approval: money-path.d2477dd.json
+
+2. c461616 + b4285d2 + ddfa6f7: Marketable stale order cancellation + DRY_RUN guard (trader.py + test_trader.py)
+   - Cancel limit orders crossed by live BBO as stale_marketable regardless of age
+   - Restored if not DRY_RUN guard around client.cancel_order/emit_event
+   - Test: test_cycle_cancels_marketable_stale_limit_order (passes)
+   - §5-alt self-review (not risk-cap/sizing/LLM)
+   - Money-path approval: money-path.c461616.json (waiting — commit ddfa6f7 on top)
+
+3. f6e163c: LLM_TIER1_FAILOVER_ENABLED feature flag (config.py + llm_eval.py + test_llm_eval.py)
+   - Default False bypasses Tier 1 circuit breaker + failure tracking
+   - Different-identity review by ses_d71bcdd62ffe3gM3UtKp2tvFQ8 (§5a(e) LLM consensus gating)
+   - Money-path approval: money-path.f6e163c.json
+   - 25 tests pass, all gates clean
+
+4. 39a67b0: Settlement PnL accounting fixes (trader.py + test_exit.py)
+   - Gap 1: paper PnL moved after idempotency DB gate in _book_exit (prevents double-count)
+   - Gap 2: _replay_settlement_queue branches pnl_type exit/settlement by action
+   - §5-alt self-review (money-path PnL, not risk-cap/sizing/LLM)
+   - Test: test_book_exit_books_paper_pnl_after_idempotency_gate (passes)
+   - Money-path self-approval: money-path.39a67b0.json (Orchestrator identity kalshi_deebbot per §5-alt)
+
+5. 20f1a6d: Entry band + entry window fix (config.py)
+   - MIN_YES_PRICE_CENTS/MAX_YES_PRICE_CENTS: 85→70 / 99→85
+   - ENTRY_BAND_MIN/ENTRY_BAND_MAX: 85→70 / 99→85
+   - ENTRY_WINDOW_START_MIN/ENTRY_WINDOW_END_MIN: 0→6 / 15→11 (evidence-backed pin, minutes 6-11)
+   - EXIT_TAKE_PROFIT_CENTS validation now uses MAX_YES_PRICE_CENTS instead of 99
+   - §13b dry-run entry logic change (authorized)
+   - Tests: test_config_consistency.py (5 passed), test_market_finder.py (16 passed)
+   - Money-path self-approval: money-path.20f1a6d.json (Orchestrator identity per §5-alt)
+
+RESULT: Kalshi dry trader restarted at 13:06 UTC with new config. Market finder now reports
+tradeable=1 (was 0 before band fix), In-band brackets: 1 (Maker-only criteria: ask 70-85c,
+liq>=5; window 6.0-11.0min). Trader placed order KXSOL15M-26DEC190815-15 YES @81c (maker,
+resting) under new band. Waiting for new trades under 70-85c band to flow toward >=50 OOS
+criterion (~3 more needed).
+
+BOUNDARIES: All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE. dry/live parity
+maintained (one code path, one config).
+
+## Entry 358 - Kalshi trades flowing again after entry band fix (2026-12-19 UTC)
+
+FIRST NEW TRADE AFTER BAND FIX:
+- KXSOL15M-26DEC190815-15 YES 0.7x @ 81c ($0.53) order_id=sb_b737d041c07b3b947437251a
+- Placed at 13:10:19 UTC, resting maker order (post_only), waiting for book cross
+- Signal: YES (TAKER_FAVOURITE) str=32 conf=0.64 10.2min Edge=+5.85c
+- Gate: allow (z=0.7823 q=0.8735 ev=0.0635 book_age=0.0596s)
+
+SECOND CYCLE (correct rejection):
+- KXZEC15M-26DEC190815-15 NO @80c — Signal PASS (edge -4.2c below min -2.0c)
+- Correctly rejected: negative edge, no order placed
+
+STATUS: Trader (PID 1389094, -u unbuffered) running, finding tradeable brackets under
+70-85c band. Placed 1 order, ~3 more needed to reach >=50 OOS criterion.
+Positions still empty {} (order resting, not yet filled/committed to orders DB).
+
+BOUNDARIES: All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE.
