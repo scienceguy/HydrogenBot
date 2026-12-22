@@ -1105,6 +1105,18 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                 mom = gates.momentum_signal(asset)
                 if mom is not None:
                     trade_prob = _apply_momentum_boost(trade_prob, mom, bullish)
+            # Option B: Re-apply [0.30, 0.70] cap after momentum boost to
+            # prevent late-minute amplification from bypassing the cap.
+            # This is a backstop for the model.py cap (Option A) which runs
+            # BEFORE momentum boost.
+            if spot_price is not None and strike is not None and spot_price > 0 and strike > 0:
+                rel_dist = abs(spot_price - strike) / strike
+                if rel_dist < 0.01:  # Within 1% of strike
+                    trade_prob = max(0.30, min(0.70, trade_prob))
+                elif rel_dist < 0.03:  # Within 3% of strike
+                    trade_prob = max(0.20, min(0.80, trade_prob))
+                elif rel_dist < 0.05:  # Within 5% of strike
+                    trade_prob = max(0.10, min(0.90, trade_prob))
             ev_cents = trade_prob * 100 - entry_c - fee_cents
             try:
                 log.info(

@@ -326,19 +326,26 @@ def model_probability_from_market(market, model_type: str = "gbm",
                 spot_price, strike, minutes_left, volatility,
                 index_bias_bps=index_bias_bps,
                 index_dispersion=index_dispersion)
-            # Probability calibration: when spot is close to strike, cap the
-            # GBM probability to prevent overconfident predictions. When spot
-            # is within a few percent of strike, small price moves can flip
-            # the outcome, so the probability should not be extreme.
+            # Probability calibration: GBM probability is computed first,
+            # then locked_share_probability amplifies it based on time-to-expiry.
+            # The [0.30, 0.70] cap must be applied AFTER locked_share_probability
+            # to prevent late-minute amplification from bypassing the cap.
+            independent = gbm_probability_yes_wins(
+                spot_price, strike, minutes_left, volatility,
+                index_bias_bps=index_bias_bps,
+                index_dispersion=index_dispersion)
+            result = locked_share_probability(independent * 100.0, seconds_into_final_minute)
+            # Apply cap AFTER amplification to prevent late-minute momentum
+            # from pushing probability outside [0.30, 0.70] near strike.
             if spot_price is not None and strike is not None and spot_price > 0 and strike > 0:
                 rel_dist = abs(spot_price - strike) / strike
                 if rel_dist < 0.01:  # Within 1% of strike
-                    independent = max(0.30, min(0.70, independent))
+                    result = max(0.30, min(0.70, result))
                 elif rel_dist < 0.03:  # Within 3% of strike
-                    independent = max(0.20, min(0.80, independent))
+                    result = max(0.20, min(0.80, result))
                 elif rel_dist < 0.05:  # Within 5% of strike
-                    independent = max(0.10, min(0.90, independent))
-            return locked_share_probability(independent * 100.0, seconds_into_final_minute)
+                    result = max(0.10, min(0.90, result))
+            return result
         # momentum/locked_share/raw_mid under flag-off: fall through to normal
         # path without ws interference.
 

@@ -4399,6 +4399,25 @@ def cycle(client: KalshiClient) -> None:
                         })
                     except Exception as e:
                         log.warning("insert_signal failed for %s: %s", sig.market.ticker, e)
+            # Record fail-open signal for audit trail (eval failed but trade proceeds)
+            if eval_result is None and not should_block:
+                try:
+                    get_local_db().insert_signal({
+                        "ts": datetime.now(timezone.utc).isoformat(),
+                        "type": "taker",
+                        "ticker": sig.market.ticker,
+                        "side": sig.side,
+                        "price_cents": sig.entry_price,
+                        "contracts": sig.contracts,
+                        "reason": "LLM eval failed — fail-open",
+                        "executed": False,
+                        "spot": spot,
+                        "strike": strike,
+                        "minutes_left": sig.market.minutes_left,
+                        "volatility": config.MODEL_VOLATILITY,
+                    })
+                except Exception as e:
+                    log.warning("insert_signal failed for %s: %s", sig.market.ticker, e)
             llm_filtered.append(sig)
         signals = llm_filtered
 
