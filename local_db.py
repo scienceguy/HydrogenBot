@@ -555,6 +555,7 @@ class LocalDB:
             # Added via ALTER TABLE so existing databases are migrated in place.
             for _table, _cols in (
                 ("signals", ("venue TEXT DEFAULT '', mode TEXT DEFAULT '', origin_host TEXT DEFAULT '', schema_version TEXT DEFAULT '1'")),
+                ("signals", ("spot REAL, strike REAL, minutes_left REAL, volatility REAL")),
                 ("orders", ("venue TEXT DEFAULT '', mode TEXT DEFAULT '', origin_host TEXT DEFAULT '', schema_version TEXT DEFAULT '1'")),
                 ("bot_state", ("venue TEXT DEFAULT '', mode TEXT DEFAULT '', origin_host TEXT DEFAULT '', schema_version TEXT DEFAULT '1'")),
                 ("pnl_ledger", ("venue TEXT DEFAULT '', mode TEXT DEFAULT '', origin_host TEXT DEFAULT '', schema_version TEXT DEFAULT '1'")),
@@ -598,7 +599,7 @@ class LocalDB:
         "ts", "type", "ticker", "side", "price_cents", "edge", "model_prob",
         "contracts", "reason", "executed", "blocked_reason", "outcome_won",
         "outcome_pnl", "settled_at", "synced", "venue", "mode", "origin_host",
-        "schema_version"
+        "schema_version", "spot", "strike", "minutes_left", "volatility",
     }
 
     def insert_signal(self, signal_data: Dict[str, Any]) -> bool:

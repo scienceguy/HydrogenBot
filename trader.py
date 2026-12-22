@@ -4304,6 +4304,10 @@ def cycle(client: KalshiClient) -> None:
                             "contracts": sig.contracts,
                             "reason": f"LLM blocked: {eval_result.get('reasoning', '')}" if eval_result else "LLM eval failed",
                             "executed": False,
+                            "spot": spot,
+                            "strike": strike,
+                            "minutes_left": sig.market.minutes_left,
+                            "volatility": config.MODEL_VOLATILITY,
                             # Record both numbers and the effective thresholds: a prob-only
                             # record cannot distinguish a conf-triggered veto, and that
                             # ambiguity misdirected the 2026-12-04 veto investigation.
@@ -4365,6 +4369,10 @@ def cycle(client: KalshiClient) -> None:
                             "ticker": sig.market.ticker,
                             "side": sig.side,
                             "price_cents": sig.entry_price,
+                            "spot": spot,
+                            "strike": strike,
+                            "minutes_left": sig.market.minutes_left,
+                            "volatility": config.MODEL_VOLATILITY,
                             # R1 (review hb-vetorev-20261207): model_prob books the quantity the veto's
                             # threshold was applied to (prob_tested); the free-text
                             # consensus value travels under free_text_prob in the

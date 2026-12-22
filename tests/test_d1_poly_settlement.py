@@ -83,6 +83,10 @@ def test_d1_columns_migration_is_idempotent(tmp_path):
             f"PRAGMA table_info({table})").fetchall()]
         for col in ("venue", "mode", "origin_host", "schema_version"):
             assert col in cols, f"{table} missing column {col}; have {cols}"
+        # Spot/strike/minutes_left/volatility columns for walk-forward calibration.
+        if table == "signals":
+            for col in ("spot", "strike", "minutes_left", "volatility"):
+                assert col in cols, f"signals missing column {col}; have {cols}"
 
 
 def test_apply_settlement_pnl_stores_venue_mode_origin(tmp_path):
