@@ -416,12 +416,12 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
 from cmdty_stack.oracle import CommodityOracle, write_snapshot_atomic
 from cmdty_stack.yahoo_proxy import YahooFuturesProxy, parse_chart_response
-
 
 class TestCmdtyStack(unittest.TestCase):
     def test_yahoo_price_decode(self):
@@ -432,12 +432,13 @@ class TestCmdtyStack(unittest.TestCase):
                     {
                         "meta": {
                             "regularMarketPrice": 28.50,
+                            "regularMarketTime": 1000,
                         }
                     }
                 ]
             },
         }
-        parsed = parse_chart_response("SILVER", "SI=F", payload)
+        parsed = parse_chart_response("SILVER", "SI=F", payload, now_ts=1005.0)
         self.assertIsNotNone(parsed)
         self.assertEqual(parsed.price, 28.50)
         self.assertTrue(parsed.futures_proxy)
@@ -506,7 +507,7 @@ Type=simple
 User=ubuntu
 Group=ubuntu
 WorkingDirectory=/home/ubuntu/hydrogenbot
-ExecStart=/home/ubuntu/hydrogenbot/.venv/bin/python -m cmdty_stack.daemon
+ExecStart=/usr/bin/python3 -m cmdty_stack.daemon
 Environment=DRY_RUN=true
 Environment=PYTHONPATH=/home/ubuntu/hydrogenbot
 Restart=on-failure
@@ -574,4 +575,3 @@ if [[ "$SKIP_VERIFY" != "1" ]]; then
 fi
 
 log "Install complete. Pyth-free commodity stack deployed to ${BASE_DIR}"
-EOF
