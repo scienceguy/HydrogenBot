@@ -169,6 +169,8 @@ class CfbSpotDaemon:
                             prev = self.last_seq_by_sid.get(sid)
                             if prev is not None and seq != prev + 1:
                                 self.bus.set_degraded(slot_id, True)
+                            else:
+                                self.bus.set_degraded(slot_id, False)
                             self.last_seq_by_sid[sid] = seq
 
                         source_ts_ms = int(msg.get("ts") or msg.get("time") or int(time.time() * 1000))
