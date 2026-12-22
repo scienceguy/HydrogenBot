@@ -4230,6 +4230,16 @@ def cycle(client: KalshiClient) -> None:
                     #      silent pass.
                     repo_win_prob=getattr(sig, "win_prob", None),
                 )
+                # Explicit audit: an eval error/timeout/None that fails OPEN still
+                # proceeds on the gate-passed quantitative signal; every risk/safety
+                # gate below (MAX_TRADE_RISK_DOLLARS=$50, drawdown halt, exposure
+                # ceiling, spot/book validity) remains fail-closed.
+                if eval_result is None and not should_block:
+                    log.info(
+                        "LLM FAIL-OPEN %s - eval unavailable/errored, proceeding with "
+                        "gate-passed quantitative signal (risk gates remain fail-closed)",
+                        sig.market.ticker,
+                    )
                 # Capture the raw verdict before any enforce/advisory clearing:
                 # the advisory path must record the veto it did not apply, or the
                 # calibration that decides whether the hard veto is re-armed

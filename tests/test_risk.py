@@ -79,6 +79,25 @@ def test_max_trade_dollars_uses_mtm_for_ceiling_when_given():
     assert result == 38.5
 
 
+def test_max_trade_dollars_capped_at_max_trade_risk_dollars(monkeypatch):
+    """MAX_TRADE_RISK_DOLLARS=$50 caps max_trade_dollars() even when cash=10000.0."""
+    import config as _cfg
+    monkeypatch.setattr(_cfg, "MAX_TRADE_RISK_DOLLARS", 50.0)
+    monkeypatch.setattr(_cfg, "MAX_TRADE_DOLLARS", 50000.0)
+    monkeypatch.setattr(_cfg, "PER_TRADE_PCT", 0.08)
+    monkeypatch.setattr(_cfg, "EXPOSURE_CEILING_PCT", 0.50)
+    monkeypatch.setattr(_cfg, "CASH_FLOOR_PCT", 0.0)
+    monkeypatch.setattr(_cfg, "MIN_CASH_ABSOLUTE", 0.0)
+    monkeypatch.setattr(_cfg, "MAX_POSITION_TOTAL_PCT", 1.0)   # disable total cap
+    monkeypatch.setattr(_cfg, "MAX_POSITION_PER_TICKER_PCT", 1.0)  # disable ticker cap
+    r = RiskManager()
+    r.state.start_balance = 10000.0
+    r.state.session_high = 10000.0
+    # portfolio=10000 -> exposure_room=5000, cash_room=10000, per_trade_cap=800
+    # min(5000, 10000, 800, MAX_TRADE_DOLLARS=50000, MAX_TRADE_RISK=50.0) == 50.0
+    assert r.max_trade_dollars(10000.0, 0.0) == 50.0
+
+
 def test_blocking_reason_not_blocked():
     r = RiskManager()
     r.state.start_balance = 100.0

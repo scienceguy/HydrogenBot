@@ -19,6 +19,15 @@ class TestLLMEvalShouldBlockTrade:
                 assert should_block is False
                 assert result is None
 
+    def test_should_block_trade_fails_open_when_eval_raises(self):
+        """When eval raises (error/timeout) and FAIL_OPEN=true, should not block."""
+        with patch.object(config, 'LLM_EVAL_FAIL_OPEN', True):
+            with patch('llm_eval.evaluate_trade', side_effect=RuntimeError("LLM down")):
+                signal_info = {"ticker": "TEST"}
+                should_block, result = llm_eval.should_block_trade(signal_info, min_probability=0.65)
+                assert should_block is False
+                assert result is None
+
     def test_should_block_trade_blocks_when_eval_none_and_fail_closed(self):
         """When eval returns None and FAIL_OPEN=false, should block."""
         with patch.object(config, 'LLM_EVAL_FAIL_OPEN', False):

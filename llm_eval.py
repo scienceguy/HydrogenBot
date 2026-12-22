@@ -1011,12 +1011,23 @@ def should_block_trade(signal_info: dict, min_probability: float = 0.65, min_con
     travels in eval_result so the calibration ledger keeps pairing it with
     realized outcomes.
     """
-    result = evaluate_trade(signal_info)
+    result = None
+    global _FAIL_OPEN_STREAK
+    try:
+        result = evaluate_trade(signal_info)
+    except Exception as e:  # unexpected eval crash/timeout -> fail open, never stall
+        log.exception("LLM eval raised - fail-open, allowing trade: %r", e)
+        _FAIL_OPEN_STREAK += 1
+        streak_limit = int(getattr(config, "LLM_FAIL_OPEN_ALERT_STREAK", 3) or 0)
+        if streak_limit and _FAIL_OPEN_STREAK >= streak_limit:
+            _fail_open_alert(_FAIL_OPEN_STREAK)
+        if config.LLM_EVAL_FAIL_OPEN:
+            return False, None
+        return True, None
     if not result:
         if config.LLM_EVAL_FAIL_OPEN:
             # B9: consecutive fail-opens mean the model is effectively absent;
             # after LLM_FAIL_OPEN_ALERT_STREAK in a row, fire the alert hook.
-            global _FAIL_OPEN_STREAK
             _FAIL_OPEN_STREAK += 1
             streak_limit = int(getattr(config, "LLM_FAIL_OPEN_ALERT_STREAK", 3) or 0)
             if streak_limit and _FAIL_OPEN_STREAK >= streak_limit:
