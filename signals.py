@@ -626,10 +626,10 @@ REGIME_UNKNOWN = "unknown"
 # - Volatile: ATR > 2x median historical ATR
 # - Entry thresholds per regime (how far from 50c the favourite must be)
 REGIME_ENTRY_THRESHOLDS = {
-    REGIME_TRENDING: 85,      # 85-99c band only (late-window profitable region)
-    REGIME_RANGING: 85,       # 85-99c band only
-    REGIME_VOLATILE: 85,      # 85-99c band only
-    REGIME_UNKNOWN: 85,       # 85-99c band only
+    REGIME_TRENDING: 15,      # 15-99c band (was 85c — old band excluded every live market; over-filtered trade volume)
+    REGIME_RANGING: 15,       # 15-99c band
+    REGIME_VOLATILE: 15,      # 15-99c band
+    REGIME_UNKNOWN: 15,       # 15-99c band
 }
 
 # Regime decay: how quickly regime is re-evaluated (minutes)
@@ -1106,6 +1106,17 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                 if mom is not None:
                     trade_prob = _apply_momentum_boost(trade_prob, mom, bullish)
             ev_cents = trade_prob * 100 - entry_c - fee_cents
+            try:
+                log.info(
+                    "SIGNAL_EVAL %s %s %dc spot=%.4f strike=%.4f min_left=%.1f model_prob=%.6f edge=%.2fc fee=%.2fc",
+                    market.ticker, direction, entry_c,
+                    spot_price, strike, market.minutes_left,
+                    trade_prob,
+                    ev_cents,
+                    fee_cents,
+                )
+            except Exception:
+                pass
         else:
             # Maker: edge from time decay, use base prob from mid
             mid = market.mid_yes or entry_c

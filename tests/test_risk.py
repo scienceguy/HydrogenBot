@@ -79,6 +79,62 @@ def test_max_trade_dollars_uses_mtm_for_ceiling_when_given():
     assert result == 38.5
 
 
+def test_blocking_reason_not_blocked():
+    r = RiskManager()
+    r.state.start_balance = 100.0
+    r.state.session_high = 100.0
+    r.state.consecutive_losses = 0
+    r.state.cooldown_started_at = 0.0
+    r.state.halted = False
+    assert r.blocking_reason() is None
+
+
+def test_blocking_reason_halted():
+    r = RiskManager()
+    r.state.start_balance = 100.0
+    r.state.session_high = 100.0
+    r.state.halted = True
+    r.state.halt_reason = "daily loss limit"
+    reason = r.blocking_reason()
+    assert reason is not None
+    assert "halted" in reason
+    assert "daily loss limit" in reason
+
+
+def test_blocking_reason_cooldown_active():
+    import time
+    r = RiskManager()
+    r.state.start_balance = 100.0
+    r.state.session_high = 100.0
+    r.state.consecutive_losses = 3
+    r.state.cooldown_started_at = time.time() - 100  # 100s ago
+    reason = r.blocking_reason()
+    assert reason is not None
+    assert "cooldown" in reason
+
+
+def test_blocking_reason_cooldown_expired():
+    import time
+    r = RiskManager()
+    r.state.start_balance = 100.0
+    r.state.session_high = 100.0
+    r.state.consecutive_losses = 3
+    r.state.cooldown_started_at = time.time() - 4000  # > 3600s ago
+    # _loss_cooldown_active() clears state when expired, so blocking_reason returns None
+    assert r.blocking_reason() is None
+
+
+def test_blocking_reason_pre_b3_cooldown():
+    r = RiskManager()
+    r.state.start_balance = 100.0
+    r.state.session_high = 100.0
+    r.state.consecutive_losses = 3
+    r.state.cooldown_started_at = 0.0  # no timestamp = pre-B3, blocked until win
+    reason = r.blocking_reason()
+    assert reason is not None
+    assert "cooldown" in reason
+
+
 def test_risk_check_blocks():
     r = RiskManager()
     r.state.start_balance = 100.0
@@ -491,6 +547,7 @@ def test_liquidity_check_rejects_missing_book(monkeypatch):
 def test_is_halted_rolls_daily_window(monkeypatch):
     """K6: check_halt_and_reset() rolls the daily window without adding P&L."""
     import risk
+    import time
     clock = {"t": 1000.0}
     monkeypatch.setattr(risk.time, "time", lambda: clock["t"])
     monkeypatch.setattr(config, "DRY_RUN", False)
@@ -503,6 +560,11 @@ def test_is_halted_rolls_daily_window(monkeypatch):
     r.state.daily_pnl = -10.0  # exceeds 5% limit
     r.state.halted = True
     r.state.halt_reason = "daily loss limit: $-10.00 <= -$5.00"
+    # Set the reset date to "today" (mocked time) so same-day checks don't
+    # trigger an early reset; this matches production where initialize() does
+    # not set the date and _maybe_reset_daily() sets it on first call.
+    r.state.daily_pnl_reset_date = time.strftime(
+        "%Y-%m-%d", time.gmtime(clock["t"]))
 
     # Before midnight: check_halt_and_reset returns True
     assert r.check_halt_and_reset() is True

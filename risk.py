@@ -74,6 +74,7 @@ class RiskState:
     # Daily P&L tracking for daily loss circuit breaker (Pillar B)
     daily_pnl: float = 0.0
     daily_pnl_reset_ts: float = 0.0
+    daily_pnl_reset_date: str = ""
 
     @property
     def peak(self) -> float:
@@ -195,8 +196,11 @@ class RiskManager:
     def _maybe_reset_daily(self) -> None:
         """Roll the daily P&L window at midnight UTC. Never adds P&L."""
         now = time.time()
-        # reviewed: K6 midnight roll same as update_daily_pnl, never adds P&L
-        if now - self.state.daily_pnl_reset_ts < 86400:  # 24 hours
+        today_utc = time.strftime("%Y-%m-%d", time.gmtime(now))
+        # reviewed: K6 midnight roll — compare UTC calendar dates, not a rolling
+        # 24h window from restart time, so the daily loss limit resets at
+        # calendar midnight UTC as designed
+        if self.state.daily_pnl_reset_date and today_utc == self.state.daily_pnl_reset_date:
             return
         # reviewed: K6 only log/emit when P&L was actually non-zero
         if self.state.daily_pnl != 0.0:
@@ -213,6 +217,7 @@ class RiskManager:
                 pass
         self.state.daily_pnl = 0.0
         self.state.daily_pnl_reset_ts = now
+        self.state.daily_pnl_reset_date = today_utc
         # A new day starts fresh: clear a daily-loss halt so trading can resume
         # reviewed: K6 daily-loss halt cleared at midnight roll
         if self.state.halted and "daily loss" in self.state.halt_reason:
@@ -639,6 +644,20 @@ class RiskManager:
 
         return True, "ok"
 
+    def blocking_reason(self) -> str | None:
+        """Return why max_trade_dollars() would return 0.0, or None if not blocked.
+
+        Distinguishes halt, loss cooldown, zero portfolio, and cash-floor/sizing
+        blocks so callers (e.g. trader.py) can log the correct reason instead of
+        a generic \"cash floor\" message.
+        """
+        if self.state.halted:
+            return f"session halted ({self.state.halt_reason})" if self.state.halt_reason else "session halted"
+        if self._loss_cooldown_active():
+            remaining = max(0, config.LOSS_COOLDOWN_MINUTES * 60.0 - (time.time() - (self.state.cooldown_started_at or 0)))
+            return f"consecutive loss cooldown ({remaining:.0f}s remaining)"
+        return None
+
     def summary(self, cash: float, exposure: float, total_balance: float | None = None) -> str:
         total = total_balance if total_balance is not None else (cash + exposure)
         cash_pct = cash / total * 100 if total else 100
@@ -674,6 +693,7 @@ class RiskManager:
         return {
             "consecutive_losses": self.state.consecutive_losses,
             "cooldown_started_at": self.state.cooldown_started_at,
+            "daily_pnl_reset_date": self.state.daily_pnl_reset_date,
             "halted": self.state.halted,
             "halt_reason": self.state.halt_reason,
             "halted_at": self.state.halted_at,
@@ -695,6 +715,9 @@ class RiskManager:
         hr = data.get("halt_reason")
         if isinstance(hr, str):  # reviewed: halt reason is free text persisted for the operator
             self.state.halt_reason = hr
+        drd = data.get("daily_pnl_reset_date")
+        if isinstance(drd, str) and drd:  # reviewed: only restore a valid non-empty date string
+            self.state.daily_pnl_reset_date = drd
         ha = data.get("halted_at")
         if isinstance(ha, (int, float)) and not isinstance(ha, bool) and ha > 0:  # reviewed: restore only a plausible positive halt time
             self.state.halted_at = float(ha)

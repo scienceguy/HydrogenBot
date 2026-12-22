@@ -2942,6 +2942,8 @@ def _run_kalshi_resting_guard(client, state, markets) -> dict:
 _kalshi_guard_stop = threading.Event()
 _kalshi_guard_thread = None
 _kalshi_ws_client = None
+_kalshi_snapshot_stop = threading.Event()
+_kalshi_snapshot_thread = None
 
 
 def _start_kalshi_ws():
@@ -3017,6 +3019,49 @@ def stop_kalshi_resting_guard_thread(timeout: float = 2.0) -> None:
     _kalshi_guard_thread = None
 
 
+def start_kalshi_snapshot_publish_loop(client, state) -> None:
+    """Start a 2s background heartbeat publishing Kalshi exposure snapshot.
+
+    The cross-venue interlock (_fresh_snapshots) requires BOTH venues to have
+    a fresh (<5.0s) snapshot in the shared DB. Without a heartbeat, the Kalshi
+    snapshot goes stale between signals and every order reservation is rejected.
+    """
+    global _kalshi_snapshot_thread
+    if _kalshi_snapshot_thread is not None and _kalshi_snapshot_thread.is_alive():
+        return
+    _kalshi_snapshot_stop.clear()
+    interval = max(0.5, float(getattr(config, "KALSHI_SNAPSHOT_PUBLISH_INTERVAL_S", 2.0)))
+
+    def _worker():
+        while not _kalshi_snapshot_stop.is_set():
+            try:
+                cash = getattr(state, "_cached_cash", None)
+                if cash is None:
+                    cash = _sizing_cash(client)
+                if cash is None:
+                    _kalshi_snapshot_stop.wait(interval)
+                    continue
+                exposure = sum(state.position_risk.values()) if state.position_risk else 0.0
+                ticker = config.TARGET_SERIES[0] if config.TARGET_SERIES else ""
+                if ticker:
+                    _publish_kalshi_snapshot(cash, exposure, ticker)
+            except Exception as e:
+                log.debug("Kalshi snapshot heartbeat tick error: %s", e)
+            _kalshi_snapshot_stop.wait(interval)
+
+    _kalshi_snapshot_thread = threading.Thread(target=_worker, name="kalshi-snapshot", daemon=True)
+    _kalshi_snapshot_thread.start()
+
+
+def stop_kalshi_snapshot_publish_loop(timeout: float = 2.0) -> None:
+    """Signal the Kalshi snapshot heartbeat thread to stop."""
+    global _kalshi_snapshot_thread
+    _kalshi_snapshot_stop.set()
+    if _kalshi_snapshot_thread is not None and _kalshi_snapshot_thread.is_alive():
+        _kalshi_snapshot_thread.join(timeout=timeout)
+    _kalshi_snapshot_thread = None
+
+
 def cycle(client: KalshiClient) -> None:
     """Run one trading cycle: control drain → risk reset → maintenance → discovery → signals → orders → exits.
 
@@ -3039,6 +3084,11 @@ def cycle(client: KalshiClient) -> None:
 
     # S4 fix: roll daily window at cycle boundary (not on every pre-trade check)
     state.risk.check_halt_and_reset()
+    # Halted bot skips all API calls — no balance fetch, positions fetch, or
+    # market finding. Saves ~60 REST requests per cycle when halted.
+    if state.risk.state.halted:
+        log.warning("🛑 Risk halt active — skipping API calls")
+        return
 
     # Maintenance
     try:
@@ -4055,7 +4105,11 @@ def cycle(client: KalshiClient) -> None:
     )
     # reviewed: protect cash floor if effective cash is available but max trade is negligible
     if cash_available and max_trade < 0.01:
-        log.info("Max trade too small - protecting cash floor")
+        block_reason = state.risk.blocking_reason()
+        if block_reason:
+            log.info("Max trade too small - %s", block_reason)
+        else:
+            log.info("Max trade too small - protecting cash floor")
         return
 
     if not markets:
@@ -4774,6 +4828,7 @@ def main() -> None:
         _run_loop(args)
     finally:
         stop_kalshi_resting_guard_thread()
+        stop_kalshi_snapshot_publish_loop()
         _stop_kalshi_ws()
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_UN)
@@ -5250,6 +5305,10 @@ def _run_loop(args) -> None:
         start_kalshi_resting_guard_thread(
             client, state, lambda: getattr(state, "latest_markets", []) or [])
 
+    # Shared-exposure snapshot heartbeat: keep Kalshi's row fresh so the
+    # cross-venue interlock doesn't fail closed between signals.
+    start_kalshi_snapshot_publish_loop(client, state)
+
     if args.once:
         # B14: the MAIN LOOP owns consecutive_no_trade_cycles (resets on
         # placement, counts a miss otherwise). Only the loop has
@@ -5261,6 +5320,7 @@ def _run_loop(args) -> None:
         # no-trade cycle.
         cycle(client)
         stop_kalshi_resting_guard_thread()
+        stop_kalshi_snapshot_publish_loop()
         _stop_kalshi_ws()
         client.close()
         return

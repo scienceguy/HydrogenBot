@@ -157,5 +157,9 @@ class ShmSpotBus:
         return None
 
     def close(self) -> None:
+        # Release the ctypes structure that references the mmap buffer before
+        # closing it, otherwise mmap.close() raises BufferError
+        # ("cannot close exported pointers exist").
+        self._hdr = None
         self._mm.close()
         os.close(self._fd)

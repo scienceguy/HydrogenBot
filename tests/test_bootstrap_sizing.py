@@ -158,10 +158,12 @@ def test_zero_portfolio_is_not_a_bootstrap_size():
 def test_config_defaults_are_the_measured_pair():
     """The defaults are the MEASURED calibration pair (2026-12-05), not the old
     arbitrary ones: the threshold above every measured bankroll, and both
-    fractions at the measured drawdown bound so they cannot diverge silently."""
+    fractions at the measured drawdown bound so they cannot diverge silently.
+    BOOTSTRAP_MAX_FRACTION==PER_TRADE_PCT==0.50 (Tier-1 approved 2026-12-21)
+    so the dry $9.82 bankroll can buy one contract (~$0.70-0.90)."""
     assert config.BOOTSTRAP_BALANCE_THRESHOLD == 25.0
-    assert config.BOOTSTRAP_MAX_FRACTION == 0.0100
-    assert config.PER_TRADE_PCT == 0.0100
+    assert config.BOOTSTRAP_MAX_FRACTION == 0.50
+    assert config.PER_TRADE_PCT == 0.50
     assert config.BOOTSTRAP_ENABLED is True
 
 

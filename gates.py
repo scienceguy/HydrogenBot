@@ -302,7 +302,21 @@ def spot_with_age(asset: str) -> tuple[float | None, float | None]:
     Callers supplying spot_state must not be able to pair a cached price with
     an unrelated fresh timestamp: the age is read from the same cache entry
     that produced the price, or from the tick bus's own last-tick time.
+
+    Mirrors spot_for()'s source priority: SHM first (sub-ms, fresh), then
+    tick bus, then cache. Without this, gate5 blocks trades based on stale
+    tick-bus spot age even when SHM has fresh sub-second data.
     """
+    # T15-12: SHM spot bus is the primary spot source (sub-ms reads).
+    if SHM_SPOT_AVAILABLE:
+        try:
+            index_id = _ASSET_TO_INDEX_ID.get(asset.upper(), asset.upper())
+            price, age = get_shm_spot_with_age(index_id, max_age_s=1.0)
+            if price is not None:
+                return price, age
+        except Exception:
+            pass
+    # T15-10: tick bus is the secondary spot source.
     if TICK_BUS_AVAILABLE:
         try:
             base = asset.upper()

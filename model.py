@@ -326,6 +326,18 @@ def model_probability_from_market(market, model_type: str = "gbm",
                 spot_price, strike, minutes_left, volatility,
                 index_bias_bps=index_bias_bps,
                 index_dispersion=index_dispersion)
+            # Probability calibration: when spot is close to strike, cap the
+            # GBM probability to prevent overconfident predictions. When spot
+            # is within a few percent of strike, small price moves can flip
+            # the outcome, so the probability should not be extreme.
+            if spot_price is not None and strike is not None and spot_price > 0 and strike > 0:
+                rel_dist = abs(spot_price - strike) / strike
+                if rel_dist < 0.01:  # Within 1% of strike
+                    independent = max(0.30, min(0.70, independent))
+                elif rel_dist < 0.03:  # Within 3% of strike
+                    independent = max(0.20, min(0.80, independent))
+                elif rel_dist < 0.05:  # Within 5% of strike
+                    independent = max(0.10, min(0.90, independent))
             return locked_share_probability(independent * 100.0, seconds_into_final_minute)
         # momentum/locked_share/raw_mid under flag-off: fall through to normal
         # path without ws interference.

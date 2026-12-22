@@ -43,7 +43,6 @@ import config
 log = logging.getLogger("binance_feed")
 
 _session = requests.Session()
-
 # Default to global Binance market-data endpoints (data-api.binance.vision /
 # data-stream.binance.vision). These serve the same spot/klines data as the
 # main exchange but without geo restrictions. Binance.US (api.binance.us) returns
@@ -59,7 +58,7 @@ else:
 _KRAKEN_PAIR = {
     "BTC": "XBTUSD", "ETH": "ETHUSD", "SOL": "SOLUSD",
     "XRP": "XRPUSD", "DOGE": "XDGUSD", "BNB": "BNBUSD",
-    "HYPE": "HYPEUSD", "ZEC": "ZECUSD", "NEAR": "NEARUSD",
+    "HYPE": "", "ZEC": "ZECUSD", "NEAR": "NEARUSD",
 }
 
 _KNOWN_BASES = {"BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC", "NEAR"}
@@ -463,6 +462,10 @@ _BINANCE_SYMBOL_MAP = {
     "NATGAS": "",
     "WTI": "",
     "BRENT": "",
+    "JAPAN225": "",
+    "CRYPTOLEAD": "",
+    "HYPE": "",
+    "USDJPY": "",
 }
 
 
