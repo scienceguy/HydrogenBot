@@ -553,7 +553,15 @@ class RiskManager:
         # so keying by ticker cannot bind across windows). They were removed
         # rather than left looking like protection; per_trade_cap and the
         # mark-to-market ceiling above are the limits that actually apply.
-        return min(exposure_room, cash_room, per_trade_cap, config.MAX_TRADE_DOLLARS)
+        #
+        # Hard per-trade max risk cap — well under the -8% daily halt limit.
+        # Added 2026-12-22 to prevent Order 164-style blowups (199.24 contracts
+        # = $173.03 risk on $1,000 bankroll). This is a tightening constraint,
+        # not a relaxation: it caps every trade at MAX_TRADE_RISK_DOLLARS
+        # regardless of Kelly sizing or other caps.
+        max_trade_risk = config.MAX_TRADE_RISK_DOLLARS
+        return min(exposure_room, cash_room, per_trade_cap,
+                   config.MAX_TRADE_DOLLARS, max_trade_risk)
 
     def _is_stale(self, market, max_age_seconds: float = 1.0,
                   now: float | None = None) -> bool:
