@@ -231,3 +231,40 @@ def test_model_probability_range_uses_the_two_boundary_path():
         volatility=vol, seconds_into_final_minute=0)
     assert p == pytest.approx(_range_expected(spot, lower, upper, minutes, vol),
                               abs=1e-12)
+
+
+def test_cap_applied_after_locked_share_probability_within_1pct():
+    """Cap applied AFTER locked_share_probability amplification.
+
+    Within 1% of strike (rel_dist < 0.01) and spot > strike (YES favored),
+    GBM gives high probability, locked_share_probability amplifies further,
+    and cap brings result down to 0.70.
+    Outside 1% of strike, cap does NOT apply.
+    """
+    # Within 1% of strike: spot=100.5, strike=100.0 -> rel_dist=0.005 < 0.01
+    # GBM gives high probability (~0.88 for spot slightly above strike),
+    # locked_share_probability amplifies toward 1.0.
+    # Cap: max(0.30, min(0.70, amplified)) = 0.70
+    p = model.model_probability_from_market(
+        type("M", (), {"mid_yes": 100.5})(),
+        model_type="gbm",
+        spot_price=100.5,
+        strike=100.0,
+        minutes_left=15.0,
+        volatility=0.80,
+        momentum_cents_per_min=0.0,
+    )
+    assert p == pytest.approx(0.70), f"Expected 0.70 (capped at 70%), got {p}"
+
+    # Outside 1% of strike: spot=110.0, strike=100.0 -> rel_dist=0.10 > 0.05
+    # Cap does NOT apply. GBM gives high probability (~0.99+).
+    p = model.model_probability_from_market(
+        type("M", (), {"mid_yes": 110.0})(),
+        model_type="gbm",
+        spot_price=110.0,
+        strike=100.0,
+        minutes_left=15.0,
+        volatility=0.80,
+        momentum_cents_per_min=0.0,
+    )
+    assert p > 0.70, f"Expected > 0.70 (no cap outside 1%), got {p}"

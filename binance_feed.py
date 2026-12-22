@@ -61,7 +61,8 @@ _KRAKEN_PAIR = {
     "HYPE": "", "ZEC": "ZECUSD", "NEAR": "NEARUSD",
 }
 
-_KNOWN_BASES = {"BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC", "NEAR"}
+_KNOWN_BASES = {"BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC", "NEAR",
+                "SILVER", "WTI", "CRUDE", "NATGAS", "BRENT", "COPPER", "PLATINUM"}
 
 # RedStone oracle cache (a third, non-exchange reference price). The legacy
 # keyless host api.redstone.finance is DECOMMISSIONED: it CNAMEs to a dead
@@ -77,36 +78,18 @@ REDSTONE_CACHE_URL = os.environ.get(
 
 # Commodity spot price fallback. Binance does not list commodity pairs
 # (SILVER, WTI/CRUDE, NATGAS, etc.) so composite_price() returns None for them.
-# Fallback chain: PYTH Hermes API (keyed) -> Yahoo Finance chart (keyless,
-# dry-run only).
-PYTH_API_KEY = os.environ.get("PYTH_API_KEY", "")
-PYTH_HERMES_URL = os.environ.get(
-    "PYTH_HERMES_URL",
-    "https://pyth.dourolabs.app/hermes/v2/updates/price/latest",
-)
+# Fallback chain: Yahoo Finance chart (keyless, dry-run only).
 YAHOO_CHART_URL = os.environ.get(
     "YAHOO_CHART_URL",
     "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}",
 )
 
-# Commodity symbol -> (Pyth feed ID, Yahoo Finance symbol) mapping.
-# Pyth feed IDs from https://pyth.dourolabs.app/hermes/v2/price_feeds
-COMMODITY_PYTH_FEEDS = {
-    "SILVER": "6afca47e1c79ecd0d2844327efb463478417a9d498dfb0915ce5e88ae6d952d3",
-    "NATGAS": "45f95717fbe158e896415d1cea33814d73e54169022a8f7bcbb815ebef92f71c",
-    "WTI": "f2464139c45f26097e0173b03207c4a490dbd8bf1b72dfbf064eeb832c7c2933",
-    "CRUDE": "f2464139c45f26097e0173b03207c4a490dbd8bf1b72dfbf064eeb832c7c2933",
-    "BRENT": "f33ce961935076ef4dc98be75cf2126046eac1bffdcd7a0fa05ccf18b746fda6",
-    "COPPER": "59e9e0c6b8a9c4e6c1f5b2a3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3",  # placeholder
-    "PLATINUM": "e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3",  # placeholder
-}
-
-# Yahoo Finance commodity symbols
+# Yahoo Finance commodity symbols (futures, tagged futures_proxy)
 COMMODITY_YAHOO_SYMBOLS = {
     "SILVER": "SI=F",
     "WTI": "CL=F",
     "CRUDE": "CL=F",
-    "BRENT": "BRENT=F",
+    "BRENT": "BZ=F",
     "NATGAS": "NG=F",
     "COPPER": "HG=F",
     "PLATINUM": "PL=F",
@@ -574,7 +557,7 @@ def price_sources(symbol: str = "BTCUSDT", timeout: int = 10) -> Dict[str, float
                 out[name] = pick(resp.json())
             except Exception:
                 continue
-    # Commodity fallback: Pyth Hermes API (keyed) -> Yahoo Finance (keyless,
+    # Commodity fallback: Yahoo Finance chart (keyless,
     # dry-run only). Commodity symbols are NOT in _KNOWN_BASES so
     # _base_asset() returns None and the fallback loop above is skipped.
     if not out:
@@ -602,50 +585,6 @@ def composite_price(symbol: str = "BTCUSDT", timeout: int = 10) -> Optional[floa
     if len(prices) % 2:
         return prices[mid]
     return (prices[mid - 1] + prices[mid]) / 2.0
-
-
-def _pyth_price(symbol: str, timeout: int = 10) -> Optional[float]:
-    """Fetch spot price from Pyth Hermes API.
-
-    Requires PYTH_API_KEY env var. Returns price in dollars or None on
-    any error (401, timeout, stale publish_time, etc.).
-    """
-    if not PYTH_API_KEY:
-        return None
-    feed_id = COMMODITY_PYTH_FEEDS.get(symbol.upper())
-    if not feed_id:
-        return None
-    now = time.time()
-    with _commodity_cache_lock:
-        cached = _commodity_cache.get(symbol.upper())
-        if cached is not None:
-            price, ts = cached
-            if now - ts < COMMODITY_CACHE_TTL_S:
-                return price
-    try:
-        url = f"{PYTH_HERMES_URL}?ids[]={feed_id}"
-        headers = {"Authorization": f"Bearer {PYTH_API_KEY}"}
-        resp = _session.get(url, headers=headers, timeout=_remaining(timeout, deadline if 'deadline' in locals() else time.monotonic() + timeout))
-        resp.raise_for_status()
-        data = resp.json()
-        parsed = data.get("parsed", [])
-        if not parsed:
-            return None
-        price_info = parsed[0].get("price", {})
-        price_val = int(price_info.get("price", 0)) * (10 ** int(price_info.get("expo", 0)))
-        conf_val = int(price_info.get("conf", 0)) * (10 ** int(price_info.get("expo", 0)))
-        publish_time = float(price_info.get("publish_time", 0))
-        age_s = now - publish_time
-        if age_s > COMMODITY_CACHE_TTL_S:
-            log.warning("Pyth price for %s stale (age=%.1fs > ttl=%.0fs), refusing", symbol, age_s, COMMODITY_CACHE_TTL_S)
-            return None
-        with _commodity_cache_lock:
-            _commodity_cache[symbol.upper()] = (price_val, now)
-        log.info("Pyth price for %s: %.4f (conf=%.4f, age=%.1fs)", symbol, price_val, conf_val, age_s)
-        return price_val
-    except Exception as e:
-        log.warning("Pyth price for %s failed: %s", symbol, e)
-        return None
 
 
 def _yahoo_price(symbol: str, timeout: int = 10) -> Optional[float]:
@@ -685,58 +624,58 @@ def _yahoo_price(symbol: str, timeout: int = 10) -> Optional[float]:
 
 
 def _commodity_price(symbol: str, timeout: int = 10) -> Optional[float]:
-    """Price lookup for commodity symbols (SILVER, WTI, NATGAS, etc.).
+    """Price lookup for commodity symbols (SILVER, WTI, CRUDE, NATGAS, etc.).
 
-    Priority order:
-    1. PYTH Hermes API (keyed, if PYTH_API_KEY set)
-    2. Yahoo Finance chart (keyless, dry-run only, tagged futures_proxy)
+    Yahoo Finance futures proxy only (keyless, dry-run only, tagged
+    futures_proxy). Commodity symbols are NOT listed on Binance, OKX,
+    Coinbase, or Kraken, so Yahoo Finance front-month futures
+    (SI=F, CL=F, NG=F, etc.) are the only public source.
 
     TTL-cached with COMMODITY_CACHE_TTL_S. Fail-closed: returns None on
     any error, stale data, or missing source.
     """
     sym_upper = symbol.upper()
-    # 1. Pyth Hermes API (keyed)
-    px = _pyth_price(sym_upper, timeout)
-    if px is not None:
-        return px
-    # 2. Yahoo Finance (keyless, dry-run only)
     px = _yahoo_price(sym_upper, timeout)
     if px is not None:
         return px
     return None
-    """Per-minute volatility with fallback venue.
 
-    Tries Binance first (most liquid), then OKX klines.
-    This provides redundancy if Binance is unreachable.
+
+def _yahoo_price(symbol: str, timeout: int = 10) -> Optional[float]:
+    """Fetch spot price from Yahoo Finance chart API.
+
+    Dry-run only — Yahoo Finance may be rate-limited (429) or return 401.
+    Tagged 'futures_proxy' because futures prices may differ from spot.
     """
-    # Try Binance first
-    sigma = sigma_per_minute(symbol, lookback)
-    if sigma is not None:
-        return sigma
-    # Fallback: OKX klines
-    base = _base_asset(symbol)
-    if base:
-        okx_symbol = f"{base}-USDT"
-        try:
-            resp = _session.get("https://www.okx.com/api/v5/market/history-candles",
-                                params={"instId": okx_symbol, "bar": "1m", "limit": lookback + 1},
-                                timeout=timeout)
-            resp.raise_for_status()
-            data = resp.json().get("data", [])
-            if data:
-                # OKX returns [ts, o, h, l, c, ...]; sort ascending by timestamp and pick close (index 4)
-                sorted_rows = sorted(data, key=lambda r: float(r[0]))
-                closes = [float(row[4]) for row in sorted_rows]
-                rets = [math.log(b / a) for a, b in zip(closes, closes[1:]) if a > 0 and b > 0]
-                if len(rets) >= 5:
-                    mean = sum(rets) / len(rets)
-                    var = sum((r - mean) ** 2 for r in rets) / (len(rets) - 1)
-                    log.warning("using OKX fallback sigma: %.6f", math.sqrt(var))
-                    return math.sqrt(var)
-        except Exception as e:
-            log.warning("OKX sigma fallback failed: %s", e)
-    log.warning("composite_sigma: no valid sigma from any source")
-    return None
+    sym_upper = symbol.upper().replace("USDT", "").replace("USD", "")
+    yahoo_symbol = COMMODITY_YAHOO_SYMBOLS.get(sym_upper)
+    if not yahoo_symbol:
+        return None
+    now = time.time()
+    with _commodity_cache_lock:
+        cached = _commodity_cache.get(f"yahoo:{sym_upper}")
+        if cached is not None:
+            price, ts = cached
+            if now - ts < COMMODITY_CACHE_TTL_S:
+                return price
+    try:
+        headers = {"User-Agent": "Mozilla/5.0 (compatible; HydrogenBot/1.0)"}
+        url = YAHOO_CHART_URL.format(symbol=yahoo_symbol)
+        resp = _session.get(url, headers=headers, timeout=_remaining(timeout, time.monotonic() + timeout))
+        resp.raise_for_status()
+        data = resp.json()
+        result = data["chart"]["result"][0]
+        meta = result.get("meta", {})
+        price = meta.get("regularMarketPrice")
+        if price is None:
+            return None
+        with _commodity_cache_lock:
+            _commodity_cache[f"yahoo:{sym_upper}"] = (price, now)
+        log.info("Yahoo Finance price for %s: %.4f (source: futures_proxy)", symbol, price)
+        return price
+    except Exception as e:
+        log.warning("Yahoo Finance price for %s failed: %s", symbol, e)
+        return None
 
 
 # ════════════════════════════════════════════════════════════════════════════
