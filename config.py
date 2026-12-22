@@ -230,7 +230,7 @@ PM_PAPER_FILL_MODEL = _env_str("PM_PAPER_FILL_MODEL", "maker")
 # A8: per-cycle Polymarket request budget. The cycle logs its request count at
 # DEBUG and raises a WARNING above this number; it never blocks trading by
 # itself (B7 will wire real rate limiting). 0 disables the warning.
-PM_REQUEST_BUDGET_PER_CYCLE = _env_int("PM_REQUEST_BUDGET_PER_CYCLE", 40)
+PM_REQUEST_BUDGET_PER_CYCLE = _env_int("PM_REQUEST_BUDGET_PER_CYCLE", 100)
 
 # S-5 (Alpha, 2026-12-06): the entry-cushion window that prunes the Polymarket
 # US ladder BEFORE any /bbo is polled. A discovered row is dropped from
