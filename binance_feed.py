@@ -167,7 +167,7 @@ def _binance_ws_loop(symbols: list[str]) -> None:
 
     # Format stream names: btcusd@bookTicker, btcusd@aggTrade, etc.
     sym_streams = [
-        s.lower() if (s.lower().endswith("usd") or s.lower().endswith("usdt")) else f"{s.lower()}usd"
+        s.lower() if (s.lower().endswith("usd") or s.lower().endswith("usdt")) else f"{s.lower()}usdt"
         for s in symbols
     ]
     streams = "/".join(f"{s}@bookTicker/{s}@aggTrade" for s in sym_streams)
@@ -515,7 +515,7 @@ def price_sources(symbol: str = "BTCUSDT", timeout: int = 10) -> Dict[str, float
             bsym = ""  # explicit skip (empty string = no Binance pair)
         if bsym:
             if not (bsym.endswith("USD") or bsym.endswith("USDT")):
-                bsym = f"{bsym}USD"
+                bsym = f"{bsym}USDT"
             resp = _session.get(f"{BINANCE_REST}/ticker/price",
                                 params={"symbol": bsym}, timeout=_remaining(timeout, deadline))
             resp.raise_for_status()
