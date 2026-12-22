@@ -80,6 +80,19 @@ tuning, martingale/doubling, wider bands, or looser limits.
     a wrong fill, or a selection that never fired is a false claim about the
     future, so it is treated as a defect, not a rounding note.
 
+11. **Web search multi-provider failover.** When any provider returns HTTP 402 /
+    rate-limit / error, try the next provider in order: Exa, Tavily, TinyFish,
+    WebSearch, WebFetch. Never stall on a single provider; record which provider
+    answered (source + status) so each claim carries its source.
+
+12. **LLM eval fail-open with fail-closed risk gates.** LLM eval errors,
+    timeouts, None/empty, or unavailable layers fail OPEN: proceed using the
+    already-gate-passed quantitative signal and log the fail-open event
+    explicitly (auditable: "LLM FAIL-OPEN <ticker>"). All deterministic
+    risk/safety gates remain strictly fail-closed regardless: MAX_TRADE_RISK_DOLLARS=$50
+    cap, drawdown halt, exposure ceiling, spot/book validity. Never let an absent
+    LLM bypass a safety gate.
+
 ## 3. Repository map
 
 | Path | Role |
@@ -298,12 +311,18 @@ The two rules that cost the most cycles to learn, written down here so they are 
    was exactly the turn that ended with nothing pending.
 1. Sweep the logstream inbox, read this file, and query MemPalace before work.
 2. `git status` before editing. Another lane's uncommitted file is not yours.
-3. **A rolling total of three concurrent subagents** (MIN 3 MAX 3, operator
-   2026-12-05, amending the earlier six-, five- and four-lane counts; provider
-   rate limits on this host): Alpha (strategy), Beta (execution/risk), Gamma (CRSI/infra/QA),
-   Delta (evidence plane), Epsilon (special-ops), Zeta (venue wiring). Review
-   subagents COUNT toward the three; only the Orchestrator is excluded. Fresh
-   contexts replace completed or stale lanes. Disjoint scopes.
+3. **Tier 1 OAK Greek-letter sub-agent spawning** (rolling total MIN 3 MAX 3,
+   operator 2026-12-05, amending the earlier six-, five- and four-lane counts;
+   provider rate limits on this host): Alpha (strategy), Beta (execution/risk),
+   Gamma (CRSI/infra/QA), Delta (evidence plane), Epsilon (special-ops), Zeta
+   (venue wiring). Tier 1 spawning = the Orchestrator is the only identity that
+   spawns Tier 1 subagents; a lane is re-tasked rather than a session added.
+   Review subagents COUNT toward the three; only the Orchestrator is excluded.
+   Fresh contexts replace completed or stale lanes. Disjoint scopes. **No
+   self-review:** no subagent (including the Orchestrator) approves its own
+   work; money-path, risk-cap, sizing-bound and LLM-consensus changes need
+   independent review by a different identity plus Orchestrator approval (rules
+   5, 5-alt).
 4. **Lanes never stage.** A lane that runs `git add` mid-commit can sweep
    another lane's lines into an unrelated commit (it happened). The
    Orchestrator stages at review time and runs the operators gate.
