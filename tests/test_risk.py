@@ -422,6 +422,7 @@ def test_kelly_net_ev_prices_same_cent_grid_fee_as_signals(monkeypatch):
     monkeypatch.setattr(risk.time, "time", lambda: clock["t"])
     monkeypatch.setattr(config, "DRY_RUN", False)
     monkeypatch.setattr(config, "KELLY_FRACTION", 0.25)
+    monkeypatch.setattr(config, "MIN_EV_EDGE_PCT", 0.05)
     monkeypatch.setattr(fees, "FEE_RATE", 0.07)
 
     entry_cents, price = 75, 0.75
