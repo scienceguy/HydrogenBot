@@ -1031,6 +1031,41 @@ def sigma_per_minute(symbol: str = "BTCUSDT", lookback: int = 60) -> Optional[fl
     return math.sqrt(var)
 
 
+def composite_sigma(symbol: str = "BTCUSDT", lookback: int = 60) -> Optional[float]:
+    """Per-minute volatility with Binance first, OKX fallback.
+
+    Tries Binance klines (most liquid), then OKX klines if Binance is
+    unreachable. Returns None if neither source yields valid data.
+    """
+    sigma = sigma_per_minute(symbol, lookback)
+    if sigma is not None:
+        return sigma
+    # Fallback: OKX klines
+    base = symbol.replace("USDT", "").replace("USD", "")
+    okx_symbol = f"{base}-USDT"
+    try:
+        resp = _session.get(
+            "https://www.okx.com/api/v5/market/history-candles",
+            params={"instId": okx_symbol, "bar": "1m", "limit": lookback + 1},
+            timeout=10,
+        )
+        resp.raise_for_status()
+        data = resp.json().get("data", [])
+        if data:
+            sorted_rows = sorted(data, key=lambda r: float(r[0]))
+            closes = [float(row[4]) for row in sorted_rows]
+            rets = [math.log(b / a) for a, b in zip(closes, closes[1:]) if a > 0 and b > 0]
+            if len(rets) >= 5:
+                mean = sum(rets) / len(rets)
+                var = sum((r - mean) ** 2 for r in rets) / (len(rets) - 1)
+                log.warning("using OKX fallback sigma: %.6f", math.sqrt(var))
+                return math.sqrt(var)
+    except Exception as e:
+        log.warning("OKX sigma fallback failed: %s", e)
+    log.warning("composite_sigma: no valid sigma from any source")
+    return None
+
+
 def prob_above(spot: float, strike: float, sigma_min: float, minutes_left: float) -> float:
     """P(price > strike) for a zero-drift lognormal walk.
 

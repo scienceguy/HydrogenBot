@@ -32,7 +32,7 @@ def test_forced_taker_signal_is_resized_with_taker_economics(monkeypatch):
     monkeypatch.setattr(config, "MAKER_TAKER_FALLBACK_ENABLED", True)
     monkeypatch.setattr(config, "MAKER_TAKER_FALLBACK_MAX_MINUTES_LEFT", 0.6)
     monkeypatch.setattr(config, "MAKER_TAKER_FALLBACK_MIN_EDGE_CENTS", 0.0)
-    monkeypatch.setattr(gates, "spot_for", lambda asset: 90400.0)
+    monkeypatch.setattr(gates, "spot_for", lambda asset: 98000.0)  # >5% above strike: no cap, high model prob
     monkeypatch.setattr(signals, "_compute_kl_divergence", lambda market: None)
     market = MarketInfo(
         ticker="KXBTC15M-FORCED", series="KXBTC15M",
@@ -88,6 +88,7 @@ def test_risk_kelly_uses_explicit_style_at_unchanged_ev_floor(monkeypatch):
 
 def test_risk_minimum_ev_dollar_boundaries_do_not_move(monkeypatch):
     monkeypatch.setattr(config, "AGGRESSIVE_FILL", False)
+    monkeypatch.setattr(config, "MIN_EV_EDGE_PCT", 0.05)  # match test_risk.py convention
     manager = risk.RiskManager()
     assert manager.kelly_size(1.0, 95, 100.0, aggressive_fill=False) > 0
     assert manager.kelly_size(1.0, 96, 100.0, aggressive_fill=False) == 0
