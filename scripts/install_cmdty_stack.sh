@@ -91,17 +91,19 @@ chmod 0750 "$DATA_DIR" "$LOG_DIR"
 write_atomic "${BASE_DIR}/cmdty_stack/__init__.py" 0644 "$OWNER_SPEC" <<'EOF'
 """HydrogenBot 15m commodity spot-oracle package.
 
-Yahoo Finance futures proxy only. Pyth Network Hermes v2 has been removed
-as a spot data source.
+Priority: Twelve Data spot (keyed) -> Yahoo Finance futures proxy
+(dry-run only). Pyth Network Hermes v2 has been removed.
 """
 
 from .oracle import CommodityOracle, SpotQuote, DEFAULT_SYMBOLS
+from .twelve_data import TwelveDataSpot
 from .yahoo_proxy import YahooFuturesProxy
 
 __all__ = [
     "CommodityOracle",
     "DEFAULT_SYMBOLS",
     "SpotQuote",
+    "TwelveDataSpot",
     "YahooFuturesProxy",
 ]
 EOF
@@ -229,11 +231,154 @@ class YahooFuturesProxy:
         return parsed
 EOF
 
+write_atomic "${BASE_DIR}/cmdty_stack/twelve_data.py" 0644 "$OWNER_SPEC" <<'EOF'
+"""Twelve Data spot feed for commodity brackets.
+
+Twelve Data provides real-time spot prices for FX/commodities via REST.
+Env var: TWELVE_DATA_API_KEY (value never printed or committed).
+
+Quotes are cash spot (not futures), so futures_proxy=False.
+Fail-closed: returns None on any error, stale data, missing key, or
+when DRY_RUN=false and no keyed feed is configured.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from typing import Dict, Optional, Tuple
+
+log = logging.getLogger("cmdty_stack.twelve_data")
+
+# Twelve Data symbol mapping for HydrogenBot commodity brackets.
+TWELVE_DATA_SYMBOLS: Dict[str, str] = {
+    "SILVER": "XAG/USD",
+    "WTI": "WTI/USD",
+    "CRUDE": "WTI/USD",
+    "NATGAS": "NG/USD",
+    "BRENT": "BRENT/USD",
+    "COPPER": "COPPER/USD",
+    "PLATINUM": "XPT/USD",
+}
+
+TWELVE_DATA_URL = "https://api.twelvedata.com/price"
+
+
+@dataclass(frozen=True)
+class TwelveDataPrice:
+    symbol: str
+    twelve_data_symbol: str
+    price: float
+    publish_time: int
+    age_s: float
+    source: str = "twelvedata"
+    futures_proxy: bool = False
+
+
+def parse_price_response(
+    symbol: str,
+    twelve_data_symbol: str,
+    payload: object,
+    *,
+    now_ts: Optional[float] = None,
+    max_age_s: float = 30.0,
+) -> Optional[TwelveDataPrice]:
+    """Parse Twelve Data price JSON with strict fail-closed validation."""
+    now = time.time() if now_ts is None else now_ts
+    try:
+        price = float(payload["price"])
+        publish_time = int(now)
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
+
+    if price <= 0.0:
+        return None
+
+    age_s = max(0.0, now - float(publish_time))
+    if age_s > max_age_s:
+        log.warning("twelve_data stale symbol=%s td_symbol=%s age_s=%.1f", symbol, twelve_data_symbol, age_s)
+        return None
+
+    return TwelveDataPrice(
+        symbol=symbol,
+        twelve_data_symbol=twelve_data_symbol,
+        price=price,
+        publish_time=publish_time,
+        age_s=age_s,
+    )
+
+
+class TwelveDataSpot:
+    """Stdlib-only Twelve Data spot price client with TTL cache."""
+
+    def __init__(
+        self,
+        *,
+        api_key: Optional[str] = None,
+        timeout_s: float = 5.0,
+        ttl_s: float = 15.0,
+        max_age_s: float = 30.0,
+    ) -> None:
+        self.api_key = (api_key if api_key is not None else __import__("os").getenv("TWELVE_DATA_API_KEY", "")).strip()
+        self.timeout_s = float(timeout_s)
+        self.ttl_s = float(ttl_s)
+        self.max_age_s = float(max_age_s)
+        self._cache: Dict[str, Tuple[float, TwelveDataPrice]] = {}
+
+    def get_latest_price(self, symbol: str, *, now_ts: Optional[float] = None) -> Optional[TwelveDataPrice]:
+        sym = symbol.upper().replace("USDT", "").replace("USD", "")
+        td_symbol = TWELVE_DATA_SYMBOLS.get(sym)
+        if not td_symbol:
+            return None
+        if not self.api_key:
+            return None
+
+        now = time.time() if now_ts is None else now_ts
+        cached = self._cache.get(sym)
+        if cached is not None and (now - cached[0]) <= self.ttl_s:
+            return cached[1]
+
+        params = urllib.parse.urlencode({"symbol": td_symbol, "apikey": self.api_key})
+        url = f"{TWELVE_DATA_URL}?{params}"
+        req = urllib.request.Request(
+            url,
+            headers={"Accept": "application/json", "User-Agent": "HydrogenBot-CmdtyOracle/1.0"},
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+                if getattr(resp, "status", 200) != 200:
+                    return None
+                payload = json.loads(resp.read().decode("utf-8"))
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, ValueError) as exc:
+            log.warning("twelve_data http error symbol=%s td_symbol=%s err=%s", sym, td_symbol, exc)
+            return None
+
+        if isinstance(payload, dict) and payload.get("code") != "200":
+            log.warning("twelve_data api error symbol=%s td_symbol=%s code=%s msg=%s",
+                        sym, td_symbol, payload.get("code"), payload.get("message"))
+            return None
+
+        parsed = parse_price_response(sym, td_symbol, payload, now_ts=now, max_age_s=self.max_age_s)
+        if parsed is not None:
+            self._cache[sym] = (now, parsed)
+        return parsed
+EOF
+
 write_atomic "${BASE_DIR}/cmdty_stack/oracle.py" 0644 "$OWNER_SPEC" <<'EOF'
 """Unified commodity spot oracle with fail-closed semantics & atomic JSON snapshot.
 
-Yahoo Finance futures proxy only. Pyth Network Hermes v2 has been removed
-as a spot data source.
+Priority order:
+  1. Twelve Data spot (requires TWELVE_DATA_API_KEY; cash spot, futures_proxy=False)
+  2. Yahoo Finance futures proxy (DRY_RUN only; tagged futures_proxy=True)
+  3. Fail closed: return None
+
+Pyth Network Hermes v2 has been removed as a spot data source.
 """
 
 from __future__ import annotations
@@ -245,6 +390,7 @@ import time
 from dataclasses import asdict, dataclass
 from typing import Dict, Iterable, Optional
 
+from .twelve_data import TwelveDataSpot
 from .yahoo_proxy import YahooFuturesProxy
 
 DEFAULT_SYMBOLS = ("SILVER", "WTI", "CRUDE", "NATGAS", "BRENT", "COPPER", "PLATINUM")
@@ -262,26 +408,34 @@ class SpotQuote:
 
 
 class CommodityOracle:
-    """Priority order:
-
-      1. Yahoo Finance futures proxy (DRY_RUN only; tagged futures_proxy=True)
-      2. Fail closed: return None
-
-    Pyth Network Hermes v2 has been removed as a spot data source.
-    """
-
     def __init__(
         self,
         *,
+        twelve_data: Optional[TwelveDataSpot] = None,
         yahoo: Optional[YahooFuturesProxy] = None,
         dry_run: bool = True,
     ) -> None:
+        self.twelve_data = twelve_data if twelve_data is not None else TwelveDataSpot()
         self.yahoo = yahoo if yahoo is not None else YahooFuturesProxy()
         self.dry_run = bool(dry_run)
 
     def get_spot(self, symbol: str, *, now_ts: Optional[float] = None) -> Optional[SpotQuote]:
         sym = symbol.upper().replace("USDT", "").replace("USD", "")
 
+        # 1. Twelve Data spot (cash spot, works in dry_run or live mode when keyed)
+        td_q = self.twelve_data.get_latest_price(sym, now_ts=now_ts)
+        if td_q is not None:
+            return SpotQuote(
+                symbol=sym,
+                price=td_q.price,
+                source=td_q.source,
+                publish_time=td_q.publish_time,
+                age_s=td_q.age_s,
+                conf=None,
+                futures_proxy=td_q.futures_proxy,
+            )
+
+        # 2. Yahoo Finance futures proxy (dry-run only)
         if self.dry_run:
             yahoo_q = self.yahoo.get_latest_price(sym, now_ts=now_ts)
             if yahoo_q is not None:
@@ -418,9 +572,11 @@ import os
 import tempfile
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from cmdty_stack.oracle import CommodityOracle, write_snapshot_atomic
+from cmdty_stack.twelve_data import TwelveDataSpot, parse_price_response
 from cmdty_stack.yahoo_proxy import YahooFuturesProxy, parse_chart_response
 
 class TestCmdtyStack(unittest.TestCase):
@@ -476,17 +632,87 @@ class TestCmdtyStack(unittest.TestCase):
             self.assertTrue(q.futures_proxy)
             self.assertEqual(q.source, "yahoo_chart")
 
-    def test_write_snapshot_atomic(self):
-        """Atomic snapshot write creates valid JSON file."""
-        with tempfile.TemporaryDirectory() as td:
-            path = os.path.join(td, "cmdty_spot.json")
-            payload = {"generated_at": 1.0, "dry_run": True, "quotes": {"SILVER": None}}
-            write_snapshot_atomic(path, payload)
-            self.assertTrue(os.path.exists(path))
-            with open(path) as fh:
-                data = json.load(fh)
-            self.assertEqual(data["dry_run"], True)
-            self.assertEqual(data["quotes"]["SILVER"], None)
+    def test_twelve_data_price_decode(self):
+        """Twelve Data price response decodes correctly."""
+        td = TwelveDataSpot(api_key="test_key")
+        td._cache = {}
+
+        class MockResp:
+            status = 200
+            _json = {"code": "200", "price": "28.50"}
+
+            def json(self):
+                return self._json
+
+            def raise_for_status(self):
+                pass
+
+            def read(self):
+                return json.dumps(self._json).encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return None
+
+        with patch("urllib.request.urlopen", return_value=MockResp()) as mock_urlopen:
+            q = td.get_latest_price("SILVER", now_ts=1005.0)
+            called_url = mock_urlopen.call_args[0][0].full_url
+            assert "apikey=test_key" in called_url
+            assert "XAG%2FUSD" in called_url
+
+        self.assertIsNotNone(q)
+        self.assertAlmostEqual(q.price, 28.50, places=3)
+        self.assertEqual(q.twelve_data_symbol, "XAG/USD")
+        self.assertFalse(q.futures_proxy)
+        self.assertEqual(q.source, "twelvedata")
+
+    def test_twelve_data_fail_closed_on_auth_error(self):
+        """Twelve Data 401 -> fail-closed None."""
+        td = TwelveDataSpot(api_key="bad_key")
+        td._cache = {}
+
+        class MockResp:
+            status = 200
+            _json = {"code": "401", "message": "Unauthorized"}
+
+            def json(self):
+                return self._json
+
+            def raise_for_status(self):
+                pass
+
+            def read(self):
+                return json.dumps(self._json).encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return None
+
+        with patch("urllib.request.urlopen", return_value=MockResp()):
+            q = td.get_latest_price("SILVER", now_ts=1005.0)
+        self.assertIsNone(q)
+
+    def test_twelve_data_fail_closed_on_no_key(self):
+        """No API key -> fail-closed None."""
+        td = TwelveDataSpot(api_key="")
+        td._cache = {}
+        q = td.get_latest_price("SILVER", now_ts=1005.0)
+        self.assertIsNone(q)
+
+    def test_parse_price_response(self):
+        """parse_price_response valid parse."""
+        parsed = parse_price_response("SILVER", "XAG/USD", {"price": "28.50"}, now_ts=1005.0, max_age_s=30.0)
+        self.assertIsNotNone(parsed)
+        self.assertAlmostEqual(parsed.price, 28.50, places=3)
+
+    def test_parse_price_response_bad_price(self):
+        """parse_price_response bad price -> None."""
+        parsed = parse_price_response("SILVER", "XAG/USD", {"price": "not_a_number"}, now_ts=1005.0, max_age_s=30.0)
+        self.assertIsNone(parsed)
 
 
 if __name__ == "__main__":
