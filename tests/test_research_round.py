@@ -266,3 +266,57 @@ def test_a_tool_that_is_not_attempted_does_not_alarm(tmp_path, monkeypatch):
     # nobody calls must never reach the alarm threshold.
     assert saved["exa"]["consecutive_failures"] == 0, saved
     assert saved["tinyfish"]["consecutive_failures"] == 0, saved
+
+
+def test_all_providers_down_skips_report_and_backs_off(tmp_path, monkeypatch):
+    """When every provider fails, do not append to the report file and set a
+    60-minute backoff in the failure state so the next scheduled round skips."""
+    state_file = tmp_path / "state.json"
+    monkeypatch.setattr(rr, "STATE_FILE", state_file)
+    report_file = tmp_path / "research_rounds.md"
+
+    def dead(tool, query, timeout=60, state=None, now=None):
+        raise rr.ToolFailure(f"{tool} rate-limited (429)")
+
+    monkeypatch.setattr(rr, "search_hits", dead)
+    # time is real; last_full_failure will be now-ish, so backoff check won't
+    # trigger in this same call — we only assert state is written and report
+    # is not appended.
+    result = rr.main(
+        ["q1", "--order", "exa,tavily", "--report", str(report_file)],
+    )
+
+    # All tools failed: nothing served -> exit 1
+    assert result == 1
+    # Report file was NOT created (nothing appended)
+    assert not report_file.exists()
+    # last_full_failure was recorded in state
+    saved = json.loads(state_file.read_text())
+    assert "last_full_failure" in saved
+    assert saved["last_full_failure"] > 0
+
+
+def test_backoff_skips_round_within_window(monkeypatch, tmp_path):
+    """Within ROUND_BACKOFF_S of a fully-failed round, main() returns 0
+    without running any tool or touching the report."""
+    import time as _time
+
+    state_file = tmp_path / "state.json"
+    state_file.write_text(json.dumps({
+        "last_full_failure": _time.time() - 5.0,  # 5s ago, well within 3600s
+        "exa": {"consecutive_failures": 5},
+        "tavily": {"consecutive_failures": 5},
+    }))
+    monkeypatch.setattr(rr, "STATE_FILE", state_file)
+
+    calls = []
+    monkeypatch.setattr(rr, "search_hits",
+                        lambda *a, **k: calls.append(1) or (_ for _ in ()).throw(rr.ToolFailure("x")))
+
+    report_file = tmp_path / "r.md"
+    result = rr.main(["q1", "--order", "exa,tavily", "--report", str(report_file)])
+
+    # Backoff active: round skipped, exit 0, no tool calls, no report
+    assert result == 0
+    assert calls == []
+    assert not report_file.exists()

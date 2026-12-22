@@ -130,6 +130,8 @@ EXTRACT_PROBE_URL = "https://kalshi.com/"
 
 #: Consecutive-rounds threshold that triggers a loud alarm.
 FAILURE_ALARM_THRESHOLD = 5
+#: Seconds to back off after a round where all providers fail/rate-limit.
+ROUND_BACKOFF_S = 3600.0
 
 #: Path to the persistent per-tool failure-count state file (next to the
 #: round's output), survives across rounds and is never reset unless manually
@@ -569,6 +571,17 @@ def main(argv=None):
             parser.error(f"unknown tools: {', '.join(unknown)}")
     tag = args.tag or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
+    # Backoff: if the last fully-failed round was within ROUND_BACKOFF_S,
+    # skip this round entirely (all providers are rate-limited).
+    failure_state = _load_failure_state()
+    now = time.time()
+    last_full = failure_state.get("last_full_failure", 0.0)
+    if last_full and (now - last_full) < ROUND_BACKOFF_S:
+        remaining = ROUND_BACKOFF_S - (now - last_full)
+        print(f"research_round: all providers rate-limited; backoff for "
+              f"{remaining:.0f}s", file=sys.stderr)
+        return 0
+
     if args.matrix:
         matrix = verify_matrix(order, spacing=max(args.spacing, 1.0))
         matrix["tag"] = tag
@@ -588,11 +601,24 @@ def main(argv=None):
     payload = {"tag": tag, **result}
     print(json.dumps(payload, indent=1))
 
-    if args.report:
+    # RELOAD failure_state after the round so we don't overwrite with the
+    # pre-round copy. Record or clear last_full_failure based on outcome.
+    failure_state = _load_failure_state()
+    if not result["served"]:
+        failure_state["last_full_failure"] = time.time()
+        _save_failure_state(failure_state)
+    elif "last_full_failure" in failure_state:
+        failure_state.pop("last_full_failure", None)
+        _save_failure_state(failure_state)
+
+    if args.report and result["served"]:
         path = Path(args.report)
         with path.open("a", encoding="ascii") as fh:
             fh.write("\n" + report_section(result, tag) + "\n")
         print(f"appended research-round section to {path}", file=sys.stderr)
+    elif args.report and not result["served"]:
+        print("research_round: all providers failed; skipping report append",
+              file=sys.stderr)
     if args.artifact:
         payload["landed"] = land(result, args.land, tag)
         print(json.dumps(payload["landed"], indent=1), file=sys.stderr)
