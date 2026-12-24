@@ -507,24 +507,27 @@ def test_near_strike_pin_risk_blocks_close_to_strike_with_time_left(monkeypatch)
     # Mock spot_for to return spot == strike (rel_dist = 0.0 < 0.001)
     monkeypatch.setattr(gates, "spot_for", lambda _: 100.0)
 
-    # YES ask at 80c (in [75,99] band), spot=100.0, strike=100.0 -> rel_dist=0.0
-    # min_left=6.0 > 4.0 => should be blocked by near-strike pin-risk
+    # YES ask at 80c (in [75,99] favourite band), NO at 1-2c (below underdog
+    # floor 30c, so NO cannot enter as favourite or underdog). spot=100.0,
+    # strike=100.0 -> rel_dist=0.0 < 0.001, min_left=6.0 > 4.0 =>
+    # should be blocked by near-strike pin-risk
     import datetime as dt
     mkt = MarketInfo(
         ticker="KXBTC15M-TEST-NEARSTRIKE", series="KXBTC15M",
         close_time=dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=6.0),
         strike=100.0, strike_type="greater",
         yes_bid=79, yes_ask=80,
-        no_bid=20, no_ask=21,
+        no_bid=1, no_ask=2,
         yes_liquidity=1000, no_liquidity=1000,
         minutes_left=6.0,
     )
     se = SignalEngine(default_cash=100.0)
     res = signals._evaluate_taker_favourite(
         mkt, 3.0, 10, bid_hist=se.bid_hist)
-    # Should be blocked by near-strike gate (returns PASS with pin-risk reason)
-    assert len(res) == 1, f"Expected 1 PASS signal, got {len(res)}"
-    assert "pin-risk" in str(res[0]).lower(), f"Expected pin-risk block, got: {res[0]}"
+    # All results should be PASS with pin-risk reason (near-strike blocks entry)
+    assert len(res) >= 1, f"Expected at least 1 PASS signal, got {len(res)}"
+    assert all("pin-risk" in str(r).lower() for r in res), (
+        f"Expected all pin-risk blocks, got: {res}")
 
 
 def test_near_strike_pin_risk_admits_close_to_strike_with_little_time(monkeypatch):

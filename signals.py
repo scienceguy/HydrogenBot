@@ -1066,18 +1066,31 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
     for direction, side, entry_c in cands:
         bullish = (direction == "YES")
         series = fees.series_from_ticker(market.ticker)
+        asset = series[2:] if series.startswith("KX") else series
+        if asset.endswith("15M"):
+            asset = asset[:-3]
+
+        # Near-strike pin-risk gate (Tier-1 proposal evt_20261224T095819_ca69eef39b7f):
+        # block entries within 0.10% of strike when min_left > 4.0. Applies to
+        # both taker and maker paths.
+        spot_price = gates.spot_for(asset)
+        try:
+            strike = float(market.strike) if market.strike else None
+        except (TypeError, ValueError):
+            strike = None
+        if spot_price is not None and strike is not None and spot_price > 0 and strike > 0:
+            rel_dist = abs(spot_price - strike) / strike
+            if rel_dist < 0.001 and market.minutes_left > 4.0:
+                _pass(
+                    f"Near-strike pin-risk: rel_dist={rel_dist:.5f} < 0.001, "
+                    f"min_left={market.minutes_left:.1f} > 4.0"
+                )
+                return results
+
         if config.AGGRESSIVE_FILL:
             # series fee multiplier: the executed buy_cash_out multiplies by it,
             # so the EV ranking must price it too (review 2026-12-04)
             fee_cents = fees.taker_fee_cents(1.0, entry_c / 100.0, series=series)
-            asset = series[2:] if series.startswith("KX") else series
-            if asset.endswith("15M"):
-                asset = asset[:-3]
-            spot_price = gates.spot_for(asset)
-            try:
-                strike = float(market.strike) if market.strike else None
-            except (TypeError, ValueError):
-                strike = None
             # Validate before the model call: missing data must produce a PASS
             # with the guard reason, never an exception from the GBM.
             if (spot_price is None or not math.isfinite(spot_price) or spot_price <= 0
@@ -1117,19 +1130,6 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                     trade_prob = max(0.20, min(0.80, trade_prob))
                 elif rel_dist < 0.05:  # Within 5% of strike
                     trade_prob = max(0.10, min(0.90, trade_prob))
-            # Tier-1 proposal (evt_20261224T095819_ca69eef39b7f): near-strike /
-            # time-left filter. Block entries within 0.10% of strike when
-            # min_left > 4.0 — pin-risk scenario where noise dominates signal.
-            # 4 of top 5 losers were within 0.003%-0.051% of strike with
-            # 4.9-6.5 min left; 6+ min bucket was -$167.21 vs 2-4 min +$91.37.
-            if spot_price is not None and strike is not None and spot_price > 0 and strike > 0:
-                rel_dist = abs(spot_price - strike) / strike
-                if rel_dist < 0.001 and market.minutes_left > 4.0:
-                    _pass(
-                        f"Near-strike pin-risk: rel_dist={rel_dist:.5f} < 0.001, "
-                        f"min_left={market.minutes_left:.1f} > 4.0"
-                    )
-                    continue
             ev_cents = trade_prob * 100 - entry_c - fee_cents
             try:
                 log.info(
@@ -1160,6 +1160,17 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                 mom = gates.momentum_signal(asset)
                 if mom is not None:
                     trade_prob = _apply_momentum_boost(trade_prob, mom, bullish)
+                # Option B: Re-apply [0.30, 0.70] cap after momentum boost for
+                # maker path too — prevents late-minute amplification bypassing
+                # the cap. Mirrors the taker path cap at lines 1125-1132.
+                if spot_price is not None and strike is not None and spot_price > 0 and strike > 0:
+                    rel_dist = abs(spot_price - strike) / strike
+                    if rel_dist < 0.01:  # Within 1% of strike
+                        trade_prob = max(0.30, min(0.70, trade_prob))
+                    elif rel_dist < 0.03:  # Within 3% of strike
+                        trade_prob = max(0.20, min(0.80, trade_prob))
+                    elif rel_dist < 0.05:  # Within 5% of strike
+                        trade_prob = max(0.10, min(0.90, trade_prob))
             ev_cents = trade_prob * 100 - entry_c - fee_cents
         # A favourite and its mirror underdog reading of the same book can score
         # an identical net EV (mid - ask == (100-mid) - no_ask), so the winner
