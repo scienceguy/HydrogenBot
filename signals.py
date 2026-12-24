@@ -53,6 +53,7 @@ class TradeSignal:
     strength:    float = 0.0
     confidence:  float = 1.0
     win_prob:    float = 0.5  # Model win probability for Kelly sizing (Pillar B)
+    edge:        Optional[float] = None  # Net EV in cents/contract for calibration
     # Cross-venue KL divergence metrics
     kl_symmetric: float | None = None
     kl_arb_flag: bool = False
@@ -1316,6 +1317,7 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                     f"(prob={trade_prob*100:.0f}% ask={entry_c}c fee={fee_cents:.1f}c)",
                     market,
                     win_prob=trade_prob,
+                    edge=edge,
                 ))
                 continue
         else:
@@ -1323,6 +1325,9 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
             maker_price_c = _maker_price(market, bullish)
             if maker_price_c is None:
                 _pass("Missing, locked, crossed, or invalid book")
+                continue
+            if maker_price_c < getattr(config, "UNDERDOG_ENTRY_MIN", 30):
+                _pass(f"Maker price {maker_price_c}c below underdog floor {config.UNDERDOG_ENTRY_MIN}c")
                 continue
             fee_cents = fees.maker_fee_dollars(1.0, maker_price_c / 100.0, series=series) * 100.0
             asset = series[2:] if series.startswith("KX") else series
@@ -1333,17 +1338,10 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                 strike = float(market.strike) if market.strike else None
             except (TypeError, ValueError):
                 strike = None
-            # If spot or strike is missing, use the other as a proxy.
-            # For binary "up or down" markets, the strike is the opening price;
-            # if we don't have it, use spot as a proxy (at-the-money assumption).
+            # Fail closed: spot missing/invalid means no reliable fair value reference
             if (spot_price is None or not math.isfinite(spot_price) or spot_price <= 0):
-                if strike is not None and math.isfinite(strike) and strike > 0:
-                    spot_price = strike
-                elif maker_price_c is not None and maker_price_c > 0:
-                    spot_price = maker_price_c / 100.0
-                else:
-                    _pass("MAKER missing or invalid spot/strike")
-                    continue
+                _pass("MAKER missing or invalid spot/strike")
+                continue
             if (strike is None or not math.isfinite(strike) or strike <= 0):
                 if spot_price is not None and math.isfinite(spot_price) and spot_price > 0:
                     strike = spot_price
@@ -1444,6 +1442,7 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                     f"(prob={trade_prob*100:.0f}% price={maker_price_c}c fee={fee_cents:.2f}c)",
                     market,
                     win_prob=trade_prob,
+                    edge=edge,
                 ))
                 continue
         

@@ -600,6 +600,13 @@ class BotState:
         Returns the venue order dict (possibly the adopted duplicate) or None.
         Auth failures are re-raised so the main loop stops on a dead key.
         """
+        # Defense-in-depth: reject any order below the underdog entry floor.
+        # This catches repricing drift (maker price below UNDERDOG_ENTRY_MIN)
+        # that bypasses the signal-level gate.
+        if sig.entry_price < getattr(config, "UNDERDOG_ENTRY_MIN", 30):
+            log.info("UNDERDOG_ENTRY_MIN guard: order price %dc < %dc for %s %s — rejecting",
+                     sig.entry_price, config.UNDERDOG_ENTRY_MIN, sig.market.ticker, sig.side)
+            return None
         for attempt in (0, 1):
             try:
                 response = client.place_order(
