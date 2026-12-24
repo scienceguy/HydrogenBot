@@ -2588,22 +2588,6 @@ _MARKET_DISCOVERY_CACHE: dict[tuple[str, ...], tuple[float, object]] = {}
 _MARKET_DISCOVERY_TTL_S = 120.0
 
 
-def _cached_markets_valid(result) -> bool:
-    """Return True if at least some cached markets are still open.
-
-    Closed markets are already filtered out by the finder's band/minutes-left
-    checks, so the cache is valid as long as not all markets have closed.
-    """
-    if not result:
-        return False
-    now = datetime.now(timezone.utc)
-    for m in result:
-        ct = getattr(m, "close_time", None)
-        if ct is not None and ct > now:
-            return True
-    return False
-
-
 def _find_active_markets_with_fallback(client, series):
     """find_active_markets(client, target_series=series) when the callable's
     signature accepts target_series (or **kwargs); else the 1-arg call.
@@ -2616,10 +2600,12 @@ def _find_active_markets_with_fallback(client, series):
     """
     now = time.time()
     series_key = tuple(series) if isinstance(series, (list, tuple)) else (series,)
-    # Check cache first — return cached result if fresh and all markets still open
+    # Check cache first — return cached result if within TTL. Closed markets
+    # are already filtered out by the finder's band/minutes-left checks, so
+    # there's no need to invalidate on close_time.
     if series_key in _MARKET_DISCOVERY_CACHE:
         cached_ts, cached_result = _MARKET_DISCOVERY_CACHE[series_key]
-        if now - cached_ts < _MARKET_DISCOVERY_TTL_S and _cached_markets_valid(cached_result):
+        if now - cached_ts < _MARKET_DISCOVERY_TTL_S:
             return cached_result
     try:
         result = find_active_markets(client, target_series=series)
