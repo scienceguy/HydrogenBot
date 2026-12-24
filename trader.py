@@ -2584,18 +2584,27 @@ def _find_active_markets_with_fallback(client, series):
     """find_active_markets(client, target_series=series) when the callable's
     signature accepts target_series (or **kwargs); else the 1-arg call.
 
-    Signature-based (B19): the old code caught TypeError and string-matched
-    the message, which is brittle across Python versions and mocks.
+    B7 fix: fetch ALL markets in ONE get_markets() call (without series_ticker)
+    instead of once per series. With 38 series, the old per-series calls made
+    38 HTTP requests per cycle; with retries this hit 46-50, breaching the
+    KALSHI_REQUEST_BUDGET_PER_CYCLE=40 limit. Now it's 1 request for markets
+    + 1 for orderbooks + 1 for positions = 3 requests per cycle.
     """
+    try:
+        all_markets = client.get_markets()  # One call, all markets
+    except Exception as e:
+        log.warning("get_markets() failed: %s — falling back to per-series calls", e)
+        return find_active_markets(client, target_series=series)
     try:
         params = inspect.signature(find_active_markets).parameters
     except (TypeError, ValueError):
         # Uninspectable callable (C builtin / partial): use the plain call.
-        return find_active_markets(client)
+        return find_active_markets(client, all_markets=all_markets)
     if ("target_series" in params
             or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())):
-        return find_active_markets(client, target_series=series)
-    return find_active_markets(client)
+        return find_active_markets(client, target_series=series,
+                                   all_markets=all_markets)
+    return find_active_markets(client, all_markets=all_markets)
 
 _state_reporter: report_state.StateReporter | None = None
 
@@ -5421,6 +5430,21 @@ def _run_loop(args) -> None:
             sweep_caches(max_age_seconds=3600.0)
         except Exception as e:
             log.debug("Gate cache sweep failed: %s", e)
+        # P1: publish Kalshi spot snapshot every cycle so the cross-venue
+        # interlock never sees a stale snapshot even when no tradeable
+        # brackets exist. _publish_kalshi_snapshot is otherwise only called
+        # from _pre_trade_check, which only runs when there are candidates.
+        try:
+            cash = getattr(state, "_cached_cash", None)
+            if cash is None:
+                cash = _sizing_cash(client)
+            if cash is not None:
+                exposure = sum(state.position_risk.values()) if state.position_risk else 0.0
+                ticker = config.TARGET_SERIES[0] if config.TARGET_SERIES else ""
+                if ticker:
+                    _publish_kalshi_snapshot(cash, exposure, ticker)
+        except Exception as e:
+            log.debug("Cycle snapshot publish failed: %s", e)
         # K9: do not invalidate the market cache every cycle — get_markets already
         # caches for 30s, and fills/settlements invalidate their own series, so
         # a per-cycle clear just forced a fresh 9-series fetch each loop.
