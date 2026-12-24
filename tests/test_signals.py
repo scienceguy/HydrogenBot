@@ -445,12 +445,26 @@ def test_underdog_entry_min_blocks_below_30c(monkeypatch):
     monkeypatch.setattr(config, "ENTRY_BAND_MIN", 75)
     monkeypatch.setattr(config, "ENTRY_BAND_MAX", 99)
 
+    # Both YES ask (72c) and NO ask (29c) are outside favourite band [75,99].
+    # NO ask 29c < UNDERDOG_ENTRY_MIN=30 -> rejected as underdog below floor.
+    # YES ask 72c < entry_min=75 -> rejected as below favourite band.
+    # Result: NO candidates -> PASS signal (not a trade, not an underdog admit).
+    import datetime as dt
+    mkt = MarketInfo(
+        ticker="KXBTC15M-TEST-UNDERDOG-29C", series="KXBTC15M",
+        close_time=dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=8.0),
+        strike=100.0, strike_type="greater",
+        yes_bid=71, yes_ask=72,
+        no_bid=28, no_ask=29,
+        yes_liquidity=1000, no_liquidity=1000,
+        minutes_left=8.0,
+    )
     se = SignalEngine(default_cash=100.0)
-    mkt = _one_cent_book(29, "no", 100.0)  # NO ask at 29c -> underdog below floor
     res = signals._evaluate_taker_favourite(
         mkt, 3.0, 10, bid_hist=se.bid_hist)
-    # No candidate should survive: 29c < UNDERDOG_ENTRY_MIN=30
-    assert len(res) == 0, f"29c underdog should be blocked, got {len(res)} signals: {res}"
+    # No TRADE signal should survive: both candidates below their bands
+    trades = [r for r in res if getattr(r, "direction", None) != "PASS"]
+    assert len(trades) == 0, f"29c underdog should be blocked, got trades: {trades}"
 
 
 def test_underdog_entry_min_admits_30c_and_above(monkeypatch):
