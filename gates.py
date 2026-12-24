@@ -245,9 +245,12 @@ def spot_for(asset: str) -> float | None:
     unavailable or degraded.
     """
     # T15-12: SHM spot bus is the primary spot source (sub-ms reads).
-    if SHM_SPOT_AVAILABLE:
+    # Only query SHM for assets with a valid CF Benchmarks index mapping.
+    # Unmapped assets (e.g. INX, NDQ, DJIA, 10YRRATE) have no SHM feed —
+    # fail closed to None rather than returning a bogus tiny SHM float.
+    if SHM_SPOT_AVAILABLE and asset.upper() in _ASSET_TO_INDEX_ID:
         try:
-            index_id = _ASSET_TO_INDEX_ID.get(asset.upper(), asset.upper())
+            index_id = _ASSET_TO_INDEX_ID[asset.upper()]
             price, age = get_shm_spot_with_age(index_id, max_age_s=1.0)
             if price is not None:
                 return price
