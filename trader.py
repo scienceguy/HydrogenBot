@@ -2589,15 +2589,19 @@ _MARKET_DISCOVERY_TTL_S = 120.0
 
 
 def _cached_markets_valid(result) -> bool:
-    """Return True if all cached markets are still open (not past close_time)."""
+    """Return True if at least some cached markets are still open.
+
+    Closed markets are already filtered out by the finder's band/minutes-left
+    checks, so the cache is valid as long as not all markets have closed.
+    """
     if not result:
         return False
     now = datetime.now(timezone.utc)
     for m in result:
         ct = getattr(m, "close_time", None)
-        if ct is not None and ct <= now:
-            return False
-    return True
+        if ct is not None and ct > now:
+            return True
+    return False
 
 
 def _find_active_markets_with_fallback(client, series):
