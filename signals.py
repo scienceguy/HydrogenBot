@@ -1281,6 +1281,7 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                         f"EV {getattr(config,'MIN_EV_EDGE_PCT',0.05)*100:.1f}%)",
                         market,
                         win_prob=trade_prob,
+                        edge=_edge_c,
                     ))
                     continue
 
@@ -1446,15 +1447,19 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                 ))
                 continue
         
-        # Cross-venue KL divergence (both modes)
-        kl_result = _compute_kl_divergence(market)
-
+        # Attach edge (computed above) so insert_signal() records it for calibration
+        # reviewed: passing edge here propagates edge_cents computed on both taker
+        # (line ~1308) and maker (line ~1428) paths into the signals table
         sig = _evaluate_common(
             market, max_dollars, max_contracts, bullish,
             entry_min, entry_max, minutes_in,
             "TAKER_FAVOURITE", strength,
             win_prob=trade_prob,
         )
+        if sig is not None:
+            sig.edge = edge
+        # Cross-venue KL divergence (both modes)
+        kl_result = _compute_kl_divergence(market)
         # Attach KL divergence metrics to the signal for downstream use
         # reviewed: only attach when both signal and KL result exist
         if sig and kl_result:

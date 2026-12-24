@@ -607,3 +607,46 @@ def test_near_strike_pin_risk_admits_far_from_strike(monkeypatch):
                             for r in res if not isinstance(r, TradeSignal))
     assert no_pin_risk_block, f"far-from-strike (rel_dist=0.01) should not be pin-risk blocked: {res}"
 
+
+def test_taker_signal_carries_edge(monkeypatch):
+    """An evaluated taker signal that passes all gates carries a numeric edge.
+
+    Regression test for signals.py:1277-1295 where _edge_c was computed via
+    v11_calibration.net_edge_cents() but not passed to TradeSignal, leaving
+    edge=None on the signals table and making calibration/calibration-gating
+    impossible for those rows.
+    """
+    import datetime as dt
+
+    monkeypatch.setattr(config, "NO_ONLY", False)
+    monkeypatch.setattr(config, "ALLOW_YES_BUYS", True)
+    monkeypatch.setattr(config, "ALLOW_NO_BUYS", False)
+    monkeypatch.setattr(config, "MODEL_MIN_EDGE_CENTS", 0.0)
+    monkeypatch.setattr(config, "MODEL_PROB_MIN", 0.0)
+    monkeypatch.setattr(config, "ENTRY_WINDOW_START_MIN", 8.0)
+    monkeypatch.setattr(config, "ENTRY_WINDOW_END_MIN", 14.5)
+    monkeypatch.setattr(config, "AGGRESSIVE_FILL", True)
+    monkeypatch.setattr(gates, "spot_for", lambda asset: 200.0 if asset == "BTC" else None)
+
+    se = SignalEngine(default_cash=100.0)
+
+    mkt = MarketInfo(
+        ticker="KXBTC15M-TEST-EDGE", series="KXBTC15M",
+        close_time=dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=10.0),
+        strike=100.0, strike_type="greater",
+        yes_bid=80, yes_ask=85,
+        no_bid=15, no_ask=20,
+        yes_liquidity=1000, no_liquidity=1000,
+        minutes_left=5.0,
+    )
+
+    res = signals._evaluate_taker_favourite(mkt, 3.0, 10, bid_hist=se.bid_hist)
+
+    trade_signals = [r for r in res
+                     if getattr(r, "direction", None) not in ("PASS", None)
+                     and getattr(r, "edge", None) is not None]
+    assert len(trade_signals) > 0, f"No trade signal with non-None edge: {res}"
+    for sig in trade_signals:
+        assert sig.edge is not None
+        assert isinstance(sig.edge, (int, float))
+
