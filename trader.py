@@ -3606,9 +3606,14 @@ def cycle(client: KalshiClient) -> None:
         # looks "settled" the moment it is opened. Only clear it once the market
         # has a real settlement value, otherwise the paper trade is dropped
         # before it can book P&L.
+        # Fetch the market once and reuse it — calling get_market twice per
+        # position (once to check for settlement data, once to read it) was
+        # doubling settlement requests and breaching the KALSHI_REQUEST_BUDGET_PER_CYCLE.
+        market = None
         if config.DRY_RUN or state.positions.get(t, {}).get("paper"):
             try:
-                if _settle_yes_cents(client.get_market(t)) is None:
+                market = client.get_market(t, timeout=(1.5, 2.5))
+                if _settle_yes_cents(market) is None:
                     continue
             except Exception:
                 continue
@@ -3636,12 +3641,12 @@ def cycle(client: KalshiClient) -> None:
             log.info("Position %s detected as settled — waiting for settlement data", t)
 
         # Fetch actual settlement price from Kalshi market data.
-        # Use a short tuple timeout (connect=1.5s, read=2.5s) to avoid blocking the 15s trading cycle.
+        # market is already fetched above; reuse it to avoid a second request.
         exit_price = None
         event_ticker = t
-        market = None
         try:
-            market = client.get_market(t, timeout=(1.5, 2.5))
+            if market is None:
+                market = client.get_market(t, timeout=(1.5, 2.5))
             event_ticker = market.get("event_ticker", t)
             settled_yes = _settle_yes_cents(market)
             if settled_yes is not None:

@@ -59,7 +59,7 @@ def _settle_yes_cents(market: dict) -> int | None:
 
     NEW schema: ``settlement_value_dollars`` ("1.0000"/"0.0000") or ``result``
     ("yes"/"no"). The legacy ``expiration_value`` is the raw underlying price
-    (e.g. a BTC price like "78029.99"), NOT a payout — reading it as 0/100 made
+    (e.g. a BTC price like "78029.99"), NOT a payout - reading it as 0/100 made
     every settlement look invalid and silently dropped realized PnL. A raw
     ``expiration_value`` that already equals 0 or 100 is accepted as a fallback.
     """
@@ -282,7 +282,8 @@ def _fetch_series_markets(client: KalshiClient, series: str, now: datetime,
                           MIN_P: int, MAX_P: int, HMAX: int,
                           FETCH_MIN_P: int, FETCH_MAX_P: int,
                           seen: set, seen_lock: threading.Lock,
-                          counters: FinderCounters | None = None) -> tuple:
+                          counters: FinderCounters | None = None,
+                          all_markets=None) -> tuple:
     """Fetch and filter markets for a single series.
 
     `counters` records per-filter rejection counts so the finder's funnel
@@ -290,7 +291,7 @@ def _fetch_series_markets(client: KalshiClient, series: str, now: datetime,
 
     If `all_markets` is provided (pre-fetched via a single get_markets()
     call without series_ticker), filter locally instead of calling
-    get_markets(series_ticker=series) — this reduces per-cycle HTTP
+    get_markets(series_ticker=series) - this reduces per-cycle HTTP
     requests from N series to 1.
     """
     if all_markets is not None:
@@ -307,7 +308,7 @@ def _fetch_series_markets(client: KalshiClient, series: str, now: datetime,
             except Exception as e:
                 if attempt < 2:
                     wait = 0.5 * (2 ** attempt)
-                    log.warning("Fetch failed %s (attempt %d/3): %s — retrying in %.1fs",
+                    log.warning("Fetch failed %s (attempt %d/3): %s - retrying in %.1fs",
                                 series, attempt + 1, e, wait)
                     time.sleep(wait)
                 else:
@@ -397,7 +398,8 @@ class _MarketResult(list):
 
 def _maker_entry_price(bid, ask):
     """Maker entry price = bid+1 (resting below ask), clamped to ask-1.
-    Returns None for locked/crossed/non-finite books — no honest maker quote."""
+    Returns None for locked/crossed/non-finite books - no honest maker quote.
+    """
     try:
         bid, ask = float(bid), float(ask)
     except (TypeError, ValueError):
@@ -465,7 +467,7 @@ def find_active_markets(client: KalshiClient, extra_band=None, target_series=Non
         for _, _, ml, _ in all_mains
     )
     if not any_in_window:
-        log.info("No markets in entry window (%.1f-%.1fmin elapsed) — skipping orderbook fetches",
+        log.info("No markets in entry window (%.1f-%.1fmin elapsed) - skipping orderbook fetches",
                  config.ENTRY_WINDOW_START_MIN, config.ENTRY_WINDOW_END_MIN)
         counters.tradeable = 0
         criteria_type = "Taker criteria" if config.AGGRESSIVE_FILL else "Maker-only criteria"
