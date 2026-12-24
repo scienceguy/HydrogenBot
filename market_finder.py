@@ -282,26 +282,18 @@ def _fetch_series_markets(client: KalshiClient, series: str, now: datetime,
                           MIN_P: int, MAX_P: int, HMAX: int,
                           FETCH_MIN_P: int, FETCH_MAX_P: int,
                           seen: set, seen_lock: threading.Lock,
-                          counters: FinderCounters | None = None,
-                          all_markets=None) -> tuple:
+                          counters: FinderCounters | None = None) -> tuple:
     """Fetch and filter markets for a single series.
 
     `counters` records per-filter rejection counts so the finder's funnel
     blocker is measurable per cycle (B5).
 
-    If `all_markets` is provided (pre-fetched via a single get_markets()
-    call without series_ticker), filter locally instead of calling
-    get_markets(series_ticker=series) - this reduces per-cycle HTTP
-    requests from N series to 1.
+    Calls client.get_markets(series_ticker=series) — the KalshiClient caches
+    each series for 30s, so with a 15s cycle only ~half the series hit the
+    API per cycle, well under the KALSHI_REQUEST_BUDGET_PER_CYCLE=40 limit.
     """
-    if all_markets is not None:
-        markets = [m for m in all_markets
-                   if m.get("series_ticker", "").upper() == series.upper()]
-        if counters is not None:
-            counters.fetched += len(markets)
-    else:
-        markets = None
-        for attempt in range(3):
+    markets = None
+    for attempt in range(3):
             try:
                 markets = client.get_markets(series_ticker=series, status="open", limit=50)
                 break
@@ -410,8 +402,7 @@ def _maker_entry_price(bid, ask):
     return min(target, int(ask) - 1)
 
 
-def find_active_markets(client: KalshiClient, extra_band=None, target_series=None,
-                        all_markets=None):
+def find_active_markets(client: KalshiClient, extra_band=None, target_series=None):
     now = datetime.now(timezone.utc)
     result = []
     total_available = 0
@@ -440,8 +431,7 @@ def find_active_markets(client: KalshiClient, extra_band=None, target_series=Non
                                                   MIN_P, MAX_P, HMAX,
                                                   FETCH_MIN_P, FETCH_MAX_P,
                                                   seen, seen_lock,
-                                                  counters,
-                                                  all_markets=all_markets)
+                                                  counters)
         return mains, hedges, n
 
     # Fetch markets for all series concurrently using persistent pool, then
