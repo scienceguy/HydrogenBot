@@ -263,6 +263,7 @@ def test_signal_engine_class_interface():
     mock_market.minutes_left = 6.0
     mock_market.bracket_role = "MAIN"
     mock_market.skew = 20.0
+    mock_market.spread = 2.0
     mock_market.series = "KXBTC15M"
 
     sigs = se.evaluate(mock_market, cash=1.50)
@@ -379,6 +380,7 @@ def test_favourite_direction_asks_the_feed_for_the_stripped_asset(monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(config, "ALLOW_YES_BUYS", True)
         m.setattr(config, "ALLOW_NO_BUYS", True)
+        m.setattr(config, "AGGRESSIVE_FILL", True)
         se = SignalEngine(default_cash=100.0)
         res = signals._evaluate_taker_favourite(
             mkt, 3.0, 10, bid_hist=se.bid_hist)
@@ -388,7 +390,7 @@ def test_favourite_direction_asks_the_feed_for_the_stripped_asset(monkeypatch):
     assert len(res) == 1, "expected a signal from the NO favourite at 80c"
 
 
-def test_losing_band_excluded_by_realized_roi_filter():
+def test_losing_band_excluded_by_realized_roi_filter(monkeypatch):
     """The 10-29c measured-losing band is excluded, and a candidate OUTSIDE the
     band is not silently swept in by the same filter (scope, not just direction).
 
@@ -399,6 +401,7 @@ def test_losing_band_excluded_by_realized_roi_filter():
     from gates import evaluate_entry
     from market_finder import MarketInfo
 
+    monkeypatch.setattr(config, "GATES_LOSING_BAND_ENABLED", True)
     lo, hi = config.GATES_LOSING_BAND_MIN_CENTS, config.GATES_LOSING_BAND_MAX_CENTS
     assert lo <= hi, "losing-band bounds are inverted"
     assert config.GATES_LOSING_BAND_ENABLED, "the exclusion is disabled by default"

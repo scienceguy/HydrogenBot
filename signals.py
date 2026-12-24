@@ -1290,6 +1290,7 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
             # Underdog entries (15-45c) where EV positive are allowed below MODEL_PROB_MIN
             is_underdog = entry_c < getattr(config, "UNDERDOG_ENTRY_MAX", entry_min - 1) + 1
             if not is_underdog and trade_prob < config.MODEL_PROB_MIN:
+                edge = edge_cents(trade_prob, entry_c, fee_cents)
                 n_cands = _size(entry_c, max_dollars, max_contracts, win_prob=trade_prob, 
                                 total_balance=max_dollars / config.BALANCE_PCT_PER_TRADE if config.BALANCE_PCT_PER_TRADE > 0 else 0,
                                 aggressive_fill=True)
@@ -1299,6 +1300,7 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                     f"{config.MODEL_PROB_MIN*100:.0f}% (ask={entry_c}c)",
                     market,
                     win_prob=trade_prob,
+                    edge=edge,
                 ))
                 continue
             edge = edge_cents(trade_prob, entry_c, fee_cents)
