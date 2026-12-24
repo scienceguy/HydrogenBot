@@ -847,6 +847,13 @@ MODEL_PROB_MIN = _env_float("MODEL_PROB_MIN", 0.0)
 # spot price data (spot==strike proxy gives 50% prob), MODEL_PROB_MIN=0.75
 # rejects all trades. The edge gate (MODEL_MIN_EDGE_CENTS) still filters out
 # unprofitable trades based on actual price vs probability.
+# Under-dog entry floor: prices below this are excluded as underdog candidates.
+# Raised from 15c to 30c per Tier-1 proposal (evt_20261224T095819_ca69eef39b7f):
+# the 15-29c band produced n=58, 15.5% WR, -$222.21, PF 0.47 (136% of net loss).
+UNDERDOG_ENTRY_MIN = _env_int("UNDERDOG_ENTRY_MIN", 30)
+# Upper bound for underdog entries: regime_min_allowed - 1 (default 74c for a
+# 75c regime floor). Signals above this are favourites, not underdogs.
+UNDERDOG_ENTRY_MAX = _env_int("UNDERDOG_ENTRY_MAX", 74)
 ENTRY_ASK_MAX_CENTS = _env_int("ENTRY_ASK_MAX_CENTS", 99)
 
 # ═════════════════════════════════════════════════════════════════════

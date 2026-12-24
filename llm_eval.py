@@ -929,6 +929,7 @@ def _evaluate_trade_uncached(signal_info: dict) -> Optional[Dict[str, Any]]:
                 _record_layer_failure(layer_name)
                 if layer_idx == 1:
                     _record_model_rotation_failover(layer_name)
+                last_error = f"{layer_name}: returned None (no result)"
                 log.info("LLM layer %s FAILED after %.2fs (budget %.1fs) - "
                          "consensus proceeds on the survivors",
                          layer_name, time.time() - started, layer_budget)

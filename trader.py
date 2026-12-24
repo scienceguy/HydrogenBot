@@ -4399,7 +4399,9 @@ def cycle(client: KalshiClient) -> None:
                         })
                     except Exception as e:
                         log.warning("insert_signal failed for %s: %s", sig.market.ticker, e)
-            # Record fail-open signal for audit trail (eval failed but trade proceeds)
+            # Record fail-open signal for audit trail (eval failed but trade proceeds).
+            # Pass actual quantitative model_prob/edge from the signal so the
+            # next >=50-trade OOS cohort has real Brier/calibration data.
             if eval_result is None and not should_block:
                 try:
                     get_local_db().insert_signal({
@@ -4415,8 +4417,8 @@ def cycle(client: KalshiClient) -> None:
                         "strike": strike,
                         "minutes_left": sig.market.minutes_left,
                         "volatility": config.MODEL_VOLATILITY,
-                        "model_prob": None,
-                        "edge": None,
+                        "model_prob": getattr(sig, "win_prob", None),
+                        "edge": getattr(sig, "edge", None),
                     })
                 except Exception as e:
                     log.warning("insert_signal failed for %s: %s", sig.market.ticker, e)

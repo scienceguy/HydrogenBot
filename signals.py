@@ -1117,6 +1117,19 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                     trade_prob = max(0.20, min(0.80, trade_prob))
                 elif rel_dist < 0.05:  # Within 5% of strike
                     trade_prob = max(0.10, min(0.90, trade_prob))
+            # Tier-1 proposal (evt_20261224T095819_ca69eef39b7f): near-strike /
+            # time-left filter. Block entries within 0.10% of strike when
+            # min_left > 4.0 — pin-risk scenario where noise dominates signal.
+            # 4 of top 5 losers were within 0.003%-0.051% of strike with
+            # 4.9-6.5 min left; 6+ min bucket was -$167.21 vs 2-4 min +$91.37.
+            if spot_price is not None and strike is not None and spot_price > 0 and strike > 0:
+                rel_dist = abs(spot_price - strike) / strike
+                if rel_dist < 0.001 and market.minutes_left > 4.0:
+                    _pass(
+                        f"Near-strike pin-risk: rel_dist={rel_dist:.5f} < 0.001, "
+                        f"min_left={market.minutes_left:.1f} > 4.0"
+                    )
+                    continue
             ev_cents = trade_prob * 100 - entry_c - fee_cents
             try:
                 log.info(

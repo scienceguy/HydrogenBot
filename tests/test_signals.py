@@ -430,3 +430,163 @@ def test_losing_band_excluded_by_realized_roi_filter():
     assert not _blocked(lo - 1), "one cent below the band was excluded too - the filter is too wide"
     assert not _blocked(hi + 1), "one cent above the band was excluded too - the filter is too wide"
 
+
+def test_underdog_entry_min_blocks_below_30c(monkeypatch):
+    """UNDERDOG_ENTRY_MIN=30 blocks underdog candidates below 30c.
+
+    Per Tier-1 proposal: the 15-29c band produced n=58, 15.5% WR, -$222.21,
+    PF 0.47 (136% of net loss). Raising the floor to 30c removes it.
+    """
+    monkeypatch.setattr(config, "NO_ONLY", False)
+    monkeypatch.setattr(config, "ALLOW_YES_BUYS", True)
+    monkeypatch.setattr(config, "ALLOW_NO_BUYS", True)
+    monkeypatch.setattr(config, "UNDERDOG_ENTRY_MIN", 30)
+    monkeypatch.setattr(config, "UNDERDOG_ENTRY_MAX", 74)
+    monkeypatch.setattr(config, "ENTRY_BAND_MIN", 75)
+    monkeypatch.setattr(config, "ENTRY_BAND_MAX", 99)
+
+    se = SignalEngine(default_cash=100.0)
+    mkt = _one_cent_book(29, "no", 100.0)  # NO ask at 29c -> underdog below floor
+    res = signals._evaluate_taker_favourite(
+        mkt, 3.0, 10, bid_hist=se.bid_hist)
+    # No candidate should survive: 29c < UNDERDOG_ENTRY_MIN=30
+    assert len(res) == 0, f"29c underdog should be blocked, got {len(res)} signals: {res}"
+
+
+def test_underdog_entry_min_admits_30c_and_above(monkeypatch):
+    """UNDERDOG_ENTRY_MIN=30 admits underdog candidates at 30c and above."""
+    monkeypatch.setattr(config, "NO_ONLY", False)
+    monkeypatch.setattr(config, "ALLOW_YES_BUYS", True)
+    monkeypatch.setattr(config, "ALLOW_NO_BUYS", True)
+    monkeypatch.setattr(config, "UNDERDOG_ENTRY_MIN", 30)
+    monkeypatch.setattr(config, "UNDERDOG_ENTRY_MAX", 74)
+    monkeypatch.setattr(config, "ENTRY_BAND_MIN", 75)
+    monkeypatch.setattr(config, "ENTRY_BAND_MAX", 99)
+
+    se = SignalEngine(default_cash=100.0)
+    # 30c == UNDERDOG_ENTRY_MIN, should be admitted (not blocked by underdog floor)
+    mkt = _one_cent_book(30, "no", 100.0)
+    res = signals._evaluate_taker_favourite(
+        mkt, 3.0, 10, bid_hist=se.bid_hist)
+    # May still be rejected by other gates (cushion, EV), but NOT by underdog floor
+    no_underdog_block = all("underdog" not in str(r).lower()
+                            for r in res if not isinstance(r, TradeSignal))
+    assert no_underdog_block, f"30c underdog blocked by underdog floor: {res}"
+
+
+def test_near_strike_pin_risk_blocks_close_to_strike_with_time_left(monkeypatch):
+    """Near-strike pin-risk gate: block entries within 0.10% of strike when
+    min_left > 4.0. (4 of top 5 losers were within 0.003%-0.051% of strike
+    with 4.9-6.5 min left.)
+    """
+    monkeypatch.setattr(config, "NO_ONLY", False)
+    monkeypatch.setattr(config, "ALLOW_YES_BUYS", True)
+    monkeypatch.setattr(config, "ALLOW_NO_BUYS", True)
+    monkeypatch.setattr(config, "ENTRY_BAND_MIN", 75)
+    monkeypatch.setattr(config, "ENTRY_BAND_MAX", 99)
+    monkeypatch.setattr(config, "MODEL_PROB_MIN", 0.0)
+    monkeypatch.setattr(config, "MODEL_MIN_EDGE_CENTS", -5.0)  # admit everything by EV
+    monkeypatch.setattr(config, "GATES_MOMENTUM_ENABLED", False)
+    monkeypatch.setattr(config, "GATES_ATR_ENABLED", False)
+    monkeypatch.setattr(config, "GATES_EV_ENABLED", False)
+    monkeypatch.setattr(config, "GATES_TIME_DECAY_ENABLED", False)
+    # Mock spot_for to return spot == strike (rel_dist = 0.0 < 0.001)
+    monkeypatch.setattr(gates, "spot_for", lambda _: 100.0)
+
+    # YES ask at 80c (in [75,99] band), spot=100.0, strike=100.0 -> rel_dist=0.0
+    # min_left=6.0 > 4.0 => should be blocked by near-strike pin-risk
+    import datetime as dt
+    mkt = MarketInfo(
+        ticker="KXBTC15M-TEST-NEARSTRIKE", series="KXBTC15M",
+        close_time=dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=6.0),
+        strike=100.0, strike_type="greater",
+        yes_bid=79, yes_ask=80,
+        no_bid=20, no_ask=21,
+        yes_liquidity=1000, no_liquidity=1000,
+        minutes_left=6.0,
+    )
+    se = SignalEngine(default_cash=100.0)
+    res = signals._evaluate_taker_favourite(
+        mkt, 3.0, 10, bid_hist=se.bid_hist)
+    # Should be blocked by near-strike gate (returns PASS with pin-risk reason)
+    assert len(res) == 1, f"Expected 1 PASS signal, got {len(res)}"
+    assert "pin-risk" in str(res[0]).lower(), f"Expected pin-risk block, got: {res[0]}"
+
+
+def test_near_strike_pin_risk_admits_close_to_strike_with_little_time(monkeypatch):
+    """Near-strike pin-risk gate: entries within 0.10% of strike with min_left
+    <= 4.0 are NOT blocked (2-4 min bucket was +$91.37).
+    """
+    monkeypatch.setattr(config, "NO_ONLY", False)
+    monkeypatch.setattr(config, "ALLOW_YES_BUYS", True)
+    monkeypatch.setattr(config, "ALLOW_NO_BUYS", True)
+    monkeypatch.setattr(config, "ENTRY_BAND_MIN", 75)
+    monkeypatch.setattr(config, "ENTRY_BAND_MAX", 99)
+    monkeypatch.setattr(config, "MODEL_PROB_MIN", 0.0)
+    monkeypatch.setattr(config, "MODEL_MIN_EDGE_CENTS", -5.0)
+    monkeypatch.setattr(config, "GATES_MOMENTUM_ENABLED", False)
+    monkeypatch.setattr(config, "GATES_ATR_ENABLED", False)
+    monkeypatch.setattr(config, "GATES_EV_ENABLED", False)
+    monkeypatch.setattr(config, "GATES_TIME_DECAY_ENABLED", False)
+    monkeypatch.setattr(gates, "spot_for", lambda _: 100.0)
+
+    # Spot = 100.0, strike = 100.0 -> rel_dist = 0.0 < 0.001, but min_left = 3.0 <= 4.0
+    # => should NOT be blocked by near-strike gate
+    import datetime as dt
+    mkt = MarketInfo(
+        ticker="KXBTC15M-TEST-NEARSTRIKE-SHORT", series="KXBTC15M",
+        close_time=dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=3.0),
+        strike=100.0, strike_type="greater",
+        yes_bid=99, yes_ask=100,
+        no_bid=0, no_ask=1,
+        yes_liquidity=1000, no_liquidity=1000,
+        minutes_left=3.0,
+    )
+    se = SignalEngine(default_cash=100.0)
+    res = signals._evaluate_taker_favourite(
+        mkt, 3.0, 10, bid_hist=se.bid_hist)
+    # Should NOT be blocked by near-strike gate (min_left <= 4.0)
+    # May be blocked by other gates, but not by near-strike pin-risk
+    no_pin_risk_block = all("pin-risk" not in str(r).lower()
+                            for r in res if not isinstance(r, TradeSignal))
+    assert no_pin_risk_block, f"min_left=3.0 near-strike should not be pin-risk blocked: {res}"
+
+
+def test_near_strike_pin_risk_admits_far_from_strike(monkeypatch):
+    """Near-strike pin-risk gate: entries far from strike (>0.10%) are NOT
+    blocked even with min_left > 4.0.
+    """
+    monkeypatch.setattr(config, "NO_ONLY", False)
+    monkeypatch.setattr(config, "ALLOW_YES_BUYS", True)
+    monkeypatch.setattr(config, "ALLOW_NO_BUYS", True)
+    monkeypatch.setattr(config, "ENTRY_BAND_MIN", 75)
+    monkeypatch.setattr(config, "ENTRY_BAND_MAX", 99)
+    monkeypatch.setattr(config, "MODEL_PROB_MIN", 0.0)
+    monkeypatch.setattr(config, "MODEL_MIN_EDGE_CENTS", -5.0)
+    monkeypatch.setattr(config, "GATES_MOMENTUM_ENABLED", False)
+    monkeypatch.setattr(config, "GATES_ATR_ENABLED", False)
+    monkeypatch.setattr(config, "GATES_EV_ENABLED", False)
+    monkeypatch.setattr(config, "GATES_TIME_DECAY_ENABLED", False)
+    # Mock spot_for to return spot far from strike (rel_dist = 0.01 > 0.001)
+    monkeypatch.setattr(gates, "spot_for", lambda _: 99.0)
+
+    # Spot = 99.0, strike = 100.0 -> rel_dist = 0.01 > 0.001, min_left = 6.0 > 4.0
+    # => should NOT be blocked by near-strike gate (too far from strike)
+    import datetime as dt
+    mkt = MarketInfo(
+        ticker="KXBTC15M-TEST-FARFROMSTRIKE", series="KXBTC15M",
+        close_time=dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=6.0),
+        strike=100.0, strike_type="greater",
+        yes_bid=99, yes_ask=100,
+        no_bid=0, no_ask=1,
+        yes_liquidity=1000, no_liquidity=1000,
+        minutes_left=6.0,
+    )
+    se = SignalEngine(default_cash=100.0)
+    res = signals._evaluate_taker_favourite(
+        mkt, 3.0, 10, bid_hist=se.bid_hist)
+    # Should NOT be blocked by near-strike gate (rel_dist=0.01 > 0.001)
+    no_pin_risk_block = all("pin-risk" not in str(r).lower()
+                            for r in res if not isinstance(r, TradeSignal))
+    assert no_pin_risk_block, f"far-from-strike (rel_dist=0.01) should not be pin-risk blocked: {res}"
+
