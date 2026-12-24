@@ -2580,19 +2580,53 @@ def _sizing_cash(client) -> float:
         return paper_mode.cash(0.0, None)
     return client.get_shard_balance(CRYPTO_EXCHANGE_INDEX)
 
+# Per-series market discovery cache (TTL-based).
+# Key: tuple of series tickers, Value: (timestamp, _MarketResult).
+# With a 15s cycle tick and 120s TTL, steady-state discovery spends ~0-4
+# get_markets requests per cycle instead of ~38.
+_MARKET_DISCOVERY_CACHE: dict[tuple[str, ...], tuple[float, object]] = {}
+_MARKET_DISCOVERY_TTL_S = 120.0
+
+
+def _cached_markets_valid(result) -> bool:
+    """Return True if all cached markets are still open (not past close_time)."""
+    if not result:
+        return False
+    now = datetime.now(timezone.utc)
+    for m in result:
+        ct = getattr(m, "close_time", None)
+        if ct is not None and ct <= now:
+            return False
+    return True
+
+
 def _find_active_markets_with_fallback(client, series):
     """find_active_markets(client, target_series=series) when the callable's
     signature accepts target_series (or **kwargs); else the 1-arg call.
 
-    Uses per-series get_markets(series_ticker=series) calls. The KalshiClient
-    caches each series' markets for 30s, so with a 15s cycle only ~half the
-    series hit the API per cycle (~2-3 requests for 5 target series), well
-    under the KALSHI_REQUEST_BUDGET_PER_CYCLE=40 limit. The settlement
-    double-fetch fix (commit 2dcf258) removed up to 46 requests/cycle, which
-    was the dominant budget consumer.
+    Uses per-series get_markets(series_ticker=series) calls with a 120s
+    per-series-list discovery cache. With a 15s cycle tick, steady-state
+    discovery spends ~0-4 get_markets requests per cycle instead of ~38.
+    The settlement double-fetch fix (commit 2dcf258) removed up to 46
+    requests/cycle, which was the dominant budget consumer.
     """
+    now = time.time()
+    series_key = tuple(series) if isinstance(series, (list, tuple)) else (series,)
+    # Check cache first — return cached result if fresh and all markets still open
+    if series_key in _MARKET_DISCOVERY_CACHE:
+        cached_ts, cached_result = _MARKET_DISCOVERY_CACHE[series_key]
+        if now - cached_ts < _MARKET_DISCOVERY_TTL_S and _cached_markets_valid(cached_result):
+            return cached_result
     try:
-        return find_active_markets(client, target_series=series)
+        result = find_active_markets(client, target_series=series)
+        _MARKET_DISCOVERY_CACHE[series_key] = (now, result)
+        return result
+    except Exception as e:
+        log.warning("find_active_markets failed: %s", e)
+        # Return stale cache if available
+        if series_key in _MARKET_DISCOVERY_CACHE:
+            return _MARKET_DISCOVERY_CACHE[series_key][1]
+        return _MarketResult([], total_available=0, tradable_count=0, extra=[])
     except Exception as e:
         log.warning("find_active_markets failed: %s", e)
         return _MarketResult([], total_available=0, tradable_count=0, extra=[])
