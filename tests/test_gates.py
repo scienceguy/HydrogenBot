@@ -1604,3 +1604,53 @@ class TestSpotAgeCap:
         with patch.object(config, "GATES_MAX_SPOT_AGE_SECONDS", -1.0):
             with pytest.raises(ValueError, match="GATES_MAX_SPOT_AGE_SECONDS"):
                 config.validate_bands()
+
+    def test_spot_zero_is_fail_closed(self):
+        """Spot of exactly 0.0 must be rejected (Order 181: ETH NO@45c with spot=0.0 lost -$28.98).
+
+        The gate previously only checked `spot is None`, letting spot=0.0
+        through to entry. Now spot <= 0 is blocked with 'gate5: spot non-positive'.
+        """
+        with patch.object(config, "GATES_ENABLED", True), \
+             patch.object(config, "GATES_ATR_ENABLED", False), \
+             patch.object(config, "GATES_EV_ENABLED", False):
+            now = time.time()
+            market = MockMarket()
+            result = gates.evaluate_entry(
+                market,
+                spot_state={"spot": 0.0, "timestamp": now},
+                orderbook={"timestamp": now},
+                side="no", entry_price_cents=45)
+            assert result.allowed is False
+            assert any("non-positive" in reason for reason in result.reasons), result.reasons
+
+    def test_spot_negative_is_fail_closed(self):
+        """Negative spot must also be rejected."""
+        with patch.object(config, "GATES_ENABLED", True), \
+             patch.object(config, "GATES_ATR_ENABLED", False), \
+             patch.object(config, "GATES_EV_ENABLED", False):
+            now = time.time()
+            market = MockMarket()
+            result = gates.evaluate_entry(
+                market,
+                spot_state={"spot": -1.0, "timestamp": now},
+                orderbook={"timestamp": now},
+                side="no", entry_price_cents=45)
+            assert result.allowed is False
+            assert any("non-positive" in reason for reason in result.reasons), result.reasons
+
+    def test_spot_none_is_fail_closed(self):
+        """Spot None (pre-existing behavior) must still be rejected."""
+        with patch.object(config, "GATES_ENABLED", True), \
+             patch.object(config, "GATES_ATR_ENABLED", False), \
+             patch.object(config, "GATES_EV_ENABLED", False), \
+             patch("gates.spot_with_age", return_value=(None, None)):
+            now = time.time()
+            market = MockMarket()
+            result = gates.evaluate_entry(
+                market,
+                spot_state={"spot": None, "timestamp": now},
+                orderbook={"timestamp": now},
+                side="no", entry_price_cents=45)
+            assert result.allowed is False
+            assert any("spot missing" in reason for reason in result.reasons), result.reasons

@@ -4415,6 +4415,8 @@ def cycle(client: KalshiClient) -> None:
                         "strike": strike,
                         "minutes_left": sig.market.minutes_left,
                         "volatility": config.MODEL_VOLATILITY,
+                        "model_prob": None,
+                        "edge": None,
                     })
                 except Exception as e:
                     log.warning("insert_signal failed for %s: %s", sig.market.ticker, e)

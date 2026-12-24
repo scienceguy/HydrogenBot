@@ -881,6 +881,8 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
     metrics.setdefault("spot_age_seconds", None)
     if spot is None:
         block_reasons.append("gate5: spot missing (fail closed)")
+    elif spot <= 0:
+        block_reasons.append("gate5: spot non-positive (fail closed)")
     elif metrics["spot_age_seconds"] is None and asset is not None and spot_state.get("spot") is None:
         # Feed path without an age is never accepted as fresh.
         if not any(r.startswith("gate5: spot") for r in block_reasons):
