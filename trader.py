@@ -4562,6 +4562,11 @@ def cycle(client: KalshiClient) -> None:
             log.error("record_order_intent FAILED for %s: %s", coid, type(e).__name__)
             continue
         if not reserved:
+            # Bump the attempt so the next cycle mints a fresh deterministic
+            # client_order_id instead of colliding with this one (B5).
+            if not hasattr(state, "reentry_attempts"):
+                state.reentry_attempts = {}
+            state.reentry_attempts[_attempt_key] = state.reentry_attempts.get(_attempt_key, 0) + 1
             log.info("Order reservation rejected for %s", coid)
             continue
 
@@ -4571,6 +4576,10 @@ def cycle(client: KalshiClient) -> None:
             # timed-out POST that adoption could not resolve both land here),
             # so leave the intent 'pending'. A crash now still leaves a row for
             # startup reconcile; prune marks it abandoned after 24h.
+            # Bump the attempt so the next cycle mints a fresh coid.
+            if not hasattr(state, "reentry_attempts"):
+                state.reentry_attempts = {}
+            state.reentry_attempts[_attempt_key] = state.reentry_attempts.get(_attempt_key, 0) + 1
             log.info("H9: intent %s unresolved after placement — left pending", coid)
             continue
 
