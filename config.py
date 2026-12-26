@@ -156,6 +156,12 @@ COINBASE_API_KEY_FILE = os.environ.get(
 COINBASE_PRIVATE_KEY_FILE = os.environ.get(
     "COINBASE_PRIVATE_KEY_FILE",
     str(Path.home() / ".secrets" / "bw" / "coinbase_private_key.json"))
+# Twelve Data API key resolves BY REFERENCE (rule 8): default is the
+# Bitwarden mirror secure note, never a literal value.
+TWELVE_DATA_API_KEY_FILE = os.environ.get(
+    "TWELVE_DATA_API_KEY_FILE",
+    str(Path.home() / ".secrets" / "twelve_data_api_key"))
+os.environ.setdefault("TWELVE_DATA_API_KEY_FILE", TWELVE_DATA_API_KEY_FILE)
 # Empty = the client's DEFAULT_BASE_URL (the authenticated gateway host).
 REDSTONE_BASE_URL = os.environ.get("REDSTONE_BASE_URL", "")
 
