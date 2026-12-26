@@ -38,6 +38,25 @@ class MockMarket:
             self.raw = {"ticker": self.ticker, "event_ticker": self.ticker.split("-")[0]}
 
 
+@pytest.fixture(autouse=True)
+def _no_shm_and_fixed_cushion(monkeypatch):
+    """Disable SHM spot reads and pin GATES_MIN_CUSHION_Z for all tests.
+    
+    The local .env sets GATES_MIN_CUSHION_Z=-0.5 which breaks
+    TestThinCushionDenial. Real SHM data leaks into spot_for/spot_with_age,
+    breaking tests that patch gates.spot_for. This fixture makes tests
+    hermetic.
+    """
+    import gates
+    monkeypatch.setattr(gates, "SHM_SPOT_AVAILABLE", False)
+    monkeypatch.setattr(config, "GATES_MIN_CUSHION_Z", 0.10)
+    gates._spot_cache.clear()
+    gates._spot_cache_cb.clear()
+    yield
+    gates._spot_cache.clear()
+    gates._spot_cache_cb.clear()
+
+
 class TestGatesEvaluateEntry:
     """Test gates.evaluate_entry with various market conditions."""
 
@@ -1659,19 +1678,30 @@ class TestSpotAgeCap:
 class TestSpotForUnmappedAsset:
     """spot_for() must fail closed for assets with no SHM index mapping."""
 
-    def test_spot_for_unmapped_asset_returns_none(self):
+    def test_spot_for_unmapped_asset_returns_none(self, monkeypatch):
         """spot_for("INX") must not query SHM for an unmapped asset.
 
         INX is not in _ASSET_TO_INDEX_ID, so spot_for("INX") must return None
         rather than a bogus tiny SHM float like 0.003261.
         """
+        monkeypatch.setattr(gates, "SHM_SPOT_AVAILABLE", True)
         with patch("gates.get_shm_spot_with_age", side_effect=AssertionError(
                 "get_shm_spot_with_age must NOT be called for unmapped assets")):
             result = gates.spot_for("INX")
             assert result is None
 
-    def test_spot_for_mapped_asset_queries_shm(self):
+    def test_spot_for_mapped_asset_queries_shm(self, monkeypatch):
         """spot_for("BTC") must query SHM for a mapped asset."""
+        monkeypatch.setattr(gates, "SHM_SPOT_AVAILABLE", True)
         with patch("gates.get_shm_spot_with_age", return_value=(48655.86, 0.15)):
             result = gates.spot_for("BTC")
             assert result == 48655.86
+
+    def test_spot_with_age_unmapped_asset_queries_nothing(self, monkeypatch):
+        """spot_with_age("INX") must not call get_shm_spot_with_age for unmapped assets."""
+        import gates
+        monkeypatch.setattr(gates, "SHM_SPOT_AVAILABLE", True)
+        with patch("gates.get_shm_spot_with_age", side_effect=AssertionError(
+                "get_shm_spot_with_age must NOT be called for unmapped assets")):
+            result = gates.spot_with_age("INX")
+            assert result == (None, None)
