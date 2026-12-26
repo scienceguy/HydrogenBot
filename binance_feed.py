@@ -641,43 +641,6 @@ def _commodity_price(symbol: str, timeout: int = 10) -> Optional[float]:
     return None
 
 
-def _yahoo_price(symbol: str, timeout: int = 10) -> Optional[float]:
-    """Fetch spot price from Yahoo Finance chart API.
-
-    Dry-run only — Yahoo Finance may be rate-limited (429) or return 401.
-    Tagged 'futures_proxy' because futures prices may differ from spot.
-    """
-    sym_upper = symbol.upper().replace("USDT", "").replace("USD", "")
-    yahoo_symbol = COMMODITY_YAHOO_SYMBOLS.get(sym_upper)
-    if not yahoo_symbol:
-        return None
-    now = time.time()
-    with _commodity_cache_lock:
-        cached = _commodity_cache.get(f"yahoo:{sym_upper}")
-        if cached is not None:
-            price, ts = cached
-            if now - ts < COMMODITY_CACHE_TTL_S:
-                return price
-    try:
-        headers = {"User-Agent": "Mozilla/5.0 (compatible; HydrogenBot/1.0)"}
-        url = YAHOO_CHART_URL.format(symbol=yahoo_symbol)
-        resp = _session.get(url, headers=headers, timeout=_remaining(timeout, time.monotonic() + timeout))
-        resp.raise_for_status()
-        data = resp.json()
-        result = data["chart"]["result"][0]
-        meta = result.get("meta", {})
-        price = meta.get("regularMarketPrice")
-        if price is None:
-            return None
-        with _commodity_cache_lock:
-            _commodity_cache[f"yahoo:{sym_upper}"] = (price, now)
-        log.info("Yahoo Finance price for %s: %.4f (source: futures_proxy)", symbol, price)
-        return price
-    except Exception as e:
-        log.warning("Yahoo Finance price for %s failed: %s", symbol, e)
-        return None
-
-
 # ════════════════════════════════════════════════════════════════════════════
 # MOMENTUM — Coinbase lead/lag exploitation
 # ════════════════════════════════════════════════════════════════════════════
