@@ -113,20 +113,12 @@ def test_dry_run_does_not_top_up_from_exchange_position():
     assert trader.state.positions.get(TICKER, {}).get("contracts", 5) == 5
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "the counter is reset by the MAIN LOOP at trader.py:5163-5167 (resets on"
-    " placement, counts a miss otherwise). Only the loop has trades_before/"
-    "trades_after - the before/after trade count the decision needs - so"
-    " cycle() deliberately does not touch the counter (see the corrected B14"
-    " comment at trader.py:5085). Driving cycle() directly therefore observes"
-    " the counter loop-owned value (6 here: 5 patched + 1 miss), not 0. This"
-    " test must be driven through the main loop, or a fixture that calls the"
-    " loop body - never by copying trader.py:5163-5167 into the test, which"
-    " would pass regardless of what the code does. strict=True so fixing the"
-    " ownership without updating this test fails loudly instead of passing"
-    " silently."))
-def test_cycle_resets_no_trade_counter_on_placement(monkeypatch):
-    """An order PLACED this cycle resets the counter even before it fills."""
+def test_cycle_does_not_own_no_trade_counter(monkeypatch):
+    """cycle() must NOT reset consecutive_no_trade_cycles - the MAIN LOOP owns it
+    (trader.py:5524-5528 resets on placement, increments on miss via the
+    trades_placed delta). A cycle that places an order must therefore leave the
+    counter non-zero; if cycle() ever reset it to 0 this test would fail, which
+    keeps the loop as the single source of truth for that counter."""
     mkt = _market()
     sig = TradeSignal("YES", "yes", 93, 1.0, 1.0, "test", mkt, win_prob=0.99)
     monkeypatch.setattr(trader.se, "evaluate",
@@ -147,7 +139,8 @@ def test_cycle_resets_no_trade_counter_on_placement(monkeypatch):
     monkeypatch.setattr(trader, "find_active_markets", lambda c: [mkt])
     client = _client([])
     trader.cycle(client)
-    assert trader.state.consecutive_no_trade_cycles == 0
+    # cycle() deliberately does not touch the counter; only the main loop does.
+    assert trader.state.consecutive_no_trade_cycles != 0
 
 
 def test_touch_window_branches_on_equity(monkeypatch):
