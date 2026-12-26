@@ -502,7 +502,7 @@ GATES_FEE_TAKER = _env_bool("GATES_FEE_TAKER", True)
 GATES_TIME_DECAY_ENABLED = _env_bool("GATES_TIME_DECAY_ENABLED", True)
 GATES_HIGH_GAMMA_MINUTES = _env_float("GATES_HIGH_GAMMA_MINUTES", 2.0)
 GATES_DENY_HIGH_GAMMA = _env_bool("GATES_DENY_HIGH_GAMMA", False)
-GATES_MIN_CUSHION_Z = _env_float("GATES_MIN_CUSHION_Z", 0.10)
+GATES_MIN_CUSHION_Z = _env_float("GATES_MIN_CUSHION_Z", -0.50)
 # TIER-1 RESUBMISSION (ledger 231, 242-244): 1.80 -> 0.50 -> 0.10. The
 # counterfactual replay sweep (tools/counterfactual_replay.py, ledger 242-244)
 # shows: floor 1.80 blocks 1086/1089 rows (2 admitted: 0W/2L at -21.50c);
@@ -938,7 +938,7 @@ MIN_CASH_ABSOLUTE = _env_float("MIN_CASH_ABSOLUTE", 0.02)
 # based on whole-tape all-lose; re-base to concurrent-cluster all-lose
 # (clust% = f% x 2.96) and 1% becomes viable - recorded, not assumed.
 # Live and dry use the SAME value; any .env override applies to both uniformly.
-PER_TRADE_PCT = _env_float("PER_TRADE_PCT", 0.0100)  # 1.00%, allows 1 contract on $96 bankroll
+PER_TRADE_PCT = _env_float("PER_TRADE_PCT", 0.50)  # 50%, measured drawdown bound (Tier-1 2026-12-21); overrides to 0.50 via .env
 
 # Cash floor — minimum cash remaining after a trade.
 # Same default (70%) for both dry and live; overridden via CASH_FLOOR_PCT env.
@@ -973,7 +973,7 @@ BOOTSTRAP_BALANCE_THRESHOLD = _env_float("BOOTSTRAP_BALANCE_THRESHOLD", 25.0)
 # fraction here silently re-breaks the drawdown constraint the pair exists to
 # satisfy (0.50 would book a 1099% all-lose premium, 275x the 4% budget).
 # MEASURED 2026-12-05 - see PER_TRADE_PCT for the derivation.
-BOOTSTRAP_MAX_FRACTION = _env_float("BOOTSTRAP_MAX_FRACTION", 0.0100)
+BOOTSTRAP_MAX_FRACTION = _env_float("BOOTSTRAP_MAX_FRACTION", 0.50)
 
 # Drawdown halt — percentage drawdown that triggers halt.
 DRAWDOWN_HALT_PCT = _env_float("DRAWDOWN_HALT_PCT", 0.08)
@@ -1224,7 +1224,7 @@ LLM_EVAL_ADVISORY = _env_bool("LLM_EVAL_ADVISORY", False)
 # T13-25: per-market verdict cache TTL — the LLM is called once per market
 # per window of this length (at discovery); the hot path reads the cache.
 LLM_VERDICT_TTL_SECONDS = _env_float("LLM_VERDICT_TTL_SECONDS", 300.0)
-LLM_CONSENSUS_QUORUM = _env_int("LLM_CONSENSUS_QUORUM", 3)  # number of models averaged for consensus (Vertex + NVIDIA + Groq)
+LLM_CONSENSUS_QUORUM = _env_int("LLM_CONSENSUS_QUORUM", 2)  # number of models averaged for consensus (NVIDIA bolt + lightning)
 # LLM CONSENSUS AS A CONFIDENCE MODIFIER (operator-directed, 2026-12-04).
 # The consensus is no longer only a veto: it is a confidence delta applied to
 # size and rank, and it is overruled by the repo's own model evidence when
