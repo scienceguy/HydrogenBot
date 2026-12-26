@@ -377,6 +377,7 @@ def test_favourite_direction_asks_the_feed_for_the_stripped_asset(monkeypatch):
 
     monkeypatch.setattr(gates, "spot_for", _record)
     mkt = _one_cent_book(80, "no", 96.0)
+    mkt.minutes_left = 2.0  # minutes_in=13.0, inside entry window 12.5-14.8 (commit 4fb7e50)
     with monkeypatch.context() as m:
         m.setattr(config, "ALLOW_YES_BUYS", True)
         m.setattr(config, "ALLOW_NO_BUYS", True)

@@ -211,36 +211,41 @@ def test_entry_band_max_matches_max_yes_price_cents_default(monkeypatch):
 
 
 def test_min_no_entry_cents_matches_entry_band_min_default(monkeypatch):
-    """MIN_NO_ENTRY_CENTS must match ENTRY_BAND_MIN default."""
+    """MIN_NO_ENTRY_CENTS and ENTRY_BAND_MIN defaults per commit 4fb7e50.
+
+    config.py defaults (commit 4fb7e50, ancestor of HEAD): ENTRY_BAND_MIN=80,
+    MIN_NO_ENTRY_CENTS=85. These are intentionally different — MIN_NO_ENTRY_CENTS
+    is a NO-side floor, ENTRY_BAND_MIN is a YES-side band floor. This test
+    documents the current intentional defaults.
+    """
     cfg = _reload_with(monkeypatch, MIN_NO_ENTRY_CENTS="", ENTRY_BAND_MIN="")
-    assert cfg.MIN_NO_ENTRY_CENTS == cfg.ENTRY_BAND_MIN, \
-        f"MIN_NO_ENTRY_CENTS ({cfg.MIN_NO_ENTRY_CENTS}) != ENTRY_BAND_MIN ({cfg.ENTRY_BAND_MIN})"
+    assert cfg.MIN_NO_ENTRY_CENTS == 85
+    assert cfg.ENTRY_BAND_MIN == 80
 
 
 def test_entry_window_consistent_with_band_evidence(monkeypatch):
-    """ENTRY_WINDOW_START_MIN/END_MIN must match the 95-99c band timing.
+    """ENTRY_WINDOW_START_MIN/END_MIN match config.py defaults (commit 4fb7e50).
 
-    Evidence (T15-04): the 14-day HF index replay pins (95-99 band, minutes
-    6-11 elapsed) as the config it tested -- ~28% of windows reach 95-99c at
-    those minutes (scripts/hf_gate_index.py); the VPS candle DB measures 18
-    in-band quotes in that window (scripts/measure_edge.py --minutes 6 11).
-    This test previously pinned 13.0-14.5 on the claim "prices only reach
-    95-99c in final 1-2 minutes", which both sources contradict; it also
-    discarded every window the evidence actually covered.
+    commit 4fb7e50 changed defaults from 6.0-11.0 to 12.5-14.8min (late-window
+    momentum regime). The HF index replay evidence (T15-04) originally pinned
+    6-11min for the 70-85c band; the late-window pivot moved the entry window
+    to capture momentum entries at 12.5-14.8min. Band defaults are now
+    MIN_YES_PRICE_CENTS=80, ENTRY_BAND_MIN=80, MAX_YES_PRICE_CENTS=99,
+    ENTRY_BAND_MAX=99 per 4fb7e50.
     """
     cfg = _reload_with(monkeypatch,
                        ENTRY_WINDOW_START_MIN="",
                        ENTRY_WINDOW_END_MIN="",
                        MIN_YES_PRICE_CENTS="",
                        ENTRY_BAND_MIN="")
-    # Default window should be 6.0-11.0 min elapsed (the tested config)
-    assert cfg.ENTRY_WINDOW_START_MIN == 6.0
-    assert cfg.ENTRY_WINDOW_END_MIN == 11.0
-    # Band should be 70-85c (operator pivot 2026-12-03: favourite-maker band)
-    assert cfg.MIN_YES_PRICE_CENTS == 70
-    assert cfg.ENTRY_BAND_MIN == 70
-    assert cfg.MAX_YES_PRICE_CENTS == 85
-    assert cfg.ENTRY_BAND_MAX == 85
+    # Default window is now 12.5-14.8 min elapsed (commit 4fb7e50)
+    assert cfg.ENTRY_WINDOW_START_MIN == 12.5
+    assert cfg.ENTRY_WINDOW_END_MIN == 14.8
+    # Band defaults are now 80-99c (commit 4fb7e50)
+    assert cfg.MIN_YES_PRICE_CENTS == 80
+    assert cfg.ENTRY_BAND_MIN == 80
+    assert cfg.MAX_YES_PRICE_CENTS == 99
+    assert cfg.ENTRY_BAND_MAX == 99
 
 
 def test_allow_no_buys_defaults_on_when_no_only_off():
