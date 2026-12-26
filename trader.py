@@ -22,7 +22,7 @@ Usage:
     python trader.py --debug  # verbose logging
 """
 
-import argparse, hashlib, inspect, json, logging, os, signal as sig_mod, sys, threading, time, uuid, fcntl
+import argparse, hashlib, inspect, json, logging, math, os, signal as sig_mod, sys, threading, time, uuid, fcntl
 import logging.handlers  # noqa: E402  — needed for RotatingFileHandler (submodule)
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -699,6 +699,8 @@ class BotState:
             "status": status,
             "fees_dollars": fees_dollars or 0.0,
             "cycles": cycles,
+            "minutes_left": sig.market.minutes_left,
+            "edge": sig.edge,
         }
         try:
             get_local_db().insert_order(order_payload)
@@ -1736,6 +1738,15 @@ def _replay_settlement_queue(client=None):
                 pnl_dollars=pnl,
                 settled_at=datetime.now(timezone.utc).isoformat(),
                 ticker=ticker,
+            )
+            # Step 3c: backfill the source signal's outcome for calibration.
+            get_local_db().backfill_signal_outcome(
+                ticker,
+                payload.get("side", ""),
+                int(payload.get("entry_price_cents") or 0),
+                datetime.now(timezone.utc).isoformat(),
+                pnl,
+                payload.get("outcome_won", False),
             )
 
             # Step 4: Remove from queue ONLY after 1-3 succeed
@@ -3230,8 +3241,24 @@ def cycle(client: KalshiClient) -> None:
                 state._market_book_timestamps = book_timestamps
                 _m.yes_bid = int(round(float(_td.yes_bid) * 100))
                 _m.yes_ask = int(round(float(_td.yes_ask) * 100))
-                _m.no_bid = 100 - _m.yes_ask
-                _m.no_ask = 100 - _m.yes_bid
+                # NO is a real WS field (no_bid_dollars/no_ask_dollars), not a
+                # complement of YES; take it from the tick when the tick carries
+                # a real two-sided NO quote, else keep the REST/discovery values.
+                _td_no_bid = getattr(_td, "no_bid", None)
+                _td_no_ask = getattr(_td, "no_ask", None)
+                _has_real_no = (
+                    _td_no_bid is not None and _td_no_ask is not None
+                    and _td_no_bid != 0 and _td_no_ask != 0
+                    and math.isfinite(_td_no_bid) and math.isfinite(_td_no_ask)
+                )
+                if config.NO_PRICE_IS_COMPLEMENT:  # reviewed: complement path when venue returns NO as 1-YES
+                    _m.no_bid = 100 - _m.yes_ask
+                    _m.no_ask = 100 - _m.yes_bid
+                elif _has_real_no:  # reviewed: use real two-sided NO from the tick, never synthesize from YES
+                    _m.no_bid = int(round(float(_td_no_bid) * 100))
+                    _m.no_ask = int(round(float(_td_no_ask) * 100))
+                # else: NO absent/zero on the tick and NO_PRICE_IS_COMPLEMENT is
+                # False — leave the REST/discovery NO values on _m untouched.
     except Exception as e:
         log.debug("Kalshi WS overlay failed: %s", type(e).__name__)
     state.tradeable_brackets = len(markets)
@@ -3922,6 +3949,11 @@ def cycle(client: KalshiClient) -> None:
                 pnl_dollars=realized_pnl,
                 settled_at=datetime.now(timezone.utc).isoformat(),
                 ticker=t,
+            )
+            # Backfill the source signal's outcome for calibration.
+            get_local_db().backfill_signal_outcome(
+                t, side, int(entry_price), datetime.now(timezone.utc).isoformat(),
+                realized_pnl, won,
             )
             # Only pop the position AFTER PnL is fully booked and recorded.
             # This ensures: if process crashes between PnL booking and position

@@ -490,6 +490,65 @@ def test_ws_overlay_records_actual_timestamp_in_cents_and_subscribes(monkeypatch
     assert state._market_book_timestamps[market.ticker] == 999.0
 
 
+def _run_ws_overlay(monkeypatch, market, tick):
+    """Run one cycle with a fresh WS tick; return the market the overlay mutated."""
+    sig = _signal(market)
+    state, client = _cycle_harness(monkeypatch, market, sig)
+    state._cached_markets_ts = 1000.0
+    state.latest_markets = [market]
+    state._market_book_timestamps = {}
+    monkeypatch.setattr(trader.time, "time", lambda: 1000.0)
+    monkeypatch.setattr(config, "GATES_MAX_BOOK_AGE_SECONDS", 5.0)
+    ws = MagicMock()
+    ws.is_connected.return_value = True
+    ws.get_ticker.return_value = tick
+    monkeypatch.setattr("kalshi_ws.get_kalshi_ws", lambda: ws)
+    monkeypatch.setattr(trader.se, "record_ws_bbo", MagicMock(return_value=True))
+    trader.cycle(client)
+    return market
+
+
+def test_ws_overlay_uses_real_tick_no_not_complement(monkeypatch):
+    """Overlay takes NO from the tick when the tick carries a real two-sided NO quote.
+
+    Regression: trader.py used to synthesize no_bid/no_ask as 100-YES, discarding
+    the real WS NO book (kalshi_ws MarketData.no_bid/no_ask from no_bid_dollars).
+    """
+    market = _market(yes_ask=96)  # REST NO = 4/6 (complement of 96/94)
+    # tick YES 90/92 would complement to NO 8/10, but the tick carries real NO 15/85
+    tick = MagicMock(yes_bid=0.90, yes_ask=0.92, no_bid=0.15, no_ask=0.85,
+                     timestamp=999.0)
+    _run_ws_overlay(monkeypatch, market, tick)
+    assert market.no_bid == 15
+    assert market.no_ask == 85
+
+
+@pytest.mark.parametrize("no_bid,no_ask", [(0.0, 0.0), (None, None)])
+def test_ws_overlay_keeps_rest_no_when_tick_no_absent(monkeypatch, no_bid, no_ask):
+    """Overlay leaves REST/discovery NO untouched when the tick's NO is zero/absent.
+
+    Regression: a missing NO must not be synthesized as a complement of YES.
+    """
+    market = _market(yes_ask=96)  # REST NO = 4/6
+    tick = MagicMock(yes_bid=0.90, yes_ask=0.92, no_bid=no_bid, no_ask=no_ask,
+                     timestamp=999.0)
+    _run_ws_overlay(monkeypatch, market, tick)
+    assert market.no_bid == 4
+    assert market.no_ask == 6
+
+
+def test_ws_overlay_complement_path_unchanged_when_flag_true(monkeypatch):
+    """NO_PRICE_IS_COMPLEMENT=True keeps the legacy 100-YES complement derivation."""
+    monkeypatch.setattr(config, "NO_PRICE_IS_COMPLEMENT", True)
+    market = _market(yes_ask=96)  # REST NO = 4/6
+    # tick carries real NO 15/85, but the flag forces the complement path: 8/10
+    tick = MagicMock(yes_bid=0.90, yes_ask=0.92, no_bid=0.15, no_ask=0.85,
+                     timestamp=999.0)
+    _run_ws_overlay(monkeypatch, market, tick)
+    assert market.no_bid == 8   # 100 - yes_ask(92)
+    assert market.no_ask == 10  # 100 - yes_bid(90)
+
+
 def test_stale_ws_tick_is_not_overlaid_or_recorded(monkeypatch):
     market = _market(yes_ask=96)
     sig = _signal(market)
