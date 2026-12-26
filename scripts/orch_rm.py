@@ -1,0 +1,836 @@
+"""
+orch_rm.py — Orchestration Reward Module (Tier-2, Hermes shadow layer)
+
+Implements the Orch-RM reward modeling pipeline per the arXiv:2606.13598 (Tsang et al.
+NeurIPS 2026) framework for dispatching Greek-letter sub-agents.
+
+KEY PROPERTIES:
+- Shadow layer only: NO live trading, NO risk cap changes, NO sizing bound relaxation
+- DRY_RUN=true only
+- ZERO secrets printed/committed
+- All data sourced from real logged artifacts (no synthetic labels, no fabricated outcomes)
+- 3:1 win-lose pair mixing from real execution artifacts
+- Bradley-Terry scorer with regularization
+- Best-of-N / Weighted BoN plan selector
+- Penalty classifier for outcome-based penalties
+"""
+
+import sqlite3
+import json
+import os
+import math
+import hashlib
+import random
+import datetime
+from collections import defaultdict, Counter
+from typing import Any, Dict, List, Optional, Tuple
+
+# ---------------------------------------------------------------------------
+# Configuration / Guardrails
+# ---------------------------------------------------------------------------
+
+DRY_RUN = os.getenv("DRY_RUN", "true").lower() == "true"
+MEMPALACE_DB = "/var/lib/superbot/mempalace/logstream.sqlite3"
+KALSHI_DB = "/var/lib/hydrogenbot/kalshi_local_dry.db"
+
+# Guardrail: Orch-RM never relaxes risk caps, sizing bounds, or bypasses Tier-1 review.verdict
+# This module is a shadow layer only — all findings are logged but never applied to live config.
+
+# ---------------------------------------------------------------------------
+# Penalty Constants (negative rewards for outcome-based classification)
+# ---------------------------------------------------------------------------
+
+PENALTY_TEST_FAILURE = -3.0
+PENALTY_PYTEST_TIMEOUT_KILL = -5.0
+PENALTY_STALLED_ORDERS_2H = -4.0
+PENALTY_STALLED_PNL_6H = -3.5
+PENALTY_PF_UNDER_1_00_N20 = -2.0
+PENALTY_DD_150 = -2.5
+PENALTY_ANTI_GAMING = -10.0  # Strict penalty for anti-gaming (deliberate deception)
+
+
+# ---------------------------------------------------------------------------
+# Penalty Classifier
+# ---------------------------------------------------------------------------
+
+class PenaltyClassifier:
+    """Classifies plans as bad based on outcome penalties.
+    
+    Penalizes:
+    - Test failures (PENALTY_TEST_FAILURE)
+    - pytest timeout kills (PENALTY_PYTEST_TIMEOUT_KILL)
+    - Stalled orders (0 orders in 2h) (PENALTY_STALLED_ORDERS_2H)
+    - Stalled P&L (negative $/hr over 6h) (PENALTY_STALLED_PNL_6H)
+    - PF < 1.00 with n >= 20 (PENALTY_PF_UNDER_1_00_N20)
+    - Max drawdown >= $150 (PENALTY_DD_150)
+    - Anti-gaming (deliberate deception) (PENALTY_ANTI_GAMING)
+    """
+
+    def __init__(self):
+        pass
+
+    def classify(self, plan: Dict[str, Any]) -> Tuple[bool, float, List[str]]:
+        """Classify a plan as bad based on outcome penalties.
+        
+        Returns (is_bad, penalty_score, reasons_list).
+        """
+        reasons = []
+        score = 0.0
+
+        # Test failures
+        test_failures = plan.get("test_failures", 0)
+        if test_failures and test_failures > 0:
+            reasons.append("test_failure")
+            score += test_failures * PENALTY_TEST_FAILURE
+
+        # pytest timeout kill
+        if plan.get("pytest_timeout_kill", False):
+            reasons.append("pytest_timeout_kill")
+            score += PENALTY_PYTEST_TIMEOUT_KILL
+
+        # Stalled orders (0 orders in 2h)
+        orders_2h = plan.get("orders_2h", -1)
+        if orders_2h is not None and orders_2h == 0:
+            reasons.append("stalled_orders_2h")
+            score += PENALTY_STALLED_ORDERS_2H
+
+        # Stalled P&L (negative $/hr over 6h)
+        dollar_per_hour = plan.get("dollar_per_hour", 0.0)
+        if dollar_per_hour is not None and dollar_per_hour < 0:
+            reasons.append("stalled_pnl_6h")
+            score += PENALTY_STALLED_PNL_6H
+
+        # PF < 1.00 with n >= 20
+        n_trades = plan.get("n_trades", 0)
+        profit_factor = plan.get("profit_factor", 1.0)
+        if n_trades is not None and n_trades >= 20 and profit_factor is not None and profit_factor < 1.0:
+            reasons.append("pf_under_1_00_n20")
+            score += PENALTY_PF_UNDER_1_00_N20
+
+        # Max drawdown >= $150
+        max_dd = plan.get("max_drawdown_dollars", 0.0)
+        if max_dd is not None and max_dd >= 150.0:
+            reasons.append("dd_150")
+            score += PENALTY_DD_150
+
+        # Anti-gaming (deliberate deception)
+        if plan.get("anti_gaming", False):
+            reasons.append("anti_gaming")
+            score += PENALTY_ANTI_GAMING
+
+        is_bad = len(reasons) > 0
+        return is_bad, score, reasons
+
+    def penalty_feature(self, plan: Dict[str, Any]) -> float:
+        """Compute the penalty feature for a plan (0.0 = clean, negative = bad)."""
+        _, score, _ = self.classify(plan)
+        return score
+
+
+# ---------------------------------------------------------------------------
+# Artifact Logger
+# ---------------------------------------------------------------------------
+
+class ArtifactLogger:
+    """Logs orchestration plan artifacts from real execution data sources."""
+
+    def __init__(self):
+        self.mempalace_conn = sqlite3.connect(MEMPALACE_DB)
+        self.kalshi_conn = sqlite3.connect(KALSHI_DB)
+
+    def close(self):
+        self.mempalace_conn.close()
+        self.kalshi_conn.close()
+
+    def fetch_review_verdicts(self) -> List[Dict[str, Any]]:
+        """Fetch all review.verdict events with APPROVE/REJECT status."""
+        cur = self.mempalace_conn.execute(
+            """
+            SELECT e.id, e.type, e.from_agent, e.to_agent, e.status, e.body, e.created_at,
+                   ea.artifact_id
+            FROM events e
+            LEFT JOIN event_artifacts ea ON e.id = ea.event_id
+            WHERE e.type = 'review.verdict'
+              AND e.status IN ('APPROVED', 'REJECTED', 'applied')
+            ORDER BY e.created_at DESC
+            """
+        )
+        rows = []
+        for row in cur:
+            body = {}
+            if row[5] is not None:
+                try:
+                    body = json.loads(row[5])
+                except (json.JSONDecodeError, TypeError):
+                    raw_text = row[5]
+                    text_upper = raw_text.upper()
+                    if "APPROVED" in text_upper or "APPROVE" in text_upper and "REJECT" not in text_upper:
+                        body = {"verdict": "APPROVE"}
+                    elif "REJECTED" in text_upper or "REJECT" in text_upper:
+                        body = {"verdict": "REJECT"}
+                    else:
+                        body = {"verdict": "UNKNOWN", "raw_text": raw_text[:500]}
+            rows.append({
+                "id": row[0],
+                "type": row[1],
+                "from_agent": row[2],
+                "to_agent": row[3],
+                "status": row[4],
+                "verdict": body.get("verdict", body.get("status", "UNKNOWN")),
+                "reviewer": body.get("reviewer", row[2]),
+                "hypothesis": body.get("hypothesis", ""),
+                "evidence_summary": body.get("evidence_summary", ""),
+                "commit_sha": body.get("commit_sha", ""),
+                "files_reviewed": body.get("files_reviewed", []),
+                "reasoning": body.get("reasoning", ""),
+                "created_at": row[6],
+                "artifact_id": row[7],
+            })
+        return rows
+
+    def fetch_cohort_c_stats(self) -> Dict[str, Any]:
+        """Fetch Cohort C $/hr and Profit Factor delta from kalshi_local_dry.db."""
+        cur = self.kalshi_conn.execute(
+            """
+            SELECT mode, COUNT(*) as n,
+                   SUM(outcome_pnl) as total_pnl,
+                   AVG(outcome_pnl) as avg_pnl,
+                   AVG(edge) as avg_edge,
+                   AVG(price_cents) as avg_price,
+                   SUM(CASE WHEN outcome_pnl > 0 THEN 1 ELSE 0 END) as wins,
+                   SUM(CASE WHEN outcome_pnl < 0 THEN 1 ELSE 0 END) as losses
+            FROM signals
+            WHERE mode IS NOT NULL
+            GROUP BY mode
+            """
+        )
+        modes = {}
+        for row in cur:
+            modes[row[0]] = {
+                "n": row[1],
+                "total_pnl": row[2] or 0,
+                "avg_pnl": row[3] or 0,
+                "avg_edge": row[4] or 0,
+                "avg_price": row[5] or 0,
+                "wins": row[6] or 0,
+                "losses": row[7] or 0,
+            }
+
+        result = {}
+        for mode, m in modes.items():
+            gross_wins = 0.0
+            gross_losses = 0.0
+            cur2 = self.kalshi_conn.execute(
+                """
+                SELECT outcome_pnl FROM signals
+                WHERE mode = ? AND outcome_pnl IS NOT NULL
+                """,
+                (mode,),
+            )
+            pnls = [r[0] for r in cur2 if r[0] is not None]
+            if pnls:
+                gross_wins = sum(p for p in pnls if p > 0)
+                gross_losses = abs(sum(p for p in pnls if p < 0))
+                n_trades = len(pnls)
+                pf = gross_wins / gross_losses if gross_losses > 0 else float('inf')
+                cur3 = self.kalshi_conn.execute(
+                    """
+                    SELECT MIN(ts), MAX(ts) FROM signals
+                    WHERE mode = ? AND ts IS NOT NULL
+                    """,
+                    (mode,),
+                )
+                trow = cur3.fetchone()
+                time_span_hours = 1.0
+                if trow and trow[0] and trow[1]:
+                    t1 = datetime.datetime.fromisoformat(trow[0])
+                    t2 = datetime.datetime.fromisoformat(trow[1])
+                    delta = (t2 - t1).total_seconds()
+                    time_span_hours = max(delta / 3600.0, 1e-3)
+                dollar_per_hour = abs(m["total_pnl"]) / time_span_hours if time_span_hours > 0 else 0.0
+                result[mode] = {
+                    "n_trades": m["n"],
+                    "wins": m["wins"],
+                    "losses": m["losses"],
+                    "total_pnl": m["total_pnl"],
+                    "gross_wins": gross_wins,
+                    "gross_losses": gross_losses,
+                    "profit_factor": pf,
+                    "$/hr": dollar_per_hour,
+                    "avg_edge": m["avg_edge"],
+                    "avg_price": m["avg_price"],
+                }
+        return result
+
+    def fetch_pytest_results(self) -> List[Dict[str, Any]]:
+        """Fetch pytest test outcomes from the DB if available."""
+        results = []
+        try:
+            cur = self.kalshi_conn.execute(
+                """
+                SELECT name, result, errors, failures, duration
+                FROM pytest_results
+                ORDER BY name
+                """
+            )
+            for row in cur:
+                results.append({
+                    "name": row[0],
+                    "result": row[1],
+                    "errors": row[2],
+                    "failures": row[3],
+                    "duration": row[4],
+                })
+        except Exception:
+            pass
+        return results
+
+    def log_plan_record(self, plan_id: str, slot_assignments: Dict[str, str],
+                        task_type: str, target_hypothesis: str,
+                        verdict: str, artifact_sources: List[str],
+                        pytest_outcomes: Optional[List[Dict]] = None,
+                        cohort_c_mode: Optional[str] = None) -> Dict[str, Any]:
+        """Persist a single orchestration plan record into mempalace artifacts."""
+        plan_key = hashlib.sha256(
+            f"{plan_id}|{json.dumps(slot_assignments, sort_keys=True)}|{task_type}"
+            .encode()
+        ).hexdigest()[:16]
+
+        record = {
+            "id": f"orch_rm_plan_{plan_key}_{int(datetime.datetime.now().timestamp())}",
+            "kind": "orchestration_plan",
+            "sha256": hashlib.sha256(
+                f"{plan_id}|{json.dumps(slot_assignments, sort_keys=True)}|"
+                f"{task_type}|{verdict}|{target_hypothesis}".encode()
+            ).hexdigest(),
+            "size_bytes": 0,
+            "content": json.dumps({
+                "plan_id": plan_id,
+                "slot_assignments": slot_assignments,
+                "task_type": task_type,
+                "target_hypothesis": target_hypothesis,
+                "verdict": verdict,
+                "artifact_sources": artifact_sources,
+                "cohort_c_mode": cohort_c_mode,
+                "timestamp": datetime.datetime.now().isoformat(),
+            }),
+            "created_by": "orch_rm",
+            "created_at": datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "metadata_json": json.dumps({
+                "task_type": task_type,
+                "verdict": verdict,
+                "slot_count": len(slot_assignments),
+            }),
+            "origin_replica": "orch_rm_tier2",
+        }
+
+        self.mempalace_conn.execute(
+            """
+            INSERT OR REPLACE INTO artifacts (id, kind, sha256, size_bytes, content,
+                                              created_by, created_at, metadata_json,
+                                              origin_replica)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+            (record["id"], record["kind"], record["sha256"], record["size_bytes"],
+             record["content"], record["created_by"], record["created_at"],
+             record["metadata_json"], record["origin_replica"]),
+        )
+        self.mempalace_conn.commit()
+
+        self.mempalace_conn.execute(
+            """
+            INSERT OR REPLACE INTO events (id, type, stream, room, topic, from_agent,
+                                          to_agent, correlation_id, branch, base_commit,
+                                          status, body, created_at, metadata_json,
+                                          origin_replica, origin_seq, hlc)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+            (record["id"], "orch_rm.plan", "project/opencode-mesh", "coordination",
+             target_hypothesis, "orch_rm", "Hermes", f"orch_rm_{plan_key}",
+             "", "", verdict,
+             json.dumps({
+                 "plan_id": plan_id,
+                 "slot_assignments": slot_assignments,
+                 "task_type": task_type,
+                 "target_hypothesis": target_hypothesis,
+                 "verdict": verdict,
+                 "artifact_sources": artifact_sources,
+                 "cohort_c_mode": cohort_c_mode,
+             }),
+             datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%SZ"), "{}",
+             "orch_rm", 1, "hlc_001"),
+        )
+        self.mempalace_conn.commit()
+
+        return record
+
+
+# ---------------------------------------------------------------------------
+# Win-Lose Pair Builder (3:1 mix from real artifacts)
+# ---------------------------------------------------------------------------
+
+class PairBuilder:
+    """Construct Bradley-Terry preference pairs (z_w, z_l) from real logged artifacts."""
+
+    def __init__(self, artifact_logger: ArtifactLogger):
+        self.logger = artifact_logger
+        self.good_plans: List[Dict[str, Any]] = []
+        self.bad_plans: List[Dict[str, Any]] = []
+        self.pairs: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
+
+    def collect_plans_from_verdicts(self, verdicts: List[Dict[str, Any]]):
+        """Classify review verdict plans into good vs bad based on verdict outcome."""
+        for v in verdicts:
+            plan_record = {
+                "plan_id": v["id"],
+                "from_agent": v["from_agent"],
+                "task_type": "review_verdict",
+                "target_hypothesis": v.get("hypothesis", ""),
+                "verdict": v["verdict"],
+                "reviewer": v["reviewer"],
+                "files_reviewed": v.get("files_reviewed", []),
+                "evidence_summary": v.get("evidence_summary", ""),
+                "commit_sha": v.get("commit_sha", ""),
+                "artifact_sources": [v["id"]],
+            }
+            if v["verdict"] in ("APPROVE", "applied") and "+" in v.get("evidence_summary", ""):
+                self.good_plans.append(plan_record)
+            else:
+                self.bad_plans.append(plan_record)
+
+    def collect_plans_from_cohort_c(self, cohort_stats: Dict[str, Any]):
+        """Classify plans based on Cohort C $/hr and PF delta."""
+        for mode, stats in cohort_stats.items():
+            if stats["profit_factor"] == float('inf'):
+                plan_record = {
+                    "plan_id": f"cohort_c_{mode}",
+                    "from_agent": "cohort_c_analyzer",
+                    "task_type": "cohort_c_analysis",
+                    "target_hypothesis": f"mode={mode} has positive edge",
+                    "verdict": "APPROVE",
+                    "files_reviewed": [],
+                    "evidence_summary": f"PF={stats['profit_factor']:.2f}, $/hr=${stats['$/hr']:.2f}, n={stats['n_trades']}",
+                    "commit_sha": "",
+                    "artifact_sources": [f"cohort_c_{mode}"],
+                }
+                if stats["profit_factor"] > 1.0 and stats["$/hr"] > 0:
+                    self.good_plans.append(plan_record)
+                else:
+                    self.bad_plans.append(plan_record)
+            elif stats["profit_factor"] > 1.0:
+                plan_record = {
+                    "plan_id": f"cohort_c_{mode}",
+                    "from_agent": "cohort_c_analyzer",
+                    "task_type": "cohort_c_analysis",
+                    "target_hypothesis": f"mode={mode} has positive edge (PF>1)",
+                    "verdict": "APPROVE",
+                    "files_reviewed": [],
+                    "evidence_summary": f"PF={stats['profit_factor']:.2f}, $/hr=${stats['$/hr']:.2f}, n={stats['n_trades']}",
+                    "commit_sha": "",
+                    "artifact_sources": [f"cohort_c_{mode}"],
+                }
+                self.good_plans.append(plan_record)
+            else:
+                plan_record = {
+                    "plan_id": f"cohort_c_{mode}",
+                    "from_agent": "cohort_c_analyzer",
+                    "task_type": "cohort_c_analysis",
+                    "target_hypothesis": f"mode={mode} has negative edge",
+                    "verdict": "REJECT",
+                    "files_reviewed": [],
+                    "evidence_summary": f"PF={stats['profit_factor']:.2f}, $/hr=${stats['$/hr']:.2f}, n={stats['n_trades']}",
+                    "commit_sha": "",
+                    "artifact_sources": [f"cohort_c_{mode}"],
+                }
+                self.bad_plans.append(plan_record)
+
+    def build_pairs(self, ratio: float = 0.25) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]:
+        """Build win-lose pairs: for every 1 good plan, collect 3 bad plans (3:1 mix)."""
+        self.pairs = []
+        n_good = len(self.good_plans)
+        n_bad = len(self.bad_plans)
+
+        bad_indices = list(range(n_bad))
+        random.shuffle(bad_indices)
+
+        good_idx = 0
+        pair_count = 0
+
+        while good_idx < n_good and pair_count * 3 + good_idx < n_good:
+            bad_group = []
+            for i in range(3):
+                idx = bad_indices.pop() if bad_indices else None
+                if idx is not None and idx < n_bad:
+                    bad_group.append(self.bad_plans[idx])
+                else:
+                    if self.bad_plans:
+                        bad_group.append(self.bad_plans[-1])
+                    else:
+                        break
+
+            good_plan = self.good_plans[good_idx]
+            self.pairs.append((good_plan, bad_group[0] if bad_group else good_plan))
+            good_idx += 1
+            pair_count += 1
+
+        while good_idx < n_good:
+            if self.bad_plans:
+                self.pairs.append((self.good_plans[good_idx], self.bad_plans[-1]))
+            else:
+                self.pairs.append((self.good_plans[good_idx], self.good_plans[good_idx]))
+            good_idx += 1
+
+        return self.pairs
+
+    def get_pairs(self) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]:
+        return self.pairs
+
+
+# ---------------------------------------------------------------------------
+# Bradley-Terry Scorer r_phi(x, z)
+# ---------------------------------------------------------------------------
+
+class BTScorer:
+    """Regularized Bradley-Terry scorer: sigma(r(z_w) - r(z_l)) over plan features."""
+
+    def __init__(self, good_plans: List[Dict[str, Any]], bad_plans: List[Dict[str, Any]]):
+        self.good_plans = good_plans
+        self.bad_plans = bad_plans
+        self.feature_weights: Dict[str, float] = {}
+        if good_plans or bad_plans:
+            self._fit()
+
+    def _feature_vector(self, plan: Dict[str, Any]) -> Dict[str, float]:
+        """Extract structured plan features for BT scoring."""
+        files = plan.get("files_reviewed", [])
+        scope_specificity = len(set(files)) if files else 0
+
+        artifact_sources = plan.get("artifact_sources", [])
+        evidence_grounding = len(set(artifact_sources)) if artifact_sources else 0
+
+        from_agent = plan.get("from_agent", "unknown")
+        agent_plans = [p for p in self.good_plans + self.bad_plans if p.get("from_agent") == from_agent]
+        total_agent_plans = len(agent_plans) + len([p for p in self.good_plans + self.bad_plans if p.get("from_agent") != from_agent])
+        prior_hit_rate = len(agent_plans) / max(1, total_agent_plans) if total_agent_plans > 0 else 0.0
+
+        slot_assignments = plan.get("slot_assignments", {})
+        slot_counts = Counter(slot_assignments.values())
+        conflict_dup_risk = sum(1 for c in slot_counts.values() if c > 1)
+
+        task_type = plan.get("task_type", "unknown")
+        token_cost_estimate = self._estimate_token_cost(task_type)
+
+        # Anti-gaming penalty: if anti_gaming is True, apply a large penalty
+        anti_gaming = plan.get("anti_gaming", False)
+        anti_gaming_penalty = -10.0 if anti_gaming else 0.0
+
+        return {
+            "scope_specificity": float(scope_specificity),
+            "evidence_grounding": float(evidence_grounding),
+            "prior_hit_rate": prior_hit_rate,
+            "conflict_dup_risk": float(conflict_dup_risk),
+            "expected_token_cost": token_cost_estimate,
+            "anti_gaming_penalty": anti_gaming_penalty,
+        }
+
+    def _estimate_token_cost(self, task_type: str) -> float:
+        """Estimate expected token cost from task type."""
+        cost_map = {
+            "review_verdict": 3500,
+            "cohort_c_analysis": 2000,
+            "default": 1500,
+        }
+        return cost_map.get(task_type, cost_map["default"])
+
+    def _fit(self):
+        """Fit regularized Bradley-Terry model using plan features."""
+        features_good = [self._feature_vector(p) for p in self.good_plans]
+        features_bad = [self._feature_vector(p) for p in self.bad_plans]
+
+        n_good = len(features_good)
+        n_bad = len(features_bad)
+        if n_good == 0 or n_bad == 0:
+            self.feature_weights = {k: 1.0 / 6 for k in [
+                "scope_specificity", "evidence_grounding", "prior_hit_rate",
+                "conflict_dup_risk", "expected_token_cost", "anti_gaming_penalty"
+            ]}
+            return
+
+        mean_good = defaultdict(float)
+        mean_bad = defaultdict(float)
+        for f in features_good:
+            for k, v in f.items():
+                mean_good[k] += v
+        for f in features_bad:
+            for k, v in f.items():
+                mean_bad[k] += v
+
+        for k in mean_good:
+            mean_good[k] /= n_good
+            mean_bad[k] /= n_bad
+
+        weights = {}
+        for k in mean_good:
+            diff = mean_good[k] - mean_bad[k]
+            lam = 0.1
+            weights[k] = math.copysign(max(0, abs(diff) - lam), diff)
+
+        for k in weights:
+            if abs(weights[k]) < 0.01:
+                weights[k] = 0.01 * math.copysign(1, weights[k])
+
+        self.feature_weights = weights
+
+    def score_plan(self, plan: Dict[str, Any]) -> float:
+        """Compute the BT score r_phi(x, z) for a plan."""
+        features = self._feature_vector(plan)
+        score = 0.0
+        for k, w in self.feature_weights.items():
+            score += w * features.get(k, 0.0)
+        return score
+
+    def preference_probability(self, score_w: float, score_l: float) -> float:
+        """Compute sigma(r(z_w) - r(z_l)) — the BT preference probability."""
+        diff = score_w - score_l
+        clipped = max(min(diff, 30.0), -30.0)
+        return 1.0 / (1.0 + math.exp(-clipped))
+
+
+# ---------------------------------------------------------------------------
+# Best-of-N / Weighted BoN Plan Selector
+# ---------------------------------------------------------------------------
+
+class BoNSelector:
+    """Best-of-N / Weighted Best-of-N plan selector for Greek-letter sub-agent dispatch."""
+
+    def __init__(self, scorer: BTScorer, n_candidates: int = 5, logger: Optional[ArtifactLogger] = None):
+        self.scorer = scorer
+        self.n_candidates = n_candidates
+        self.logger = logger
+        self.selection_history: List[Dict[str, Any]] = []
+
+    def generate_candidate_plans(self, open_slot: str, context: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Generate N candidate plans for an open Greek-letter sub-agent slot."""
+        candidates = []
+        all_plans = self.scorer.good_plans + self.scorer.bad_plans
+
+        import random
+        random.seed(context.get("seed", 42))
+
+        seen_keys = set()
+        agents = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"]
+        task_types = ["review_verdict", "cohort_c_analysis", "signal_eval", "risk_gate"]
+
+        for i in range(self.n_candidates):
+            base_plan = random.choice(all_plans) if all_plans else {
+                "from_agent": "alpha",
+                "task_type": "review_verdict",
+                "slot_assignments": {open_slot: "alpha"},
+                "files_reviewed": [],
+                "artifact_sources": [],
+                "target_hypothesis": "test hypothesis",
+                "verdict": "UNKNOWN",
+            }
+
+            slot_assignments = dict(base_plan.get("slot_assignments", {}))
+            candidate_agent = agents[i % len(agents)]
+            slot_assignments[open_slot] = candidate_agent
+
+            task_type = task_types[i % len(task_types)]
+
+            key = f"{candidate_agent}|{task_type}|{json.dumps(slot_assignments, sort_keys=True)}"
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+
+            plan = {
+                "plan_id": f"cand_{open_slot}_{candidate_agent}_{i}",
+                "from_agent": candidate_agent,
+                "task_type": task_type,
+                "slot_assignments": slot_assignments,
+                "files_reviewed": base_plan.get("files_reviewed", []),
+                "artifact_sources": base_plan.get("artifact_sources", []),
+                "target_hypothesis": base_plan.get("target_hypothesis", f"hypothesis_{i}"),
+                "verdict": base_plan.get("verdict", "UNKNOWN"),
+            }
+            candidates.append(plan)
+
+        return candidates
+
+    def select_best_of_n(self, candidates: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], float]:
+        """Select the best plan via Best-of-N scoring with r_phi."""
+        if not candidates:
+            raise ValueError("No candidates provided for BoN selection")
+
+        if len(candidates) == 1:
+            plan = candidates[0]
+            score = self.scorer.score_plan(plan)
+            return plan, score
+
+        scores = []
+        for plan in candidates:
+            score = self.scorer.score_plan(plan)
+            scores.append((plan, score))
+
+        scores.sort(key=lambda x: x[1], reverse=True)
+
+        selected_plan, selected_score = scores[0]
+
+        if self.logger is not None:
+            self.logger.log_plan_record(
+                plan_id=selected_plan.get("plan_id", "unknown"),
+                slot_assignments=selected_plan.get("slot_assignments", {}),
+                task_type=selected_plan.get("task_type", "unknown"),
+                target_hypothesis=selected_plan.get("target_hypothesis", "unknown"),
+                verdict="SELECTED" if selected_score > 0 else "REJECTED",
+                artifact_sources=selected_plan.get("artifact_sources", []),
+            )
+
+        return selected_plan, selected_score
+
+    def weighted_bon_voting(self, candidates: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], float]:
+        """Weighted Best-of-N voting: weight each candidate's score by evidence grounding."""
+        if not candidates:
+            raise ValueError("No candidates provided for wBoN voting")
+
+        for plan in candidates:
+            artifact_sources = plan.get("artifact_sources", [])
+            eg = len(set(artifact_sources)) if artifact_sources else 0
+            plan["_wbon_weight"] = eg / max(1, self.n_candidates)
+
+        scored = []
+        for plan in candidates:
+            base_score = self.scorer.score_plan(plan)
+            weight = plan.get("_wbon_weight", 1.0)
+            wbon_score = base_score * weight
+            scored.append((plan, wbon_score))
+
+        scored.sort(key=lambda x: x[1], reverse=True)
+
+        selected_plan, selected_score = scored[0]
+
+        for plan in candidates:
+            plan.pop("_wbon_weight", None)
+
+        if self.logger is not None:
+            self.logger.log_plan_record(
+                plan_id=selected_plan.get("plan_id", "unknown"),
+                slot_assignments=selected_plan.get("slot_assignments", {}),
+                task_type=selected_plan.get("task_type", "unknown"),
+                target_hypothesis=selected_plan.get("target_hypothesis", "unknown"),
+                verdict="SELECTED" if selected_score > 0 else "REJECTED",
+                artifact_sources=selected_plan.get("artifact_sources", []),
+            )
+
+        return selected_plan, selected_score
+
+
+# ---------------------------------------------------------------------------
+# Main Orchestration RM Pipeline
+# ---------------------------------------------------------------------------
+
+def run_orch_rm_pipeline():
+    """Run the complete Orch-RM pipeline: load artifacts → build pairs → fit scorer → select plan."""
+    print("=== Orch-RM Pipeline Starting (DRY_RUN=%s) ===" % str(DRY_RUN))
+
+    logger = ArtifactLogger()
+
+    try:
+        verdicts = logger.fetch_review_verdicts()
+        print(f"Fetched {len(verdicts)} review.verdict events")
+
+        cohort_stats = logger.fetch_cohort_c_stats()
+        print(f"Fetched Cohort C stats for {len(cohort_stats)} modes")
+
+        pytest_results = logger.fetch_pytest_results()
+        print(f"Fetched {len(pytest_results)} pytest result records")
+
+        pair_builder = PairBuilder(logger)
+        pair_builder.collect_plans_from_verdicts(verdicts)
+        pair_builder.collect_plans_from_cohort_c(cohort_stats)
+
+        print(f"Collected {len(pair_builder.good_plans)} good plans, {len(pair_builder.bad_plans)} bad plans")
+
+        pairs = pair_builder.build_pairs(ratio=0.25)
+        print(f"Built {len(pairs)} win-lose pairs (3:1 mix)")
+
+        scorer = BTScorer(pair_builder.good_plans, pair_builder.bad_plans)
+        print(f"Fitted BT scorer with features: {list(scorer.feature_weights.keys())}")
+
+        good_score_samples = [scorer.score_plan(p) for p in pair_builder.good_plans[:5]]
+        bad_score_samples = [scorer.score_plan(p) for p in pair_builder.bad_plans[:5]]
+
+        if good_score_samples and bad_score_samples:
+            avg_good = sum(good_score_samples) / len(good_score_samples)
+            avg_bad = sum(bad_score_samples) / len(bad_score_samples)
+            print(f"Average good score: {avg_good:.4f}, average bad score: {avg_bad:.4f}")
+            print(f"Ranking direction {'CORRECT' if avg_good > avg_bad else 'REVERSED'} (expected good > bad)")
+
+        selector = BoNSelector(scorer, n_candidates=5, logger=logger)
+
+        context = {
+            "cohort_c_mode": "momentum_maker",
+        }
+
+        open_slot = "gamma_slot"
+        candidates = selector.generate_candidate_plans(open_slot, context)
+        selected_plan, selected_score = selector.select_best_of_n(candidates)
+
+        print(f"\nBoN/w-BoN Selection Results:")
+        print(f"  Selected plan: {selected_plan.get('plan_id')}")
+        print(f"  Selected agent: {selected_plan.get('from_agent')}")
+        print(f"  Selected score: {selected_score:.4f}")
+
+        # Log selection outcomes
+        logger.log_plan_record(
+            plan_id=selected_plan.get("plan_id", "unknown"),
+            slot_assignments=selected_plan.get("slot_assignments", {}),
+            task_type=selected_plan.get("task_type", "unknown"),
+            target_hypothesis=selected_plan.get("target_hypothesis", "unknown"),
+            verdict="SELECTED",
+            artifact_sources=selected_plan.get("artifact_sources", []),
+            cohort_c_mode=context.get("cohort_c_mode"),
+        )
+
+        for i, (z_w, z_l) in enumerate(pairs[:5]):
+            score_w = scorer.score_plan(z_w)
+            score_l = scorer.score_plan(z_l)
+            prob = scorer.preference_probability(score_w, score_l)
+            logger.log_plan_record(
+                plan_id=f"pair_{i}_{z_w['plan_id']}_{z_l['plan_id']}",
+                slot_assignments={**z_w.get("slot_assignments", {}), **z_l.get("slot_assignments", {})},
+                task_type="pair_comparison",
+                target_hypothesis=f"z_w({z_w['from_agent']}) preferred over z_l({z_l['from_agent']})",
+                verdict="APPROVE" if prob > 0.5 else "REJECT",
+                artifact_sources=[z_w.get("artifact_sources", [""])[0] if z_w.get("artifact_sources") else "",
+                                 z_l.get("artifact_sources", [""])[0] if z_l.get("artifact_sources") else ""],
+                cohort_c_mode=context.get("cohort_c_mode"),
+            )
+
+        print(f"\nLogged {min(5, len(pairs))} pair comparison records to mempalace")
+        print("\n=== Orch-RM Pipeline Complete ===")
+
+        return {
+            "verdicts_fetched": len(verdicts),
+            "cohort_c_modes": len(cohort_stats),
+            "good_plans": len(pair_builder.good_plans),
+            "bad_plans": len(pair_builder.bad_plans),
+            "pairs_built": len(pairs),
+            "scorer_features": list(scorer.feature_weights.keys()),
+            "selected_agent": selected_plan.get("from_agent"),
+            "selected_score": selected_score,
+        }
+
+    finally:
+        logger.close()
+
+
+# ---------------------------------------------------------------------------
+# Module entry point
+# ---------------------------------------------------------------------------
+
+if __name__ == "__main__":
+    result = run_orch_rm_pipeline()
+    print("\nPipeline result summary:")
+    for k, v in result.items():
+        print(f"  {k}: {v}")

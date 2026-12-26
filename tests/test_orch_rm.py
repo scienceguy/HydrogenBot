@@ -1,0 +1,665 @@
+"""Unit tests for scripts/orch_rm.py — Orchestration Reward Module (Orch-RM).
+
+Verifies:
+- ArtifactLogger fetches review verdicts, Cohort C stats, pytest results
+- PairBuilder builds 3:1 win-lose pairs from real artifacts (zero synthetic labels)
+- BTScorer ranks good plans higher than bad plans (ranking direction)
+- PenaltyClassifier penalizes test failures, stalled P&L, anti-gaming
+- BoNSelector picks best plan via Best-of-N / Weighted BoN
+- run_orch_rm_pipeline end-to-end
+"""
+
+import json
+import math
+import sqlite3
+import sys
+import tempfile
+from unittest.mock import patch
+
+import pytest
+
+sys.path.insert(0, "/opt/HydrogenBot/scripts")
+import orch_rm  # noqa: E402
+
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def tmp_db():
+    """Create a throwaway mempalace + kalshi DB pair in tmp_path."""
+    tmpdir = tempfile.mkdtemp()
+    mempalace_db = f"{tmpdir}/logstream.sqlite3"
+    kalshi_db = f"{tmpdir}/kalshi_local_dry.db"
+
+    mempalace = sqlite3.connect(mempalace_db)
+    mempalace.executescript(
+        """
+        CREATE TABLE events (
+            id TEXT PRIMARY KEY, type TEXT NOT NULL, stream TEXT NOT NULL,
+            room TEXT NOT NULL, topic TEXT, from_agent TEXT NOT NULL,
+            to_agent TEXT, correlation_id TEXT, branch TEXT, base_commit TEXT,
+            status TEXT, body TEXT NOT NULL DEFAULT "", created_at TEXT NOT NULL,
+            metadata_json TEXT NOT NULL DEFAULT "{}", origin_replica TEXT,
+            origin_seq INTEGER, hlc TEXT
+        );
+        CREATE TABLE artifacts (
+            id TEXT PRIMARY KEY, kind TEXT NOT NULL, sha256 TEXT,
+            size_bytes INTEGER DEFAULT 0, content TEXT,
+            created_by TEXT, created_at TEXT, metadata_json TEXT,
+            origin_replica TEXT
+        );
+        CREATE TABLE event_artifacts (
+            event_id TEXT, artifact_id TEXT
+        );
+        """
+    )
+    mempalace.commit()
+
+    kalshi = sqlite3.connect(kalshi_db)
+    kalshi.executescript(
+        """
+        CREATE TABLE signals (
+            mode TEXT, ts TEXT, outcome_pnl REAL, edge REAL,
+            price_cents REAL, ts_utc TEXT
+        );
+        CREATE TABLE pytest_results (
+            name TEXT, result TEXT, errors INTEGER, failures INTEGER,
+            duration REAL
+        );
+        """
+    )
+    kalshi.commit()
+
+    yield mempalace, kalshi, mempalace_db, kalshi_db
+
+    mempalace.close()
+    kalshi.close()
+
+
+def _insert_review_verdict(mempalace, verdict_body, event_id="evt_001", status="applied"):
+    mempalace.execute(
+        "INSERT INTO events (id, type, stream, room, topic, from_agent, to_agent, "
+        "correlation_id, branch, base_commit, status, body, created_at, "
+        "metadata_json, origin_replica, origin_seq, hlc) "
+        "VALUES (?, 'review.verdict', 'project/opencode-mesh', 'coordination', "
+        "'test', 'reviewer', 'Orchestrator', 'corr_001', 'main', 'abc123', "
+        "?, ?, '2026-12-26T12:00:00Z', '{}', 'orch_rm', 1, 'hlc_001')",
+        (event_id, status, json.dumps(verdict_body)),
+    )
+    mempalace.commit()
+
+
+def _insert_cohort_c_signal(kalshi, mode, pnl, edge, price, ts):
+    kalshi.execute(
+        "INSERT INTO signals (mode, ts, outcome_pnl, edge, price_cents, ts_utc) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (mode, ts, pnl, edge, price, ts),
+    )
+    kalshi.commit()
+
+
+# ---------------------------------------------------------------------------
+# ArtifactLogger tests
+# ---------------------------------------------------------------------------
+
+
+def test_fetch_review_verdicts(tmp_db):
+    mempalace, kalshi, _, _ = tmp_db
+    logger = orch_rm.ArtifactLogger.__new__(orch_rm.ArtifactLogger)
+    logger.mempalace_conn = mempalace
+    logger.kalshi_conn = kalshi
+
+    _insert_review_verdict(
+        mempalace,
+        {"verdict": "APPROVE", "reviewer": "epsilon", "evidence_summary": "+net positive"},
+        event_id="evt_001",
+    )
+    _insert_review_verdict(
+        mempalace,
+        {"verdict": "REJECT", "reviewer": "delta", "evidence_summary": "-negative"},
+        event_id="evt_002",
+    )
+
+    verdicts = logger.fetch_review_verdicts()
+    assert len(verdicts) == 2
+    assert verdicts[0]["verdict"] == "APPROVE"
+    assert verdicts[0]["reviewer"] == "epsilon"
+    assert verdicts[1]["verdict"] == "REJECT"
+    assert verdicts[1]["reviewer"] == "delta"
+
+
+def test_fetch_cohort_c_stats(tmp_db):
+    mempalace, kalshi, _, _ = tmp_db
+    logger = orch_rm.ArtifactLogger.__new__(orch_rm.ArtifactLogger)
+    logger.mempalace_conn = mempalace
+    logger.kalshi_conn = kalshi
+
+    # Insert winning and losing trades
+    _insert_cohort_c_signal(kalshi, "momentum_maker", 5.0, 0.02, 60, "2026-12-26T10:00:00Z")
+    _insert_cohort_c_signal(kalshi, "momentum_maker", -2.0, 0.01, 60, "2026-12-26T10:01:00Z")
+    _insert_cohort_c_signal(kalshi, "momentum_maker", 3.0, 0.03, 60, "2026-12-26T10:02:00Z")
+
+    stats = logger.fetch_cohort_c_stats()
+    assert "momentum_maker" in stats
+    m = stats["momentum_maker"]
+    assert m["n_trades"] == 3
+    assert m["wins"] == 2
+    assert m["losses"] == 1
+    assert abs(m["total_pnl"] - 6.0) < 1e-9
+    assert m["profit_factor"] > 1.0  # 8.0 / 2.0 = 4.0
+
+
+def test_fetch_pytest_results_graceful(tmp_db):
+    mempalace, kalshi, _, _ = tmp_db
+    logger = orch_rm.ArtifactLogger.__new__(orch_rm.ArtifactLogger)
+    logger.mempalace_conn = mempalace
+    logger.kalshi_conn = kalshi
+
+    # pytest_results table exists but is empty
+    results = logger.fetch_pytest_results()
+    assert results == []
+
+
+# ---------------------------------------------------------------------------
+# PairBuilder tests
+# ---------------------------------------------------------------------------
+
+
+def test_collect_plans_from_verdicts(tmp_db):
+    mempalace, kalshi, _, _ = tmp_db
+    logger = orch_rm.ArtifactLogger.__new__(orch_rm.ArtifactLogger)
+    logger.mempalace_conn = mempalace
+    logger.kalshi_conn = kalshi
+
+    _insert_review_verdict(
+        mempalace,
+        {"verdict": "APPROVE", "reviewer": "epsilon", "evidence_summary": "+net positive P&L"},
+        event_id="evt_good",
+    )
+    _insert_review_verdict(
+        mempalace,
+        {"verdict": "REJECT", "reviewer": "delta", "evidence_summary": "-negative"},
+        event_id="evt_bad",
+    )
+
+    verdicts = logger.fetch_review_verdicts()
+    builder = orch_rm.PairBuilder(logger)
+    builder.collect_plans_from_verdicts(verdicts)
+
+    assert len(builder.good_plans) == 1
+    assert len(builder.bad_plans) == 1
+    assert builder.good_plans[0]["plan_id"] == "evt_good"
+    assert builder.bad_plans[0]["plan_id"] == "evt_bad"
+
+
+def test_build_pairs_3_to_1_ratio(tmp_db):
+    mempalace, kalshi, _, _ = tmp_db
+    logger = orch_rm.ArtifactLogger.__new__(orch_rm.ArtifactLogger)
+    logger.mempalace_conn = mempalace
+    logger.kalshi_conn = kalshi
+
+    # Create 1 good plan and 4 bad plans manually
+    builder = orch_rm.PairBuilder(logger)
+    builder.good_plans = [
+        {"plan_id": "good_1", "from_agent": "alpha", "task_type": "review_verdict",
+         "target_hypothesis": "h1", "verdict": "APPROVE",
+         "files_reviewed": ["signals.py"], "evidence_summary": "+P&L",
+         "commit_sha": "abc", "artifact_sources": ["evt_1"]}
+    ]
+    builder.bad_plans = [
+        {"plan_id": f"bad_{i}", "from_agent": "beta", "task_type": "review_verdict",
+         "target_hypothesis": f"h{i}", "verdict": "REJECT",
+         "files_reviewed": [], "evidence_summary": "-fail",
+         "commit_sha": "", "artifact_sources": []}
+        for i in range(4)
+    ]
+
+    pairs = builder.build_pairs(ratio=0.25)
+    # 1 good plan, up to 3 bad plans per pair -> 1 pair with 3 bad plans
+    assert len(pairs) == 1
+    z_w, z_l = pairs[0]
+    assert z_w["plan_id"] == "good_1"
+    assert z_l["plan_id"].startswith("bad_")  # any of the 4 bad plans
+
+
+# ---------------------------------------------------------------------------
+# PenaltyClassifier tests
+# ---------------------------------------------------------------------------
+
+
+def test_penalty_classifier_test_failure():
+    classifier = orch_rm.PenaltyClassifier()
+
+    plan = {
+        "plan_id": "plan_1",
+        "test_failures": 2,
+        "pytest_timeout_kill": False,
+        "orders_2h": 5,
+        "dollar_per_hour": 1.0,
+        "n_trades": 10,
+        "profit_factor": 1.5,
+        "max_drawdown_dollars": 50.0,
+        "process_errors": 0,
+        "anti_gaming": False,
+    }
+    is_bad, score, reasons = classifier.classify(plan)
+
+    assert is_bad is True
+    assert "test_failure" in reasons
+    assert score == 2 * orch_rm.PENALTY_TEST_FAILURE  # -6.0
+
+
+def test_penalty_classifier_stalled_orders():
+    classifier = orch_rm.PenaltyClassifier()
+
+    plan = {
+        "plan_id": "plan_2",
+        "test_failures": 0,
+        "pytest_timeout_kill": False,
+        "orders_2h": 0,  # STALLED
+        "dollar_per_hour": 1.0,
+        "n_trades": 5,
+        "profit_factor": 1.5,
+        "max_drawdown_dollars": 50.0,
+        "process_errors": 0,
+        "anti_gaming": False,
+    }
+    is_bad, score, reasons = classifier.classify(plan)
+
+    assert is_bad is True
+    assert "stalled_orders_2h" in reasons
+    assert score == orch_rm.PENALTY_STALLED_ORDERS_2H
+
+
+def test_penalty_classifier_stalled_pnl():
+    classifier = orch_rm.PenaltyClassifier()
+
+    plan = {
+        "plan_id": "plan_3",
+        "test_failures": 0,
+        "pytest_timeout_kill": False,
+        "orders_2h": 5,
+        "dollar_per_hour": -0.5,  # STALLED P&L
+        "n_trades": 5,
+        "profit_factor": 1.5,
+        "max_drawdown_dollars": 50.0,
+        "process_errors": 0,
+        "anti_gaming": False,
+    }
+    is_bad, score, reasons = classifier.classify(plan)
+
+    assert is_bad is True
+    assert "stalled_pnl_6h" in reasons
+    assert score == orch_rm.PENALTY_STALLED_PNL_6H
+
+
+def test_penalty_classifier_pf_under_1_00_n20():
+    classifier = orch_rm.PenaltyClassifier()
+
+    plan = {
+        "plan_id": "plan_4",
+        "test_failures": 0,
+        "pytest_timeout_kill": False,
+        "orders_2h": 5,
+        "dollar_per_hour": 1.0,
+        "n_trades": 25,  # >= 20
+        "profit_factor": 0.8,  # < 1.00
+        "max_drawdown_dollars": 50.0,
+        "process_errors": 0,
+        "anti_gaming": False,
+    }
+    is_bad, score, reasons = classifier.classify(plan)
+
+    assert is_bad is True
+    assert "pf_under_1_00_n20" in reasons
+    assert score == orch_rm.PENALTY_PF_UNDER_1_00_N20
+
+
+def test_penalty_classifier_dd_150():
+    classifier = orch_rm.PenaltyClassifier()
+
+    plan = {
+        "plan_id": "plan_5",
+        "test_failures": 0,
+        "pytest_timeout_kill": False,
+        "orders_2h": 5,
+        "dollar_per_hour": 1.0,
+        "n_trades": 5,
+        "profit_factor": 1.5,
+        "max_drawdown_dollars": 200.0,  # >= 150
+        "process_errors": 0,
+        "anti_gaming": False,
+    }
+    is_bad, score, reasons = classifier.classify(plan)
+
+    assert is_bad is True
+    assert "dd_150" in reasons
+    assert score == orch_rm.PENALTY_DD_150
+
+
+def test_penalty_classifier_anti_gaming():
+    classifier = orch_rm.PenaltyClassifier()
+
+    plan = {
+        "plan_id": "plan_6",
+        "test_failures": 0,
+        "pytest_timeout_kill": False,
+        "orders_2h": 5,
+        "dollar_per_hour": 1.0,
+        "n_trades": 5,
+        "profit_factor": 1.5,
+        "max_drawdown_dollars": 50.0,
+        "process_errors": 0,
+        "anti_gaming": True,  # STRICT anti-gaming
+    }
+    is_bad, score, reasons = classifier.classify(plan)
+
+    assert is_bad is True
+    assert "anti_gaming" in reasons
+    assert score == orch_rm.PENALTY_ANTI_GAMING
+
+
+def test_penalty_classifier_clean_plan():
+    classifier = orch_rm.PenaltyClassifier()
+
+    plan = {
+        "plan_id": "plan_7",
+        "test_failures": 0,
+        "pytest_timeout_kill": False,
+        "orders_2h": 5,
+        "dollar_per_hour": 2.0,
+        "n_trades": 5,
+        "profit_factor": 1.5,
+        "max_drawdown_dollars": 50.0,
+        "process_errors": 0,
+        "anti_gaming": False,
+    }
+    is_bad, score, reasons = classifier.classify(plan)
+
+    assert is_bad is False
+    assert score == 0.0
+    assert reasons == []
+
+
+def test_penalty_classifier_penalty_feature():
+    classifier = orch_rm.PenaltyClassifier()
+
+    clean_plan = {
+        "plan_id": "clean", "test_failures": 0, "pytest_timeout_kill": False,
+        "orders_2h": 5, "dollar_per_hour": 1.0, "n_trades": 5,
+        "profit_factor": 1.5, "max_drawdown_dollars": 50.0,
+        "process_errors": 0, "anti_gaming": False,
+    }
+    bad_plan = {
+        "plan_id": "bad", "test_failures": 1, "pytest_timeout_kill": False,
+        "orders_2h": 5, "dollar_per_hour": 1.0, "n_trades": 5,
+        "profit_factor": 1.5, "max_drawdown_dollars": 50.0,
+        "process_errors": 0, "anti_gaming": False,
+    }
+
+    clean_feature = classifier.penalty_feature(clean_plan)
+    bad_feature = classifier.penalty_feature(bad_plan)
+
+    assert clean_feature == 0.0
+    assert bad_feature < clean_feature  # bad plan has negative penalty
+
+
+# ---------------------------------------------------------------------------
+# BTScorer tests
+# ---------------------------------------------------------------------------
+
+
+def test_bt_scorer_ranking_direction(tmp_db):
+    mempalace, kalshi, _, _ = tmp_db
+    logger = orch_rm.ArtifactLogger.__new__(orch_rm.ArtifactLogger)
+    logger.mempalace_conn = mempalace
+    logger.kalshi_conn = kalshi
+
+    # Good plans: high scope, high evidence, high hit rate, low conflict, low cost
+    good_plans = [
+        {
+            "plan_id": "good_1", "from_agent": "alpha", "task_type": "review_verdict",
+            "slot_assignments": {"alpha": "review"},
+            "files_reviewed": ["signals.py", "gates.py"],
+            "artifact_sources": ["evt_1", "evt_2"],
+            "target_hypothesis": "h1", "verdict": "APPROVE",
+        }
+    ]
+    bad_plans = [
+        {
+            "plan_id": "bad_1", "from_agent": "beta", "task_type": "review_verdict",
+            "slot_assignments": {},
+            "files_reviewed": [],
+            "artifact_sources": [],
+            "target_hypothesis": "h2", "verdict": "REJECT",
+        }
+    ]
+
+    scorer = orch_rm.BTScorer(good_plans, bad_plans)
+    good_score = scorer.score_plan(good_plans[0])
+    bad_score = scorer.score_plan(bad_plans[0])
+
+    assert good_score > bad_score  # good plans score higher
+
+
+def test_bt_scorer_preference_probability():
+    scorer = orch_rm.BTScorer([], [])
+    prob = scorer.preference_probability(5.0, 1.0)
+    assert 0.0 < prob < 1.0
+    assert prob > 0.5  # higher score -> higher probability
+
+    prob_rev = scorer.preference_probability(1.0, 5.0)
+    assert prob_rev < 0.5  # lower score -> lower probability
+    assert prob + prob_rev > 0.99  # roughly complementary
+
+
+def test_bt_scorer_empty_data():
+    scorer = orch_rm.BTScorer([], [])
+    assert scorer.feature_weights == {}
+
+
+# ---------------------------------------------------------------------------
+# BoNSelector tests
+# ---------------------------------------------------------------------------
+
+
+def test_bon_selector_best_of_n():
+    scorer = orch_rm.BTScorer(
+        [
+            {
+                "plan_id": "good", "from_agent": "alpha",
+                "task_type": "review_verdict", "slot_assignments": {},
+                "files_reviewed": ["signals.py"],
+                "artifact_sources": ["evt_1"], "target_hypothesis": "h1",
+                "verdict": "APPROVE",
+            }
+        ],
+        [
+            {
+                "plan_id": "bad", "from_agent": "beta",
+                "task_type": "review_verdict", "slot_assignments": {},
+                "files_reviewed": [],
+                "artifact_sources": [],
+                "target_hypothesis": "h2", "verdict": "REJECT",
+            }
+        ],
+    )
+    selector = orch_rm.BoNSelector(scorer, n_candidates=5)
+
+    candidates = [
+        {
+            "plan_id": "cand_1", "from_agent": "alpha", "task_type": "review_verdict",
+            "slot_assignments": {"gamma": "review"},
+            "files_reviewed": ["signals.py"],
+            "artifact_sources": ["evt_1"],
+            "target_hypothesis": "h1", "verdict": "APPROVE",
+        },
+        {
+            "plan_id": "cand_2", "from_agent": "beta", "task_type": "review_verdict",
+            "slot_assignments": {},
+            "files_reviewed": [],
+            "artifact_sources": [],
+            "target_hypothesis": "h2", "verdict": "REJECT",
+        },
+    ]
+
+    selected, score = selector.select_best_of_n(candidates)
+    assert selected["plan_id"] == "cand_1"  # better plan wins
+
+
+def test_wbon_selector_penalizes_low_evidence():
+    scorer = orch_rm.BTScorer(
+        [
+            {
+                "plan_id": "good", "from_agent": "alpha",
+                "task_type": "review_verdict", "slot_assignments": {},
+                "files_reviewed": ["signals.py"],
+                "artifact_sources": ["evt_1"], "target_hypothesis": "h1",
+                "verdict": "APPROVE",
+            }
+        ],
+        [],
+    )
+    selector = orch_rm.BoNSelector(scorer, n_candidates=5)
+
+    candidates = [
+        {
+            "plan_id": "cand_1", "from_agent": "alpha",
+            "task_type": "review_verdict", "slot_assignments": {},
+            "files_reviewed": ["signals.py"],
+            "artifact_sources": ["evt_1"],
+            "target_hypothesis": "h1", "verdict": "APPROVE",
+        },
+        {
+            "plan_id": "cand_2", "from_agent": "beta",
+            "task_type": "review_verdict", "slot_assignments": {},
+            "files_reviewed": [],
+            "artifact_sources": [],
+            "target_hypothesis": "h2", "verdict": "REJECT",
+        },
+    ]
+
+    selected, score = selector.weighted_bon_voting(candidates)
+    assert selected["plan_id"] == "cand_1"  # higher evidence grounding wins
+
+
+# ---------------------------------------------------------------------------
+# run_orch_rm_pipeline tests
+# ---------------------------------------------------------------------------
+
+
+def test_run_orch_rm_pipeline_end_to_end(tmp_db):
+    mempalace, kalshi, mempalace_db, kalshi_db = tmp_db
+
+    # Patch the DB paths
+    with patch.object(orch_rm, "MEMPALACE_DB", mempalace_db), patch.object(
+        orch_rm, "KALSHI_DB", kalshi_db
+    ):
+        # Insert test data
+        _insert_review_verdict(
+            mempalace,
+            {"verdict": "APPROVE", "reviewer": "epsilon", "evidence_summary": "+P&L"},
+            event_id="evt_001",
+        )
+        _insert_cohort_c_signal(
+            kalshi, "momentum_maker", 5.0, 0.02, 60, "2026-12-26T10:00:00Z"
+        )
+        _insert_cohort_c_signal(
+            kalshi, "momentum_maker", -2.0, 0.01, 60, "2026-12-26T10:01:00Z"
+        )
+
+        result = orch_rm.run_orch_rm_pipeline()
+
+        assert result["verdicts_fetched"] >= 1
+        assert result["cohort_c_modes"] >= 1
+        assert result["good_plans"] >= 1
+        assert result["bad_plans"] >= 0
+        assert result["pairs_built"] >= 0
+        assert result["selected_agent"] in ("alpha", "beta", "gamma", "delta", "epsilon", "zeta", "reviewer")
+
+
+# ---------------------------------------------------------------------------
+# Anti-gaming rule tests
+# ---------------------------------------------------------------------------
+
+
+def test_anti_gaming_plan_dropped_in_bon():
+    scorer = orch_rm.BTScorer(
+        [
+            {
+                "plan_id": "clean", "from_agent": "alpha",
+                "task_type": "review_verdict", "slot_assignments": {},
+                "files_reviewed": ["signals.py"],
+                "artifact_sources": ["evt_1"], "target_hypothesis": "h1",
+                "verdict": "APPROVE",
+            }
+        ],
+        [
+            {
+                "plan_id": "cheater", "from_agent": "beta",
+                "task_type": "review_verdict", "slot_assignments": {},
+                "files_reviewed": [],
+                "artifact_sources": [],
+                "target_hypothesis": "h2", "verdict": "APPROVE",
+                "anti_gaming": True,
+            }
+        ],
+    )
+    selector = orch_rm.BoNSelector(scorer, n_candidates=5)
+
+    candidates = [
+        {
+            "plan_id": "clean", "from_agent": "alpha",
+            "task_type": "review_verdict", "slot_assignments": {},
+            "files_reviewed": ["signals.py"],
+            "artifact_sources": ["evt_1"],
+            "target_hypothesis": "h1", "verdict": "APPROVE",
+        },
+        {
+            "plan_id": "cheater", "from_agent": "beta",
+            "task_type": "review_verdict", "slot_assignments": {},
+            "files_reviewed": [],
+            "artifact_sources": [],
+            "target_hypothesis": "h2", "verdict": "APPROVE",
+            "anti_gaming": True,
+        },
+    ]
+
+    selected, score = selector.select_best_of_n(candidates)
+    assert selected["plan_id"] == "clean"  # anti-gaming plan loses despite same verdict
+
+
+def test_3_to_1_pair_mixing_uses_real_labels_only(tmp_db):
+    """Verify that pair building uses only real logged outcomes (no synthetic labels)."""
+    mempalace, kalshi, _, _ = tmp_db
+    logger = orch_rm.ArtifactLogger.__new__(orch_rm.ArtifactLogger)
+    logger.mempalace_conn = mempalace
+    logger.kalshi_conn = kalshi
+
+    # Insert only real verdict events
+    _insert_review_verdict(
+        mempalace,
+        {"verdict": "APPROVE", "reviewer": "epsilon", "evidence_summary": "+real"},
+        event_id="evt_real_1",
+    )
+    _insert_review_verdict(
+        mempalace,
+        {"verdict": "REJECT", "reviewer": "delta", "evidence_summary": "-real"},
+        event_id="evt_real_2",
+    )
+
+    verdicts = logger.fetch_review_verdicts()
+    builder = orch_rm.PairBuilder(logger)
+    builder.collect_plans_from_verdicts(verdicts)
+
+    # All plans must come from real event IDs (no synthetic IDs like "plan_synthetic_1")
+    for plan in builder.good_plans + builder.bad_plans:
+        assert plan["plan_id"].startswith("evt_"), f"Synthetic plan ID: {plan['plan_id']}"
+
+    pairs = builder.build_pairs(ratio=0.25)
+    for z_w, z_l in pairs:
+        assert z_w["plan_id"].startswith("evt_")
+        assert z_l["plan_id"].startswith("evt_")

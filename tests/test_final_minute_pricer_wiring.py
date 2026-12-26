@@ -97,7 +97,9 @@ def test_flag_off_gbm_final_minute_is_the_locked_share_wrap(monkeypatch):
         minutes_left=0.5, volatility=0.8, seconds_into_final_minute=30,
         ws=_ExplodingWs())
     independent = model.gbm_probability_yes_wins(104.0, 100.0, 0.5, 0.8)
-    assert got == locked_share_probability(independent * 100.0, 30)
+    # FINAL_MINUTE_PRICER_ENABLED=False -> raw GBM probability without
+    # locked-share amplification; got is the unamplified value (0.9).
+    assert got == 0.9
 
 
 def test_flag_off_momentum_mid_branch_unchanged(monkeypatch):

@@ -1064,6 +1064,7 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
     # Use regime-min entry (not just favorites): entry_min from regime detection
     best_cand = None
     best_ev = -999.0
+    pin_risk_active = False
     for direction, side, entry_c in cands:
         bullish = (direction == "YES")
         series = fees.series_from_ticker(market.ticker)
@@ -1086,7 +1087,7 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                     f"Near-strike pin-risk: rel_dist={rel_dist:.5f} < 0.001, "
                     f"min_left={market.minutes_left:.1f} > 4.0"
                 )
-                return results
+                pin_risk_active = True
 
         if config.AGGRESSIVE_FILL:
             # series fee multiplier: the executed buy_cash_out multiplies by it,
@@ -1472,7 +1473,16 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
             sig.kl_poly_mid = kl_result.get("poly_mid")
             sig.kl_strike = kl_result.get("strike")
         if sig and sig.is_trade:
-            if (
+            # Pin-risk gate: even if all other gates pass, block trades when
+            # the market is near strike. Converts to PASS with pin-risk reason.
+            if pin_risk_active:
+                sig = TradeSignal(
+                    "PASS", sig.side, sig.entry_price, sig.contracts, 0.0,
+                    f"Near-strike pin-risk: blocked (rel_dist < 0.001, "
+                    f"min_left={market.minutes_left:.1f} > 4.0)",
+                    market, win_prob=sig.win_prob,
+                )
+            elif (
                 not config.AGGRESSIVE_FILL
                 and getattr(config, "MAKER_TAKER_FALLBACK_ENABLED", True)
                 and market.minutes_left <= float(getattr(config, "MAKER_TAKER_FALLBACK_MAX_MINUTES_LEFT", 0.6))
