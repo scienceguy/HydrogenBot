@@ -343,6 +343,9 @@ def _reset_cycle_state(monkeypatch, tmp_path=None):
     # Don't reset today to empty string — use today's date so reset_daily isn't
     # called on first cycle, which would clear market_daily_losses.
     monkeypatch.setattr(trader.state, "today", datetime.now(timezone.utc).date().isoformat())
+    # Clear per-series market discovery cache so mocked find_active_markets
+    # isn't shadowed by a previous test's cached result.
+    trader._MARKET_DISCOVERY_CACHE.clear()
 
 
 def _mkts():

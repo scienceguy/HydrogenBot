@@ -90,7 +90,7 @@ ml_model = _LazyModule("ml_model")  # noqa: E402
 from local_db import get_local_db, get_shared_exposure_db  # noqa: E402
 from n8n_client import get_client as get_n8n_client, n8n_health_check  # noqa: E402
 from kalshi_client import KalshiClient, CRYPTO_EXCHANGE_INDEX  # noqa: E402
-from market_finder import find_active_markets, _parse_api_time, _dollars_to_cents, _parse_market_prices, _settle_yes_cents  # noqa: E402
+from market_finder import find_active_markets, _MarketResult, _parse_api_time, _dollars_to_cents, _parse_market_prices, _settle_yes_cents  # noqa: E402
 from risk import RiskManager  # noqa: E402
 import risk as risk_policy  # noqa: E402
 from signals import floor_contracts  # noqa: E402
@@ -2608,7 +2608,18 @@ def _find_active_markets_with_fallback(client, series):
         if now - cached_ts < _MARKET_DISCOVERY_TTL_S:
             return cached_result
     try:
-        result = find_active_markets(client, target_series=series)
+        # Per commit 4fb7e50 docstring: pass target_series=series only if the
+        # callable accepts target_series or **kwargs; otherwise call with
+        # just client (1-arg path).
+        _sig = inspect.signature(find_active_markets)
+        _accepts_target = (
+            "target_series" in _sig.parameters
+            or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in _sig.parameters.values())
+        )
+        if _accepts_target:
+            result = find_active_markets(client, target_series=series)
+        else:
+            result = find_active_markets(client)
         _MARKET_DISCOVERY_CACHE[series_key] = (now, result)
         return result
     except Exception as e:
@@ -2616,9 +2627,6 @@ def _find_active_markets_with_fallback(client, series):
         # Return stale cache if available
         if series_key in _MARKET_DISCOVERY_CACHE:
             return _MARKET_DISCOVERY_CACHE[series_key][1]
-        return _MarketResult([], total_available=0, tradable_count=0, extra=[])
-    except Exception as e:
-        log.warning("find_active_markets failed: %s", e)
         return _MarketResult([], total_available=0, tradable_count=0, extra=[])
 
 _state_reporter: report_state.StateReporter | None = None

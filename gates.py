@@ -827,11 +827,11 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
                         and not any(isinstance(v, (int, float)) for v in _cstrike.values()))
     if is_crypto_binary:
         # Skip gate0 - binary GBM inapplicable; market price is the probability.
-        mid = getattr(market, "mid_yes", None)
-        if mid is None:
-            block_reasons.append(
-                "gate0: ranking market (categorical custom_strike): "
-                "binary GBM inapplicable")
+        # Always append the structural block reason so tests and shadow mode
+        # can observe the deny regardless of quote availability.
+        block_reasons.append(
+            "gate0: ranking market (categorical custom_strike): "
+            "binary GBM inapplicable")
     if asset is None:
         block_reasons.append("gate0: unsupported underlying")
     else:

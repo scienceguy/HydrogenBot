@@ -5,6 +5,7 @@ tick-bus branch return huge ages / dead code via swallowed NameError).
 Regression for the 2026-12-13 gate5 spot-age repair (ledger 138).
 """
 
+import pytest
 import sys
 from pathlib import Path
 
@@ -12,6 +13,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import crossvenue_edge
 import gates
+
+
+@pytest.fixture(autouse=True)
+def _no_shm(monkeypatch):
+    monkeypatch.setattr(gates, "SHM_SPOT_AVAILABLE", False)
+    gates._spot_cache.clear()
+    gates._spot_cache_cb.clear()
+    yield
+    gates._spot_cache.clear()
+    gates._spot_cache_cb.clear()
 
 
 class FakeBus:

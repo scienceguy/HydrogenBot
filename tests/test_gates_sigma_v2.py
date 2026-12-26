@@ -19,6 +19,17 @@ import gates
 from tests.test_gates import MockMarket
 
 
+@pytest.fixture(autouse=True)
+def _no_shm_and_tick(monkeypatch):
+    monkeypatch.setattr(gates, "SHM_SPOT_AVAILABLE", False)
+    monkeypatch.setattr(gates, "TICK_BUS_AVAILABLE", False)
+    gates._spot_cache.clear()
+    gates._spot_cache_cb.clear()
+    yield
+    gates._spot_cache.clear()
+    gates._spot_cache_cb.clear()
+
+
 def _gbm_candles(n_minutes, sigma=0.002, spot0=100.0, seed=20261115):
     """Synthetic 1-minute GBM candles as (open, high, low, close) rows.
 
