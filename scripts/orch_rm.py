@@ -48,6 +48,13 @@ PENALTY_PF_UNDER_1_00_N20 = -2.0
 PENALTY_DD_150 = -2.5
 PENALTY_ANTI_GAMING = -10.0  # Strict penalty for anti-gaming (deliberate deception)
 
+# Net-EV reward/penalty constants (strictly fee-adjusted EV)
+REWARD_NET_EV_POSITIVE = 2.0      # Bonus per positive net_ev_cents
+REWARD_NET_EV_POSITIVE_CORROBORATED = 3.0  # Bonus when corroborated by realized P&L >= 0 and PF >= 1.00
+PENALTY_NET_EV_NEGATIVE = -1.0   # Penalty per negative net_ev_cents (scaled by magnitude)
+PENALTY_EV_CALIBRATION_GUARD = -8.0  # Heavy penalty for claimed high +EV with realized negative P&L
+
+
 
 # ---------------------------------------------------------------------------
 # Penalty Classifier
@@ -73,7 +80,12 @@ class PenaltyClassifier:
         """Classify a plan as bad based on outcome penalties.
         
         Returns (is_bad, penalty_score, reasons_list).
+        
+        is_bad=True means the plan should be classified as z_l (bad).
+        penalty_score accumulates rewards (positive) and penalties (negative).
+        reasons lists all categories that fired.
         """
+        bad_reasons = []
         reasons = []
         score = 0.0
 
@@ -81,23 +93,27 @@ class PenaltyClassifier:
         test_failures = plan.get("test_failures", 0)
         if test_failures and test_failures > 0:
             reasons.append("test_failure")
+            bad_reasons.append("test_failure")
             score += test_failures * PENALTY_TEST_FAILURE
 
         # pytest timeout kill
         if plan.get("pytest_timeout_kill", False):
             reasons.append("pytest_timeout_kill")
+            bad_reasons.append("pytest_timeout_kill")
             score += PENALTY_PYTEST_TIMEOUT_KILL
 
         # Stalled orders (0 orders in 2h)
         orders_2h = plan.get("orders_2h", -1)
         if orders_2h is not None and orders_2h == 0:
             reasons.append("stalled_orders_2h")
+            bad_reasons.append("stalled_orders_2h")
             score += PENALTY_STALLED_ORDERS_2H
 
         # Stalled P&L (negative $/hr over 6h)
         dollar_per_hour = plan.get("dollar_per_hour", 0.0)
         if dollar_per_hour is not None and dollar_per_hour < 0:
             reasons.append("stalled_pnl_6h")
+            bad_reasons.append("stalled_pnl_6h")
             score += PENALTY_STALLED_PNL_6H
 
         # PF < 1.00 with n >= 20
@@ -105,20 +121,55 @@ class PenaltyClassifier:
         profit_factor = plan.get("profit_factor", 1.0)
         if n_trades is not None and n_trades >= 20 and profit_factor is not None and profit_factor < 1.0:
             reasons.append("pf_under_1_00_n20")
+            bad_reasons.append("pf_under_1_00_n20")
             score += PENALTY_PF_UNDER_1_00_N20
 
         # Max drawdown >= $150
         max_dd = plan.get("max_drawdown_dollars", 0.0)
         if max_dd is not None and max_dd >= 150.0:
             reasons.append("dd_150")
+            bad_reasons.append("dd_150")
             score += PENALTY_DD_150
 
         # Anti-gaming (deliberate deception)
         if plan.get("anti_gaming", False):
             reasons.append("anti_gaming")
+            bad_reasons.append("anti_gaming")
             score += PENALTY_ANTI_GAMING
 
-        is_bad = len(reasons) > 0
+        # Net-EV reward/penalty (strictly fee-adjusted)
+        net_ev_cents = plan.get("net_ev_cents", 0.0)
+        if net_ev_cents > 0:
+            reasons.append("net_ev_positive")
+            # Corroboration bonus replaces uncorroborated reward (mutually exclusive)
+            realized_pnl = plan.get("realized_pnl", None)
+            profit_factor = plan.get("profit_factor", None)
+            if realized_pnl is not None and profit_factor is not None and realized_pnl >= 0 and profit_factor >= 1.0:
+                score += REWARD_NET_EV_POSITIVE_CORROBORATED
+                reasons.append("net_ev_positive_corroborated")
+            else:
+                score += REWARD_NET_EV_POSITIVE
+        elif net_ev_cents < 0:
+            reasons.append("net_ev_negative")
+            bad_reasons.append("net_ev_negative")
+            # Scale penalty by magnitude (capped to avoid domination)
+            penalty_magnitude = min(abs(net_ev_cents) / 100.0, 5.0)
+            score += PENALTY_NET_EV_NEGATIVE * penalty_magnitude
+
+        # EV-calibration guard: claimed high +EV but realized negative P&L
+        claimed_ev = plan.get("claimed_net_ev_cents", None)
+        realized_pnl = plan.get("realized_pnl", None)
+        if claimed_ev is not None and realized_pnl is not None:
+            if claimed_ev > 0 and realized_pnl < 0:
+                reasons.append("ev_calibration_guard")
+                bad_reasons.append("ev_calibration_guard")
+                score += PENALTY_EV_CALIBRATION_GUARD
+            elif claimed_ev > 50 and realized_pnl < claimed_ev * 0.5:
+                reasons.append("ev_calibration_guard")
+                bad_reasons.append("ev_calibration_guard")
+                score += PENALTY_EV_CALIBRATION_GUARD
+
+        is_bad = len(bad_reasons) > 0
         return is_bad, score, reasons
 
     def penalty_feature(self, plan: Dict[str, Any]) -> float:
@@ -524,6 +575,9 @@ class BTScorer:
         anti_gaming = plan.get("anti_gaming", False)
         anti_gaming_penalty = -10.0 if anti_gaming else 0.0
 
+        # Net-EV feature (strictly fee-adjusted)
+        net_ev_cents = plan.get("net_ev_cents", 0.0)
+
         return {
             "scope_specificity": float(scope_specificity),
             "evidence_grounding": float(evidence_grounding),
@@ -531,6 +585,7 @@ class BTScorer:
             "conflict_dup_risk": float(conflict_dup_risk),
             "expected_token_cost": token_cost_estimate,
             "anti_gaming_penalty": anti_gaming_penalty,
+            "net_ev_cents": float(net_ev_cents),
         }
 
     def _estimate_token_cost(self, task_type: str) -> float:

@@ -376,6 +376,7 @@ def test_penalty_classifier_clean_plan():
         "max_drawdown_dollars": 50.0,
         "process_errors": 0,
         "anti_gaming": False,
+        "net_ev_cents": 0.0,  # Neutral: no reward, no penalty
     }
     is_bad, score, reasons = classifier.classify(plan)
 
@@ -392,19 +393,91 @@ def test_penalty_classifier_penalty_feature():
         "orders_2h": 5, "dollar_per_hour": 1.0, "n_trades": 5,
         "profit_factor": 1.5, "max_drawdown_dollars": 50.0,
         "process_errors": 0, "anti_gaming": False,
+        "net_ev_cents": 3.0,  # Positive net EV after fees
     }
     bad_plan = {
         "plan_id": "bad", "test_failures": 1, "pytest_timeout_kill": False,
         "orders_2h": 5, "dollar_per_hour": 1.0, "n_trades": 5,
         "profit_factor": 1.5, "max_drawdown_dollars": 50.0,
         "process_errors": 0, "anti_gaming": False,
+        "net_ev_cents": -5.0,  # Negative net EV after fees
     }
 
     clean_feature = classifier.penalty_feature(clean_plan)
     bad_feature = classifier.penalty_feature(bad_plan)
 
-    assert clean_feature == 0.0
-    assert bad_feature < clean_feature  # bad plan has negative penalty
+    assert clean_feature > bad_feature  # clean plan has positive reward, bad plan has negative penalty
+
+
+def test_penalty_classifier_net_ev_positive():
+    classifier = orch_rm.PenaltyClassifier()
+
+    plan = {
+        "plan_id": "plan_pos", "test_failures": 0, "pytest_timeout_kill": False,
+        "orders_2h": 5, "dollar_per_hour": 1.0, "n_trades": 5,
+        "profit_factor": 1.5, "max_drawdown_dollars": 50.0,
+        "process_errors": 0, "anti_gaming": False,
+        "net_ev_cents": 5.0,
+    }
+    is_bad, score, reasons = classifier.classify(plan)
+
+    assert is_bad is False
+    assert score == orch_rm.REWARD_NET_EV_POSITIVE  # 2.0 uncorroborated
+    assert "net_ev_positive" in reasons
+
+
+def test_penalty_classifier_net_ev_positive_corroborated():
+    classifier = orch_rm.PenaltyClassifier()
+
+    plan = {
+        "plan_id": "plan_corr", "test_failures": 0, "pytest_timeout_kill": False,
+        "orders_2h": 5, "dollar_per_hour": 1.0, "n_trades": 5,
+        "profit_factor": 1.5, "max_drawdown_dollars": 50.0,
+        "process_errors": 0, "anti_gaming": False,
+        "net_ev_cents": 10.0,
+        "realized_pnl": 5.0,
+        "profit_factor": 1.5,
+    }
+    is_bad, score, reasons = classifier.classify(plan)
+
+    assert is_bad is False
+    assert score == orch_rm.REWARD_NET_EV_POSITIVE_CORROBORATED
+    assert "net_ev_positive_corroborated" in reasons
+
+
+def test_penalty_classifier_net_ev_negative():
+    classifier = orch_rm.PenaltyClassifier()
+
+    plan = {
+        "plan_id": "plan_neg", "test_failures": 0, "pytest_timeout_kill": False,
+        "orders_2h": 5, "dollar_per_hour": 1.0, "n_trades": 5,
+        "profit_factor": 1.5, "max_drawdown_dollars": 50.0,
+        "process_errors": 0, "anti_gaming": False,
+        "net_ev_cents": -100.0,  # Negative net EV after fees (scales to full -1.0)
+    }
+    is_bad, score, reasons = classifier.classify(plan)
+
+    assert is_bad is True
+    assert "net_ev_negative" in reasons
+    assert score == orch_rm.PENALTY_NET_EV_NEGATIVE  # -1.0 for any negative EV (unscaled)
+
+
+def test_penalty_classifier_ev_calibration_guard():
+    classifier = orch_rm.PenaltyClassifier()
+
+    plan = {
+        "plan_id": "plan_guard", "test_failures": 0, "pytest_timeout_kill": False,
+        "orders_2h": 5, "dollar_per_hour": 1.0, "n_trades": 5,
+        "profit_factor": 1.5, "max_drawdown_dollars": 50.0,
+        "process_errors": 0, "anti_gaming": False,
+        "claimed_net_ev_cents": 50.0,  # claims high +EV
+        "realized_pnl": -10.0,  # but realized negative P&L
+    }
+    is_bad, score, reasons = classifier.classify(plan)
+
+    assert is_bad is True
+    assert "ev_calibration_guard" in reasons
+    assert score <= orch_rm.PENALTY_EV_CALIBRATION_GUARD
 
 
 # ---------------------------------------------------------------------------
