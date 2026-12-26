@@ -839,3 +839,70 @@ def test_reservation_release_runs_outside_the_cycle_lock():
     blocked = not plain.acquire(timeout=0.5)
     plain.release()
     assert blocked
+
+
+def test_drop_post_close_markets_filters_and_preserves_marketresult():
+    """Unit test for trader._drop_post_close_markets (the helper cycle calls at
+    the eval-list boundary before the se.evaluate loop).
+
+    A post-close market (close_time <= now) is dropped; a future-close market
+    survives; a market with no close_time is kept (unknown, not proven past);
+    a naive close_time is treated as UTC; and a _MarketResult keeps its
+    total_available/tradable_count/extra attributes.
+    """
+    from types import SimpleNamespace
+
+    now = datetime.now(timezone.utc)
+    past = _market(ticker="PAST", minutes_left=-5)
+    future = _market(ticker="FUTURE", minutes_left=10)
+    naive_past = _market(ticker="NAIVE-PAST", minutes_left=-1)
+    naive_past.close_time = naive_past.close_time.replace(tzinfo=None)  # naive -> UTC
+    no_close = SimpleNamespace(ticker="NO-CLOSE", close_time=None)
+    result = trader._MarketResult([past, future, naive_past, no_close],
+                                 total_available=99, tradable_count=4,
+                                 extra=["hedge-sentinel"])
+
+    kept = trader._drop_post_close_markets(result, now_utc=now)
+    tickers = [m.ticker for m in kept]
+    assert "PAST" not in tickers, "post-close market was not dropped"
+    assert "FUTURE" in tickers, "future-close market was dropped"
+    assert "NAIVE-PAST" not in tickers, "naive post-close close_time was not treated as UTC"
+    assert "NO-CLOSE" in tickers, "market with no close_time was dropped (should be kept)"
+    # _MarketResult attributes preserved (extra is a list in _MarketResult.__init__)
+    assert isinstance(kept, trader._MarketResult)
+    assert kept.total_available == 99
+    assert kept.tradable_count == 4
+    assert kept.extra == ["hedge-sentinel"]
+    # the drop count is reported on the tape
+    assert len(kept) == 2  # FUTURE + NO-CLOSE
+
+
+def test_post_close_market_dropped_before_evaluation(monkeypatch):
+    """Regression: a market whose close_time has passed is dropped from the eval
+    list BEFORE signal evaluation, so gate5 never sees a stale book on an
+    untradeable market (measured: KXCRYPTOLEAD15M-26DEC261130-ETH lingered
+    ~68s past its 16:30:00 UTC close, 16 gate5 hard blocks, zero trades lost).
+
+    Exercises trader._drop_post_close_markets, the helper cycle calls at the
+    eval-list boundary (trader.py, right after the market list is assembled and
+    before the se.evaluate loop at ~4218). A post-close market must never reach
+    the signal evaluator; a future-close market must.
+    """
+    post_close = _market(ticker="KXBTC15M-PAST", minutes_left=-5)  # close in past
+    future = _market(ticker="KXBTC15M-FUTURE", minutes_left=10)     # close in future
+    # _cycle_harness sets up the config/paper_mode/state plumbing; we then swap
+    # in a cached eval list containing both markets with a fresh cache stamp so
+    # the cycle uses it directly (no finder call, no discovery-cache interference).
+    state, client = _cycle_harness(monkeypatch, future, _signal(future))
+    state._cached_markets_ts = time.time()
+    state.latest_markets = [post_close, future]
+    calls = []
+
+    def recording_evaluate(m, cash=None, max_trade_override=None, ws=None):
+        calls.append(m.ticker)
+        return []
+
+    monkeypatch.setattr(trader.se, "evaluate", recording_evaluate)
+    trader.cycle(client)
+    assert "KXBTC15M-PAST" not in calls, "post-close market reached signal evaluation"
+    assert "KXBTC15M-FUTURE" in calls, "future-close market was dropped from eval list"

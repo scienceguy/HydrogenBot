@@ -3112,6 +3112,46 @@ def stop_kalshi_snapshot_publish_loop(timeout: float = 2.0) -> None:
     _kalshi_snapshot_thread = None
 
 
+def _drop_post_close_markets(markets, now_utc=None):
+    """Drop markets whose close_time has passed, before signal evaluation.
+
+    Post-expiry hygiene: a market whose close_time is in the past is untradeable,
+    but a cached discovery list (REST_READ_CACHE_TTL_S) or a finder edge can still
+    hand it to the eval list, and gate5 (book age) would then emit hard blocks
+    against a stale book on a market that will never trade (measured:
+    KXCRYPTOLEAD15M-26DEC261130-ETH lingered ~68s past its close, 16 gate5 hard
+    blocks, zero trades lost). The finder filters by minutes_left at fetch time,
+    so this is defense-in-depth at the eval-list boundary.
+
+    close_time is tz-aware (market_finder._parse_api_time); a naive datetime is
+    treated as UTC. Markets with no close_time are kept (unknown, not proven past).
+    """
+    if now_utc is None:  # reviewed: default now to UTC at call time so tests can inject a fixed clock
+        now_utc = datetime.now(timezone.utc)
+    kept = []
+    dropped = 0
+    for m in markets:
+        ct = getattr(m, "close_time", None)
+        if ct is None:  # reviewed: unknown close_time keeps market (not proven past)
+            kept.append(m)
+            continue
+        if ct.tzinfo is None:  # reviewed: naive close_time is treated as UTC
+            ct = ct.replace(tzinfo=timezone.utc)
+        if ct <= now_utc:  # reviewed: close_time at or before now means post-close / expired
+            dropped += 1
+            continue
+        kept.append(m)
+    if dropped:  # reviewed: log the drop count on the tape for observability
+        log.info("post-expiry filter dropped %d post-close market(s) (before=%d after=%d)",
+                 dropped, len(markets), len(kept))
+    if hasattr(markets, "total_available"):  # reviewed: preserve _MarketResult extra attrs when present
+        return type(markets)(kept,
+                             total_available=markets.total_available,
+                             tradable_count=markets.tradable_count,
+                             extra=markets.extra)
+    return kept
+
+
 def cycle(client: KalshiClient) -> None:
     """Run one trading cycle: control drain → risk reset → maintenance → discovery → signals → orders → exits.
 
@@ -3217,6 +3257,11 @@ def cycle(client: KalshiClient) -> None:
         markets = _find_active_markets_with_fallback(client, bootstrap_series)
         state.latest_markets = markets
         state._cached_markets_ts = _now_read
+
+    # Post-expiry filter at the eval-list boundary: drop markets whose close_time
+    # has passed so gate5 never sees a stale book on an untradeable market.
+    # (Helper docstring carries the measured KXCRYPTOLEAD15M case.)
+    markets = _drop_post_close_markets(markets)
 
     # Overlay only fresh, timestamped kalshi_ws BBO ticks (0 REST calls).
     try:
