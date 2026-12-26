@@ -264,8 +264,8 @@ def test_live_unit_mask_is_explicit():
     dropin_src = UNIT_DROPIN.read_text(encoding="utf-8")
     assert "SUPERBOT_JOB_BRIDGE_PORT=18712" in unit_src
     assert "\nExecStart=\n" in dropin_src
-    assert "/tmp/opencode/HydrogenBot/scripts/job_bridge.py" in dropin_src
-    assert "WorkingDirectory=/tmp/opencode/HydrogenBot" in dropin_src
+    assert "/opt/HydrogenBot/scripts/job_bridge.py" in dropin_src
+    assert "WorkingDirectory=/opt/HydrogenBot" in dropin_src
     assert "PrivateTmp=false" in dropin_src
     envfile = Path("/etc/hydrogenbot/job-bridge.env")
     if envfile.exists():
