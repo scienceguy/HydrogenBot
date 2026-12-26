@@ -736,3 +736,80 @@ def test_3_to_1_pair_mixing_uses_real_labels_only(tmp_db):
     for z_w, z_l in pairs:
         assert z_w["plan_id"].startswith("evt_")
         assert z_l["plan_id"].startswith("evt_")
+
+
+def test_bt_scorer_sane_score_range(tmp_db):
+    """Verify BT scores stay in a sane bounded range with realistic feature values."""
+    mempalace, kalshi, _, _ = tmp_db
+    logger = orch_rm.ArtifactLogger.__new__(orch_rm.ArtifactLogger)
+    logger.mempalace_conn = mempalace
+    logger.kalshi_conn = kalshi
+
+    # Insert review verdict events with realistic feature values
+    _insert_review_verdict(
+        mempalace,
+        {"verdict": "APPROVE", "reviewer": "alpha", "evidence_summary": "+P&L",
+         "hypothesis": "h1", "files_reviewed": ["signals.py", "gates.py"],
+         "artifact_sources": ["evt_1", "evt_2"]},
+        event_id="evt_good",
+    )
+    _insert_review_verdict(
+        mempalace,
+        {"verdict": "REJECT", "reviewer": "beta", "evidence_summary": "-fail",
+         "hypothesis": "h2", "files_reviewed": [],
+         "artifact_sources": []},
+        event_id="evt_bad",
+    )
+
+    verdicts = logger.fetch_review_verdicts()
+    builder = orch_rm.PairBuilder(logger)
+    builder.collect_plans_from_verdicts(verdicts)
+
+    scorer = orch_rm.BTScorer(builder.good_plans, builder.bad_plans)
+
+    # Test good plan score is finite and reasonable
+    good_plan = {
+        "plan_id": "good_test", "from_agent": "alpha", "task_type": "review_verdict",
+        "slot_assignments": {"alpha": "review"},
+        "files_reviewed": ["signals.py", "gates.py"],
+        "artifact_sources": ["evt_1", "evt_2"],
+        "target_hypothesis": "h1", "verdict": "APPROVE",
+    }
+    good_score = scorer.score_plan(good_plan)
+    assert math.isfinite(good_score), f"Good score should be finite, got {good_score}"
+    assert abs(good_score) < 1000, f"Good score should be < 1000, got {good_score}"
+
+    # Test bad plan score is finite and reasonable
+    bad_plan = {
+        "plan_id": "bad_test", "from_agent": "beta", "task_type": "review_verdict",
+        "slot_assignments": {},
+        "files_reviewed": [],
+        "artifact_sources": [],
+        "target_hypothesis": "h2", "verdict": "REJECT",
+    }
+    bad_score = scorer.score_plan(bad_plan)
+    assert math.isfinite(bad_score), f"Bad score should be finite, got {bad_score}"
+    assert abs(bad_score) < 1000, f"Bad score should be < 1000, got {bad_score}"
+
+    # Good plan should score higher than bad plan
+    assert good_score > bad_score, f"Good score ({good_score}) should exceed bad score ({bad_score})"
+
+
+def test_fetch_review_verdicts_finds_all_events(tmp_db):
+    """Verify that fetch_review_verdicts finds all review.verdict events from the DB."""
+    mempalace, kalshi, _, _ = tmp_db
+    logger = orch_rm.ArtifactLogger.__new__(orch_rm.ArtifactLogger)
+    logger.mempalace_conn = mempalace
+    logger.kalshi_conn = kalshi
+
+    # Insert 5 review verdict events with various statuses
+    for i in range(5):
+        _insert_review_verdict(
+            mempalace,
+            {"verdict": "APPROVE" if i % 2 == 0 else "REJECT",
+             "reviewer": f"reviewer_{i}", "evidence_summary": f"+/- evidence {i}"},
+            event_id=f"evt_{i:03d}",
+        )
+
+    verdicts = logger.fetch_review_verdicts()
+    assert len(verdicts) == 5, f"Expected 5 verdicts, got {len(verdicts)}"

@@ -194,7 +194,7 @@ class ArtifactLogger:
         self.kalshi_conn.close()
 
     def fetch_review_verdicts(self) -> List[Dict[str, Any]]:
-        """Fetch all review.verdict events with APPROVE/REJECT status."""
+        """Fetch all review.verdict events regardless of status."""
         cur = self.mempalace_conn.execute(
             """
             SELECT e.id, e.type, e.from_agent, e.to_agent, e.status, e.body, e.created_at,
@@ -202,7 +202,6 @@ class ArtifactLogger:
             FROM events e
             LEFT JOIN event_artifacts ea ON e.id = ea.event_id
             WHERE e.type = 'review.verdict'
-              AND e.status IN ('APPROVED', 'REJECTED', 'applied')
             ORDER BY e.created_at DESC
             """
         )
@@ -595,7 +594,7 @@ class BTScorer:
             "cohort_c_analysis": 2000,
             "default": 1500,
         }
-        return cost_map.get(task_type, cost_map["default"])
+        return math.log1p(cost_map.get(task_type, cost_map["default"]))
 
     def _fit(self):
         """Fit regularized Bradley-Terry model using plan features."""
