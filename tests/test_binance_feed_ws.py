@@ -56,3 +56,48 @@ def test_klines_unquoted_fx_commodity_series_are_skipped(monkeypatch):
     assert binance_feed._klines_symbol("SILVERUSDT") is None
     # and the multi-venue path skips early rather than burning three calls
     assert binance_feed._fetch_klines_multi("PALLADIUM", "1m", 5) is None
+
+
+def test_binance_and_coinbase_ping_intervals():
+    """Assert Binance WS connect uses ping_interval=10 and Coinbase uses ping_interval=20."""
+    import asyncio
+    from unittest.mock import patch
+
+    connect_calls = []
+
+    class FakeWS:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        def __aiter__(self):
+            return self
+        async def __anext__(self):
+            raise StopAsyncIteration
+        async def send(self, data):
+            pass
+
+    async def run_tests():
+        with patch("websockets.connect", side_effect=lambda url, **kw: connect_calls.append((url, kw)) or FakeWS()):
+            try:
+                await binance_feed._binance_ws_async("wss://stream.binance.com:9443/ws/btcusdt@bookTicker")
+            except Exception:
+                pass
+            try:
+                await binance_feed._coinbase_ws_async("wss://advanced-trade-ws.coinbase.com", {"type": "subscribe"})
+            except Exception:
+                pass
+
+    asyncio.run(run_tests())
+
+    binance_calls = [kw for url, kw in connect_calls if "binance" in url]
+    coinbase_calls = [kw for url, kw in connect_calls if "coinbase" in url]
+
+    assert len(binance_calls) > 0
+    for kw in binance_calls:
+        assert kw.get("ping_interval") == 10
+
+    assert len(coinbase_calls) > 0
+    for kw in coinbase_calls:
+        assert kw.get("ping_interval") == 20
+

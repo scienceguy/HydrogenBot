@@ -221,7 +221,7 @@ def _binance_ws_loop(symbols: list[str]) -> None:
 
 async def _binance_ws_async(url: str) -> None:
     import websockets
-    async with websockets.connect(url, open_timeout=10, close_timeout=10, ping_interval=20) as ws:
+    async with websockets.connect(url, open_timeout=10, close_timeout=10, ping_interval=10) as ws:  # measured 54.5s reconnect cycle, 1011 keepalive timeout
         async for raw in ws:
             try:
                 msg = json.loads(raw)
@@ -1067,7 +1067,7 @@ async def stream_trades(symbol: str = "btcusdt") -> AsyncIterator[float]:
     max_retries = _STREAM_TRADES_MAX_RETRIES
     while True:
         try:
-            async with websockets.connect(url, open_timeout=10, close_timeout=10, ping_interval=20) as ws:
+            async with websockets.connect(url, open_timeout=10, close_timeout=10, ping_interval=10) as ws:  # measured 54.5s reconnect cycle, 1011 keepalive timeout
                 backoff = 1  # Reset on successful connection
                 retries = 0
                 async for raw in ws:
