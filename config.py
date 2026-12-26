@@ -807,6 +807,30 @@ MODEL_VOLATILITY = _env_float("MODEL_VOLATILITY", 0.80)
 MODEL_VOL_DYNAMIC = _env_bool("MODEL_VOL_DYNAMIC", True)
 MODEL_VOL_MIN = _env_float("MODEL_VOL_MIN", 0.20)
 MODEL_VOL_MAX = _env_float("MODEL_VOL_MAX", 5.00)
+# Empirical model_prob calibration flag. Default OFF; when ON, a bucket-wise
+# empirical correction is applied to model_prob to fix systematic over/under-
+# estimation. Enables money-path measurement only; no live behavior change
+# until operator/Tier 1 explicitly sets this=true.
+MODEL_PROB_CALIBRATION_ENABLED = _env_bool("MODEL_PROB_CALIBRATION_ENABLED", False)
+MODEL_VOL_MAX = _env_float("MODEL_VOL_MAX", 5.00)
+# Empirical model_prob calibration flag. Default OFF; when ON, a bucket-wise
+# empirical correction is applied to model_prob to fix systematic over/under-
+# estimation. Enables money-path measurement only; no live behavior change
+# until operator/Tier 1 explicitly sets this=true.
+MODEL_PROB_CALIBRATION_ENABLED = _env_bool("MODEL_PROB_CALIBRATION_ENABLED", False)
+MODEL_VOL_MAX = _env_float("MODEL_VOL_MAX", 5.00)
+# Empirical model_prob calibration flag. Default OFF; when ON, a bucket-wise
+# empirical correction is applied to model_prob to fix systematic over/under-
+# estimation. Enables money-path measurement only; no live behavior change
+# until operator/Tier 1 explicitly sets this=true.
+MODEL_PROB_CALIBRATION_ENABLED = _env_bool("MODEL_PROB_CALIBRATION_ENABLED", False)
+MODEL_VOL_MAX = _env_float("MODEL_VOL_MAX", 5.00)
+# Empirical model_prob calibration flag. Default OFF; when ON, a bucket-wise
+# empirical correction is applied to model_prob to fix systematic over/under-
+# estimation. Enables money-path measurement only; no live behavior change
+# until operator/Tier 1 explicitly sets this=true.
+MODEL_PROB_CALIBRATION_ENABLED = _env_bool("MODEL_PROB_CALIBRATION_ENABLED", False)
+MODEL_VOL_MAX = _env_float("MODEL_VOL_MAX", 5.00)
 # Settlement-index terms: the 15M/threshold contracts settle on the CF
 # Benchmarks BRTI 60s average, not on the feed the model prices from.
 # Measured 2026-11-21 (45 settled windows, all nine crypto series): the index

@@ -654,3 +654,43 @@ def test_taker_signal_carries_edge(monkeypatch):
         assert sig.edge is not None
         assert isinstance(sig.edge, (int, float))
 
+
+def test_model_prob_calibration_flag_off_returns_unchanged(monkeypatch):
+    """When MODEL_PROB_CALIBRATION_ENABLED is False, model_prob is byte-identical
+    to the raw claimed value (no calibration applied)."""
+    monkeypatch.setattr(config, "MODEL_PROB_CALIBRATION_ENABLED", False)
+    from signals import _calibrate_model_prob
+    # claimed 0.45 should stay 0.45; claimed 0.70 should stay 0.70
+    assert _calibrate_model_prob(0.45) == 0.45
+    assert _calibrate_model_prob(0.70) == 0.70
+    assert _calibrate_model_prob(0.315) == 0.315
+    assert _calibrate_model_prob(0.55) == 0.55
+
+
+def test_model_prob_calibration_flag_on_bucket_045(monkeypatch):
+    """When MODEL_PROB_CALIBRATION_ENABLED is True, claimed 0.45 maps to ~0.21
+    (correction -0.24 per measured table: 0.45→0.21)."""
+    monkeypatch.setattr(config, "MODEL_PROB_CALIBRATION_ENABLED", True)
+    from signals import _calibrate_model_prob
+    result = _calibrate_model_prob(0.45)
+    assert abs(result - 0.21) < 0.001, f"Expected ~0.21, got {result}"
+
+
+def test_model_prob_calibration_flag_on_bucket_070(monkeypatch):
+    """When MODEL_PROB_CALIBRATION_ENABLED is True, claimed 0.70 maps to ~0.94
+    (correction +0.24 per measured table: 0.70→0.94)."""
+    monkeypatch.setattr(config, "MODEL_PROB_CALIBRATION_ENABLED", True)
+    from signals import _calibrate_model_prob
+    result = _calibrate_model_prob(0.70)
+    assert abs(result - 0.94) < 0.001, f"Expected ~0.94, got {result}"
+
+
+def test_model_prob_calibration_clamp_bounds(monkeypatch):
+    """Correction clamps to [0.01, 0.99]; extreme claimed values cannot escape."""
+    monkeypatch.setattr(config, "MODEL_PROB_CALIBRATION_ENABLED", True)
+    from signals import _calibrate_model_prob
+    # Below range: claimed 0.005 should clamp to 0.01
+    assert _calibrate_model_prob(0.005) == 0.01
+    # Above range: claimed 0.995 should clamp to 0.99
+    assert _calibrate_model_prob(0.995) == 0.99
+

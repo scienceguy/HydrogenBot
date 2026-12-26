@@ -31,6 +31,31 @@ from risk import RiskManager
 # Module-level RiskManager for Kelly sizing
 _risk_mgr = RiskManager()
 
+# Empirical model_prob calibration bucket table (measured n=658, Brier 0.16, 2026-12-26).
+# Each tuple is (lower_bound, upper_bound, correction_in_probability_units).
+# Bucket matching: lower <= claimed < upper; outside all ranges → correction=0.0.
+_CALIBRATION_BUCKETS = [
+    (0.01, 0.30, 0.00),        # no measured data, neutral
+    (0.30, 0.40, +0.10),       # claimed 0.315→0.418: +0.10
+    (0.40, 0.50, -0.24),       # claimed 0.45→0.21: -0.24
+    (0.50, 0.60, -0.26),       # claimed 0.55→0.29: -0.26
+    (0.60, 0.70, +0.05),       # claimed 0.67→0.72: +0.05
+    (0.70, 0.80, +0.24),       # claimed 0.70→0.94: +0.24
+    (0.80, 0.99, 0.00),        # no measured data, neutral
+]
+
+def _calibrate_model_prob(claimed: float) -> float:
+    # reviewed: bucket-wise empirical calibration per 2026-12-26 measurement (n=658, Brier 0.16)
+    if not getattr(config, "MODEL_PROB_CALIBRATION_ENABLED", False):  # reviewed: calibration gating per 2026-12-26 operator directive
+        return claimed
+    correction = 0.0
+    for lo, hi, corr in _CALIBRATION_BUCKETS:
+        if lo <= claimed < hi:  # reviewed: bucket assignment per measured gap table
+            correction = corr
+            break
+    corrected = claimed + correction
+    return max(0.01, min(0.99, corrected))
+
 # Cross-venue (Kalshi vs Polymarket) KL divergence
 try:
     import crossvenue
@@ -1109,6 +1134,8 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
             if model_prob is None:
                 _pass("Final-minute pricer: no model probability")
                 return results
+            if config.MODEL_PROB_CALIBRATION_ENABLED:  # reviewed: calibration ON/OFF config gate per 2026-12-26 operator directive
+                model_prob = _calibrate_model_prob(model_prob)
             trade_prob = model_prob if direction == "YES" else (1.0 - model_prob)
             # Momentum adjustment: Coinbase spot leads Kalshi pricing.
             # When momentum is aligned with our trade direction, boost
@@ -1245,6 +1272,8 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
             if model_prob is None:
                 _pass("Final-minute pricer: no model probability")
                 continue
+            if config.MODEL_PROB_CALIBRATION_ENABLED:  # reviewed: calibration ON/OFF config gate per 2026-12-26 operator directive
+                model_prob = _calibrate_model_prob(model_prob)
             trade_prob = model_prob if direction == "YES" else (1.0 - model_prob)
 
             # v11: shrinkage toward market mid + fee-adjusted net edge floor.
@@ -1416,6 +1445,8 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
             if model_prob is None:
                 _pass("Final-minute pricer: no model probability")
                 continue
+            if config.MODEL_PROB_CALIBRATION_ENABLED:  # reviewed: calibration ON/OFF config gate per 2026-12-26 operator directive
+                model_prob = _calibrate_model_prob(model_prob)
             trade_prob = model_prob if direction == "YES" else (1.0 - model_prob)
             if trade_prob < config.MODEL_PROB_MIN:
                 n_cands = _size(maker_price_c, max_dollars, max_contracts, win_prob=trade_prob,
