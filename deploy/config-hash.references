@@ -113,7 +113,7 @@
 # The running unit's POST-RESTART startup line (11:32:12Z, PID 1892325) still
 # printed the OLD value because it started at f894d5c+64b24af-era config, i.e.
 # BEFORE the swept 6cb9036 config addition - the pin follows the tree.
-kalshi-dry   bd033f6d986bee51    pid:hydrogenbot-kalshi-dry.service
+kalshi-dry   adb484d0aec078a2    pid:hydrogenbot-kalshi-dry.service
 
 # The live poly-us dry unit's environment (its POLYMARKET_* credentials are
 # hash-neutral: config_hash() drops key/secret-bearing names).
@@ -135,7 +135,7 @@ kalshi-dry   bd033f6d986bee51    pid:hydrogenbot-kalshi-dry.service
 # CLOSED: the winning zz-config-hash.conf drop-in now carries the
 # measured actual (7ba43e3, re-installed 84e60e7); the control.conf value
 # is inert (lexicographic precedence) and retained as history.
-poly-us-dry   614e6f1ff01be7cc    pid:hydrogenbot-poly-us-dry.service
+poly-us-dry   4f9925a620029176    pid:hydrogenbot-poly-us-dry.service
 
 # The pin shipped in deploy/dropins/hydrogenbot-job-bridge.service/
 # zz-config-hash.conf, equal to the pure repo .env baseline. This is the only
@@ -164,8 +164,16 @@ poly-us-dry   614e6f1ff01be7cc    pid:hydrogenbot-poly-us-dry.service
 # CALLER's PATH/HOME/LANG with the .env rows), so it reproduced only in that
 # session. Lesson recorded in the ledger: this pin is environment-sensitive, so
 # it is recomputed from the host environment only, never from a lane session.
-bridge        64acf861368cb88c    env:.env
+bridge        81027b6dd8bde22b    env:.env
 
 # The same pin measured against the live bridge unit's environment, which adds
 # nothing hash-relevant over the repo .env.
-bridge-unit   f4d935e5c0a28edf    pid:hydrogenbot-job-bridge.service
+bridge-unit   81027b6dd8bde22b    pid:hydrogenbot-job-bridge.service
+# RE-PINNED 2026-12-26 (Orchestrator, per docs/OPS_CONFIG_HASH.md section 7):
+# all four rows re-measured after the 2026-12-26 config.py defaults change
+# (commit 566396f, Tier 1 APPROVE) and the .env FINAL_MINUTE_PRICER_ENABLED key.
+# The 2026-12-18 PATH-variance attribution for the bridge drift is REFUTED:
+# canonical sanitized-env reproduction (env -i) is byte-stable and
+# PATH-invariant. Restart hashes verified from the post-restart PIDs:
+# kalshi 3124749 -> adb484d0aec078a2, poly 3144328 -> 4f9925a620029176,
+# bridge-unit 3144670 -> 81027b6dd8bde22b (equals the .env baseline).
