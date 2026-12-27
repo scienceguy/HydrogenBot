@@ -343,3 +343,12 @@ def test_no_groq_layer_in_failover_chain():
         assert layer["env_key"] != "GROQ_API_KEY"
         assert "groq" not in layer["model"].lower()
     assert not hasattr(config_mod, "GROQ_API_KEY")
+
+
+def test_trader_llm_active_has_no_groq_reference():
+    """Operator directive 2026-12-26: trader.py's llm_active must not reference
+    GROQ_API_KEY; it derives from NVIDIA_API_KEY only."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "trader.py").read_text(encoding="utf-8")
+    assert "GROQ_API_KEY" not in src
+    assert "llm_active = bool(config.NVIDIA_API_KEY)" in src
