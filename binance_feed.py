@@ -101,6 +101,12 @@ _commodity_cache: dict[str, tuple[float, float]] = {}
 _commodity_cache_lock = threading.Lock()
 COMMODITY_CACHE_TTL_S = float(os.environ.get("COMMODITY_CACHE_TTL_S", "30.0"))
 
+# Diagnostics-only state for price_sources/composite_price. Tracks the sources
+# attempted on the last price_sources() call and which assets have already been
+# logged as unmapped, so each is reported once instead of every cycle.
+_LAST_SOURCES_TRIED: list[str] = []
+_UNMAPPED_LOGGED: set[str] = set()
+
 # ════════════════════════════════════════════════════════════════════════════
 # LIVE WEBSOCKET PRICE CACHE — subsecond spot for momentum gauging
 # ════════════════════════════════════════════════════════════════════════════
@@ -526,6 +532,7 @@ def price_sources(symbol: str = "BTCUSDT", timeout: int = 10) -> Dict[str, float
     """
     out: Dict[str, float] = {}
     deadline = time.monotonic() + timeout
+    tried: list[str] = []
     try:
         # Strip the suffix directly (NOT via _base_asset, which only
         # validates crypto bases in _KNOWN_BASES - GOLD/SILVER/etc are not
@@ -540,17 +547,22 @@ def price_sources(symbol: str = "BTCUSDT", timeout: int = 10) -> Dict[str, float
         if bsym is None:
             bsym = ""  # explicit skip (empty string = no Binance pair)
         if bsym:
+            tried.append("binance")  # reviewed: binance attempted only when mapped
             if not (bsym.endswith("USD") or bsym.endswith("USDT")):
                 bsym = f"{bsym}USDT"
             resp = _session.get(f"{BINANCE_REST}/ticker/price",
                                 params={"symbol": bsym}, timeout=_remaining(timeout, deadline))
             resp.raise_for_status()
             out["binance"] = float(resp.json()["price"])
+        elif base not in _UNMAPPED_LOGGED:
+            _UNMAPPED_LOGGED.add(base)
+            log.debug("composite_price: %s has no Binance symbol mapping - skipped", base)  # reviewed: log unmapped once at DEBUG
     except Exception as e:
         log.warning("binance ticker unavailable: %s", e)
     base = _base_asset(symbol)
     if base:
         for name, url, pick in _fallback_sources(base):
+            tried.append(name)  # reviewed: record each fallback source attempted
             try:
                 resp = _session.get(url, timeout=_remaining(timeout, deadline))
                 resp.raise_for_status()
@@ -561,9 +573,12 @@ def price_sources(symbol: str = "BTCUSDT", timeout: int = 10) -> Dict[str, float
     # dry-run only). Commodity symbols are NOT in _KNOWN_BASES so
     # _base_asset() returns None and the fallback loop above is skipped.
     if not out:
+        tried.append("commodity")  # reviewed: commodity attempted only when no source returned
         commodity_price = _commodity_price(symbol, timeout)
         if commodity_price is not None:
             out["commodity"] = commodity_price
+    global _LAST_SOURCES_TRIED
+    _LAST_SOURCES_TRIED = tried
     return out
 
 
@@ -577,7 +592,7 @@ def composite_price(symbol: str = "BTCUSDT", timeout: int = 10) -> Optional[floa
     sources = price_sources(symbol, timeout)
     prices = sorted(p for p in sources.values() if math.isfinite(p))
     if not prices:
-        log.warning("composite_price: no valid prices from any source")
+        log.warning("composite_price: no valid prices for %s from %s", symbol, _LAST_SOURCES_TRIED)  # reviewed: include symbol + sources tried in all-fail warning
         return None
     if len(prices) == 1:
         log.warning("composite_price: only one venue available (%s)", list(sources))

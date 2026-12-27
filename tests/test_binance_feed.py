@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import binance_feed
+import logging
 
 
 def _make_mock_response(status_code, json_data):
@@ -94,3 +95,16 @@ def test_commodity_price_yahoo_only(monkeypatch):
     assert px is not None
     assert abs(px - 28.75) < 0.001, f"Expected ~28.75, got {px}"
     assert len(yahoo_called) == 1, f"Expected 1 Yahoo call, got {len(yahoo_called)}"
+
+
+def test_composite_price_warning_includes_symbol(monkeypatch, caplog):
+    """All sources fail -> warning includes the symbol name."""
+    def fake_get(url, params=None, timeout=None, headers=None, **kw):
+        raise Exception("network error")
+
+    monkeypatch.setattr(binance_feed, "_session", SimpleNamespace(get=fake_get))
+
+    with caplog.at_level(logging.WARNING, logger="binance_feed"):
+        px = binance_feed.composite_price("HYPE", timeout=5)
+    assert px is None
+    assert any("HYPE" in r.getMessage() for r in caplog.records)
