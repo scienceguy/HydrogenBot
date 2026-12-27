@@ -1488,8 +1488,9 @@ class LocalDB:
                         datetime.now(timezone.utc) + timedelta(seconds=jittered)
                     ).isoformat()
                     conn.execute(
-                        "UPDATE event_outbox SET attempts = ?, next_attempt_at = ?, "
-                        "last_error = ? WHERE id = ?",
+                        "UPDATE event_outbox SET status = 'pending', attempts = ?, "
+                        "next_attempt_at = ?, last_error = ?, claimed_at = '' "
+                        "WHERE id = ?",
                         (attempts, next_attempt, last_error, event_id),
                     )
                 conn.commit()
