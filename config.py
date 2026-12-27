@@ -881,7 +881,7 @@ MODEL_PROB_MIN = _env_float("MODEL_PROB_MIN", 0.0)
 # Lowered from 30c to 15c per Tier-1 approval (evt_20261225T014244_67da50d685fa):
 # the 30c floor blocked net-positive underdog entries (e.g. SOL NO@22c +7.00c,
 # DOGE NO@17c +12.00c). EV gate still applies; floor is defense-in-depth only.
-UNDERDOG_ENTRY_MIN = _env_int("UNDERDOG_ENTRY_MIN", 15)
+UNDERDOG_ENTRY_MIN = _env_int("UNDERDOG_ENTRY_MIN", 30)
 # Upper bound for underdog entries: regime_min_allowed - 1 (default 74c for a
 # 75c regime floor). Signals above this are favourites, not underdogs.
 UNDERDOG_ENTRY_MAX = _env_int("UNDERDOG_ENTRY_MAX", 74)

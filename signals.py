@@ -811,7 +811,7 @@ def _evaluate_common(
     
     # Entry band check (allow 1c inside spread for maker orders resting below ask)
     # Underdog entries (15-45c) where EV positive are allowed below regime_min_allowed
-    underdog_min = getattr(config, "UNDERDOG_ENTRY_MIN", 15)
+    underdog_min = getattr(config, "UNDERDOG_ENTRY_MIN", 30)
     underdog_max = getattr(config, "UNDERDOG_ENTRY_MAX", regime_min_allowed - 1)
     is_underdog = ep < regime_min_allowed
     if is_underdog and (ep < underdog_min or ep > underdog_max):
@@ -1041,7 +1041,7 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
     # Allow both favorite (>= entry_min) and underdog (< entry_min) entries
     # when net EV is positive after fees. Underdog entries (15-45c) where
     # model_prob * 100 > entry_price + fees provide asymmetric positive EV.
-    underdog_min = getattr(config, "UNDERDOG_ENTRY_MIN", 15)
+    underdog_min = getattr(config, "UNDERDOG_ENTRY_MIN", 30)
     underdog_max = getattr(config, "UNDERDOG_ENTRY_MAX", entry_min - 1)
     if config.ALLOW_NO_BUYS and na_cand and entry_min <= na_cand <= entry_max:
         cands.append(("NO", "no", na_cand))

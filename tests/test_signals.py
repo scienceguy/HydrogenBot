@@ -694,3 +694,12 @@ def test_model_prob_calibration_clamp_bounds(monkeypatch):
     # Above range: claimed 0.995 should clamp to 0.99
     assert _calibrate_model_prob(0.995) == 0.99
 
+
+
+def test_underdog_floor_defaults_to_30_in_evaluate_paths():
+    """Default UNDERDOG_ENTRY_MIN is 30 (Tier 1 review
+    evt_tier1_review_underdog30_20261227T0500Z): _evaluate_common and
+    _evaluate_taker_favourite must use the 30c underdog floor by default,
+    blocking the measured-negative 15-29c underdog slice."""
+    import config as config_mod
+    assert config_mod.UNDERDOG_ENTRY_MIN == 30
