@@ -56,9 +56,12 @@ PENALTY_EV_CALIBRATION_GUARD = -8.0  # Heavy penalty for claimed high +EV with r
 
 # Settled-trade outcome rewards (Orch-RM correct-over-incorrect source at the trade
 # level, arXiv:2606.13598 eq. 6): net-positive fee-adjusted trades are z_w,
-# net-negative trades are z_l (magnitude-scaled), break-even trades are neutral.
-REWARD_TRADE_NET_POSITIVE = 2.0      # z_w reward for a settled trade with net_pnl_cents > 0
-PENALTY_TRADE_NET_NEGATIVE = -1.0    # z_l penalty for a settled trade with net_pnl_cents < 0 (scaled)
+# net-negative trades are z_l, break-even trades are neutral. Both sides are
+# magnitude-proportional (per $1 of net P&L, capped at $5 = 5.0) so a +$0.03 win
+# is no longer worth more than a -$0.03 loss (calibrated 2026-12-27, Theta E2E
+# calibration: flat +2.0 over-rewarded 126 small wins and under-rewarded 64 big ones).
+REWARD_TRADE_NET_POSITIVE = 1.0      # z_w reward per $1 net profit (scaled by min(|$|,5))
+PENALTY_TRADE_NET_NEGATIVE = -1.0    # z_l penalty per $1 net loss (scaled by min(|$|,5))
 
 
 
@@ -181,7 +184,8 @@ class PenaltyClassifier:
         if net_pnl_cents is not None:
             if net_pnl_cents > 0:
                 reasons.append("trade_net_positive")
-                score += REWARD_TRADE_NET_POSITIVE
+                trade_magnitude = min(net_pnl_cents / 100.0, 5.0)
+                score += REWARD_TRADE_NET_POSITIVE * trade_magnitude
             elif net_pnl_cents < 0:
                 reasons.append("trade_net_negative")
                 bad_reasons.append("trade_net_negative")
@@ -442,6 +446,13 @@ class ArtifactLogger:
         )
         self.mempalace_conn.commit()
 
+        # events has a UNIQUE (origin_replica, origin_seq) index; a constant
+        # origin_seq=1 made every log_plan_record overwrite the previous event
+        # (7 artifacts vs 1 event, measured 2026-12-27). Allocate the next seq.
+        next_seq = self.mempalace_conn.execute(
+            "SELECT COALESCE(MAX(origin_seq), 0) + 1 FROM events "
+            "WHERE origin_replica = 'orch_rm'"
+        ).fetchone()[0]
         self.mempalace_conn.execute(
             """
             INSERT OR REPLACE INTO events (id, type, stream, room, topic, from_agent,
@@ -463,7 +474,7 @@ class ArtifactLogger:
                  "cohort_c_mode": cohort_c_mode,
              }),
              datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%SZ"), "{}",
-             "orch_rm", 1, "hlc_001"),
+             "orch_rm", next_seq, "hlc_001"),
         )
         self.mempalace_conn.commit()
 
@@ -482,6 +493,7 @@ def trade_to_plan(trade: Dict[str, Any]) -> Dict[str, Any]:
     the outcome (net_pnl_cents) drives the z_w / z_l label.
     """
     net_pnl_cents = round(float(trade.get("pnl_dollars") or 0.0) * 100.0, 4)
+    claimed_edge = trade.get("claimed_edge_cents")
     return {
         "plan_id": f"trade_{trade.get('trade_id')}",
         "from_agent": "kalshi_trader",
@@ -499,7 +511,9 @@ def trade_to_plan(trade: Dict[str, Any]) -> Dict[str, Any]:
         "trade_id": trade.get("trade_id"),
         "price_cents": float(trade.get("price_cents") or 0.0),
         "minutes_left": float(trade.get("minutes_left") or 0.0),
-        "claimed_edge_cents": float(trade.get("claimed_edge_cents") or 0.0),
+        "claimed_edge_cents": float(claimed_edge or 0.0),
+        "claimed_net_ev_cents": (float(claimed_edge) if claimed_edge is not None else None),
+        "realized_pnl": float(trade.get("pnl_dollars") or 0.0),
         "net_pnl_cents": net_pnl_cents,
     }
 
@@ -586,6 +600,11 @@ class PairBuilder:
         become z_l; break-even trades are neutral and excluded.
         """
         for t in trades:
+            # Trades without a recorded claimed edge (early-era rows, 327 of 382)
+            # carry a null edge that dilutes the BT feature fit to a wrong-sign
+            # claimed_edge weight; exclude them from pair training only.
+            if t.get("claimed_edge_cents") is None:
+                continue
             plan = trade_to_plan(t)
             if plan["net_pnl_cents"] > 0:
                 self.good_plans.append(plan)

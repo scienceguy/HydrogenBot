@@ -871,10 +871,13 @@ def test_collect_plans_from_trades_classifies_by_net_pnl(tmp_db):
     _insert_settled_order(kalshi, 1, "T1", "yes", 30, 10.0, 0.1, 7.0, edge=12.0)
     _insert_settled_order(kalshi, 2, "T2", "no", 25, 20.0, 0.2, -5.2, edge=4.0)
     _insert_settled_order(kalshi, 3, "T3", "yes", 40, 10.0, 0.1, 0.0, edge=2.0)
+    _insert_settled_order(kalshi, 4, "T4", "yes", 30, 10.0, 0.1, 2.0, edge=None)
     trades = logger.fetch_settled_trades()
 
     builder = orch_rm.PairBuilder(logger)
     builder.collect_plans_from_trades(trades)
+    # T3 is break-even (neutral) and T4 has a null claimed edge (excluded from
+    # BT pair training to avoid the wrong-sign claimed_edge weight).
     assert len(builder.good_plans) == 1
     assert len(builder.bad_plans) == 1
     assert builder.good_plans[0]["net_pnl_cents"] == 700.0
@@ -899,16 +902,20 @@ def test_reward_settled_trades_rewards_wins_punishes_losses(tmp_db):
     assert summary["n_neutral"] == 1
     by_id = {r["trade_id"]: r for r in summary["trades"]}
     assert by_id[1]["z_class"] == "z_w"
-    assert by_id[1]["reward_score"] == orch_rm.REWARD_TRADE_NET_POSITIVE
+    # +$7.00 win -> magnitude capped at 5.0 -> +5.0 (symmetric with the loss cap)
+    assert by_id[1]["reward_score"] == orch_rm.REWARD_TRADE_NET_POSITIVE * 5.0
     assert by_id[2]["z_class"] == "z_l"
-    assert by_id[2]["reward_score"] < 0
     assert by_id[2]["is_bad"] is True
+    # -$5.20 loss: -5.0 magnitude + -8.0 EV calibration guard (claimed edge 4c
+    # but realized negative P&L)
+    assert "trade_net_negative" in by_id[2]["reasons"]
+    assert "ev_calibration_guard" in by_id[2]["reasons"]
+    assert by_id[2]["reward_score"] == (
+        orch_rm.PENALTY_TRADE_NET_NEGATIVE * 5.0 + orch_rm.PENALTY_EV_CALIBRATION_GUARD
+    )
     assert by_id[3]["z_class"] == "neutral"
     assert by_id[3]["reward_score"] == 0.0
-    assert summary["total_reward"] == (
-        orch_rm.REWARD_TRADE_NET_POSITIVE
-        + orch_rm.PENALTY_TRADE_NET_NEGATIVE * 5.0  # -5.2 dollars -> 520c capped at 5.0
-    )
+    assert summary["total_reward"] == by_id[1]["reward_score"] + by_id[2]["reward_score"]
 
 
 def test_penalty_classifier_trade_outcome_rewards_and_penalties():
@@ -916,7 +923,7 @@ def test_penalty_classifier_trade_outcome_rewards_and_penalties():
 
     is_bad, score, reasons = classifier.classify({"plan_id": "t1", "net_pnl_cents": 120.0})
     assert is_bad is False
-    assert score == orch_rm.REWARD_TRADE_NET_POSITIVE
+    assert math.isclose(score, orch_rm.REWARD_TRADE_NET_POSITIVE * 1.2)
     assert "trade_net_positive" in reasons
 
     is_bad, score, reasons = classifier.classify({"plan_id": "t2", "net_pnl_cents": -50.0})
@@ -928,6 +935,18 @@ def test_penalty_classifier_trade_outcome_rewards_and_penalties():
     assert is_bad is False
     assert score == 0.0
     assert reasons == []
+
+    # Claimed positive EV with realized negative P&L fires the calibration guard
+    is_bad, score, reasons = classifier.classify(
+        {"plan_id": "t4", "net_pnl_cents": -50.0,
+         "claimed_net_ev_cents": 10.0, "realized_pnl": -0.5}
+    )
+    assert is_bad is True
+    assert "ev_calibration_guard" in reasons
+    assert math.isclose(
+        score,
+        orch_rm.PENALTY_TRADE_NET_NEGATIVE * 0.5 + orch_rm.PENALTY_EV_CALIBRATION_GUARD,
+    )
 
 
 def test_bt_scorer_ranks_net_positive_trades_above_net_negative(tmp_db):
@@ -965,3 +984,26 @@ def test_pipeline_wires_settled_trade_rewards(tmp_db):
     assert result["trades_fetched"] == 2
     assert result["trade_z_w"] == 1
     assert result["trade_z_l"] == 1
+
+
+def test_log_plan_record_events_do_not_overwrite_each_other(tmp_db):
+    """events has UNIQUE(origin_replica, origin_seq) in the real DB; a constant
+    origin_seq=1 overwrote previous orch_rm.plan events (7 artifacts vs 1 event,
+    measured 2026-12-27). Two log_plan_record calls must persist two events."""
+    mempalace, kalshi, _, _ = tmp_db
+    mempalace.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS test_origin_seq_idx "
+        "ON events(origin_replica, origin_seq)"
+    )
+    mempalace.commit()
+    logger = orch_rm.ArtifactLogger.__new__(orch_rm.ArtifactLogger)
+    logger.mempalace_conn = mempalace
+    logger.kalshi_conn = kalshi
+
+    logger.log_plan_record("p1", {"a": "alpha"}, "review_verdict", "h1", "APPROVE", ["e1"])
+    logger.log_plan_record("p2", {"a": "beta"}, "review_verdict", "h2", "APPROVE", ["e2"])
+
+    rows = mempalace.execute(
+        "SELECT id FROM events WHERE type='orch_rm.plan'"
+    ).fetchall()
+    assert len(rows) == 2
