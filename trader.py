@@ -1669,61 +1669,42 @@ def _replay_settlement_queue(client=None):
                     payload.get("entry_was_taker", False),
                     series=fees.series_from_ticker(ticker))
 
-            # Step 1: Apply to local pnl_ledger FIRST (idempotency key prevents double-count)
-            if pnl is not None:
-                applied = get_local_db().apply_settlement_pnl(
-                    settle_key, ticker, pnl,
-                    fee_dollars=fee_dollars,
-                    source="local")
-                # applied is True=new, False=duplicate, None=DB error.
-                # Never credit PnL when the ledger write failed (None).
+            # Step 1: Apply settlement PnL atomically (idempotency key prevents double-count;
+            # single transaction: INSERT pnl_ledger ON CONFLICT DO NOTHING, then UPSERT bot_state).
+            # Only credit when pnl is not None; when pnl is None skip ledger/credit and go
+            # straight to the webhook (already_recorded=True).
+            if pnl is not None:  # reviewed: only credit ledger/state when PnL is present
+                st = get_state()  # reviewed: fetch state before computing new_session_pnl
+                new_session_pnl = st.session_pnl + pnl
+                applied = get_local_db().apply_settlement_pnl_atomic(
+                    settle_key, ticker, pnl, new_session_pnl,
+                    fee_dollars=fee_dollars, source="local"
+                )  # reviewed: atomic idempotency + state UPSERT in one transaction;
+                    # True=new credit, False=duplicate, None=DB error rolled back
                 if applied is True:
+                    # New credit applied: credit state, risk, and paper AFTER successful DB write
+                    st.session_pnl = new_session_pnl
+                    st.risk.update_daily_pnl(pnl)  # reviewed: credit risk only after state persisted
                     pnl_to_add = pnl
-                    st = get_state()
-                    new_session_pnl = st.session_pnl + pnl_to_add
-
-                    # Update daily P&L for circuit breaker (Pillar B)
-                    st.risk.update_daily_pnl(pnl_to_add)
-
-                    # Credit paper ledger for dry-run compounding (matches the
-                    # settlement path at trader.py:1279-1281). Exits keep their
-                    # own pnl_type so settlement_replay and exit_replay totals
-                    # stay distinct. Keep paper_state.json and pnl_ledger in sync
-                    # even when settlements/exits are replayed.
-                    if config.DRY_RUN:
+                    if config.DRY_RUN:  # reviewed: credit paper ledger only after state persisted
                         ptype = "exit" if payload.get("action") == "exit" else "settlement"
-                        paper_mode.add_pnl(pnl_to_add, pnl_type=ptype, reason="settlement replay")
-
-                    # Step 2: persist the credit locally; the sync thread
-                    # mirrors bot_state to SQLite (D1: no inline remote writes)
-                    # M4 FIX: only credit PnL to state.session_pnl AFTER local DB write succeeds
-                    try:
-                        # reviewed: D1 local bot_state write replaces the inline SQLite call
-                        if get_local_db().set_bot_state_batch({"session_pnl": new_session_pnl}):
-                            st.session_pnl = new_session_pnl
-                            log.debug("Replayed settlement PnL $%.2f persisted to local bot_state", new_session_pnl)
-                        else:
-                            # DB write returned False - do not credit PnL
-                            log.warning("Local bot_state session_pnl write returned False for %s — PnL NOT credited", ticker)
-                            pnl_to_add = 0.0
-                            remaining.append(entry)
-                            continue
-                    except Exception:
-                        log.warning("Local bot_state session_pnl write failed for %s — PnL NOT credited", ticker)
-                        pnl_to_add = 0.0
-                        remaining.append(entry)
-                        continue
+                        paper_mode.add_pnl(pnl, pnl_type=ptype, reason="settlement replay")
+                    log.debug("Atomic settlement PnL $%.2f persisted to local bot_state", new_session_pnl)
                 elif applied is False:
-                    log.info("Settlement P&L already recorded for %s — skipping duplicate", order_id)
+                    # Duplicate: do NOT credit state/risk/paper; log info, entry stays queued but gets no credit
+                    log.info("Settlement PnL already recorded (duplicate) for %s - skipping credit", order_id)
                     pnl_to_add = 0.0
                 else:
-                    # applied is None — DB write failed, do NOT credit PnL
-                    log.warning("Ledger write failed for %s — PnL NOT credited, will retry", order_id)
-                    pnl_to_add = 0.0
+                    # None: DB error transaction rolled back; re-queue entry for retry; no credits
+                    log.warning("Atomic settlement PnL write failed for %s — PnL NOT credited, will retry", order_id)
                     remaining.append(entry)
                     continue
+            else:
+                # pnl is None: nothing to credit; proceed to webhook with already_recorded=True
+                applied = True  # reviewed: no ledger write; treat as already recorded for webhook
+                pnl_to_add = 0.0
 
-            # Step 3: Fire n8n webhook with idempotency key so downstream workflows can dedupe
+            # Step 2: Fire n8n webhook with idempotency key so downstream workflows can dedupe
             n8n_client = get_n8n_client()
             n8n_client.execute_webhook("superbot-trade", {
                 **payload,

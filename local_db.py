@@ -38,6 +38,7 @@ log = logging.getLogger(__name__)
 # does not flood the log, while the first occurrence is always recorded.
 _log_last_err_ts: dict[str, float] = {}
 _LOG_WINDOW_S = 60
+_critical_emit_state = threading.local()
 
 
 def _rate_limit_log(err_str: str) -> bool:
@@ -54,6 +55,32 @@ def _rate_limit_log(err_str: str) -> bool:
         return False  # suppressed duplicate
     _log_last_err_ts[err_str] = now
     return True
+
+
+def _add_column_if_missing(conn, table: str, col_spec: str) -> None:
+    """ALTER TABLE to add col_spec only when the column is absent.
+
+    col_spec is like "sync_attempts INTEGER DEFAULT 0". Real errors
+    (locked/full DB) propagate instead of being swallowed, so a failed
+    migration fails loud rather than silently leaving a missing column.
+    """
+    col_name = col_spec.split(None, 1)[0]
+    existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if col_name not in existing:  # reviewed: only ALTER when column absent; real errors propagate
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_spec}")
+
+
+def _require_columns(conn, table: str, required) -> None:
+    """Raise sqlite3.OperationalError if any required column is absent.
+
+    Post-migration validation: a missing column means a swallowed ALTER
+    failure, which must fail loud rather than proceed with a broken schema.
+    """
+    existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    for col in required:  # reviewed: fail loud on missing required column instead of swallowing
+        if col not in existing:
+            raise sqlite3.OperationalError(
+                f"required column {col!r} missing on {table!r} after migration")
 
 
 class ControlStateError(RuntimeError):
@@ -159,6 +186,8 @@ class LocalDB:
         try:
             self._init_db()
             self._startup_integrity()
+        except sqlite3.OperationalError:  # reviewed: migration/lock/disk errors must fail loud, not trigger backup restore or critical emit
+            raise
         except sqlite3.DatabaseError as e:
             log.error("Local SQLite DB image corrupted (%s) - attempting verified restore", e)
             if self.restore_latest_backup():
@@ -259,10 +288,11 @@ class LocalDB:
                     created_at TEXT DEFAULT (datetime('now'))
                 )
             """)
-            try:
-                conn.execute("ALTER TABLE orders ADD COLUMN action TEXT DEFAULT 'buy'")
-            except Exception:
-                pass
+            _add_column_if_missing(conn, "orders", "action TEXT DEFAULT 'buy'")
+            # S1: log minutes_left/edge on orders for calibration (see
+            # trader.py order_payload and backfill_signal_outcome).
+            _add_column_if_missing(conn, "orders", "minutes_left REAL")
+            _add_column_if_missing(conn, "orders", "edge REAL")
             
             # bot_state table (key-value with upsert support)
             conn.execute("""
@@ -575,10 +605,7 @@ class LocalDB:
                 ("event_outbox", "claimed_at TEXT NOT NULL DEFAULT ''"),
             ):
                 for _col in _cols.split(", "):
-                    try:
-                        conn.execute(f"ALTER TABLE {_table} ADD COLUMN {_col}")
-                    except Exception:
-                        pass  # column already exists
+                    _add_column_if_missing(conn, _table, _col)  # reviewed: replace try/except swallow; real errors propagate
 
             # Create indexes for common queries
             conn.execute("CREATE INDEX IF NOT EXISTS idx_signals_ticker ON signals(ticker)")
@@ -588,7 +615,14 @@ class LocalDB:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_orders_synced ON orders(synced)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_bot_state_synced ON bot_state(synced)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_backtest_synced ON backtest_runs(synced)")
-            
+
+            # Post-migration schema validation (audit): fail loud on missing
+            # columns rather than letting swallowed ALTER failures leave a
+            # broken schema (lines 262-275 and 566-591 swallow ALTER errors).
+            _require_columns(conn, "orders", ("action", "minutes_left", "edge"))  # reviewed: orders must carry action/minutes_left/edge after migration
+            for _t in ("signals", "orders", "bot_state", "pnl_ledger", "backtest_runs"):
+                _require_columns(conn, _t, ("sync_attempts", "last_error", "next_attempt_at"))  # reviewed: sync bookkeeping columns must exist on every sync table
+
             conn.commit()
             log.info("Local database initialized at %s", self.db_path)
 
@@ -696,7 +730,7 @@ class LocalDB:
                 valid_cols = {
                     "ts", "ticker", "side", "action", "contracts", "price_cents",
                     "order_id", "status", "fees_dollars", "cycles", "fill_price_cents",
-                    "outcome_won", "pnl_dollars", "settled_at"
+                    "outcome_won", "pnl_dollars", "settled_at", "minutes_left", "edge"
                 }
                 filtered = {k: v for k, v in order_data.items() if k in valid_cols}
                 columns = list(filtered.keys())
@@ -764,6 +798,46 @@ class LocalDB:
                 return False
             except Exception as e:
                 log.warning("update_order_settlement(%s, %s) error: %s", order_id, ticker, e)
+                return False
+
+    def backfill_signal_outcome(self, ticker: str, side: str, price_cents: int,
+                                settled_at: str, outcome_pnl: float,
+                                outcome_won: bool) -> bool:
+        """Backfill the source signal's outcome_pnl / settled_at / executed
+        once an order settles. Links order to signal by ticker + side +
+        price_cents, picking the most recent signal at/before settled_at.
+        Purely observational (calibration); never changes money, sizing, or
+        gating decisions.
+        """
+        conn = self._get_conn()
+        with self._lock:
+            try:
+                won = int(bool(outcome_won))
+                cur = conn.execute(
+                    """UPDATE signals
+                          SET outcome_pnl = ?,
+                              settled_at = ?,
+                              executed = 1,
+                              outcome_won = ?
+                        WHERE id = (
+                            SELECT id FROM signals
+                             WHERE ticker = ? AND side = ? AND price_cents = ?
+                               AND ts <= ?
+                            ORDER BY ts DESC LIMIT 1
+                        )""",
+                    (outcome_pnl, settled_at, won, ticker, side, price_cents, settled_at),
+                )
+                if cur.rowcount > 0:
+                    conn.commit()
+                    return True
+                conn.rollback()  # reviewed: 0-row UPDATE still opens a transaction; release the lock
+                log.debug("backfill_signal_outcome: no matching signal for %s %s %dc",
+                          ticker, side, price_cents)
+                return False
+            except Exception as e:
+                log.warning("backfill_signal_outcome(%s, %s, %d) error: %s",
+                            ticker, side, price_cents, e)
+                conn.rollback()  # reviewed: rollback on exception path to avoid leaked transaction
                 return False
 
     # ── bot_state ───────────────────────────────────────────────────────────────
@@ -880,6 +954,62 @@ class LocalDB:
             except Exception as e:
                 log.warning("apply_settlement_pnl(%s, %s) error: %s",
                             idempotency_key, market_ticker, e)
+                return None
+
+    def apply_settlement_pnl_atomic(self, idempotency_key: str, market_ticker: str,
+                                    realized_pnl_dollars: float, session_pnl_value: float,
+                                    fee_dollars: float = 0.0, source: str = "local",
+                                    venue: str = "", mode: str = "", origin_host: str = "") -> Optional[bool]:
+        """Apply settlement P&L atomically in a single transaction.
+
+        Inserts an idempotent row into pnl_ledger and, on success, UPSERTs
+        bot_state.session_pnl. Guarantees no open transaction left on any path
+        (commit/rollback on every exit).
+
+        Returns True  when both the ledger row and session_pnl were newly set.
+        Returns False when the ledger row was a duplicate (rolled back clean,
+        session_pnl left untouched).
+        Returns None  when an exception occurred (rolled back, session_pnl unchanged).
+        """
+        conn = self._get_conn()
+        with self._lock:
+            try:
+                ts = datetime.now(timezone.utc).isoformat()
+                # 1) Insert idempotent pnl_ledger row
+                cursor = conn.execute(
+                    """
+                    INSERT INTO pnl_ledger
+                        (idempotency_key, market_ticker, realized_pnl_dollars,
+                         fee_dollars, applied_at, source, venue, mode,
+                         origin_host, synced)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                    ON CONFLICT(idempotency_key) DO NOTHING
+                    """,
+                    (idempotency_key, market_ticker, realized_pnl_dollars,
+                     fee_dollars, ts, source, venue, mode, origin_host),
+                )
+                if cursor.rowcount <= 0:  # reviewed: duplicate key -> rollback clean, do NOT touch session_pnl
+                    conn.rollback()
+                    return False
+                # 2) UPSERT bot_state.session_pnl
+                conn.execute(
+                    """
+                    INSERT INTO bot_state (key, value_json, ts, synced)
+                    VALUES (?, ?, ?, 0)
+                    ON CONFLICT(key) DO UPDATE SET
+                        value_json = excluded.value_json,
+                        ts = excluded.ts,
+                        synced = 0,
+                        updated_at = datetime('now')
+                    """,
+                    ('session_pnl', json.dumps(session_pnl_value), ts),
+                )
+                conn.commit()
+                return True
+            except Exception as e:
+                log.warning("apply_settlement_pnl_atomic(%s, %s) error: %s",
+                            idempotency_key, market_ticker, e)
+                conn.rollback()
                 return None
 
     def apply_poly_settlement(self, idempotency_key: str, market_slug: str,
@@ -1611,6 +1741,10 @@ class LocalDB:
 
     def _emit_critical(self, event_type: str, payload: dict) -> None:
         """D4: a DB integrity event pages the operator; never raises."""
+        if getattr(_critical_emit_state, "active", False):  # reviewed: prevent recursive DB-init/emit storm when DB init fails during critical emit
+            log.warning("critical event emit suppressed (reentrant): %s", event_type)
+            return
+        _critical_emit_state.active = True
         try:
             from emit import emit_event
             emit_event(self.EVENT_SOURCE, event_type, payload,
@@ -1618,6 +1752,8 @@ class LocalDB:
                        severity="critical")
         except Exception as e:
             log.warning("critical event emit failed: %s", e)
+        finally:
+            _critical_emit_state.active = False
 
     def _startup_integrity(self) -> None:
         """D4 startup gate: integrity_check (read-write to force WAL recovery);
@@ -2797,10 +2933,7 @@ class PolyLocalDB(LocalDB):
             for _table in self.SYNC_TABLES:
                 for _col in ("sync_attempts INTEGER DEFAULT 0",
                              "last_error TEXT", "next_attempt_at TEXT"):
-                    try:
-                        conn.execute(f"ALTER TABLE {_table} ADD COLUMN {_col}")
-                    except Exception:
-                        pass  # column already exists
+                    _add_column_if_missing(conn, _table, _col)  # reviewed: ALTER only when column absent; real errors propagate
             conn.execute("CREATE INDEX IF NOT EXISTS idx_poly_orders_slug ON poly_orders(slug, ts)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_poly_fills_slug ON poly_fills(slug, ts)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_poly_settlements_slug ON poly_settlements(slug, ts)")
