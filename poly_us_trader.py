@@ -104,6 +104,91 @@ _MP_CONFIG_HASH = ""
 _real_slugs: set = set()
 
 
+# -- Orch-RM reward-aware rerank (shadow layer only) -----------------------
+# Re-orders gate-passed opportunities by calibrated reward score without
+# touching gates, admission, sizing, risk, or trade count. Fail-open: if the
+# feature flag is off, weights are missing/stale/invalid, or the orch_rm
+# module cannot be imported, the existing base sort order is preserved.
+# # reviewed: default enabled so the rerank is active once Omicron lands the
+# config keys; getattr defaults keep it working before then.
+def _orch_rm_rerank_opportunities(opps, base_sort_key):
+    """Return opps reordered by Orch-RM reward score, fail-open.
+
+    Primary: reward score descending. Tie-break: existing base_sort_key
+    (expiry soonest first). Never drops, adds, or modifies opps.
+    """
+    if not getattr(config, "ORCH_RM_RERANK_ENABLED", True):
+        return sorted(opps, key=base_sort_key)
+    if len(opps) < 2:
+        return sorted(opps, key=base_sort_key)
+    try:
+        from scripts import orch_rm as _orm  # namespace package import
+        weights = _orm.load_reward_weights(
+            path=getattr(config, "ORCH_RM_WEIGHTS_PATH",
+                           "/var/lib/hydrogenbot/orch_rm_weights.json"),
+            max_age_seconds=getattr(config, "ORCH_RM_WEIGHTS_MAX_AGE_SECONDS",
+                                    3600.0),
+        )
+    except Exception:
+        # weights unavailable -> fail open, keep base order
+        return sorted(opps, key=base_sort_key)
+    if not weights:
+        return sorted(opps, key=base_sort_key)
+
+    def _features(opp):
+        price = opp.get("price")
+        try:
+            price_f = float(price)
+        except (TypeError, ValueError):
+            price_f = 0.0
+        # opp price is 0..1 dollars; convert to cents. If already > 1.0 treat
+        # as cents (defensive for alternate quote units).
+        entry_price_cents = int(round(price_f * 100)) if price_f <= 1.0 else int(round(price_f))
+        try:
+            claimed_edge_cents = float(opp.get("cross_edge_cents") or 0.0)
+        except (TypeError, ValueError):
+            claimed_edge_cents = 0.0
+        hours_left = opp.get("hours_left")
+        if hours_left is not None:
+            try:
+                minutes_left = float(hours_left) * 60.0
+            except (TypeError, ValueError):
+                minutes_left = 0.0
+        else:
+            end_date = opp.get("end_date") or ""
+            try:
+                dt = datetime.fromisoformat(end_date.replace("Z", "+00:00"))
+                minutes_left = max(0.0, (dt.timestamp() - time.time()) / 60.0)
+            except Exception:
+                minutes_left = 0.0
+        return {
+            "entry_price_cents": entry_price_cents,
+            "claimed_edge_cents": claimed_edge_cents,
+            "minutes_left": minutes_left,
+        }
+
+    scored = []
+    for opp in opps:
+        try:
+            features = _features(opp)
+            score = _orm.score_trade_features(features, weights)
+        except Exception:
+            # per-opp scoring failure -> fail open, sort last preserving base order
+            score = float("-inf")
+        scored.append((score, opp))
+
+    # Score descending (negate for ascending sort), tie-break by base key.
+    scored.sort(key=lambda item: (-item[0], base_sort_key(item[1])))
+    reranked = [opp for _, opp in scored]
+
+    base_order = [o.get("slug", "") for o in sorted(opps, key=base_sort_key)]
+    new_order = [o.get("slug", "") for o in reranked]
+    if base_order != new_order:
+        log.info("ORCH_RM POLY RERANK order changed: %s -> %s",
+                 " > ".join(base_order), " > ".join(new_order))
+    return reranked
+
+
 def _mp_git_commit() -> str:
     try:
         r = subprocess.run(["git", "rev-parse", "--short", "HEAD"],
@@ -4244,7 +4329,9 @@ class PolyUSPaperTrader:
             except Exception:
                 return float("inf")
 
-        new_opps.sort(key=_opp_sort_key)
+        # Orch-RM reward-aware rerank (shadow layer): re-orders by calibrated
+        # reward score, fail-open to base expiry order on any failure.
+        new_opps = _orch_rm_rerank_opportunities(new_opps, _opp_sort_key)
         log.info(
             "Found %d high-certainty (92-99c) opportunity brackets (%d unheld)",
             len(opportunities), len(new_opps)

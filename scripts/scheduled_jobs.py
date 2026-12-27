@@ -44,6 +44,12 @@ JOBS = (
     # no money-path changes reach live through this schedule).
     ("crsi-dry", ["scripts/rsi_loop.py", "--dry-run", "--max-rounds", "1"],
      900, 210, 300),
+    # Beta 2026-12-27: refresh calibrated orch-rm reward weights periodically.
+    # Read-only settled-trade GETs (Kalshi + Poly) plus an atomic write to
+    # /var/lib/hydrogenbot/orch_rm_weights.json. One JSON summary on stdout,
+    # no alert expected when weights are current. Fail-open: a missing/stale
+    # weights file leaves the trader's base sort order unchanged.
+    ("orch-rm-weights", ["scripts/orch_rm.py", "--write-weights"], 300, 180, 120),
     # Beta 2026-12-04: daily liquidity-program reward-surface snapshot. Read-only
     # public GETs (Kalshi incentive_programs/incentive_schedules, Polymarket
     # clob rewards), evidence plane only; the ranked scorer output is Alpha's

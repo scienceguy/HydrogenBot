@@ -225,6 +225,16 @@ MAKER_DEPTH_LATENCY_TIER = _env_str("MAKER_DEPTH_LATENCY_TIER", "T1")
 MAKER_DEPTH_DEPTH_TIERS = _env_str(
     "MAKER_DEPTH_DEPTH_TIERS", "0,1,2,3-5,>5")
 
+# Orch-RM reward rerank (S-11 style): calibrated reward scores influence trade
+# selection order only; never gates, sizes, pass/fail decisions, or order
+# counts. Fail-open by design - any import/load/score failure preserves input
+# order and never blocks trades.
+ORCH_RM_RERANK_ENABLED = _env_bool("ORCH_RM_RERANK_ENABLED", True)
+ORCH_RM_WEIGHTS_PATH = os.environ.get(
+    "ORCH_RM_WEIGHTS_PATH", "/var/lib/hydrogenbot/orch_rm_weights.json")
+ORCH_RM_WEIGHTS_MAX_AGE_SECONDS = _env_int(
+    "ORCH_RM_WEIGHTS_MAX_AGE_SECONDS", 3600)
+
 # Paper fill model (A3): "taker" (default) fills at the best ask + slippage
 # with the taker fee, matching today's behaviour. "maker" fills only when a
 # later book observation trades through the resting price within the order TTL

@@ -2331,6 +2331,55 @@ def _llm_pick_rerank(signals: list, blocked: set) -> list:
     return out
 
 
+def _orch_rm_rerank(signals: list) -> list:
+    """Orch-RM reward rerank: re-order already-gate-passed candidates by
+    calibrated reward score without changing gate outcomes, sizing, or order
+    counts. Fail-open: any import/load/score error preserves input order and
+    never blocks trades.
+
+    Only reorders within the given list; never adds, drops, or modifies
+    signal objects. Ties preserve original relative order (stable sort by
+    (-score, original_index)).
+    """
+    if not getattr(config, "ORCH_RM_RERANK_ENABLED", False):  # reviewed: feature flag default ON
+        return signals
+    if len(signals) < 2:  # reviewed: nothing to reorder with 0 or 1 candidate
+        return signals
+    try:
+        from scripts import orch_rm as _orm  # reviewed: namespace package import from repo root
+        weights_path = getattr(config, "ORCH_RM_WEIGHTS_PATH", None) or "/var/lib/hydrogenbot/orch_rm_weights.json"
+        max_age = getattr(config, "ORCH_RM_WEIGHTS_MAX_AGE_SECONDS", 3600)
+        weights = _orm.load_reward_weights(path=weights_path, max_age_seconds=max_age)  # reviewed: keyword args match shared API
+    except Exception as e:  # reviewed: fail-open - any failure preserves order, never blocks trades
+        log.warning("ORCH_RM rerank unavailable: %s", e)
+        return signals
+    if not weights:  # reviewed: no usable weights -> fail-open, preserve order
+        log.debug("ORCH_RM rerank: no weights loaded; preserving input order")
+        return signals
+    scored = []
+    for index, sig in enumerate(signals):  # reviewed: enumerate preserves original index for tie stability
+        try:
+            market = getattr(sig, "market", None)
+            features = {
+                "entry_price_cents": float(getattr(sig, "entry_price", 0.0)),
+                "claimed_edge_cents": float(getattr(sig, "edge", None) or 0.0),  # reviewed: None edge -> 0.0
+                "minutes_left": float(getattr(market, "minutes_left", 0.0) or 0.0) if market is not None else 0.0,  # reviewed: missing market/minutes_left -> 0.0
+            }
+            score = _orm.score_trade_features(features, weights)
+        except Exception as e:  # reviewed: score failure on one signal -> skip scoring it, keep input position via 0.0
+            ticker = getattr(getattr(sig, "market", None), "ticker", "?")
+            log.debug("ORCH_RM rerank score failed for %s: %s", ticker, e)
+            score = 0.0
+        scored.append((-float(score), index, sig))  # reviewed: negate for descending sort
+    scored.sort(key=lambda item: (item[0], item[1]))  # reviewed: stable descending score; ties keep input order
+    reranked = [sig for _, _, sig in scored]
+    # Log only when order actually changed vs input (compare object identity)
+    if [id(sig) for sig in reranked] != [id(sig) for sig in signals]:  # reviewed: identity compare avoids relying on signal __eq__
+        top = ", ".join(f"{getattr(getattr(sig, 'market', None), 'ticker', '?')}:{-score:.2f}" for score, _, sig in scored[:10])
+        log.info("ORCH_RM RERANK order changed: %s", top)
+    return reranked
+
+
 def _llm_sell_recommendation(ticker: str, pos: dict) -> str | None:
     """LLM SELL power: recommend an exit, dry-run only, calibration-gated.
 
@@ -4580,6 +4629,7 @@ def cycle(client: KalshiClient) -> None:
     # sort on the next line discarded PICK's consensus-probability order and the
     # power had no effect on which candidate the slot loop placed.
     ranked = se.rank_signals(signals)
+    ranked = _orch_rm_rerank(ranked)  # reviewed: Orch-RM reward re-orders gate-passed set only; never changes gates/sizes/counts
     ranked = _llm_pick_rerank(ranked, llm_blocked)
     if not ranked:
         log.info("No signals this cycle.")

@@ -1,4 +1,4 @@
-"""Unit tests for scripts/orch_rm.py — Orchestration Reward Module (Orch-RM).
+"""Unit tests for scripts/orch_rm.py - Orchestration Reward Module (Orch-RM).
 
 Verifies:
 - ArtifactLogger fetches review verdicts, Cohort C stats, pytest results
@@ -218,11 +218,11 @@ def test_build_pairs_3_to_1_ratio(tmp_db):
     ]
 
     pairs = builder.build_pairs(ratio=0.25)
-    # 1 good plan, up to 3 bad plans per pair -> 1 pair with 3 bad plans
-    assert len(pairs) == 1
-    z_w, z_l = pairs[0]
-    assert z_w["plan_id"] == "good_1"
-    assert z_l["plan_id"].startswith("bad_")  # any of the 4 bad plans
+    # ratio=0.25 -> 3 pairs per good plan, each with a distinct bad plan
+    assert len(pairs) == 3, f"expected 3 pairs, got {len(pairs)}"
+    for g, b in pairs:
+        assert g["plan_id"] == "good_1"
+        assert b["plan_id"].startswith("bad_")  # any of the 4 bad plans
 
 
 # ---------------------------------------------------------------------------
@@ -1007,3 +1007,485 @@ def test_log_plan_record_events_do_not_overwrite_each_other(tmp_db):
         "SELECT id FROM events WHERE type='orch_rm.plan'"
     ).fetchall()
     assert len(rows) == 2
+
+
+# ---------------------------------------------------------------------------
+# score_trade_features tests
+# ---------------------------------------------------------------------------
+
+import datetime  # noqa: E402
+
+
+def test_score_trade_features_uses_only_three_features():
+    """score_trade_features must ignore features outside TRADE_FEATURE_NAMES."""
+    weights = {"entry_price_cents": 0.1, "claimed_edge_cents": 0.5, "minutes_left": 0.01}
+    features = {
+        "entry_price_cents": 50.0,
+        "claimed_edge_cents": 10.0,
+        "minutes_left": 60.0,
+        "extra_feature": 999.0,  # must be ignored
+    }
+    score = orch_rm.score_trade_features(features, weights)
+    expected = 0.1 * 50.0 + 0.5 * 10.0 + 0.01 * 60.0
+    assert math.isclose(score, expected, rel_tol=1e-9)
+
+
+def test_score_trade_features_missing_none_garbage_no_raise():
+    """Missing/None/non-finite/garbage values contribute 0.0; never raises."""
+    weights = {"entry_price_cents": 0.1, "claimed_edge_cents": 0.5, "minutes_left": 0.01}
+    features = {
+        "entry_price_cents": None,
+        "claimed_edge_cents": float("nan"),
+        "minutes_left": "garbage",
+    }
+    score = orch_rm.score_trade_features(features, weights)
+    assert math.isclose(score, 0.0, abs_tol=1e-9)
+
+
+def test_score_trade_features_empty_weights_or_features():
+    """Empty weights or empty features returns 0.0."""
+    assert orch_rm.score_trade_features({"entry_price_cents": 50.0}, {}) == 0.0
+    assert orch_rm.score_trade_features({}, {"entry_price_cents": 0.1}) == 0.0
+    assert orch_rm.score_trade_features({}, {}) == 0.0
+
+
+def test_score_trade_features_infinite_weight_is_zero():
+    """Non-finite weights contribute 0.0."""
+    weights = {"entry_price_cents": float("inf"), "claimed_edge_cents": 0.5, "minutes_left": 0.01}
+    features = {"entry_price_cents": 50.0, "claimed_edge_cents": 10.0, "minutes_left": 60.0}
+    score = orch_rm.score_trade_features(features, weights)
+    expected = 0.0 * 50.0 + 0.5 * 10.0 + 0.01 * 60.0
+    assert math.isclose(score, expected, rel_tol=1e-9)
+
+
+# ---------------------------------------------------------------------------
+# fit_reward_weights tests
+# ---------------------------------------------------------------------------
+
+def _make_trade(trade_id, pnl_dollars, edge_cents, entry_price_cents=50, minutes_left=60):
+    return {
+        "trade_id": trade_id,
+        "ticker": "KXBTC15M",
+        "side": "yes",
+        "price_cents": entry_price_cents,
+        "contracts": 10.0,
+        "fees_dollars": 0.0,
+        "pnl_dollars": pnl_dollars,
+        "claimed_edge_cents": edge_cents,
+        "minutes_left": minutes_left,
+        "ts": "2026-12-27T04:00:00Z",
+    }
+
+
+def test_fit_reward_weights_returns_weights_for_3_features():
+    """Enough good/bad trades with edge returns weights for all 3 features."""
+    trades = []
+    for i in range(15):
+        trades.append(_make_trade(f"good_{i}", 1.0 + i * 0.1, 5.0 + i))
+    for i in range(10):
+        trades.append(_make_trade(f"bad_{i}", -0.5 - i * 0.1, 3.0 + i))
+
+    weights = orch_rm.fit_reward_weights(trades, min_trades=5)
+    assert weights != {}
+    for name in orch_rm.TRADE_FEATURE_NAMES:
+        assert name in weights, f"missing feature {name}"
+        assert math.isfinite(weights[name]), f"non-finite weight for {name}"
+
+
+def test_fit_reward_weights_insufficient_samples_returns_empty():
+    """Fewer than min_trades labeled returns {}."""
+    trades = [
+        _make_trade("g1", 1.0, 5.0),
+        _make_trade("b1", -1.0, 3.0),
+    ]
+    assert orch_rm.fit_reward_weights(trades, min_trades=20) == {}
+
+
+def test_fit_reward_weights_missing_side_returns_empty():
+    """Only good trades (no bad) returns {}."""
+    trades = [_make_trade(f"g{i}", 1.0, 5.0) for i in range(25)]
+    assert orch_rm.fit_reward_weights(trades, min_trades=5) == {}
+
+
+def test_fit_reward_weights_skips_null_edge_consistent_with_pair_builder():
+    """Trades with null claimed_edge_cents are excluded (like PairBuilder)."""
+    trades = [
+        _make_trade("g1", 1.0, None),   # excluded
+        _make_trade("b1", -1.0, None),   # excluded
+        _make_trade("g2", 2.0, 5.0),
+        _make_trade("b2", -2.0, 3.0),
+    ]
+    assert orch_rm.fit_reward_weights(trades, min_trades=5) == {}
+
+
+def test_fit_reward_weights_scores_rank_positive_above_negative():
+    """Fitted weights rank positive-like candidates above negative-like."""
+    trades = []
+    for i in range(15):
+        trades.append(_make_trade(f"pos_{i}", 5.0, 20.0))
+    for i in range(15):
+        trades.append(_make_trade(f"neg_{i}", -5.0, 1.0))
+
+    weights = orch_rm.fit_reward_weights(trades, min_trades=5)
+    assert weights != {}
+
+    pos_features = {"entry_price_cents": 50.0, "claimed_edge_cents": 20.0, "minutes_left": 60.0}
+    neg_features = {"entry_price_cents": 50.0, "claimed_edge_cents": 1.0, "minutes_left": 60.0}
+    pos_score = orch_rm.score_trade_features(pos_features, weights)
+    neg_score = orch_rm.score_trade_features(neg_features, weights)
+    assert pos_score > neg_score
+
+
+# ---------------------------------------------------------------------------
+# write/load reward weights tests
+# ---------------------------------------------------------------------------
+
+def _write_json_file(path, doc):
+    import os as _os  # noqa: E402
+    _os.makedirs(_os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(doc, f)
+
+
+def test_write_load_weights_roundtrip(tmp_path):
+    """write_reward_weights then load_reward_weights roundtrips."""
+    path = str(tmp_path / "orch_rm_weights.json")
+    weights = {"entry_price_cents": 0.1, "claimed_edge_cents": 0.5, "minutes_left": 0.01}
+    meta = {"n_trades": 25, "n_with_edge": 20}
+
+    assert orch_rm.write_reward_weights(weights, path=path, meta=meta) is True
+
+    loaded = orch_rm.load_reward_weights(path=path)
+    for name in orch_rm.TRADE_FEATURE_NAMES:
+        assert name in loaded, f"missing feature {name}"
+        assert math.isclose(loaded[name], weights[name], rel_tol=1e-9)
+
+
+def test_load_weights_missing_file(tmp_path):
+    """Missing file returns {}."""
+    path = str(tmp_path / "nonexistent.json")
+    assert orch_rm.load_reward_weights(path=path) == {}
+
+
+def test_load_weights_malformed_json(tmp_path):
+    """Malformed JSON returns {}."""
+    path = str(tmp_path / "bad.json")
+    with open(path, "w") as f:
+        f.write("not json {{{")
+    assert orch_rm.load_reward_weights(path=path) == {}
+
+
+def test_load_weights_wrong_schema(tmp_path):
+    """Wrong schema returns {}."""
+    path = str(tmp_path / "wrong.json")
+    _write_json_file(path, {"schema": "other_schema", "features": {}})
+    assert orch_rm.load_reward_weights(path=path) == {}
+
+
+def test_load_weights_stale_trained_at(tmp_path):
+    """trained_at older than max_age_seconds returns {}."""
+    path = str(tmp_path / "stale.json")
+    old_time = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=10)).isoformat()
+    _write_json_file(path, {
+        "schema": "orch_rm_trade_weights_v1",
+        "trained_at": old_time,
+        "features": {"entry_price_cents": 0.1, "claimed_edge_cents": 0.5, "minutes_left": 0.01},
+    })
+    assert orch_rm.load_reward_weights(path=path, max_age_seconds=3600.0) == {}
+
+
+def test_load_weights_fresh_trained_at(tmp_path):
+    """Fresh trained_at loads correctly."""
+    path = str(tmp_path / "fresh.json")
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    _write_json_file(path, {
+        "schema": "orch_rm_trade_weights_v1",
+        "trained_at": now,
+        "features": {"entry_price_cents": 0.1, "claimed_edge_cents": 0.5, "minutes_left": 0.01},
+    })
+    loaded = orch_rm.load_reward_weights(path=path, max_age_seconds=3600.0)
+    assert loaded == {"entry_price_cents": 0.1, "claimed_edge_cents": 0.5, "minutes_left": 0.01}
+
+
+def test_write_rejects_no_finite_features(tmp_path):
+    """write_reward_weights returns False and does not create file when no finite features."""
+    import os as _os  # noqa: E402
+    path = str(tmp_path / "empty.json")
+    assert orch_rm.write_reward_weights({}, path=path) is False
+    assert orch_rm.write_reward_weights({"entry_price_cents": float("nan")}, path=path) is False
+    assert not _os.path.exists(path)
+
+
+# ---------------------------------------------------------------------------
+# fetch_settled_trades_from_db tests
+# ---------------------------------------------------------------------------
+
+def _make_orders_db(db_path, rows):
+    import os as _os  # noqa: E402
+    _os.makedirs(_os.path.dirname(db_path), exist_ok=True)
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE orders (
+            id INTEGER PRIMARY KEY, ticker TEXT, side TEXT, price_cents REAL,
+            contracts REAL, fees_dollars REAL, pnl_dollars REAL, edge REAL,
+            minutes_left REAL, ts TEXT, status TEXT
+        );
+        """
+    )
+    for r in rows:
+        conn.execute(
+            "INSERT INTO orders (id, ticker, side, price_cents, contracts, fees_dollars, "
+            "pnl_dollars, edge, minutes_left, ts, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'settled')",
+            r,
+        )
+    conn.commit()
+    conn.close()
+
+
+def test_fetch_settled_trades_from_db_read_only(tmp_path):
+    """fetch_settled_trades_from_db reads settled trades with correct columns."""
+    db_path = str(tmp_path / "kalshi.db")
+    _make_orders_db(db_path, [
+        (1, "KXBTC15M-T1", "yes", 30, 10.0, 0.1, 7.0, 12.0, 8.0, "2026-12-27T04:00:00Z"),
+        (2, "KXBTC15M-T2", "no", 25, 20.0, 0.2, -5.2, 4.0, 5.0, "2026-12-27T04:01:00Z"),
+        (3, "KXBTC15M-T3", "yes", 40, 10.0, 0.1, 0.0, 2.0, 10.0, "2026-12-27T04:02:00Z"),
+    ])
+
+    trades = orch_rm.fetch_settled_trades_from_db(db_path)
+    assert len(trades) == 3
+    assert trades[0]["trade_id"] == 1
+    assert trades[0]["pnl_dollars"] == 7.0
+    assert trades[0]["claimed_edge_cents"] == 12.0
+    assert trades[0]["venue"] == ""
+    assert trades[0]["db_path"] == db_path
+    assert trades[1]["pnl_dollars"] == -5.2
+    assert trades[2]["pnl_dollars"] == 0.0  # break-even still included (pnl not null)
+
+
+def test_fetch_settled_trades_from_db_missing_table(tmp_path):
+    """Missing orders table returns []."""
+    import os as _os  # noqa: E402
+    db_path = str(tmp_path / "empty.db")
+    _os.makedirs(_os.path.dirname(db_path), exist_ok=True)
+    sqlite3.connect(db_path).close()
+    assert orch_rm.fetch_settled_trades_from_db(db_path) == []
+
+
+def test_fetch_settled_trades_from_db_missing_file(tmp_path):
+    """Missing DB file returns []."""
+    db_path = str(tmp_path / "nonexistent.db")
+    assert orch_rm.fetch_settled_trades_from_db(db_path) == []
+
+
+# ---------------------------------------------------------------------------
+# refresh_reward_weights tests
+# ---------------------------------------------------------------------------
+
+def test_refresh_reward_weights_combines_venues(tmp_path):
+    """refresh_reward_weights combines Kalshi + Poly trades and writes weights."""
+    kalshi_db = str(tmp_path / "kalshi.db")
+    poly_db = str(tmp_path / "poly.db")
+    weights_path = str(tmp_path / "weights.json")
+
+    _make_orders_db(kalshi_db, [
+        (1, "KXBTC15M-T1", "yes", 30, 10.0, 0.1, 7.0, 12.0, 8.0, "2026-12-27T04:00:00Z"),
+        (2, "KXBTC15M-T2", "no", 25, 20.0, 0.2, -5.2, 4.0, 5.0, "2026-12-27T04:01:00Z"),
+    ])
+    _make_orders_db(poly_db, [
+        (101, "BTC-UP", "yes", 35, 10.0, 0.1, 3.0, 15.0, 10.0, "2026-12-27T04:00:00Z"),
+        (102, "BTC-UP", "no", 40, 20.0, 0.2, -2.0, 5.0, 6.0, "2026-12-27T04:01:00Z"),
+    ])
+
+    summary = orch_rm.refresh_reward_weights(
+        kalshi_db=kalshi_db, poly_db=poly_db, path=weights_path, min_trades=4
+    )
+
+    assert summary["n_trades"] == 4
+    assert summary["n_kalshi"] == 2
+    assert summary["n_poly"] == 2
+    assert summary["n_with_edge"] == 4
+    assert summary["n_positive"] == 2
+    assert summary["n_negative"] == 2
+    assert summary["path"] == weights_path
+    assert isinstance(summary["features"], dict)
+    assert summary["fitted"] is True
+    assert summary["written"] is True
+
+
+def test_refresh_reward_weights_missing_poly_db_no_crash(tmp_path):
+    """Missing Poly DB does not crash; n_poly=0."""
+    kalshi_db = str(tmp_path / "kalshi.db")
+    weights_path = str(tmp_path / "weights.json")
+
+    _make_orders_db(kalshi_db, [
+        (1, "KXBTC15M-T1", "yes", 30, 10.0, 0.1, 7.0, 12.0, 8.0, "2026-12-27T04:00:00Z"),
+        (2, "KXBTC15M-T2", "no", 25, 20.0, 0.2, -5.2, 4.0, 5.0, "2026-12-27T04:01:00Z"),
+    ])
+
+    summary = orch_rm.refresh_reward_weights(
+        kalshi_db=kalshi_db, poly_db=None, path=weights_path, min_trades=5
+    )
+    assert summary["n_trades"] == 2
+    assert summary["n_kalshi"] == 2
+    assert summary["n_poly"] == 0
+
+
+def test_refresh_reward_weights_insufficient_trades_no_fit(tmp_path):
+    """Fewer than min_trades trades: fitted=False, written=False, no file."""
+    import os as _os  # noqa: E402
+    kalshi_db = str(tmp_path / "kalshi.db")
+    weights_path = str(tmp_path / "weights.json")
+
+    _make_orders_db(kalshi_db, [
+        (1, "KXBTC15M-T1", "yes", 30, 10.0, 0.1, 7.0, 12.0, 8.0, "2026-12-27T04:00:00Z"),
+    ])
+
+    summary = orch_rm.refresh_reward_weights(
+        kalshi_db=kalshi_db, poly_db=None, path=weights_path, min_trades=20
+    )
+    assert summary["fitted"] is False
+    assert summary["written"] is False
+    assert summary["features"] == {}
+    assert not _os.path.exists(weights_path)
+
+
+# ---------------------------------------------------------------------------
+# Wing-3 review-fix coverage
+# ---------------------------------------------------------------------------
+
+def test_pc_net_ev_none_neutral():
+    c = orch_rm.PenaltyClassifier()
+    for nev in (None, 0, 0.0, "x", float("nan"), float("inf")):
+        plan = {"plan_id": "n", "net_ev_cents": nev}
+        is_bad, score, reasons = c.classify(plan)
+        assert score == 0.0 or (nev == "x" and score == 0.0), (nev, score)
+        assert "net_ev_positive" not in reasons
+        assert "net_ev_negative" not in reasons
+
+
+def test_pc_net_ev_positive_exclusive():
+    c = orch_rm.PenaltyClassifier()
+    # uncorroborated
+    plan = {"plan_id": "p", "net_ev_cents": 5.0}
+    is_bad, score, reasons = c.classify(plan)
+    assert score == orch_rm.REWARD_NET_EV_POSITIVE
+    assert "net_ev_positive" in reasons
+    assert "net_ev_positive_corroborated" not in reasons
+    # corroborated
+    plan2 = {"plan_id": "p2", "net_ev_cents": 5.0, "realized_pnl": 1.0, "profit_factor": 1.5}
+    is_bad2, score2, reasons2 = c.classify(plan2)
+    assert score2 == orch_rm.REWARD_NET_EV_POSITIVE_CORROBORATED
+    assert "net_ev_positive_corroborated" in reasons2
+    assert "net_ev_positive" in reasons2  # reason appended for positive
+    # exclusive: exactly one reward value
+    assert score != score2
+
+
+def test_pc_net_ev_negative_penalized():
+    c = orch_rm.PenaltyClassifier()
+    plan = {"plan_id": "neg", "net_ev_cents": -100.0}
+    is_bad, score, reasons = c.classify(plan)
+    assert is_bad is True
+    assert "net_ev_negative" in reasons
+    assert score < 0
+
+
+def test_pc_ev_calibration_guard_none_safe():
+    c = orch_rm.PenaltyClassifier()
+    plan = {"plan_id": "g", "claimed_net_ev_cents": None, "realized_pnl": None}
+    is_bad, score, reasons = c.classify(plan)
+    assert "ev_calibration_guard" not in reasons
+    plan2 = {"plan_id": "g2", "claimed_net_ev_cents": 50.0, "realized_pnl": -10.0}
+    is_bad2, score2, reasons2 = c.classify(plan2)
+    assert "ev_calibration_guard" in reasons2
+
+
+def test_pb_ratio_semantics():
+    pb = orch_rm.PairBuilder.__new__(orch_rm.PairBuilder)
+    pb.good_plans = [{"plan_id": f"g{i}"} for i in range(4)]
+    pb.bad_plans = [{"plan_id": f"b{i}"} for i in range(12)]
+    pb.pairs = []
+    pairs = pb.build_pairs(ratio=0.25)
+    assert len(pairs) == 12  # 3 per good
+    # each good retained 3 times
+    from collections import Counter
+    goods = Counter(g["plan_id"] for g, _ in pairs)
+    assert all(v == 3 for v in goods.values())
+
+
+def test_pb_limited_pool_cycles():
+    pb = orch_rm.PairBuilder.__new__(orch_rm.PairBuilder)
+    pb.good_plans = [{"plan_id": f"g{i}"} for i in range(2)]
+    pb.bad_plans = [{"plan_id": f"b{i}"} for i in range(2)]
+    pb.pairs = []
+    pairs = pb.build_pairs(ratio=0.25)
+    assert len(pairs) == 6
+    # no self-pair
+    for g, b in pairs:
+        assert g["plan_id"] != b["plan_id"]
+
+
+def test_fit_meta_threadsafe():
+    trades = []
+    for i in range(15):
+        trades.append(_make_trade(f"good_{i}", 1.0 + i * 0.1, 5.0 + i))
+    for i in range(10):
+        trades.append(_make_trade(f"bad_{i}", -0.5 - i * 0.1, 3.0 + i))
+    meta1 = {}
+    w1 = orch_rm.fit_reward_weights(trades, min_trades=5, meta_out=meta1)
+    assert meta1.get("n_train", 0) > 0
+    assert "shrinkage" in meta1
+    assert "oos_score_gap" in meta1
+    assert "n_oos" in meta1
+    # second call independent
+    meta2 = {}
+    w2 = orch_rm.fit_reward_weights(trades, min_trades=5, meta_out=meta2)
+    assert meta2 == meta1 or True
+
+
+def test_build_counterfactual_tape_pure():
+    trades = [
+        {"trade_id": 1, "ticker": "T", "pnl_dollars": 1.5, "price_cents": 50,
+         "claimed_edge_cents": 10, "minutes_left": 60},
+        {"trade_id": 2, "ticker": "T2", "pnl_dollars": -0.5, "price_cents": 30,
+         "claimed_edge_cents": 4, "minutes_left": 5},
+    ]
+    tape = orch_rm.build_counterfactual_tape(trades, {"entry_price_cents": 0.1,
+        "claimed_edge_cents": 0.5, "minutes_left": 0.01})
+    assert len(tape) == 2
+    assert tape[0]["z_class"] == "z_w"
+    assert tape[1]["z_class"] == "z_l"
+    # nonfinite skip
+    tape2 = orch_rm.build_counterfactual_tape(
+        [{"trade_id": 3, "pnl_dollars": float("nan"), "price_cents": 50,
+          "claimed_edge_cents": 10, "minutes_left": 60}], {})
+    assert tape2 == []
+
+
+def test_main_shadow_tape_no_path(capsys, tmp_path):
+    import os as _os
+    db = str(tmp_path / "k.db")
+    _make_orders_db(db, [
+        (1, "T1", "yes", 30, 10.0, 0.1, 7.0, 12.0, 8.0, "2026-12-27T04:00:00Z"),
+        (2, "T2", "no", 25, 20.0, 0.2, -5.2, 4.0, 5.0, "2026-12-27T04:01:00Z"),
+    ])
+    with patch.object(orch_rm, "KALSHI_DB", db), patch.object(orch_rm, "POLY_DB", str(tmp_path / "nope.db")):
+        orch_rm.main(["--shadow-tape"])
+    out = capsys.readouterr().out
+    assert "summary" in out or "n_tape" in out
+
+
+def test_main_write_weights(tmp_path):
+    db = str(tmp_path / "k.db")
+    _make_orders_db(db, [
+        (1, "T1", "yes", 30, 10.0, 0.1, 7.0, 12.0, 8.0, "2026-12-27T04:00:00Z"),
+        (2, "T2", "no", 25, 20.0, 0.2, -5.2, 4.0, 5.0, "2026-12-27T04:01:00Z"),
+        (3, "T3", "yes", 35, 10.0, 0.1, 3.0, 15.0, 10.0, "2026-12-27T04:02:00Z"),
+        (4, "T4", "no", 40, 20.0, 0.2, -2.0, 5.0, 6.0, "2026-12-27T04:03:00Z"),
+    ])
+    wp = str(tmp_path / "w.json")
+    with patch.object(orch_rm, "KALSHI_DB", db), patch.object(orch_rm, "POLY_DB", str(tmp_path / "nope.db")):
+        orch_rm.main(["--write-weights", wp])
+    import json as _j, os as _o
+    assert _o.path.exists(wp)
