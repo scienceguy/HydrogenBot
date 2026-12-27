@@ -539,6 +539,10 @@ class BotState:
             win_prob=getattr(sig, "win_prob", 0.5),
             entry_price_cents=sig.entry_price,
             market=market,
+            quote_timestamp=self._market_book_timestamps.get(market.ticker)
+            # reviewed: market_book_timestamps dict check
+            if hasattr(self, "_market_book_timestamps") and isinstance(self._market_book_timestamps, dict)
+            else None,
             **risk_style,
         )
         if not allowed:

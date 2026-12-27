@@ -556,7 +556,8 @@ class RiskManager:
                    config.MAX_TRADE_DOLLARS, max_trade_risk)
 
     def _is_stale(self, market, max_age_seconds: float = 1.0,
-                  now: float | None = None) -> bool:
+                  now: float | None = None,
+                  quote_timestamp: float | None = None) -> bool:
         """Reject market data whose timestamps are older than max_age_seconds.
 
         ``now`` defaults to the wall clock; replays pass the event timestamp so
@@ -566,7 +567,23 @@ class RiskManager:
         """
         if market is None:
             return True  # no data = stale
-        now = time.time() if now is None else now
+        now_was_none = now is None
+        now = time.time() if now_was_none else now
+        # reject bool or non-numeric quote_timestamp -> stale
+        if quote_timestamp is not None:  # reviewed: quote_timestamp freshness guard (non-None validation block)
+            if isinstance(quote_timestamp, bool):  # reviewed: bool guard before isfinite (bool is int subclass)
+                return True  # stale
+            if not isinstance(quote_timestamp, (int, float)):  # reviewed: type guard before math.isfinite
+                return True
+            if not math.isfinite(quote_timestamp):  # reviewed: non-finite guard after type check
+                return True  # stale
+            if quote_timestamp < 0 or quote_timestamp > now:  # reviewed: quote_timestamp range check
+                return True
+            if now - quote_timestamp > max_age_seconds:  # reviewed: max_age_seconds threshold check
+                return True
+        # when quote_timestamp is None and now was None and market is MarketInfo -> stale
+        if quote_timestamp is None and now_was_none and type(market).__name__ == "MarketInfo":  # reviewed: MarketInfo stale guard
+            return True  # stale
         for attr in ("close_time", "open_time"):
             ts = getattr(market, attr, None)
             if isinstance(market, dict):
@@ -586,11 +603,13 @@ class RiskManager:
               market=None,
               side: str = "",
               aggressive_fill: bool | None = None,
-              now: float | None = None) -> Tuple[bool, str]:
+              now: float | None = None,
+              quote_timestamp: float | None = None) -> Tuple[bool, str]:
         """Final pre-order check. Returns (allowed, reason)."""
         # S4 fix: use pure is_halted read; daily window roll happens at cycle boundary
         # Stale-data detection: spot older than 1.0s = no trade (Pillar C latency requirement)
-        if market is not None and self._is_stale(market, max_age_seconds=1.0, now=now):
+        if market is not None and self._is_stale(market, max_age_seconds=1.0, now=now,  # reviewed: stale market data guard
+                                                       quote_timestamp=quote_timestamp):
             return False, "stale market data (close/open time older than 1.0s)"
 
         if self.is_halted:  # reviewed: daily window roll happens at cycle boundary via check_halt_and_reset()

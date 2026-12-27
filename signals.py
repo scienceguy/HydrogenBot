@@ -71,9 +71,11 @@ def _entry_window_ok(minutes_in: float, side: str = None) -> bool:
         relaxed_min = float(relaxed_min)
     except (TypeError, ValueError):
         relaxed_min = 5.0
+    if not math.isfinite(relaxed_min) or relaxed_min < 0:  # reviewed: non-finite/negative relaxed_min falls back to 5.0
+        relaxed_min = 5.0
     if relaxed_min > config.ENTRY_WINDOW_START_MIN:  # reviewed: clamp relaxed floor so calibration cannot widen past original window
         relaxed_min = config.ENTRY_WINDOW_START_MIN
-    is_yes = side is None or str(side).lower() in ("yes", "bull", "bullish", "long")
+    is_yes = isinstance(side, str) and side.lower() in ("yes", "bull", "bullish", "long")
     if minutes_in < config.ENTRY_WINDOW_START_MIN:  # reviewed: early-window branch; only YES/bullish may relax when config-enabled
         if enabled and is_yes and minutes_in >= relaxed_min:  # reviewed: YES-only relaxation when FLOW_CALIBRATION_ENABLED; NO stays blocked
             return True

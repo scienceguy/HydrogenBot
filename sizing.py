@@ -250,6 +250,9 @@ class SizingConstraints:
     # Max trade in dollars (hard cap)
     max_trade_dollars: float = config.MAX_TRADE_DOLLARS
     
+    # Max trade risk in dollars (hard cap, $50 default; fail-closed on invalid/<=0)
+    max_trade_risk_dollars: float = config.MAX_TRADE_RISK_DOLLARS
+
     # Correlated exposure: max fraction of total portfolio per underlying
     correlated_exposure_pct: float = 0.20  # 20% max per underlying across venues
     
@@ -305,6 +308,7 @@ class SizingResult:
     edge_cents: float               # Edge in cents (model - price - fee)
     constraints_binding: List[str]  # Which constraints bound the size
     venue_balances_used: Dict[str, float]  # Balance used per venue
+    max_trade_risk_dollars: float = 0.0  # MAX_TRADE_RISK_DOLLARS cap applied
     bootstrap_active: bool = False   # True when the small-balance mode sized it
     bootstrap_cap_dollars: float = 0.0  # The cap bootstrap mode applied
     warnings: List[str] = field(default_factory=list)
@@ -331,6 +335,7 @@ def _live_constraints() -> SizingConstraints:
         depth_cap_fraction=0.10,
         impact_coefficient=0.001,
         max_trade_dollars=config.MAX_TRADE_DOLLARS,
+        max_trade_risk_dollars=config.MAX_TRADE_RISK_DOLLARS,
         correlated_exposure_pct=0.20,
         micro_balance_threshold=config.BOOTSTRAP_BALANCE_THRESHOLD,
         micro_max_fraction=config.BOOTSTRAP_MAX_FRACTION,
@@ -669,6 +674,14 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
         # Per-trade cap (based on total cash)
         per_trade_cap = total_cash * per_trade_pct
     
+    # Fail-closed: invalid/<=0 MAX_TRADE_RISK_DOLLARS -> 0 (no trade).
+    _raw_mtr = constraints.max_trade_risk_dollars
+    if isinstance(_raw_mtr, bool) or not isinstance(_raw_mtr, (int, float)):  # reviewed: MAX_TRADE_RISK_DOLLARS type guard (bool/int/float only)
+        _safe_mtr = 0.0
+    else:
+        _f = float(_raw_mtr)
+        _safe_mtr = _f if (math.isfinite(_f) and _f > 0) else 0.0  # reviewed: fail-closed non-finite/non-positive -> 0.0
+
     # Combine all caps
     size_dollars = min(
         impact_adjusted,
@@ -677,7 +690,8 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
         cash_room,
         exposure_room,
         per_trade_cap,
-        constraints.max_trade_dollars
+        constraints.max_trade_dollars,
+        _safe_mtr
     )
     
     # Track which constraint is binding
@@ -689,6 +703,7 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
         "exposure_ceiling": exposure_room,
         "per_trade_pct": per_trade_cap,
         "max_trade_dollars": constraints.max_trade_dollars,
+        "max_trade_risk_dollars": _safe_mtr,
     }
     
     for name, cap in caps.items():
@@ -756,6 +771,7 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
         cash_room_dollars=cash_room,
         exposure_room_dollars=exposure_room,
         per_trade_cap_dollars=per_trade_cap,
+        max_trade_risk_dollars=_safe_mtr,
         min_ev_edge_cents=constraints.min_ev_edge_cents,
         win_prob_used=inputs.win_prob,
         edge_cents=edge_cents,

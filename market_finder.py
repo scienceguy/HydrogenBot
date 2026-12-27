@@ -1,4 +1,5 @@
 import logging
+import math
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -449,21 +450,38 @@ def find_active_markets(client: KalshiClient, extra_band=None, target_series=Non
     # skip orderbook fetches to save API requests (avoids hitting per-cycle budget).
     # Entry window applies to minutes_in = 15.0 - minutes_left, so a market is
     # potentially tradeable when (15.0 - ENTRY_WINDOW_END_MIN) <= minutes_left <=
-    # (15.0 - ENTRY_WINDOW_START_MIN).
+    # (15.0 - ENTRY_WINDOW_START_MIN). FLOW_CALIBRATION_ENABLED also relaxes the
+    # elapsed lower bound to FLOW_ENTRY_WINDOW_RELAXED_MIN for YES-only signals
+    # (signals._entry_window_ok), so the finder must fetch that band too or
+    # signals never sees those markets and trader.py early-returns on the empty
+    # result.
     min_left_for_entry = 15.0 - config.ENTRY_WINDOW_END_MIN
-    max_left_for_entry = 15.0 - config.ENTRY_WINDOW_START_MIN
+    relaxed_min = getattr(config, "FLOW_ENTRY_WINDOW_RELAXED_MIN", 5.0)
+    try:
+        relaxed_min = float(relaxed_min)
+    except (TypeError, ValueError):
+        relaxed_min = 5.0  # reviewed: invalid relaxed_min falls back to 5.0 like signals._entry_window_ok
+    if not math.isfinite(relaxed_min) or relaxed_min < 0:
+        relaxed_min = 5.0
+    if relaxed_min > config.ENTRY_WINDOW_START_MIN:  # reviewed: clamp the relaxed floor so calibration cannot widen past the original window
+        relaxed_min = config.ENTRY_WINDOW_START_MIN
+    if getattr(config, "FLOW_CALIBRATION_ENABLED", False):  # reviewed: relaxed band only when the knob is on; NO side stays blocked by signals
+        elapsed_start_min = min(config.ENTRY_WINDOW_START_MIN, relaxed_min)
+    else:  # reviewed: flag off preserves the original early-skip window exactly
+        elapsed_start_min = config.ENTRY_WINDOW_START_MIN
+    max_left_for_entry = 15.0 - elapsed_start_min
     any_in_window = any(
         ml is not None and min_left_for_entry <= ml <= max_left_for_entry
         for _, _, ml, _ in all_mains
     )
     if not any_in_window:
         log.info("No markets in entry window (%.1f-%.1fmin elapsed) - skipping orderbook fetches",
-                 config.ENTRY_WINDOW_START_MIN, config.ENTRY_WINDOW_END_MIN)
+                 elapsed_start_min, config.ENTRY_WINDOW_END_MIN)
         counters.tradeable = 0
         criteria_type = "Taker criteria" if config.AGGRESSIVE_FILL else "Maker-only criteria"
         counters.log_summary(criteria_type)
         log.info("Available markets: %d | In-band brackets: %d (%s: ask %d-%dc, liq>=5; window %.1f-%.1fmin applied later by signals)",
-                 total_available, 0, criteria_type, MIN_P, MAX_P, config.ENTRY_WINDOW_START_MIN, config.ENTRY_WINDOW_END_MIN)
+                 total_available, 0, criteria_type, MIN_P, MAX_P, elapsed_start_min, config.ENTRY_WINDOW_END_MIN)
         return _MarketResult([], total_available=total_available, tradable_count=0, extra=())
 
     # Fetch orderbooks for ALL mains from the /markets fetch (not just those

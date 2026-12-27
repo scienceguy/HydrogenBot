@@ -46,7 +46,7 @@ DEFAULT_TAPE = "/var/lib/hydrogenbot/logs/kalshi-gates.jsonl"
 # silently disappearing from the distribution.
 LAYER_CAPS = ("kelly", "depth", "correlated", "cash_floor",
               "exposure_ceiling", "per_trade_pct", "max_trade_dollars",
-              "min_roi", "contract_granularity")
+              "max_trade_risk_dollars", "min_roi", "contract_granularity")
 
 # The measured tape bankroll (the dry unit's paper bankroll, $12.55 on the
 # replay tape). Named so the granularity counterfactual re-derives the same
@@ -97,11 +97,12 @@ def true_binder(result):
             "exposure_ceiling": result.exposure_room_dollars,
             "per_trade_pct": result.per_trade_cap_dollars,
             "max_trade_dollars": config.MAX_TRADE_DOLLARS,
+            "max_trade_risk_dollars": getattr(result, "max_trade_risk_dollars", None) or config.MAX_TRADE_RISK_DOLLARS,
             # getattr: SizingResult.bootstrap_cap_dollars is UNPUBLISHED lane
             # work at origin/main; the label degrades to absent rather than
             # crashing the whole distribution.
             "bootstrap": getattr(result, "bootstrap_cap_dollars", None) or None,
-            "min_roi": result.edge_cents / 100.0 if result.edge_cents > 0 else 1.0,
+            "min_roi": None,  # ratio excluded from dollar min; binder determination handles min_roi separately
         }.get(name)
         if cap is None:
             continue
@@ -126,9 +127,12 @@ def counterfactual(result, layer):
         "exposure_ceiling": result.exposure_room_dollars,
         "per_trade_pct": result.per_trade_cap_dollars,
         "max_trade_dollars": config.MAX_TRADE_DOLLARS,
+        "max_trade_risk_dollars": getattr(result, "max_trade_risk_dollars", None) or config.MAX_TRADE_RISK_DOLLARS,
         "bootstrap": getattr(result, "bootstrap_cap_dollars", None) or None,
-        "min_roi": result.edge_cents / 100.0 if result.edge_cents > 0 else 1.0,
     }
+    # min_roi is a ratio, not a dollar cap; its removal has no dollar-ablation meaning
+    if layer == "min_roi":
+        return None
     caps.pop(layer, None)
     vals = [v for v in caps.values() if v is not None and v > 0]
     if not vals:

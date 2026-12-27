@@ -10,6 +10,7 @@ backtests, with environment-variable overrides for live tuning.
 
 import json
 import logging
+import math
 import os
 from pathlib import Path
 
@@ -1000,7 +1001,7 @@ MIN_CASH_ABSOLUTE = _env_float("MIN_CASH_ABSOLUTE", 0.02)
 # based on whole-tape all-lose; re-base to concurrent-cluster all-lose
 # (clust% = f% x 2.96) and 1% becomes viable - recorded, not assumed.
 # Live and dry use the SAME value; any .env override applies to both uniformly.
-PER_TRADE_PCT = _env_float("PER_TRADE_PCT", 0.50)  # 50%, measured drawdown bound (Tier-1 2026-12-21); overrides to 0.50 via .env
+PER_TRADE_PCT = _env_float("PER_TRADE_PCT", 0.0018)  # conservative live floor; .env dry override = 0.50
 
 # Cash floor — minimum cash remaining after a trade.
 # Same default (70%) for both dry and live; overridden via CASH_FLOOR_PCT env.
@@ -1035,7 +1036,7 @@ BOOTSTRAP_BALANCE_THRESHOLD = _env_float("BOOTSTRAP_BALANCE_THRESHOLD", 25.0)
 # fraction here silently re-breaks the drawdown constraint the pair exists to
 # satisfy (0.50 would book a 1099% all-lose premium, 275x the 4% budget).
 # MEASURED 2026-12-05 - see PER_TRADE_PCT for the derivation.
-BOOTSTRAP_MAX_FRACTION = _env_float("BOOTSTRAP_MAX_FRACTION", 0.50)
+BOOTSTRAP_MAX_FRACTION = _env_float("BOOTSTRAP_MAX_FRACTION", 0.0018)
 
 # Drawdown halt — percentage drawdown that triggers halt.
 DRAWDOWN_HALT_PCT = _env_float("DRAWDOWN_HALT_PCT", 0.08)
@@ -1450,6 +1451,81 @@ def validate_config_parity() -> bool:
         return False
 
 
+def validate_live_risk_floors():
+    '''Live-only safety floors: refuse when live resolved values are looser than
+    the reference in deploy/config-fingerprint.references.
+
+    Called from validate_all() only when DRY_RUN is False. Dry runs are exempt so
+    the 0.50 .env override continues to work for paper trading.
+
+    Raises ValueError on any violation or on a missing/malformed reference.
+    '''
+    if DRY_RUN:
+        return
+
+    repo_root = Path(__file__).resolve().parent
+    ref_path = repo_root / "deploy" / "config-fingerprint.references"
+    try:
+        raw = ref_path.read_text()
+    except OSError as exc:
+        raise ValueError("live risk floor reference missing: %s" % exc) from exc
+
+    live_rows = {}
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "\t" not in line:
+            continue
+        parts = line.split("\t")
+        if len(parts) != 3:
+            continue
+        env, key, value = (p.strip() for p in parts)
+        if env != "live":
+            continue
+        try:
+            live_rows[key] = float(value)
+        except ValueError as exc:
+            raise ValueError("malformed live reference value for %s: %r" % (key, value)) from exc
+
+    if not live_rows:
+        raise ValueError("live risk floor reference has no live rows")
+
+    for key in ("PER_TRADE_PCT", "BOOTSTRAP_MAX_FRACTION", "MIN_EV_EDGE_PCT", "GATES_MIN_CUSHION_Z", "MAX_TRADE_RISK_DOLLARS"):
+        if key not in live_rows:
+            raise ValueError("live risk floor reference missing key: %s" % key)
+
+    current = {
+        "PER_TRADE_PCT": PER_TRADE_PCT,
+        "BOOTSTRAP_MAX_FRACTION": BOOTSTRAP_MAX_FRACTION,
+        "MIN_EV_EDGE_PCT": MIN_EV_EDGE_PCT,
+        "GATES_MIN_CUSHION_Z": GATES_MIN_CUSHION_Z,
+        "MAX_TRADE_RISK_DOLLARS": MAX_TRADE_RISK_DOLLARS,
+    }
+
+    # looser_when_higher: value must be <= ref
+    for key in ("PER_TRADE_PCT", "BOOTSTRAP_MAX_FRACTION"):
+        ref_val = live_rows[key]
+        val = current[key]
+        if val > ref_val:
+            raise ValueError("live risk floor violation: %s=%s exceeds reference %s" % (key, val, ref_val))
+
+    # looser_when_lower: value must be >= ref
+    for key in ("MIN_EV_EDGE_PCT", "GATES_MIN_CUSHION_Z"):
+        ref_val = live_rows[key]
+        val = current[key]
+        if val < ref_val:
+            raise ValueError("live risk floor violation: %s=%s below reference %s" % (key, val, ref_val))
+
+    # MAX_TRADE_RISK_DOLLARS: resolved <= 50.0 (fail-closed malformed/missing)
+    if current["MAX_TRADE_RISK_DOLLARS"] > 50.0:
+        raise ValueError("live risk floor violation: MAX_TRADE_RISK_DOLLARS=%s exceeds reference 50.0" % current["MAX_TRADE_RISK_DOLLARS"])
+
+    # fail-closed: every live floor must be finite
+    for key in ("PER_TRADE_PCT", "BOOTSTRAP_MAX_FRACTION", "MIN_EV_EDGE_PCT", "GATES_MIN_CUSHION_Z", "MAX_TRADE_RISK_DOLLARS"):
+        val = current[key]
+        if not math.isfinite(val):
+            raise ValueError("live risk floor non-finite: %s=%s" % (key, val))
+
+
 def validate_credentials():
     """Validate that Kalshi credentials are present and non-empty.
 
@@ -1770,6 +1846,7 @@ def validate_all(silent: bool = False):
     validate_bands()
     validate_pnl_reconcile()  # Issue #15
     validate_kalshi_base_url()  # S16
+    validate_live_risk_floors()  # live safety floors (raises ValueError if live is looser)
     # Live refuses to start when the resolved config differs from the dry
     # reference; dry runs only warn so the reference can be established.
     if not validate_config_parity():

@@ -151,7 +151,8 @@ def test_min_roi_supported_in_true_binder():
 
             out = subprocess.run(
                 [sys.executable, str(TOOL), "--tape", tape_path],
-                capture_output=True, text=True, timeout=180, cwd=str(REPO))
+                capture_output=True, text=True, timeout=180, cwd=str(REPO),
+                env={**os.environ, "MIN_ROI_PCT": "0.10"})
             # Tool should not crash; min_roi may or may not appear in distribution
             # depending on the row's sizing path, but it must not error.
             assert out.returncode == 0, out.stderr[-400:]
@@ -159,4 +160,19 @@ def test_min_roi_supported_in_true_binder():
             assert payload["ok"] is True
     finally:
         config.MIN_ROI_PCT = orig_roi_pct
-EOF_MARKER_NOT_USED = None
+
+
+def test_counterfactual_min_roi_returns_none():
+    """counterfactual with layer='min_roi' returns None (ratio has no dollar ablation)."""
+    sys.path.insert(0, str(REPO))
+    import sizing
+    from tools.binding_constraint_dist import counterfactual
+
+    inp = sizing.SizingInputs(
+        kalshi_balance=sizing.VenueBalance("kalshi", 500.0, 0.0, 500.0, 0.0),
+        win_prob=0.95, entry_price_cents=85, series="KXBTC15M",
+        depth_at_price=25.0, aggressive_fill=False, paper=True)
+    res = sizing.calculate_sizing(inp)
+    res.constraints_binding = ["min_roi"]
+    result = counterfactual(res, "min_roi")
+    assert result is None, f"Expected None, got {result}"
