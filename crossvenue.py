@@ -215,14 +215,43 @@ def _fetch_kalshi_ladder_http(event_ticker: str, timeout: float) -> Optional[Lad
     if not parsed:
         return None
     asset, expiry = parsed
-    try:
-        resp = requests.get(f"{KALSHI_BASE}/markets",
-                            params={"event_ticker": event_ticker, "limit": 200},
-                            timeout=timeout)
-        resp.raise_for_status()
-        markets = resp.json().get("markets", [])
-    except Exception as e:
-        log.warning("kalshi ladder %s failed: %s", event_ticker, e)
+    # Bounded retry with Retry-After honoring (Kalshi public /markets is
+    # rate-limited; the Poly trader polls it every cycle for every updown
+    # event, so 429s are routine). Backoff: honour Retry-After when present,
+    # capped at 8.0s; else exponential 1s/2s. Never park the cycle: max
+    # 3 attempts, only 2 sleeps occur (3rd attempt gives up).
+    _BACKOFF = (1.0, 2.0, 4.0)
+    _ATTEMPTS = 3
+    markets = None
+    for attempt in range(_ATTEMPTS):
+        try:
+            resp = requests.get(f"{KALSHI_BASE}/markets",
+                                params={"event_ticker": event_ticker, "limit": 200},
+                                timeout=timeout)
+            resp.raise_for_status()
+            markets = resp.json().get("markets", [])
+            break
+        except Exception as e:
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            if status is None:
+                status = getattr(e, "status_code", None)
+            is_429 = (status == 429)
+            if not is_429 or attempt == _ATTEMPTS - 1:
+                log.warning("kalshi ladder %s failed: %s", event_ticker, e)
+                return None
+            wait = None
+            resp = getattr(e, "response", None)
+            headers = getattr(resp, "headers", {}) if resp is not None else {}
+            raw = headers.get("Retry-After") or headers.get("retry-after")
+            if raw is not None:
+                try:
+                    wait = min(8.0, max(0.0, float(str(raw).strip())))
+                except (ValueError, TypeError):
+                    wait = None
+            if wait is None:
+                wait = _BACKOFF[min(attempt, len(_BACKOFF) - 1)]
+            time.sleep(wait)
+    if markets is None:
         return None
 
     ladder = Ladder("kalshi", asset, expiry, label=event_ticker)
