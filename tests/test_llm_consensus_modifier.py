@@ -330,3 +330,16 @@ def test_override_wins_and_is_not_counted_as_advisory_veto():
     assert trader._llm_verdict_is_advisory(True, _Result()) is True
     assert trader._llm_verdict_is_advisory(True and not True, _Result()) is False
     assert trader._llm_model_overrules(_Sig()) is True
+
+
+def test_no_groq_layer_in_failover_chain():
+    """Operator directive 2026-12-26: Groq is removed as a provider option -
+    no LAYERS entry may reference Groq keys, hosts, or models, and config must
+    not resolve a GROQ_API_KEY."""
+    import config as config_mod
+    for layer in llm_eval.LAYERS:
+        assert "groq" not in layer["name"].lower()
+        assert "groq" not in layer["base_url"].lower()
+        assert layer["env_key"] != "GROQ_API_KEY"
+        assert "groq" not in layer["model"].lower()
+    assert not hasattr(config_mod, "GROQ_API_KEY")

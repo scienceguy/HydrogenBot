@@ -1,17 +1,15 @@
 """
-llm_eval.py — LLM trade evaluation with a 4-layer fallback over two providers.
+llm_eval.py — LLM trade evaluation with a 2-layer fallback over one provider.
 
-LAYERS is the source of truth (grep LAYERS below); it holds exactly four
+LAYERS is the source of truth (grep LAYERS below); it holds exactly two
 entries. Layers are tried in order; a layer is skipped when its API key is
 unset or its circuit breaker is open:
 
   1. NVIDIA Bolt       (NVIDIA_API_KEY, integrate.api.nvidia.com)
-  2. Groq Qwen         (GROQ_API_KEY,   api.groq.com)
-  3. Groq Allam        (GROQ_API_KEY)
-  4. NVIDIA Lightning  (NVIDIA_API_KEY)
+  2. NVIDIA Lightning  (NVIDIA_API_KEY)
 
-So there are two providers, not the eight once documented here. Ollama local is
-deliberately not a layer.
+Groq layers were removed per operator directive (no longer a tier model
+provider). Ollama local is deliberately not a layer.
 
 Each call returns a dict:
   {"probability_of_net_profit": float (0-1), "confidence_hold_to_expiry": float (0-1),

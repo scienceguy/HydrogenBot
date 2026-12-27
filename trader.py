@@ -5153,7 +5153,7 @@ def _run_loop(args) -> None:
              config.EXPOSURE_CEILING_PCT * 100,
              config.DRAWDOWN_HALT_PCT * 100,
              " (paper — dry runs fill only when the live book crosses the resting price and settle for real)" if config.DRY_RUN else "")
-    llm_active = bool(config.NVIDIA_API_KEY or getattr(config, "GROQ_API_KEY", ""))
+    llm_active = bool(config.NVIDIA_API_KEY)
     log.info("LLM eval: %s",
              "enabled (Consensus Quorum)" if llm_active else "disabled")
     # reviewed: startup-only warning; fails-open only when the LLM is actually
