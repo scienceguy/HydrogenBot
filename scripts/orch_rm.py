@@ -54,6 +54,12 @@ REWARD_NET_EV_POSITIVE_CORROBORATED = 3.0  # Bonus when corroborated by realized
 PENALTY_NET_EV_NEGATIVE = -1.0   # Penalty per negative net_ev_cents (scaled by magnitude)
 PENALTY_EV_CALIBRATION_GUARD = -8.0  # Heavy penalty for claimed high +EV with realized negative P&L
 
+# Settled-trade outcome rewards (Orch-RM correct-over-incorrect source at the trade
+# level, arXiv:2606.13598 eq. 6): net-positive fee-adjusted trades are z_w,
+# net-negative trades are z_l (magnitude-scaled), break-even trades are neutral.
+REWARD_TRADE_NET_POSITIVE = 2.0      # z_w reward for a settled trade with net_pnl_cents > 0
+PENALTY_TRADE_NET_NEGATIVE = -1.0    # z_l penalty for a settled trade with net_pnl_cents < 0 (scaled)
+
 
 
 # ---------------------------------------------------------------------------
@@ -168,6 +174,19 @@ class PenaltyClassifier:
                 reasons.append("ev_calibration_guard")
                 bad_reasons.append("ev_calibration_guard")
                 score += PENALTY_EV_CALIBRATION_GUARD
+
+        # Realized settled trade outcome (net of fees): reward net-positive trades,
+        # punish net-negative trades scaled by magnitude; zero P&L is neutral.
+        net_pnl_cents = plan.get("net_pnl_cents", None)
+        if net_pnl_cents is not None:
+            if net_pnl_cents > 0:
+                reasons.append("trade_net_positive")
+                score += REWARD_TRADE_NET_POSITIVE
+            elif net_pnl_cents < 0:
+                reasons.append("trade_net_negative")
+                bad_reasons.append("trade_net_negative")
+                trade_magnitude = min(abs(net_pnl_cents) / 100.0, 5.0)
+                score += PENALTY_TRADE_NET_NEGATIVE * trade_magnitude
 
         is_bad = len(bad_reasons) > 0
         return is_bad, score, reasons
@@ -312,6 +331,42 @@ class ArtifactLogger:
                 }
         return result
 
+    def fetch_settled_trades(self) -> List[Dict[str, Any]]:
+        """Fetch settled trades from the kalshi orders table.
+
+        pnl_dollars is realized exchange P&L, verified net of fees (order 403
+        loss = cost + fees_dollars; order 405 win = payout - fees_dollars).
+        Returns [] when the orders table is absent (toy fixtures).
+        """
+        try:
+            cur = self.kalshi_conn.execute(
+                """
+                SELECT id, ticker, side, price_cents, contracts, fees_dollars,
+                       pnl_dollars, edge, minutes_left, ts
+                FROM orders
+                WHERE status = 'settled' AND pnl_dollars IS NOT NULL
+                ORDER BY id
+                """
+            )
+            rows = cur.fetchall()
+        except Exception:
+            return []
+        trades = []
+        for r in rows:
+            trades.append({
+                "trade_id": r[0],
+                "ticker": r[1] or "",
+                "side": r[2] or "",
+                "price_cents": r[3],
+                "contracts": r[4],
+                "fees_dollars": r[5] or 0.0,
+                "pnl_dollars": r[6],
+                "claimed_edge_cents": r[7],
+                "minutes_left": r[8],
+                "ts": r[9],
+            })
+        return trades
+
     def fetch_pytest_results(self) -> List[Dict[str, Any]]:
         """Fetch pytest test outcomes from the DB if available."""
         results = []
@@ -419,6 +474,36 @@ class ArtifactLogger:
 # Win-Lose Pair Builder (3:1 mix from real artifacts)
 # ---------------------------------------------------------------------------
 
+def trade_to_plan(trade: Dict[str, Any]) -> Dict[str, Any]:
+    """Convert a settled trade artifact to a plan record for the Orch-RM reward models.
+
+    net_pnl_cents is the fee-adjusted realized P&L in cents (from pnl_dollars).
+    Ex-ante features (entry price, claimed edge, time left) feed the BT scorer;
+    the outcome (net_pnl_cents) drives the z_w / z_l label.
+    """
+    net_pnl_cents = round(float(trade.get("pnl_dollars") or 0.0) * 100.0, 4)
+    return {
+        "plan_id": f"trade_{trade.get('trade_id')}",
+        "from_agent": "kalshi_trader",
+        "task_type": "trade_outcome",
+        "target_hypothesis": (
+            f"{trade.get('ticker', '')} {trade.get('side', '')} "
+            f"@ {trade.get('price_cents', '')}c"
+        ),
+        "verdict": ("APPROVE" if net_pnl_cents > 0
+                    else ("REJECT" if net_pnl_cents < 0 else "NEUTRAL")),
+        "files_reviewed": [],
+        "evidence_summary": f"net_pnl_cents={net_pnl_cents:.2f}",
+        "commit_sha": "",
+        "artifact_sources": [f"trade_{trade.get('trade_id')}"],
+        "trade_id": trade.get("trade_id"),
+        "price_cents": float(trade.get("price_cents") or 0.0),
+        "minutes_left": float(trade.get("minutes_left") or 0.0),
+        "claimed_edge_cents": float(trade.get("claimed_edge_cents") or 0.0),
+        "net_pnl_cents": net_pnl_cents,
+    }
+
+
 class PairBuilder:
     """Construct Bradley-Terry preference pairs (z_w, z_l) from real logged artifacts."""
 
@@ -493,6 +578,19 @@ class PairBuilder:
                     "artifact_sources": [f"cohort_c_{mode}"],
                 }
                 self.bad_plans.append(plan_record)
+
+    def collect_plans_from_trades(self, trades: List[Dict[str, Any]]):
+        """Correct-over-incorrect pairing from realized settled trades.
+
+        Net-positive (fee-adjusted) trades become z_w, net-negative trades
+        become z_l; break-even trades are neutral and excluded.
+        """
+        for t in trades:
+            plan = trade_to_plan(t)
+            if plan["net_pnl_cents"] > 0:
+                self.good_plans.append(plan)
+            elif plan["net_pnl_cents"] < 0:
+                self.bad_plans.append(plan)
 
     def build_pairs(self, ratio: float = 0.25) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]:
         """Build win-lose pairs: for every 1 good plan, collect 3 bad plans (3:1 mix)."""
@@ -577,6 +675,11 @@ class BTScorer:
         # Net-EV feature (strictly fee-adjusted)
         net_ev_cents = plan.get("net_ev_cents", 0.0)
 
+        # Ex-ante trade features (for settled-trade outcome pairs)
+        claimed_edge_cents = plan.get("claimed_edge_cents", 0.0) or 0.0
+        entry_price_cents = plan.get("price_cents", 0.0) or 0.0
+        minutes_left = plan.get("minutes_left", 0.0) or 0.0
+
         return {
             "scope_specificity": float(scope_specificity),
             "evidence_grounding": float(evidence_grounding),
@@ -585,6 +688,9 @@ class BTScorer:
             "expected_token_cost": token_cost_estimate,
             "anti_gaming_penalty": anti_gaming_penalty,
             "net_ev_cents": float(net_ev_cents),
+            "entry_price_cents": float(entry_price_cents),
+            "claimed_edge_cents": float(claimed_edge_cents),
+            "minutes_left": float(minutes_left),
         }
 
     def _estimate_token_cost(self, task_type: str) -> float:
@@ -780,6 +886,54 @@ class BoNSelector:
 
 
 # ---------------------------------------------------------------------------
+# Settled-trade reward hook (net-positive rewarded, net-negative punished)
+# ---------------------------------------------------------------------------
+
+def reward_settled_trades(trades: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Apply the Orch-RM reward models to realized settled trades.
+
+    Net-positive trades (fee-adjusted pnl_dollars > 0) are rewarded as z_w,
+    net-negative trades are punished as z_l (magnitude-scaled), and break-even
+    trades are neutral. Returns per-trade scores plus aggregate counts.
+    """
+    classifier = PenaltyClassifier()
+    rows = []
+    n_positive = n_negative = n_neutral = 0
+    total_reward = 0.0
+    for t in trades:
+        plan = trade_to_plan(t)
+        is_bad, score, reasons = classifier.classify(plan)
+        net = plan["net_pnl_cents"]
+        if net > 0:
+            z_class = "z_w"
+            n_positive += 1
+        elif net < 0:
+            z_class = "z_l"
+            n_negative += 1
+        else:
+            z_class = "neutral"
+            n_neutral += 1
+        total_reward += score
+        rows.append({
+            "trade_id": plan["trade_id"],
+            "ticker": t.get("ticker", ""),
+            "net_pnl_cents": net,
+            "z_class": z_class,
+            "is_bad": is_bad,
+            "reward_score": score,
+            "reasons": reasons,
+        })
+    return {
+        "n_trades": len(trades),
+        "n_z_w": n_positive,
+        "n_z_l": n_negative,
+        "n_neutral": n_neutral,
+        "total_reward": total_reward,
+        "trades": rows,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Main Orchestration RM Pipeline
 # ---------------------------------------------------------------------------
 
@@ -799,9 +953,20 @@ def run_orch_rm_pipeline():
         pytest_results = logger.fetch_pytest_results()
         print(f"Fetched {len(pytest_results)} pytest result records")
 
+        trades = logger.fetch_settled_trades()
+        print(f"Fetched {len(trades)} settled trades")
+
         pair_builder = PairBuilder(logger)
         pair_builder.collect_plans_from_verdicts(verdicts)
         pair_builder.collect_plans_from_cohort_c(cohort_stats)
+        pair_builder.collect_plans_from_trades(trades)
+
+        trade_rewards = reward_settled_trades(trades)
+        print(
+            "Settled-trade rewards: z_w=%d z_l=%d neutral=%d total=%.2f"
+            % (trade_rewards["n_z_w"], trade_rewards["n_z_l"],
+               trade_rewards["n_neutral"], trade_rewards["total_reward"])
+        )
 
         print(f"Collected {len(pair_builder.good_plans)} good plans, {len(pair_builder.bad_plans)} bad plans")
 
@@ -867,6 +1032,9 @@ def run_orch_rm_pipeline():
         return {
             "verdicts_fetched": len(verdicts),
             "cohort_c_modes": len(cohort_stats),
+            "trades_fetched": len(trades),
+            "trade_z_w": trade_rewards["n_z_w"],
+            "trade_z_l": trade_rewards["n_z_l"],
             "good_plans": len(pair_builder.good_plans),
             "bad_plans": len(pair_builder.bad_plans),
             "pairs_built": len(pairs),

@@ -813,3 +813,155 @@ def test_fetch_review_verdicts_finds_all_events(tmp_db):
 
     verdicts = logger.fetch_review_verdicts()
     assert len(verdicts) == 5, f"Expected 5 verdicts, got {len(verdicts)}"
+
+
+# ---------------------------------------------------------------------------
+# Settled-trade reward wiring tests (net-positive rewarded, net-negative punished)
+# ---------------------------------------------------------------------------
+
+
+def _ensure_orders_table(kalshi):
+    kalshi.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS orders (
+            id INTEGER PRIMARY KEY, ticker TEXT, side TEXT, price_cents REAL,
+            contracts REAL, fees_dollars REAL, pnl_dollars REAL, edge REAL,
+            minutes_left REAL, ts TEXT, status TEXT
+        );
+        """
+    )
+
+
+def _insert_settled_order(kalshi, order_id, ticker, side, price, contracts,
+                          fees, pnl, edge=0.0, minutes_left=10.0):
+    _ensure_orders_table(kalshi)
+    kalshi.execute(
+        "INSERT INTO orders (id, ticker, side, price_cents, contracts, fees_dollars, "
+        "pnl_dollars, edge, minutes_left, ts, status) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'settled')",
+        (order_id, ticker, side, price, contracts, fees, pnl, edge,
+         minutes_left, "2026-12-27 04:00:00"),
+    )
+    kalshi.commit()
+
+
+def test_fetch_settled_trades(tmp_db):
+    mempalace, kalshi, _, _ = tmp_db
+    logger = orch_rm.ArtifactLogger.__new__(orch_rm.ArtifactLogger)
+    logger.mempalace_conn = mempalace
+    logger.kalshi_conn = kalshi
+
+    _insert_settled_order(kalshi, 1, "KXBTC15M-T1", "yes", 30, 10.0, 0.1, 7.0, edge=12.0, minutes_left=8.0)
+    _insert_settled_order(kalshi, 2, "KXBTC15M-T2", "no", 25, 20.0, 0.2, -5.2, edge=4.0, minutes_left=5.0)
+
+    trades = logger.fetch_settled_trades()
+    assert len(trades) == 2
+    assert trades[0]["trade_id"] == 1
+    assert trades[0]["pnl_dollars"] == 7.0
+    assert trades[0]["claimed_edge_cents"] == 12.0
+    assert trades[1]["pnl_dollars"] == -5.2
+
+
+def test_collect_plans_from_trades_classifies_by_net_pnl(tmp_db):
+    mempalace, kalshi, _, _ = tmp_db
+    logger = orch_rm.ArtifactLogger.__new__(orch_rm.ArtifactLogger)
+    logger.mempalace_conn = mempalace
+    logger.kalshi_conn = kalshi
+
+    _insert_settled_order(kalshi, 1, "T1", "yes", 30, 10.0, 0.1, 7.0, edge=12.0)
+    _insert_settled_order(kalshi, 2, "T2", "no", 25, 20.0, 0.2, -5.2, edge=4.0)
+    _insert_settled_order(kalshi, 3, "T3", "yes", 40, 10.0, 0.1, 0.0, edge=2.0)
+    trades = logger.fetch_settled_trades()
+
+    builder = orch_rm.PairBuilder(logger)
+    builder.collect_plans_from_trades(trades)
+    assert len(builder.good_plans) == 1
+    assert len(builder.bad_plans) == 1
+    assert builder.good_plans[0]["net_pnl_cents"] == 700.0
+    assert builder.bad_plans[0]["net_pnl_cents"] == -520.0
+
+
+def test_reward_settled_trades_rewards_wins_punishes_losses(tmp_db):
+    mempalace, kalshi, _, _ = tmp_db
+    logger = orch_rm.ArtifactLogger.__new__(orch_rm.ArtifactLogger)
+    logger.mempalace_conn = mempalace
+    logger.kalshi_conn = kalshi
+
+    _insert_settled_order(kalshi, 1, "T1", "yes", 30, 10.0, 0.1, 7.0, edge=12.0)
+    _insert_settled_order(kalshi, 2, "T2", "no", 25, 20.0, 0.2, -5.2, edge=4.0)
+    _insert_settled_order(kalshi, 3, "T3", "yes", 40, 10.0, 0.1, 0.0, edge=2.0)
+    trades = logger.fetch_settled_trades()
+
+    summary = orch_rm.reward_settled_trades(trades)
+    assert summary["n_trades"] == 3
+    assert summary["n_z_w"] == 1
+    assert summary["n_z_l"] == 1
+    assert summary["n_neutral"] == 1
+    by_id = {r["trade_id"]: r for r in summary["trades"]}
+    assert by_id[1]["z_class"] == "z_w"
+    assert by_id[1]["reward_score"] == orch_rm.REWARD_TRADE_NET_POSITIVE
+    assert by_id[2]["z_class"] == "z_l"
+    assert by_id[2]["reward_score"] < 0
+    assert by_id[2]["is_bad"] is True
+    assert by_id[3]["z_class"] == "neutral"
+    assert by_id[3]["reward_score"] == 0.0
+    assert summary["total_reward"] == (
+        orch_rm.REWARD_TRADE_NET_POSITIVE
+        + orch_rm.PENALTY_TRADE_NET_NEGATIVE * 5.0  # -5.2 dollars -> 520c capped at 5.0
+    )
+
+
+def test_penalty_classifier_trade_outcome_rewards_and_penalties():
+    classifier = orch_rm.PenaltyClassifier()
+
+    is_bad, score, reasons = classifier.classify({"plan_id": "t1", "net_pnl_cents": 120.0})
+    assert is_bad is False
+    assert score == orch_rm.REWARD_TRADE_NET_POSITIVE
+    assert "trade_net_positive" in reasons
+
+    is_bad, score, reasons = classifier.classify({"plan_id": "t2", "net_pnl_cents": -50.0})
+    assert is_bad is True
+    assert "trade_net_negative" in reasons
+    assert math.isclose(score, orch_rm.PENALTY_TRADE_NET_NEGATIVE * 0.5)
+
+    is_bad, score, reasons = classifier.classify({"plan_id": "t3", "net_pnl_cents": 0.0})
+    assert is_bad is False
+    assert score == 0.0
+    assert reasons == []
+
+
+def test_bt_scorer_ranks_net_positive_trades_above_net_negative(tmp_db):
+    mempalace, kalshi, _, _ = tmp_db
+    logger = orch_rm.ArtifactLogger.__new__(orch_rm.ArtifactLogger)
+    logger.mempalace_conn = mempalace
+    logger.kalshi_conn = kalshi
+
+    _insert_settled_order(kalshi, 1, "T1", "yes", 30, 10.0, 0.1, 7.0, edge=20.0)
+    _insert_settled_order(kalshi, 2, "T2", "yes", 35, 10.0, 0.1, 6.0, edge=18.0)
+    _insert_settled_order(kalshi, 3, "T3", "yes", 25, 20.0, 0.2, -5.0, edge=4.0)
+    _insert_settled_order(kalshi, 4, "T4", "yes", 28, 20.0, 0.2, -4.0, edge=6.0)
+    trades = logger.fetch_settled_trades()
+
+    builder = orch_rm.PairBuilder(logger)
+    builder.collect_plans_from_trades(trades)
+    scorer = orch_rm.BTScorer(builder.good_plans, builder.bad_plans)
+
+    good_scores = [scorer.score_plan(p) for p in builder.good_plans]
+    bad_scores = [scorer.score_plan(p) for p in builder.bad_plans]
+    assert sum(good_scores) / len(good_scores) > sum(bad_scores) / len(bad_scores)
+    assert scorer.preference_probability(good_scores[0], bad_scores[0]) > 0.5
+
+
+def test_pipeline_wires_settled_trade_rewards(tmp_db):
+    mempalace, kalshi, mempalace_db, kalshi_db = tmp_db
+    _insert_settled_order(kalshi, 1, "KXBTC15M-T1", "yes", 30, 10.0, 0.1, 7.0, edge=12.0)
+    _insert_settled_order(kalshi, 2, "KXBTC15M-T2", "no", 25, 20.0, 0.2, -5.2, edge=4.0)
+
+    with patch.object(orch_rm, "MEMPALACE_DB", mempalace_db), patch.object(
+        orch_rm, "KALSHI_DB", kalshi_db
+    ):
+        result = orch_rm.run_orch_rm_pipeline()
+
+    assert result["trades_fetched"] == 2
+    assert result["trade_z_w"] == 1
+    assert result["trade_z_l"] == 1
