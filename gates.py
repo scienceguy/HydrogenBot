@@ -337,7 +337,11 @@ def spot_with_age(asset: str) -> tuple[float | None, float | None]:
         except Exception:
             pass
     price = spot_for(asset)
+    # Age belongs to the cache entry that actually supplied the price.
+    # spot_for() priority: binance _spot_cache, then coinbase _spot_cache_cb.
     hit = _spot_cache.get(asset)
+    if hit is None or hit[2] is None:  # reviewed: binance empty/failed -> coinbase cache may hold the price
+        hit = _spot_cache_cb.get(asset)
     if hit and hit[2] is not None:
         # Price comes from spot_for (TTL/mocks respected); the cache entry only
         # supplies the age. Never substitute the cached price for it.
@@ -835,18 +839,9 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
     if asset is None:
         block_reasons.append("gate0: unsupported underlying")
     else:
-        # For crypto "up or down" markets where spot/strike are missing,
-        # use market.mid_yes as both spot and strike (converted to decimal).
-        if spot is None and strike <= 0:
-            mid = getattr(market, "yes_bid", None) or getattr(market, "yes_ask", None)
-            if mid is not None and mid > 0:
-                spot = strike = mid / 100.0
-                metrics["spot"] = spot
-                metrics["strike"] = strike
-                metrics["spot_source"] = "market_mid_yes_proxy"
-                spot_state["spot"] = spot  # reviewed: update spot_state so gate5 sees the spot price
-                spot_state["timestamp"] = time.time()  # reviewed: set timestamp so gate5 doesn't reject
         # Try external spot feed if we still don't have a spot price.
+        # Missing spot fails closed: no market-mid proxy and no fabricated
+        # spot_state spot/timestamp. gate5 owns the staleness decision.
         if spot is None:
             spot, feed_age = spot_with_age(asset)
             if feed_age is not None:
@@ -858,24 +853,6 @@ def evaluate_entry(market, spot_state=None, orderbook=None, *,
                         f"{config.GATES_MAX_SPOT_AGE_SECONDS:.1f}s")
             else:
                 block_reasons.append("gate5: spot missing valid timestamp (fail closed)")
-        # Fallback: when external spot is unavailable (e.g. non-crypto Kalshi
-        # markets with no Binance/Coinbase quote), use the market's own
-        # yes_bid/yes_ask as the spot proxy so gate5 doesn't fail closed.
-        # Strike-based gates (1 and 3) are skipped for these markets since
-        # we don't have real underlying/spot data.
-        if spot is None:
-            mid = getattr(market, "yes_bid", None) or getattr(market, "yes_ask", None)
-            if mid is not None and mid > 0:
-                spot = mid / 100.0
-                if strike <= 0:
-                    strike = spot
-                metrics["spot"] = spot
-                metrics["strike"] = strike
-                metrics["spot_source"] = "market_mid_yes_proxy"
-                spot_state["spot"] = spot
-                spot_state["timestamp"] = time.time()
-                # Mark that we used a proxy so gate1/gate3 can skip.
-                metrics["spot_proxy"] = True
         if atr is None:
             atr = atr_1m(asset)
     metrics["spot"] = spot
