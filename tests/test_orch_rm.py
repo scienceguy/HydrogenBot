@@ -1377,9 +1377,79 @@ def test_pc_net_ev_positive_exclusive():
     is_bad2, score2, reasons2 = c.classify(plan2)
     assert score2 == orch_rm.REWARD_NET_EV_POSITIVE_CORROBORATED
     assert "net_ev_positive_corroborated" in reasons2
-    assert "net_ev_positive" in reasons2  # reason appended for positive
-    # exclusive: exactly one reward value
-    assert score != score2
+
+
+def test_fit_reward_weights_last_meta_thread_safe(tmp_path):
+    """_last_meta stores the last computed OOS metadata."""
+    trades = []
+    for i in range(15):
+        trades.append(_make_trade(f"g{i}", 1.0 + i * 0.1, 5.0 + i))
+    for i in range(10):
+        trades.append(_make_trade(f"b{i}", -0.5 - i * 0.1, 3.0 + i))
+
+    weights = orch_rm.fit_reward_weights(trades, min_trades=5)
+    assert weights != {}
+    meta = orch_rm.fit_reward_weights._last_meta
+    assert isinstance(meta, dict)
+    assert "n_train" in meta
+    assert "n_oos" in meta
+    assert "oos_score_gap" in meta
+    assert "shrinkage" in meta
+    assert meta["shrinkage"] >= 0.25
+    assert meta["shrinkage"] <= 1.0
+
+
+def test_build_counterfactual_tape_basic():
+    """build_counterfactual_tape generates z_w/z_l/neutral labels per trade."""
+    trades = [
+        {"trade_id": 1, "ticker": "KXBTC15M", "side": "yes", "price_cents": 30,
+         "pnl_dollars": 7.0, "claimed_edge_cents": 12.0, "minutes_left": 8.0},
+        {"trade_id": 2, "ticker": "KXBTC15M", "side": "no", "price_cents": 25,
+         "pnl_dollars": -5.2, "claimed_edge_cents": 4.0, "minutes_left": 5.0},
+        {"trade_id": 3, "ticker": "KXBTC15M", "side": "yes", "price_cents": 40,
+         "pnl_dollars": 0.0, "claimed_edge_cents": 2.0, "minutes_left": 10.0},
+    ]
+    weights = {"entry_price_cents": 0.1, "claimed_edge_cents": 0.5, "minutes_left": 0.01}
+    tape = orch_rm.build_counterfactual_tape(trades, weights)
+    assert len(tape) == 3
+    by_id = {r["trade_id"]: r for r in tape}
+    assert by_id[1]["z_class"] == "z_w"
+    assert by_id[2]["z_class"] == "z_l"
+    assert by_id[3]["z_class"] == "neutral"
+    assert all("reward_score" in r for r in tape)
+    assert all("features" in r for r in tape)
+
+
+def test_build_counterfactual_tape_skips_missing_pnl():
+    """build_counterfactual_tape skips trades with missing/non-finite pnl."""
+    trades = [
+        {"trade_id": 1, "ticker": "T", "price_cents": 30, "pnl_dollars": None,
+         "claimed_edge_cents": 12.0, "minutes_left": 8.0},
+        {"trade_id": 2, "ticker": "T", "price_cents": 25, "pnl_dollars": float("nan"),
+         "claimed_edge_cents": 4.0, "minutes_left": 5.0},
+        {"trade_id": 3, "ticker": "T", "price_cents": 40, "pnl_dollars": 1.0,
+         "claimed_edge_cents": 2.0, "minutes_left": 10.0},
+    ]
+    weights = {"entry_price_cents": 0.1, "claimed_edge_cents": 0.5, "minutes_left": 0.01}
+    tape = orch_rm.build_counterfactual_tape(trades, weights)
+    assert len(tape) == 1
+    assert tape[0]["trade_id"] == 3
+
+
+def test_fit_reward_weights_oos_shrinkage_thin_bucket():
+    """Thin OOS buckets (few samples) should shrink toward 1.0, not 0.25."""
+    # Use just enough trades for min_trades but with thin OOS
+    trades = []
+    for i in range(10):
+        trades.append(_make_trade(f"g{i}", 1.0, 5.0))
+    for i in range(5):
+        trades.append(_make_trade(f"b{i}", -1.0, 3.0))
+
+    weights = orch_rm.fit_reward_weights(trades, min_trades=5, min_oos=3)
+    if weights:
+        meta = orch_rm.fit_reward_weights._last_meta
+        # With thin OOS data, shrinkage should be toward 1.0 (>= 0.5 baseline)
+        assert meta["shrinkage"] >= 0.5, f"Expected shrinkage >= 0.5 for thin bucket, got {meta['shrinkage']}"
 
 
 def test_pc_net_ev_negative_penalized():

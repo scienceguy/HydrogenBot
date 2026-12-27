@@ -161,6 +161,7 @@ class PenaltyClassifier:
             reasons.append("net_ev_positive")
             # Corroboration bonus replaces uncorroborated reward (mutually exclusive:
             # exactly ONE of REWARD_NET_EV_POSITIVE_CORROBORATED or REWARD_NET_EV_POSITIVE)
+            # Score is never 2.0+3.0=5.0: only one of the two rewards is added.
             realized_pnl = plan.get("realized_pnl", None)
             profit_factor = plan.get("profit_factor", None)
             # Defensive finite conversion for realized_pnl and profit_factor
@@ -176,6 +177,9 @@ class PenaltyClassifier:
                     and rp >= 0 and pf >= 1.0):
                 score += REWARD_NET_EV_POSITIVE_CORROBORATED
                 reasons.append("net_ev_positive_corroborated")
+                # Remove the uncorroborated reason since corroborated takes precedence
+                if "net_ev_positive" in reasons:
+                    reasons.remove("net_ev_positive")
             else:
                 score += REWARD_NET_EV_POSITIVE
         elif net_ev_cents < 0:
@@ -1046,9 +1050,11 @@ def fit_reward_weights(trades: List[Dict[str, Any]],
     Chronological out-of-sample split: oldest ~70% train, newest ~30% OOS.
     BT weights fit on train only (no leakage). Shrinkage factor derived from
     OOS discrimination: factor = 0.5 * clamp((oos_good_mean - oos_bad_mean) / scale,
-    0..1) + 0.5 baseline, clamped to [0.25, 1.0]. Reversed OOS (gap <= 0)
-    yields factor 0.25 (strong shrinkage). If OOS cannot be evaluated (too few
-    samples), fall back to in-sample with conservative shrinkage 0.5.
+    0..1) + 0.5 baseline, clamped to [0.25, 1.0]. Reversed OOS (gap <= 0) with
+    sufficient OOS samples (n_oos >= min_oos * 2 and both good/bad present) forces
+    strong shrinkage to 0.25; otherwise the raw factor / baseline prevails so thin
+    OOS buckets do not force aggressive regularization. If OOS cannot be evaluated
+    (too few samples), fall back to in-sample with conservative shrinkage 0.5.
 
     Labels trades like trade_to_plan / PairBuilder.collect_plans_from_trades:
     net>0 good, net<0 bad, net==0 neutral. Skips trades with null
@@ -1109,7 +1115,11 @@ def fit_reward_weights(trades: List[Dict[str, Any]],
         # shrinkage: 0.5 baseline + 0.5 * clamp(gap/scale, 0, 1), clamped [0.25, 1.0]
         raw_factor = 0.5 + 0.5 * max(0.0, min(1.0, oos_gap / (scale + abs(oos_gap) + 1e-9)))
         shrinkage = max(0.25, min(1.0, raw_factor))
-        if oos_gap <= 0 and (oos_good_scores and oos_bad_scores):
+        # Thin-bucket guard: only strongly shrink (0.25) when OOS data is sufficient
+        # to trust the gap estimate; otherwise shrink toward 1.0 (raw_factor prevails)
+        # so that thin OOS buckets (few samples) do not force aggressive regularization.
+        n_oos = len(oos_good) + len(oos_bad) if 'oos_good' in locals() else 0
+        if oos_gap <= 0 and n_oos >= min_oos * 2 and (oos_good_scores and oos_bad_scores):
             shrinkage = 0.25
 
     # Fit on train
@@ -1136,6 +1146,8 @@ def fit_reward_weights(trades: List[Dict[str, Any]],
     if not hasattr(fit_reward_weights, "_tls"):
         fit_reward_weights._tls = threading.local()
     fit_reward_weights._tls.meta = _meta
+    fit_reward_weights._last_meta = _meta  # shared last-meta attribute for callers/tests;
+    # use _tls.meta for thread-local per-call metadata
     if isinstance(meta_out, dict):
         meta_out.clear()
         meta_out.update(_meta)

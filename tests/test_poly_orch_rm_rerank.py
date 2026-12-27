@@ -6,6 +6,7 @@ no opp is dropped or added, and config defaults work when Omicron's ORCH_RM_*
 keys are absent. No writes to /var/lib; no secrets.
 """
 import sys
+import types
 import time
 from datetime import datetime
 from pathlib import Path
@@ -18,15 +19,17 @@ sys.argv = ["poly_us_trader.py"]
 import config  # noqa: E402
 import poly_us_trader  # noqa: E402
 
-# --- lightweight fake scripts.orch_rm so the namespace import inside the
-#   helper resolves without pulling in the real (heavy) orch_rm module ---
-import types
 
-_fake_scripts = types.ModuleType("scripts")
-_fake_scripts.__path__ = []
-sys.modules.setdefault("scripts", _fake_scripts)
-_fake_orm = types.ModuleType("scripts.orch_rm")
-sys.modules["scripts.orch_rm"] = _fake_orm
+@pytest.fixture(autouse=True)
+def _setup_fake_scripts(monkeypatch):
+    """Install fake scripts modules only for this test, restore afterward."""
+    _fake_scripts = types.ModuleType("scripts")
+    _fake_scripts.__path__ = []
+    _fake_orm = types.ModuleType("scripts.orch_rm")
+    _fake_scripts.orch_rm = _fake_orm
+    monkeypatch.setitem(sys.modules, "scripts", _fake_scripts)
+    monkeypatch.setitem(sys.modules, "scripts.orch_rm", _fake_orm)
+    yield
 
 
 def _build_opp(slug, price, cross_edge_cents, end_date=None, hours_left=None):
@@ -70,8 +73,11 @@ def _install(monkeypatch, enabled=True, weights=None, load_raises=False, score_r
             raise RuntimeError("scorer down")
         return features["claimed_edge_cents"] - features["entry_price_cents"] * 0.01
 
-    _fake_orm.load_reward_weights = fake_load_reward_weights
-    _fake_orm.score_trade_features = fake_score_trade_features
+    # Access fake module via sys.modules (set up by _setup_fake_scripts fixture)
+    fake_orm = sys.modules.get("scripts.orch_rm")
+    if fake_orm is not None:
+        fake_orm.load_reward_weights = fake_load_reward_weights
+        fake_orm.score_trade_features = fake_score_trade_features
 
 
 def _slugs(opps):
@@ -175,8 +181,10 @@ def test_rerank_config_defaults_when_attrs_absent(monkeypatch):
     for attr in ("ORCH_RM_RERANK_ENABLED", "ORCH_RM_WEIGHTS_PATH",
                  "ORCH_RM_WEIGHTS_MAX_AGE_SECONDS"):
         monkeypatch.delattr(config, attr, raising=False)
-    _fake_orm.load_reward_weights = lambda path=None, max_age_seconds=3600.0: {"w": 1.0}
-    _fake_orm.score_trade_features = lambda features, weights: (
+    fake_orm = sys.modules.get("scripts.orch_rm")
+    assert fake_orm is not None, "Fixture _setup_fake_scripts must be active"
+    fake_orm.load_reward_weights = lambda path=None, max_age_seconds=3600.0: {"w": 1.0}
+    fake_orm.score_trade_features = lambda features, weights: (
         features["claimed_edge_cents"] - features["entry_price_cents"] * 0.01)
     opps = [
         _build_opp("late", 0.95, 5.0, end_date="2099-12-28T00:00:00Z"),
