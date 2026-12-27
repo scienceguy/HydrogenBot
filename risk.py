@@ -176,14 +176,6 @@ class RiskManager:
             self.state.halt_reason = ""
             log.info("✅ Risk halt lifted — drawdown recovered to %.1f%% (peak $%.2f)",
                      drawdown * 100, peak)
-        # reviewed: clear false risk halt from settlement race when cash exceeds start balance with 0 exposure
-        elif self.state.halted and effective_exposure <= 1e-6 and cash >= self.state.start_balance:
-            self.state.session_high = cash
-            self.state.halted = False
-            self.state.halted_at = 0.0
-            self.state.halt_reason = ""
-            log.info("✅ Risk halt cleared — cash $%.2f >= start $%.2f with 0 exposure (settlement spike resolved)",
-                     cash, self.state.start_balance)
         elif (self.state.halted and self.state.halted_at and config.HALT_AUTO_RESUME  # reviewed: auto-resume requires the operator opt-in HALT_AUTO_RESUME=true
                 and time.time() - self.state.halted_at >= config.HALT_MIN_MINUTES * 60.0):  # reviewed: only after the 240-minute default floor
             self.state.halted = False
