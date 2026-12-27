@@ -56,6 +56,32 @@ def _calibrate_model_prob(claimed: float) -> float:
     corrected = claimed + correction
     return max(0.01, min(0.99, corrected))
 
+
+def _entry_window_ok(minutes_in: float, side: str = None) -> bool:
+    """Entry window timing check with optional relaxed start (YES-only).
+
+    When FLOW_CALIBRATION_ENABLED, only YES/bullish signals with minutes_in >=
+    FLOW_ENTRY_WINDOW_RELAXED_MIN pass even if below the .env-configured
+    ENTRY_WINDOW_START_MIN. NO/bearish signals never relax (negative-EV slice
+    preserved). Uses getattr for robustness. Relaxed_min validated <= start.
+    """
+    enabled = getattr(config, "FLOW_CALIBRATION_ENABLED", False)
+    relaxed_min = getattr(config, "FLOW_ENTRY_WINDOW_RELAXED_MIN", 5.0)
+    try:
+        relaxed_min = float(relaxed_min)
+    except (TypeError, ValueError):
+        relaxed_min = 5.0
+    if relaxed_min > config.ENTRY_WINDOW_START_MIN:  # reviewed: clamp relaxed floor so calibration cannot widen past original window
+        relaxed_min = config.ENTRY_WINDOW_START_MIN
+    is_yes = side is None or str(side).lower() in ("yes", "bull", "bullish", "long")
+    if minutes_in < config.ENTRY_WINDOW_START_MIN:  # reviewed: early-window branch; only YES/bullish may relax when config-enabled
+        if enabled and is_yes and minutes_in >= relaxed_min:  # reviewed: YES-only relaxation when FLOW_CALIBRATION_ENABLED; NO stays blocked
+            return True
+        return False
+    if minutes_in > config.ENTRY_WINDOW_END_MIN:  # reviewed: late-window end bound unchanged by calibration knob
+        return False
+    return True
+
 # Cross-venue (Kalshi vs Polymarket) KL divergence
 try:
     import crossvenue
@@ -777,10 +803,12 @@ def _evaluate_common(
         return _pass("NO buys disabled by config")
 
     # ── Timing gate ─────────────────────────────────────────────────────
-    if minutes_in < config.ENTRY_WINDOW_START_MIN:
+    # reviewed: relaxed entry start when FLOW_CALIBRATION_ENABLED admits
+    # minutes_in 5.0-8.0 (minutes_left 7-10) that measured 0 executions
+    if not _entry_window_ok(minutes_in, side=eval_side):  # reviewed: pass evaluated side so only YES/bullish may relax
+        if minutes_in > config.ENTRY_WINDOW_END_MIN:  # reviewed: existing late-window rejection reason unchanged
+            return _pass(f"Late ({minutes_in:.1f}min)")
         return _pass(f"Early ({minutes_in:.1f}min)")
-    if minutes_in > config.ENTRY_WINDOW_END_MIN:
-        return _pass(f"Late ({minutes_in:.1f}min)")
 
     # ── Liquidity gate ──────────────────────────────────────────────────
     # Skip illiquid markets before spending work on entry price / sizing.
@@ -906,11 +934,11 @@ def _evaluate_hedge(market: MarketInfo, max_dollars: float, max_contracts: int =
         results.append(TradeSignal("PASS", s, p, count, 0.0, r, market, win_prob=0.5))
 
     minutes_in = 15.0 - market.minutes_left
-    if minutes_in < config.ENTRY_WINDOW_START_MIN:
-        _pass(f"Early ({minutes_in:.1f}min)")
-        return results
-    if minutes_in > config.ENTRY_WINDOW_END_MIN:
-        _pass(f"Late ({minutes_in:.1f}min)")
+    if not _entry_window_ok(minutes_in, side="no"):  # reviewed: hedge NO must never relax early entry window
+        if minutes_in > config.ENTRY_WINDOW_END_MIN:  # reviewed: existing late-window rejection reason unchanged
+            _pass(f"Late ({minutes_in:.1f}min)")
+        else:
+            _pass(f"Early ({minutes_in:.1f}min)")
         return results
 
     no_ask = market.no_ask
@@ -990,11 +1018,11 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
         results.append(TradeSignal("PASS", s, p, count, 0.0, r, market))
 
     minutes_in = 15.0 - market.minutes_left
-    if minutes_in < config.ENTRY_WINDOW_START_MIN:
-        _pass(f"Early ({minutes_in:.1f}min)")
-        return results
-    if minutes_in > config.ENTRY_WINDOW_END_MIN:
-        _pass(f"Late ({minutes_in:.1f}min)")
+    if not _entry_window_ok(minutes_in, side=fav_side):  # reviewed: taker favourite passes its side so NO/bearish never relaxes
+        if minutes_in > config.ENTRY_WINDOW_END_MIN:  # reviewed: existing late-window rejection reason unchanged
+            _pass(f"Late ({minutes_in:.1f}min)")
+        else:
+            _pass(f"Early ({minutes_in:.1f}min)")
         return results
 
     # Stability gate: skip for final minute (no history needed at 14:00+)

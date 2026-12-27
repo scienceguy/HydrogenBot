@@ -908,6 +908,30 @@ HEDGE_MIN_NO_ENTRY_CENTS = _env_int("HEDGE_MIN_NO_ENTRY_CENTS", 82)
 HEDGE_MAX_NO_ENTRY_CENTS = _env_int("HEDGE_MAX_NO_ENTRY_CENTS", 88)
 
 # ═════════════════════════════════════════════════════════════════════
+# FLOW CALIBRATION (dry-run optimization — operator directive 2026-12-27)
+# Single isolated knob, config-gated, shared code (no DRY_RUN branch).
+# Safety gates (kill switch, drawdown halt, Kelly<=0, MAX_TRADE_RISK_DOLLARS,
+# book validity) remain fail-closed and untouched.
+# REVERT TRIGGER (concrete): if realized net P&L after ALL frictions on the
+# executed cent grid is not positive for >=48h or >=20 post-change gate lines,
+# whichever first, revert FLOW_CALIBRATION_ENABLED to False in the same
+# commit style. This is a DRY-RUN measurement change, not a promotion.
+# Measured evidence (corrected per independent review): relaxed band
+# minutes_left 7-10 has 0 settled trades. Cited minutes_left 6-9 n=7 splits
+# YES +$37.10 (n=3) vs NO -$16.77 (n=4); adjacent minutes_left 5-6 n=3
+# -$7.46; overall 8-14.5 band n=61 -$4.51 PF 0.99. Shadow-first: default
+# False. Only relax for YES/bullish signals when enabled; NO side stays
+# blocked at ENTRY_WINDOW_START_MIN. Hold until n>=50 fixed cohort.
+# ═════════════════════════════════════════════════════════════════════
+FLOW_CALIBRATION_ENABLED = _env_bool("FLOW_CALIBRATION_ENABLED", False)
+# Relaxed entry window start (minutes_in): admits signals earlier than the
+# .env-configured ENTRY_WINDOW_START_MIN (8.0) down to this floor.
+# Targets minutes_left 7-10 flow that measured 0 executions under the
+# 8.0-14.5 window. Only one knob; all other relaxation keys intentionally
+# omitted pending separate measurement.
+FLOW_ENTRY_WINDOW_RELAXED_MIN = _env_float("FLOW_ENTRY_WINDOW_RELAXED_MIN", 5.0)
+
+# ═════════════════════════════════════════════════════════════════════
 # EARLY EXIT (sell before settlement so capital compounds intra-window)
 # DISABLED for final-minute taker strategy: hold to BRTI settlement.
 # The 60-second BRTI average is the alpha source; exiting early loses it.
