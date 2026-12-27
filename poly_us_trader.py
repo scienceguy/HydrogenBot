@@ -2558,6 +2558,20 @@ class PolyUSPaperTrader:
                 symbol = "ETH"
             elif "sol" in slug_lower:
                 symbol = "SOL"
+            elif "xrp" in slug_lower:
+                symbol = "XRP"
+            elif "bnb" in slug_lower:
+                symbol = "BNB"
+            elif "doge" in slug_lower:
+                symbol = "DOGE"
+            elif "gold" in slug_lower:
+                symbol = "GOLD"
+            elif "silver" in slug_lower:
+                symbol = "SILVER"
+            elif "wti" in slug_lower:
+                symbol = "WTI"
+            elif "natgas" in slug_lower:
+                symbol = "NATGAS"
         ent = {"terms": terms, "event_slug": event_slug, "end_dt": end_dt,
                "end_date": end_dt.isoformat() if end_dt else "",
                "strike_val": strike_val, "symbol": symbol}
