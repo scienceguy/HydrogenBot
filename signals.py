@@ -1602,10 +1602,18 @@ def evaluate(market: MarketInfo, cash: float = 10.0,
             # Reduce size for positions with weak momentum
             for sig in deduped:
                 if sig.side == our_side:
-                    # Scale down contracts based on urgency
-                    urgency_factor = 1.0 - exit_assessment["exit_urgency"] * 0.5
-                    sig.contracts = max(0.1, sig.contracts * urgency_factor)
-                    sig.dollar_risk = sig.contracts * sig.entry_price / 100.0
+                    # Scale down contracts based on urgency; never increase size,
+                    # floor to 0.01 min lot, and price risk fee-inclusive.
+                    original_contracts = sig.contracts  # reviewed: remember pre-scale size so scale-down can't increase size
+                    urgency_factor = 1.0 - exit_assessment["exit_urgency"] * 0.5  # reviewed: urgency 1.0 -> factor 0.5 (max 50% reduction)
+                    scaled = floor_contracts(sig.contracts * urgency_factor)  # reviewed: floor to 0.01 min lot before any min comparison
+                    if original_contracts > 0.1:  # reviewed: normal path: proportional scale-down for contracts above the min lot
+                        sig.contracts = min(original_contracts, scaled)
+                    else:  # reviewed: sub-0.1 lot path: never exceed original, never below 0.01 min lot
+                        sig.contracts = min(original_contracts, max(0.01, scaled))
+                    sig.dollar_risk = fees.buy_cash_out(
+                        sig.contracts, sig.entry_price / 100.0,
+                        taker=sig.aggressive_fill, series=fees.series_from_ticker(sig.market.ticker))  # reviewed: fee-inclusive dollar_risk matching signal's execution style/series
                     sig.reason = f"{sig.reason} (exit: {exit_assessment['exit_reason']})"
     
     # Remove signals with zero or negative contract size
