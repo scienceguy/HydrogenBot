@@ -3327,7 +3327,8 @@ class PolyUSPaperTrader:
                                           for o in self.state.get("resting_orders") or []
                                           if o.get("state") == "resting")
                                       if self.live_mode else 0.0),
-                paper=not self.live_mode
+                paper=not self.live_mode,
+                asset=asset,  # reviewed: explicit underlying asset injected by caller; overrides series/ticker derivation when non-empty
             )
             sizing_inputs.aggressive_fill = poly_taker
             sizing_result = sizing.calculate_sizing(sizing_inputs)

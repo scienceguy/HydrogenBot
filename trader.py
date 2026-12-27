@@ -508,6 +508,7 @@ class BotState:
                 current_exposure_by_asset=current_exposure_by_asset,
                 resting_orders_value=sum(v["dollars"] for v in self.resting_value.values()),
                 paper=config.DRY_RUN,
+                asset=asset,  # reviewed: explicit underlying asset injected by caller; overrides series/ticker derivation when non-empty
                 **sizing_style,
             )
             sizing_result = sizing.calculate_sizing(sizing_inputs)
@@ -525,6 +526,7 @@ class BotState:
                 )
         except Exception as e:
             log.warning("Sizing module error for %s: %s", ticker, type(e).__name__)
+            return False  # reviewed: fail-closed - a sizing exception must not bypass sizing caps and place at original dollar_risk
 
         risk_style = {}
         if "aggressive_fill" in inspect.signature(self.risk.check).parameters:

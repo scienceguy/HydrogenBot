@@ -297,6 +297,10 @@ PM_MAX_EXPOSURE_PCT_PER_EXPIRY_WINDOW = _env_float("PM_MAX_EXPOSURE_PCT_PER_EXPI
 # Max equity exposed to positions all in the same direction (all YES or all NO),
 # as a fraction of total equity. Disabled by default (set > 0 to enable).
 PM_MAX_EXPOSURE_PCT_SAME_DIRECTION = _env_float("PM_MAX_EXPOSURE_PCT_SAME_DIRECTION", 0.0)
+# Correlated exposure cap percent used when Polymarket is the only venue with a
+# usable balance snapshot (single-venue / dry-run operation). Clamped to (0,1]
+# at the sizing call site. Default matches the SizingConstraints default 0.20.
+POLY_CORRELATED_EXPOSURE_PCT = _env_float("POLY_CORRELATED_EXPOSURE_PCT", 0.20)
 
 # Paper ruin limits (R4): halt entries — requiring a manual --reset — when the
 # realized loss or the peak-to-equity drawdown crosses these dollar amounts.

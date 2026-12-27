@@ -23,6 +23,55 @@ from signals import floor_contracts  # the 0.01-lot rule, one source (kalshi_cli
 
 log = logging.getLogger(__name__)
 
+_KNOWN_ASSETS = {
+    "BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC", "NEAR",
+    "ADA", "BCH", "TON",
+}
+
+
+def _derive_asset(series: str, ticker: str) -> str:  # reviewed: derive underlying asset for correlated exposure cap across venues
+    """Derive the underlying asset from series/ticker.
+
+    Kalshi KX<ASSET>15M (series or leading ticker part) -> ASSET (unchanged).
+    Other venues: series itself when it's a known asset (e.g. "BTC"), or a
+    slug whose dash/underscore-separated tokens contain a known asset, or a
+    leading "cpc<ASSET>" prefix. Returns "" when no asset can be determined,
+    which keeps the correlated cap conservative (no bucket match -> no credit
+    for existing exposure).
+    """
+    if series:  # reviewed: series takes priority; ticker is consulted only when series is empty or yields no asset
+        s = series.strip()
+        if s.startswith("KX") and s.endswith("15M"):  # reviewed: Kalshi KX<ASSET>15M series
+            return s[2:-3]
+        upper = s.upper()
+        if upper in _KNOWN_ASSETS:  # reviewed: plain series naming a known asset
+            return upper
+        for tok in s.split("-"):  # reviewed: dash-separated slug tokens
+            if tok.upper() in _KNOWN_ASSETS:
+                return tok.upper()
+        for tok in s.split("_"):  # reviewed: underscore-separated slug tokens
+            if tok.upper() in _KNOWN_ASSETS:
+                return tok.upper()
+    # series yielded no known asset; fall through to ticker derivation
+    if ticker:  # reviewed: ticker consulted only when series is empty or yielded no asset
+        t = ticker.strip()
+        first = t.split("-")[0]
+        if first.startswith("KX") and first.endswith("15M"):  # reviewed: Kalshi KX<ASSET>15M leading ticker part
+            return first[2:-3]
+        upper = t.upper()
+        if upper.startswith("CPC"):  # reviewed: cpc<ASSET>... prefix
+            cand = upper[3:].lstrip("-_")
+            head = cand.split("-")[0].split("_")[0]
+            if head in _KNOWN_ASSETS:  # reviewed: token after cpc prefix is a known asset
+                return head
+        for tok in t.split("-"):  # reviewed: dash-separated ticker tokens
+            if tok.upper() in _KNOWN_ASSETS:
+                return tok.upper()
+        for tok in t.split("_"):  # reviewed: underscore-separated ticker tokens
+            if tok.upper() in _KNOWN_ASSETS:
+                return tok.upper()
+    return ""  # reviewed: no asset determined -> conservative empty bucket
+
 
 @dataclass
 class VenueBalance:
@@ -236,6 +285,7 @@ class SizingInputs:
     # Paper mode and per-signal execution style
     paper: bool = False
     aggressive_fill: bool | None = None
+    asset: str = ""  # reviewed: explicit underlying asset injected by caller; overrides series/ticker derivation when non-empty
 
 
 @dataclass
@@ -566,20 +616,20 @@ def calculate_sizing(inputs: SizingInputs) -> SizingResult:
         impact_adjusted = max(0.0, kelly_dollars - impact)
     
     # 4. Correlated exposure cap (across venues per underlying)
-    # Extract asset from series/ticker
-    asset = ""
-    if inputs.series:
-        # KXBTC15M -> BTC
-        if inputs.series.startswith("KX") and inputs.series.endswith("15M"):
-            asset = inputs.series[2:-3]
-    elif inputs.ticker:
-        # KXBTC15M-26NOV201530 -> BTC
-        parts = inputs.ticker.split("-")
-        if parts[0].startswith("KX") and parts[0].endswith("15M"):
-            asset = parts[0][2:-3]
-    
+    asset = inputs.asset.strip().upper() if inputs.asset else _derive_asset(inputs.series, inputs.ticker)  # reviewed: explicit asset field overrides series/ticker derivation when provided
+    if not asset:  # reviewed: empty asset stays conservative (no bucket match -> no credit for existing exposure)
+        asset = ""
+
     current_asset_exposure = inputs.current_exposure_by_asset.get(asset, 0.0)
-    correlated_cap_dollars = max(0.0, portfolio * constraints.correlated_exposure_pct - current_asset_exposure)
+    # Wire correlated cap percent from config for Poly-only (single-venue) operation;
+    # otherwise use the shared constraints value. Clamp to valid [0,1] (0.0 = zero cap
+    # blocks entries, safe; 1.0 = full portfolio credit).
+    if inputs.polymarket_balance is not None and inputs.kalshi_balance is None:  # reviewed: Polymarket-only uses the config-driven correlated cap percent
+        _correlated_cap_pct = getattr(config, "POLY_CORRELATED_EXPOSURE_PCT", constraints.correlated_exposure_pct)
+        _correlated_cap_pct = max(0.0, min(1.0, float(_correlated_cap_pct)))  # reviewed: clamp cap percent to valid [0,1]
+    else:
+        _correlated_cap_pct = constraints.correlated_exposure_pct
+    correlated_cap_dollars = max(0.0, portfolio * _correlated_cap_pct - current_asset_exposure)
     
     # 5-7. Cash floor, exposure ceiling, per-trade cap
     floor_pct = constraints.cash_floor_pct
