@@ -17,6 +17,8 @@ sys.path.insert(0, str(TOOL.parent))
 
 import config_fingerprint as cf  # noqa: E402
 
+import config  # noqa: E402
+
 
 def _env(tmp_path, **kv):
     p = tmp_path / "captured.env"
@@ -82,8 +84,9 @@ def test_a_new_key_in_a_live_environment_is_refused(tmp_path):
     assert any("PARITY BREAK" in r for r in reasons), reasons
 
 
-def test_a_relaxation_is_refused_by_the_ratchet(tmp_path):
+def test_a_relaxation_is_refused_by_the_ratchet(tmp_path, monkeypatch):
     """A cap that went UP is a relaxation; the reference may only tighten."""
+    monkeypatch.setattr(config, "PER_TRADE_PCT", 0.0018)
     p = _env(tmp_path, PER_TRADE_PCT=0.005)
     ref = _full_ref(tmp_path)
     rc, reasons = cf.check("dry", p, ref)
@@ -99,10 +102,11 @@ def test_a_tightening_is_permitted_and_named(tmp_path):
     assert any("TIGHTENED" in r and "recorded reason" in r for r in reasons), reasons
 
 
-def test_a_floor_that_went_down_is_the_relaxation(tmp_path):
+def test_a_floor_that_went_down_is_the_relaxation(tmp_path, monkeypatch):
     """MIN_EV_EDGE_PCT is floor-shaped: HIGHER is tighter, so lower is the
     relaxation. The direction is per-key, which is the whole subtlety of a
     ratchet over mixed-shape keys."""
+    monkeypatch.setattr(config, "MIN_EV_EDGE_PCT", 0.05)
     p = _env(tmp_path, MIN_EV_EDGE_PCT=0.03)
     ref = _full_ref(tmp_path)
     rc, reasons = cf.check("dry", p, ref)
@@ -143,9 +147,49 @@ def test_a_key_absent_from_config_is_not_a_refusal(tmp_path):
     assert not any("UNTRACKED" in r for r in reasons), reasons
 
 
-def test_the_repo_reference_itself_passes_its_own_check():
+def test_the_repo_reference_itself_passes_its_own_check(tmp_path):
     """The shipped reference must describe the repo's current dry config, or the
-    gate is broken on the first run after it lands."""
-    rc, reasons = cf.check("dry", None, Path(
-        __file__).resolve().parents[1] / "deploy" / "config-fingerprint.references")
+    gate is broken on the first run after it lands. Reads the REAL repo config
+    (config module globals loaded from .env) against the reference - not a temp
+    env built from the reference itself (which was tautological and always
+    passed)."""
+    ref_path = Path(__file__).resolve().parents[1] / "deploy" / "config-fingerprint.references"
+    rc, reasons = cf.check("dry", None, ref_path)
     assert rc == 0, reasons
+
+def test_live_reference_keeps_conservative_floors_not_dry_relaxed():
+    """P0 live-reference correction: live rows for PER_TRADE_PCT, BOOTSTRAP_MAX_FRACTION,
+    MIN_EV_EDGE_PCT, GATES_MIN_CUSHION_Z must stay at conservative floors, not the
+    dry-run relaxed values (0.5 / 0.01 / 0.1). Dry rows may reflect dry-run calibration.
+    """
+    ref_path = Path(__file__).resolve().parents[1] / "deploy" / "config-fingerprint.references"
+    rows = {}
+    for line in ref_path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) != 3:
+            continue
+        env, key, value = parts
+        rows.setdefault(env, {})[key] = value
+
+    # Live rows must be conservative floors
+    live = rows["live"]
+    assert float(live["PER_TRADE_PCT"]) == 0.0018, "live PER_TRADE_PCT must be conservative floor"
+    assert float(live["BOOTSTRAP_MAX_FRACTION"]) == 0.0018, "live BOOTSTRAP_MAX_FRACTION must be conservative floor"
+    assert float(live["MIN_EV_EDGE_PCT"]) == 0.05, "live MIN_EV_EDGE_PCT must be conservative floor"
+    assert float(live["GATES_MIN_CUSHION_Z"]) == 0.5, "live GATES_MIN_CUSHION_Z must be conservative floor"
+
+    # Live must NOT carry the dry-run relaxed values
+    assert float(live["PER_TRADE_PCT"]) != 0.5, "live PER_TRADE_PCT must not be dry-run relaxed"
+    assert float(live["BOOTSTRAP_MAX_FRACTION"]) != 0.5, "live BOOTSTRAP_MAX_FRACTION must not be dry-run relaxed"
+    assert float(live["MIN_EV_EDGE_PCT"]) != 0.01, "live MIN_EV_EDGE_PCT must not be dry-run relaxed"
+    assert float(live["GATES_MIN_CUSHION_Z"]) != 0.1, "live GATES_MIN_CUSHION_Z must not be dry-run relaxed"
+
+    # Dry rows may reflect dry-run calibration (just verify they exist and differ from live)
+    dry = rows["dry"]
+    assert float(dry["PER_TRADE_PCT"]) == 0.5, "dry PER_TRADE_PCT should reflect dry-run calibration"
+    assert float(dry["BOOTSTRAP_MAX_FRACTION"]) == 0.5, "dry BOOTSTRAP_MAX_FRACTION should reflect dry-run calibration"
+    assert float(dry["MIN_EV_EDGE_PCT"]) == 0.01, "dry MIN_EV_EDGE_PCT should reflect dry-run calibration"
+    assert float(dry["GATES_MIN_CUSHION_Z"]) == 0.1, "dry GATES_MIN_CUSHION_Z should reflect dry-run calibration"
