@@ -596,26 +596,28 @@ class N8nClient:
         cover); the gate key rides in X-Superbot-Key as the n8n webhook
         headerAuth possession gate. H2: the gate key is never the HMAC key.
         """
-        timestamp = str(int(time.time() * 1000))
-        nonce = uuid.uuid4().hex
-        # ensure_ascii=False: byte-equal to JS JSON.stringify for all content
-        # except U+2028/U+2029 (n8n escapes those); keep both sides identical.
-        body = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
-        signature = n8n_webhook_auth.sign_body(timestamp, nonce, body)
-        headers = {
-            "X-Superbot-Timestamp": timestamp,
-            "X-Superbot-Nonce": nonce,
-            "X-Superbot-Signature": signature,
-            "X-Superbot-Key": n8n_webhook_auth.gate_key(),
-        }
-        if extra_headers:
-            headers.update(extra_headers)
-
         # M3: acquire rate limit token for n8n webhook endpoints
         rate_limit.default_limiter().acquire("n8n_webhook")
         url = f"{self.base_url}/webhook/{webhook_path}"
         last_err = None
         for attempt in range(max_retries):
+            # Regenerate timestamp/nonce/body/signature/headers per attempt so
+            # retries carry a fresh nonce (receiver replay protection) and stay
+            # inside the freshness window. Body bytes encoding preserved.
+            timestamp = str(int(time.time() * 1000))  # reviewed: fresh timestamp per attempt prevents expiry/replay on retries
+            nonce = uuid.uuid4().hex  # reviewed: fresh nonce per attempt so replay protection does not reject retries
+            # ensure_ascii=False: byte-equal to JS JSON.stringify for all content
+            # except U+2028/U+2029 (n8n escapes those); keep both sides identical.
+            body = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
+            signature = n8n_webhook_auth.sign_body(timestamp, nonce, body)
+            headers = {
+                "X-Superbot-Timestamp": timestamp,
+                "X-Superbot-Nonce": nonce,
+                "X-Superbot-Signature": signature,
+                "X-Superbot-Key": n8n_webhook_auth.gate_key(),
+            }
+            if extra_headers:  # reviewed: preserve caller-supplied extra headers per attempt
+                headers.update(extra_headers)
             try:
                 # data= must be bytes: a str makes requests set Content-Length
                 # from the character count while writing UTF-8 bytes, which
@@ -698,7 +700,7 @@ class N8nClient:
                 key = f"{webhook_path}|{venue}"
                 _enqueue_telemetry(key, (self, webhook_path, data, method))
                 return {}
-            event_id = str(uuid.uuid4())
+            event_id = str(data.get("event_id") or uuid.uuid4())  # reviewed: honor deterministic event_id from data so duplicate emits reuse one outbox row
             try:
                 from local_db import get_local_db
                 db = get_local_db()
