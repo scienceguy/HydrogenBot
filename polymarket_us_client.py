@@ -131,6 +131,7 @@ def _load_secret_key() -> str:
 _cached_client = None
 _cached_creds = ("", "")
 _cached_unauth_client = None  # A4: cached unauthenticated client for public endpoints
+_cached_events_unauth_client = None  # A4: no-retry client for event scans (max_retries=0)
 
 def _get_unauth_client():
     """Return a cached unauthenticated PolymarketUS client for public endpoints.
@@ -141,6 +142,19 @@ def _get_unauth_client():
     if _cached_unauth_client is None:
         _cached_unauth_client = PolymarketUS(key_id="", secret_key="")
     return _cached_unauth_client
+
+def _get_events_unauth_client():
+    """Return a cached unauthenticated PolymarketUS client for event scans with max_retries=0.
+
+    The SDK default max_retries=2 would internally retry 429/5xx before raising,
+    which combined with our outer 3-attempt 429 backoff loop could issue up to 9 HTTP
+    requests per call, blowing the <=40 requests/cycle budget. This client disables SDK
+    retries so our outer loop is the single retry layer: exactly <=3 HTTP attempts per call.
+    """
+    global _cached_events_unauth_client
+    if _cached_events_unauth_client is None:
+        _cached_events_unauth_client = PolymarketUS(key_id="", secret_key="", max_retries=0)
+    return _cached_events_unauth_client
 
 def _get_client():
     """Return a configured PolymarketUS client, caching to reuse HTTP connection pools.
@@ -162,10 +176,11 @@ def reload_credentials() -> None:
 
     Call this after updating environment variables or BW mirror files.
     """
-    global _cached_client, _cached_creds, _cached_unauth_client
+    global _cached_client, _cached_creds, _cached_unauth_client, _cached_events_unauth_client
     _cached_client = None
     _cached_creds = ("", "")
     _cached_unauth_client = None
+    _cached_events_unauth_client = None
 
 # ── Public API (market data: no auth required) ────────────────────────────
 
@@ -367,28 +382,90 @@ def get_events(limit: int = 100) -> list:
         return []
 
 def get_event_by_slug(slug: str) -> dict:
-    """Retrieve full event detail including all child markets by slug."""
+    """Retrieve full event detail including all child markets by slug.
+
+    A4: Honours 429 Retry-After with bounded backoff (same pattern as
+    get_market_book), so a transient throttle does not double the request
+    budget or loop forever.
+
+    Uses _get_events_unauth_client() (max_retries=0) so the outer 3-attempt
+    backoff loop is the single retry layer: exactly <=3 HTTP attempts per call,
+    keeping amortized request budget under <=40/cycle with the TTL cache.
+    """
     _enforce_rate_limit(lane="reads")
-    client = _get_unauth_client()
-    try:
-        res = client.events.retrieve_by_slug(slug)
-        return res if isinstance(res, dict) else (res.model_dump() if hasattr(res, "model_dump") else {})
-    except Exception as e:
-        log.warning("Poly get_event_by_slug %s failed: %s", slug, type(e).__name__)
-        return {}
+    client = _get_events_unauth_client()
+    last_exc = None
+    throttled = False
+    for attempt in range(_BOOK_429_ATTEMPTS):
+        try:
+            res = client.events.retrieve_by_slug(slug)
+            return res if isinstance(res, dict) else (res.model_dump() if hasattr(res, "model_dump") else {})
+        except Exception as e:
+            last_exc = e
+            status = getattr(e, "status_code", None)
+            wait = _retry_after_seconds(e)
+        else:
+            status = None
+            wait = None
+        if status == 429:
+            throttled = True
+            if wait is None:
+                wait = _BOOK_429_BACKOFF_S[min(attempt, len(_BOOK_429_BACKOFF_S) - 1)]
+            wait_s = min(wait, _THROTTLE_MAX_S)
+            log.warning("Poly get_event_by_slug %s throttled (429): waiting %.1fs "
+                        "(attempt %d/%d)", slug, wait_s, attempt + 1, _BOOK_429_ATTEMPTS)
+            if attempt + 1 < _BOOK_429_ATTEMPTS:
+                time.sleep(wait_s)
+            continue
+    # post-loop: exhaustion after all 3 attempts throttled
+    if throttled:
+        log.warning("Poly get_event_by_slug %s still throttled after %d attempts: %s",
+                    slug, _BOOK_429_ATTEMPTS, type(last_exc).__name__)
+    return {}
 
 def search_events(query: str) -> list:
-    """Search Polymarket US events by keyword (e.g. BTC, ETH, SOL)."""
+    """Search Polymarket US events by keyword (e.g. BTC, ETH, SOL).
+
+    A4: Honours 429 Retry-After with bounded backoff (same pattern as
+    get_market_book), so a transient throttle does not double the request
+    budget or loop forever.
+
+    Uses _get_events_unauth_client() (max_retries=0) so the outer 3-attempt
+    backoff loop is the single retry layer: exactly <=3 HTTP attempts per call,
+    keeping amortized request budget under <=40/cycle with the TTL cache.
+    """
     _enforce_rate_limit(lane="bulk")
-    client = _get_unauth_client()
-    try:
-        res = client.search.query({"query": query})
-        if isinstance(res, dict):
-            return res.get("events", []) or []
-        return getattr(res, "events", []) or []
-    except Exception as e:
-        log.warning("Poly search_events %s failed: %s", query, type(e).__name__)
-        return []
+    client = _get_events_unauth_client()
+    last_exc = None
+    throttled = False
+    for attempt in range(_BOOK_429_ATTEMPTS):
+        try:
+            res = client.search.query({"query": query})
+            if isinstance(res, dict):
+                return res.get("events", []) or []
+            return getattr(res, "events", []) or []
+        except Exception as e:
+            last_exc = e
+            status = getattr(e, "status_code", None)
+            wait = _retry_after_seconds(e)
+        else:
+            status = None
+            wait = None
+        if status == 429:
+            throttled = True
+            if wait is None:
+                wait = _BOOK_429_BACKOFF_S[min(attempt, len(_BOOK_429_BACKOFF_S) - 1)]
+            wait_s = min(wait, _THROTTLE_MAX_S)
+            log.warning("Poly search_events %s throttled (429): waiting %.1fs "
+                        "(attempt %d/%d)", query, wait_s, attempt + 1, _BOOK_429_ATTEMPTS)
+            if attempt + 1 < _BOOK_429_ATTEMPTS:
+                time.sleep(wait_s)
+            continue
+    # post-loop: exhaustion after all 3 attempts throttled
+    if throttled:
+        log.warning("Poly search_events %s still throttled after %d attempts: %s",
+                    query, _BOOK_429_ATTEMPTS, type(last_exc).__name__)
+    return []
 
 # ── Authenticated API (portfolio & balances) ─────────────────────────────
 
