@@ -609,13 +609,20 @@ class BotState:
             return None
         for attempt in (0, 1):
             try:
+                _passive = _is_passive_maker_signal(sig)
                 response = client.place_order(
                     ticker=sig.market.ticker, side=sig.side,
                     contracts=sig.contracts, price_cents=sig.entry_price,
                     client_order_id=coid, order_type="limit",
-                    post_only=(False if getattr(sig, "force_taker", False) else None),
-                    time_in_force=("immediate_or_cancel"
-                                   if getattr(sig, "force_taker", False) else None),
+                    # HEDGE_NO brackets are passive makers even under
+                    # AGGRESSIVE_FILL (signals.py:930); a forced taker stays
+                    # IOC; every other aggressive signal keeps the current
+                    # None defaults so the venue's taker path is unchanged.
+                    post_only=(True if _passive else  # reviewed: passive/maker-mode signals rest as post_only makers; forced taker keeps IOC below; everything else keeps pre-existing None defaults so the venue taker path is unchanged
+                               (False if getattr(sig, "force_taker", False) else None)),  # reviewed: forced taker stays post_only=False (IOC); non-forced keeps None so venue path is unchanged
+                    time_in_force=("good_till_canceled" if _passive else  # reviewed: passive/maker-mode signals rest as good_till_canceled; everything else keeps pre-existing None defaults
+                                   ("immediate_or_cancel"
+                                    if getattr(sig, "force_taker", False) else None)),  # reviewed: forced taker gets IOC; non-forced keeps None so venue path is unchanged
                 )
                 if response is None:
                     _release_reservation(coid, "rejected")
@@ -2711,6 +2718,19 @@ def _aggressive_fill_for(sig) -> bool:
         config.AGGRESSIVE_FILL or getattr(sig, "force_taker", False)))
 
 
+def _is_passive_maker_signal(sig) -> bool:
+    """True when the signal must rest as a passive maker, independent of the
+    global taker mode. HEDGE_NO brackets are always passive (signals.py:930);
+    a forced taker is never passive; in maker mode every entry is passive.
+    Shared by order placement and fill classification so the two cannot diverge.
+    """
+    if getattr(sig, "force_taker", False):  # reviewed: a forced taker is never passive even under AGGRESSIVE_FILL or HEDGE_NO
+        return False
+    if not config.AGGRESSIVE_FILL:  # reviewed: in maker mode every non-forced entry is passive regardless of bracket_role
+        return True
+    return getattr(sig.market, "bracket_role", None) == "HEDGE_NO"
+
+
 def _evaluate_signal_gate(sig, client=None):
     if client is not None:  # reviewed: the refresh needs the venue client, which only the cycle passes
         _refresh_stale_book_ts(sig.market, client)  # reviewed: fresh book timestamp before the gate decision (ledger 229)
@@ -4711,9 +4731,15 @@ def cycle(client: KalshiClient) -> None:
                 _entry_spot = gates.spot_for(_asset)
             _entry_strike = float(sig.market.strike) if getattr(sig.market, "strike", None) else None
             _above_mkt = (_entry_spot >= _entry_strike) if (_entry_spot is not None and _entry_strike is not None) else True
-            _is_taker = _aggressive_fill_for(sig)
-            _entry_ioc = bool(getattr(sig, "force_taker", False)) or (
-                _is_taker and getattr(config, "ORDER_TIME_IN_FORCE", "immediate_or_cancel") == "immediate_or_cancel")
+            # HEDGE_NO brackets are passive makers even under AGGRESSIVE_FILL
+            # (signals.py:930), so they must not be classified taker/IOC or
+            # released as unfilled. Non-passive signals keep the exact prior
+            # logic: forced taker, or aggressive with an IOC TIF.
+            _is_passive = _is_passive_maker_signal(sig)
+            _is_taker = _aggressive_fill_for(sig) and not _is_passive
+            _entry_ioc = (not _is_passive) and (
+                bool(getattr(sig, "force_taker", False)) or (
+                    _is_taker and getattr(config, "ORDER_TIME_IN_FORCE", "immediate_or_cancel") == "immediate_or_cancel"))
             state.resting_value[oid] = {
                 "dollars": sig.dollar_risk,
                 "ticker": sig.market.ticker,
@@ -4818,7 +4844,10 @@ def cycle(client: KalshiClient) -> None:
                 if confirmed_fill_count is not None and floor_contracts(confirmed_fill_count) > 0:
                     # Taker entries pay the exchange fee; makers pay none on a
                     # standard series and the maker fill fee on maker-fee ones (B6).
-                    _is_taker = _aggressive_fill_for(sig)
+                    # HEDGE_NO is a passive maker even under AGGRESSIVE_FILL, so
+                    # reuse the same classification as placement/fill-decision
+                    # rather than re-deriving it and charging a taker fee.
+                    _is_taker = _aggressive_fill_for(sig) and not _is_passive_maker_signal(sig)
                     fees_dollars = _entry_fee_dollars(
                         confirmed_fill_count, sig.entry_price,
                         _is_taker, series=sig.market.series)
