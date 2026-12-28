@@ -528,6 +528,12 @@ class BotState:
             log.warning("Sizing module error for %s: %s", ticker, type(e).__name__)
             return False  # reviewed: fail-closed - a sizing exception must not bypass sizing caps and place at original dollar_risk
 
+        # Gate5 allows a book up to GATES_MAX_BOOK_AGE_SECONDS (10s live), but
+        # risk.check rejects quote_timestamp older than 1.0s. Refresh the real
+        # venue book immediately before the final guard (moved/failed books
+        # still fail closed) so the 1.0s guard scores a genuinely fresh quote.
+        _refresh_stale_book_ts(market, client, max_age=risk_policy.QUOTE_MAX_AGE_SECONDS)
+
         risk_style = {}
         if "aggressive_fill" in inspect.signature(self.risk.check).parameters:
             risk_style["aggressive_fill"] = _aggressive_fill_for(sig)
@@ -2782,7 +2788,7 @@ def _zero_tradeable_webhook_due(streak: int) -> bool:
     return (streak - threshold) % config.ZERO_TRADEABLE_WEBHOOK_EVERY == 0
 
 
-def _refresh_stale_book_ts(market, client) -> bool:
+def _refresh_stale_book_ts(market, client, max_age: float | None = None) -> bool:
     """Re-fetch the book for a candidate whose recorded timestamp is stale
     (Iota design, ledger 229): the finder fetches all books in a batch and the
     gates evaluate them sequentially, so the LAST book evaluated is aged past
@@ -2799,7 +2805,10 @@ def _refresh_stale_book_ts(market, client) -> bool:
     """
     recorded = getattr(get_state(), "_market_book_timestamps", {}).get(market.ticker)
     now = time.time()
-    max_age = float(getattr(config, "GATES_MAX_BOOK_AGE_SECONDS", 5.0))
+    if max_age is None:  # reviewed: gate5 callers keep the configured book-age line
+        max_age = float(getattr(config, "GATES_MAX_BOOK_AGE_SECONDS", 5.0))
+    else:  # reviewed: risk-time callers pass the stricter 1.0s quote freshness line
+        max_age = float(max_age)
     if isinstance(recorded, (int, float)) and 0 <= now - recorded <= max_age:  # reviewed: fresh book timestamp - no request issued
         return False  # reviewed: fresh - no request issued
     try:

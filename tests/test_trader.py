@@ -5,6 +5,7 @@ Mocks KalshiClient and n8n_client to avoid real API calls.
 """
 import sys
 import json
+import logging
 import pytest
 from unittest.mock import MagicMock, patch
 from datetime import datetime, timezone, timedelta
@@ -538,6 +539,103 @@ def test_book_refresh_moved_quote_fails_closed(fresh_state, monkeypatch):
     assert trader._refresh_stale_book_ts(market, _Moved()) is False
     assert fresh_state._market_book_timestamps[market.ticker] == stale
     assert (market.yes_bid, market.yes_ask, market.no_bid, market.no_ask) == (85, 86, 14, 15)
+
+
+def test_book_refresh_stricter_max_age_refreshes_sub_gate_stale_book(fresh_state, monkeypatch):
+    """Risk-time caller demands the 1.0s quote line while gate5 allows 10s:
+    a 2s-old book stays untouched under the gate default and refreshes once
+    with max_age=1.0."""
+    import time
+    calls = []
+
+    class _Client:
+        def get_orderbook(self, ticker, depth=5):
+            calls.append(ticker)
+            return {"yes": [[85, 100.0]], "no": [[14, 100.0]]}
+
+    market = _mkts()[0]
+    fresh_state._market_book_timestamps = {market.ticker: time.time() - 2.0}
+    monkeypatch.setattr(trader, "state", fresh_state)
+
+    assert trader._refresh_stale_book_ts(market, _Client()) is False
+    assert calls == []
+    assert trader._refresh_stale_book_ts(market, _Client(), max_age=1.0) is True
+    assert calls == [market.ticker]
+
+
+def test_pre_trade_check_refreshes_stale_book_before_risk(fresh_state, monkeypatch):
+    """A gate-allowed candidate whose book aged past 1.0s (but under gate5's
+    10s line) gets a real venue refresh right before risk.check so the final
+    stale guard sees a fresh quote instead of blocking every entry."""
+    import time
+    from market_finder import MarketInfo
+
+    market = MarketInfo(
+        ticker="KXBTC15M-RISKFRESH", series="KXBTC15M",
+        close_time=datetime.now(timezone.utc) + timedelta(minutes=5),
+        strike=78000, strike_type="greater",
+        yes_bid=85, yes_ask=86, no_bid=14, no_ask=15,
+        yes_liquidity=100, no_liquidity=100, minutes_left=5.0,
+        bracket_role="MAIN",
+    )
+    fresh_state._market_book_timestamps = {market.ticker: time.time() - 2.0}
+    fresh_state.window["budget"] = 100.0
+    fresh_state.window["used"] = 0.0
+    monkeypatch.setattr(trader, "state", fresh_state)
+    client = MagicMock()
+    client.get_orderbook.return_value = {"yes": [[85, 100.0]], "no": [[14, 100.0]]}
+    sig = MagicMock()
+    sig.dollar_risk = 5.0
+    sig.entry_price = 85
+    sig.contracts = 5.0
+    sig.side = "yes"
+    sig.win_prob = 0.9
+    sig.aggressive_fill = True
+    sig.force_taker = False
+
+    allowed = fresh_state._pre_trade_check(sig, market, 100.0, 0.0, 100.0, client)
+
+    assert allowed is True
+    client.get_orderbook.assert_called_once_with(market.ticker)
+    assert time.time() - fresh_state._market_book_timestamps[market.ticker] < 1.0
+
+
+def test_pre_trade_check_moved_book_at_risk_fails_closed(fresh_state, monkeypatch, caplog):
+    """If the risk-time refresh sees a moved book, it must not freshen the
+    timestamp: risk.check blocks stale exactly as before the fix."""
+    import time
+    from market_finder import MarketInfo
+
+    market = MarketInfo(
+        ticker="KXBTC15M-RISKMOVED", series="KXBTC15M",
+        close_time=datetime.now(timezone.utc) + timedelta(minutes=5),
+        strike=78000, strike_type="greater",
+        yes_bid=85, yes_ask=86, no_bid=14, no_ask=15,
+        yes_liquidity=100, no_liquidity=100, minutes_left=5.0,
+        bracket_role="MAIN",
+    )
+    stale = time.time() - 2.0
+    fresh_state._market_book_timestamps = {market.ticker: stale}
+    fresh_state.window["budget"] = 100.0
+    fresh_state.window["used"] = 0.0
+    monkeypatch.setattr(trader, "state", fresh_state)
+    client = MagicMock()
+    client.get_orderbook.return_value = {"yes": [[80, 100.0]], "no": [[20, 100.0]]}
+    sig = MagicMock()
+    sig.dollar_risk = 5.0
+    sig.entry_price = 85
+    sig.contracts = 5.0
+    sig.side = "yes"
+    sig.win_prob = 0.9
+    sig.aggressive_fill = True
+    sig.force_taker = False
+
+    with caplog.at_level(logging.INFO, logger="trader"):
+        allowed = fresh_state._pre_trade_check(sig, market, 100.0, 0.0, 100.0, client)
+
+    assert allowed is False
+    assert fresh_state._market_book_timestamps[market.ticker] == stale
+    assert any("stale market data" in r.getMessage() for r in caplog.records)
 
 
 def test_cycle_entry_loop_uses_effective_cash_not_gross_equity(monkeypatch, tmp_path):

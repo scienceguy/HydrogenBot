@@ -38,6 +38,11 @@ _KNOWN_ASSETS = {
 
 _ASSET_RE = re.compile(r"(?:KX)?([A-Z]{2,})")
 
+# Final pre-order quote freshness line (seconds). The gate5 book-age line can be
+# looser (configured up to 10s); the risk guard stays at 1.0s and the trader
+# refresh before risk.check must meet this same line.
+QUOTE_MAX_AGE_SECONDS = 1.0
+
 
 def market_asset(key: str) -> str:
     """Asset/series bucket for a ticker or series name (B4).
@@ -555,7 +560,7 @@ class RiskManager:
         return min(exposure_room, cash_room, per_trade_cap,
                    config.MAX_TRADE_DOLLARS, max_trade_risk)
 
-    def _is_stale(self, market, max_age_seconds: float = 1.0,
+    def _is_stale(self, market, max_age_seconds: float = QUOTE_MAX_AGE_SECONDS,
                   now: float | None = None,
                   quote_timestamp: float | None = None) -> bool:
         """Reject market data whose timestamps are older than max_age_seconds.
@@ -608,7 +613,7 @@ class RiskManager:
         """Final pre-order check. Returns (allowed, reason)."""
         # S4 fix: use pure is_halted read; daily window roll happens at cycle boundary
         # Stale-data detection: spot older than 1.0s = no trade (Pillar C latency requirement)
-        if market is not None and self._is_stale(market, max_age_seconds=1.0, now=now,  # reviewed: stale market data guard
+        if market is not None and self._is_stale(market, max_age_seconds=QUOTE_MAX_AGE_SECONDS, now=now,  # reviewed: stale market data guard
                                                        quote_timestamp=quote_timestamp):
             return False, "stale market data (close/open time older than 1.0s)"
 
