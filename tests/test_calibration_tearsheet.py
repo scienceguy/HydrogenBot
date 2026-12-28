@@ -42,6 +42,48 @@ def _make_db(path, rows):
     conn.close()
 
 
+def _make_poly_db(path, settlements, orders=(), fills=()):
+    conn = sqlite3.connect(path)
+    conn.execute("""CREATE TABLE poly_settlements (
+        id TEXT PRIMARY KEY, ts TEXT NOT NULL, slug TEXT NOT NULL,
+        side TEXT, qty REAL, payout REAL, pnl REAL, outcome INTEGER
+    )""")
+    conn.execute("""CREATE TABLE poly_orders (
+        id TEXT PRIMARY KEY, slug TEXT NOT NULL, action TEXT, price REAL,
+        fee REAL, status TEXT
+    )""")
+    conn.execute("""CREATE TABLE poly_fills (
+        id TEXT PRIMARY KEY, slug TEXT NOT NULL, price REAL, fee REAL,
+        order_id TEXT, action TEXT
+    )""")
+    conn.executemany("INSERT INTO poly_settlements VALUES (?,?,?,?,?,?,?,?)", settlements)
+    conn.executemany("INSERT INTO poly_orders VALUES (?,?,?,?,?,?)", orders)
+    conn.executemany("INSERT INTO poly_fills VALUES (?,?,?,?,?,?)", fills)
+    conn.commit()
+    conn.close()
+
+
+def test_poly_settlements_schema_is_read(tmp_path):
+    kdb = str(tmp_path / "k.db")
+    _make_db(kdb, [
+        (1, "2026-01-01T00:00:00", "K1", "yes", "buy", 1.0, 50, "settled", 0.0, 50, 1, 1.0, "2026-01-01T01:00:00", 2.0, 10.0),
+    ])
+    pdb = str(tmp_path / "poly.db")
+    _make_poly_db(
+        pdb,
+        [("s1", "2026-01-01T01:30:00", "btc-slug", "yes", 1.0, 1.0, 0.02, 1)],
+        orders=[("o1", "btc-slug", "buy", 0.98, 0.0, "filled")],
+        fills=[("f1", "btc-slug", 0.98, 0.0, "o1", "buy")],
+    )
+    ts = ct.build_tearsheet(kdb, pdb, None)
+    assert ts["polymarket_us"]["n"] == 1
+    assert ts["polymarket_us"]["wins"] == 1
+    assert ts["polymarket_us"]["net_pnl"] == pytest.approx(0.02)
+    assert ts["polymarket_us"]["win_rate_pct"] == pytest.approx(100.0)
+    assert ts["combined"]["n"] == 2
+    assert ts["combined"]["net_pnl"] == pytest.approx(1.02)
+
+
 def test_combined_counts_pf_net_dd(tmp_path):
     kdb = str(tmp_path / "k.db")
     pdb = str(tmp_path / "p.db")

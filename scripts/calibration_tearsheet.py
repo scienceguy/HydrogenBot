@@ -11,7 +11,7 @@ import sys
 from datetime import datetime, timezone
 
 DEFAULT_KALSHI_DB = "/var/lib/hydrogenbot/kalshi_local_dry.db"
-DEFAULT_POLY_DB = "/var/lib/hydrogenbot/poly_us_local_dry.db"
+DEFAULT_POLY_DB = "/var/lib/hydrogenbot/superbot_local_poly_dry.db"
 DEFAULT_WEIGHTS = "/var/lib/hydrogenbot/orch_rm_weights.json"
 
 # Profit claims require at least this many settled rows in a cohort.
@@ -42,6 +42,100 @@ def _fetch_settled(conn):
         return [dict(zip(cols, r)) for r in cur.fetchall()]
     except sqlite3.Error:
         return []
+
+
+def _fetch_poly_settled(conn):
+    """Read-only fetch of settled Poly US trades from poly_* tables.
+
+    Detects table presence via sqlite_master. If poly_settlements exists,
+    maps settlement rows (joined with poly_orders/poly_fills) to the
+    tearsheet trade keys. Falls back to _fetch_settled for old-style
+    `orders` fixtures. Returns [] on any sqlite error.
+    """
+    if conn is None:
+        return []
+    try:
+        tables = {r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall()}
+    except sqlite3.Error:
+        return []
+    if "poly_settlements" not in tables:
+        return _fetch_settled(conn)
+    try:
+        settlements = conn.execute(
+            "SELECT id, ts, slug, side, qty, payout, pnl, outcome "
+            "FROM poly_settlements ORDER BY ts, id"
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+    orders_by_slug = {}
+    if "poly_orders" in tables:
+        try:
+            for r in conn.execute(
+                "SELECT id, slug, action, price, fee, status FROM poly_orders"
+            ).fetchall():
+                orders_by_slug.setdefault(r[1], []).append(r)
+        except sqlite3.Error:
+            pass
+    fills_by_slug = {}
+    if "poly_fills" in tables:
+        try:
+            for r in conn.execute(
+                "SELECT id, slug, price, fee, order_id, action FROM poly_fills"
+            ).fetchall():
+                fills_by_slug.setdefault(r[1], []).append(r)
+        except sqlite3.Error:
+            pass
+    out = []
+    for s in settlements:
+        sid, ts, slug, side, qty, payout, pnl, outcome = s
+        order = orders_by_slug.get(slug, [None])[-1] if orders_by_slug.get(slug) else None
+        fill = fills_by_slug.get(slug, [None])[-1] if fills_by_slug.get(slug) else None
+        action = "buy"
+        price = None
+        fee = None
+        order_id = None
+        fill_price = None
+        if order is not None:
+            action = order[2] or "buy"
+            price = order[3]
+            fee = order[4]
+        if fill is not None:
+            fill_price = fill[2]
+            if fee is None:
+                fee = fill[3]
+            order_id = fill[4]
+            if fill[5]:
+                action = fill[5]
+        price_cents = int(round(price * 100)) if price is not None else 0
+        fill_price_cents = int(round(fill_price * 100)) if fill_price is not None else None
+        outcome_won = None
+        if outcome is not None:
+            try:
+                outcome_won = int(outcome)
+            except (TypeError, ValueError):
+                outcome_won = outcome
+        out.append({
+            "id": sid,
+            "ts": ts,
+            "ticker": slug,
+            "side": side,
+            "action": action,
+            "contracts": float(qty) if qty is not None else 0.0,
+            "price_cents": price_cents,
+            "order_id": order_id,
+            "status": "settled",
+            "fees_dollars": float(fee) if fee is not None else 0.0,
+            "fill_price_cents": fill_price_cents,
+            "outcome_won": outcome_won,
+            "pnl_dollars": pnl,
+            "settled_at": ts,
+            "edge": None,
+            "minutes_left": None,
+            "venue": "polymarket_us",
+        })
+    return out
 
 
 def _parse_dt(s):
@@ -232,7 +326,7 @@ def build_tearsheet(kalshi_db, poly_db, weights_path, since_dt=None, since_meta=
     kc = _open_ro(kalshi_db)
     pc = _open_ro(poly_db)
     kalshi_trades = _fetch_settled(kc)
-    poly_trades = _fetch_settled(pc)
+    poly_trades = _fetch_poly_settled(pc)
     if kc is not None:
         kc.close()
     if pc is not None:
