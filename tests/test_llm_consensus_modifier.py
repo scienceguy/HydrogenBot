@@ -170,6 +170,44 @@ def test_per_layer_budget_bounds_one_slow_layer(monkeypatch):
     assert 0.0 < seen["nvidia_lightning"] <= 2.0
 
 
+def test_slow_layer_skipped_after_survivor_when_budget_too_small(monkeypatch):
+    """Measured-slow layer (bolt 15.2s) cannot fit its 10s budget: once a
+    faster layer has returned, do not spend the cycle waiting for it."""
+    monkeypatch.setattr(config, "LLM_CONSENSUS_QUORUM", 2)
+    monkeypatch.setattr(config, "LLM_LAYER_BUDGET_SECONDS", 10.0)
+    calls = []
+
+    def fake(layer, messages, deadline=None):
+        calls.append(layer["name"])
+        return dict(OK, layer=layer["name"])
+
+    with patch.object(llm_eval, "_call_layer", side_effect=fake):
+        result = llm_eval.evaluate_trade({"ticker": "K-SLOW-SKIP", "side": "yes",
+                                          "entry_price": 90})
+    assert calls == ["nvidia_lightning"]
+    assert result is not None and result["evals_count"] == 1
+
+
+def test_slow_layer_still_tried_when_fast_layer_fails(monkeypatch):
+    """No survivor yet: the slow layer remains the fallback attempt."""
+    monkeypatch.setattr(config, "LLM_CONSENSUS_QUORUM", 2)
+    monkeypatch.setattr(config, "LLM_LAYER_BUDGET_SECONDS", 10.0)
+    calls = []
+
+    def fake(layer, messages, deadline=None):
+        calls.append(layer["name"])
+        if layer["name"] == "nvidia_lightning":
+            return None
+        return dict(OK, layer=layer["name"])
+
+    with patch.object(llm_eval, "_call_layer", side_effect=fake):
+        result = llm_eval.evaluate_trade({"ticker": "K-SLOW-FALLBACK", "side": "yes",
+                                          "entry_price": 90})
+    assert calls == ["nvidia_lightning", "nvidia_bolt"]
+    assert result is not None and result["evals_count"] == 1
+    assert result["layer"] == "nvidia_bolt"
+
+
 # ---------- 3. modifier changes size/rank, never permission ----------
 
 def _sig(contracts=10, confidence=0.9, dollar_risk=9.0, ticker="K",

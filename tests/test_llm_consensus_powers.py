@@ -57,8 +57,10 @@ def _ledger(monkeypatch, tmp_path):
 
 # -------------------- RECORD: per-layer values + realized outcome --------------------
 
-def test_consensus_result_carries_per_layer_values():
+def test_consensus_result_carries_per_layer_values(monkeypatch):
     """Acceptance: the verdict keeps every layer's prob/conf, not just the mean."""
+    monkeypatch.setattr(config, "LLM_LAYER_BUDGET_SECONDS", 30.0)  # both measured layers fit budget for this aggregation test
+
     def fake_layer(layer, messages, deadline=None):
         return {"probability_of_net_profit": 0.80,
                 "confidence_hold_to_expiry": 0.60,

@@ -902,8 +902,12 @@ def _evaluate_trade_uncached(signal_info: dict) -> Optional[Dict[str, Any]]:
                 config.LLM_EVAL_DEADLINE_SECONDS, layer_idx,
             )
             break
-        layer_idx += 1
         layer_name = layer["name"]
+        if evals and LAYER_MEASURED_SECONDS.get(layer_name, 0.0) > layer_budget:  # reviewed: a layer measured slower than its own budget cannot answer in time; skip it once survivors already carry a verdict
+            log.debug("Layer %s skipped: measured %.1fs exceeds budget %.1fs with %d eval(s)",
+                      layer_name, LAYER_MEASURED_SECONDS[layer_name], layer_budget, len(evals))
+            continue
+        layer_idx += 1
         if _is_circuit_open(layer_name):
             log.debug("Layer %s skipped: circuit breaker open", layer_name)
             continue
