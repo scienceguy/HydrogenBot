@@ -570,7 +570,16 @@ def check_pillar_6_kalshi_e2e(db) -> tuple:
         trader.gates.evaluate_entry = lambda *a, **k: _types.SimpleNamespace(allowed=True)
         trader.find_active_markets = lambda c, **kw: [market]
         trader._MARKET_DISCOVERY_CACHE.clear()
-        setattr(st, "_market_book_timestamps", {TICKER: time.time()})
+
+        # The mock market has no live feed: return a fresh "now" on each read so
+        # the 1.0s risk freshness guard cannot race a slow test cycle.
+        class _FreshBookStamps(dict):
+            def get(self, key, default=None):
+                if key == TICKER:
+                    return time.time()
+                return super().get(key, default)
+
+        setattr(st, "_market_book_timestamps", _FreshBookStamps({TICKER: time.time()}))
 
         from unittest.mock import MagicMock
         client = MagicMock()
