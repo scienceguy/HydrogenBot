@@ -44,11 +44,11 @@ class _RelaxedBandClient:
 
     def get_orderbooks_batch(self, tickers):
         self.orderbook_requests.append(list(tickers))
-        return {t: {"yes": [[90, 100]], "no": [[10, 100]]} for t in tickers}
+        return {t: {"yes": [[90, 100]], "no": [[9, 100]]} for t in tickers}
 
     def get_orderbook(self, ticker, depth=5):
         self.orderbook_requests.append([ticker])
-        return {"yes": [[90, 100]], "no": [[10, 100]]}
+        return {"yes": [[90, 100]], "no": [[9, 100]]}
 
 
 def _configure(monkeypatch, *, enabled=True, relaxed=5.0, start=12.5, end=14.8):
