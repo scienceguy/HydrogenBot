@@ -568,7 +568,9 @@ def check_pillar_6_kalshi_e2e(db) -> tuple:
         trader.gates.prefetch = lambda assets: None
         trader.gates.asset_for = lambda m: "BTC"
         trader.gates.evaluate_entry = lambda *a, **k: _types.SimpleNamespace(allowed=True)
-        trader.find_active_markets = lambda c: [market]
+        trader.find_active_markets = lambda c, **kw: [market]
+        trader._MARKET_DISCOVERY_CACHE.clear()
+        setattr(st, "_market_book_timestamps", {TICKER: time.time()})
 
         from unittest.mock import MagicMock
         client = MagicMock()
@@ -836,12 +838,12 @@ def check_pillar_7_poly_e2e(db) -> tuple:
         pm.get_market_settlement = (
             lambda slug: {"slug": slug, "settlement": 0.0})
         pm.get_market_book = lambda slug: {
-            "slug": slug, "bids": [{"price": 0.05, "size": 100}],
-            "asks": [{"price": 0.07, "size": 100}]}
+            "slug": slug, "bids": [{"price": 0.15, "size": 100}],
+            "asks": [{"price": 0.17, "size": 100}]}
         crossvenue_edge.get_cached_spot = lambda symbol: 100000.0
         crossvenue_edge.get_cached_vol = lambda symbol: 0.5
         poly_us_trader._mp_bridge = lambda: None
-        poly_us_trader._bbo_for_slug = lambda slug: (0.94, 0.96)
+        poly_us_trader._bbo_for_slug = lambda slug: (0.15, 0.17)
         config.ML_MODEL_PATH = ""
         # The $35 synthetic bankroll's per_trade_pct cap is $0.0630 at the
         # default 0.0018 (0.18% drawdown bound) - 0.78 lots at the 7c book
@@ -862,7 +864,7 @@ def check_pillar_7_poly_e2e(db) -> tuple:
             "question": "BTC above 50k?",
             "category": "crypto",
             "closed": False,
-            "outcomePrices": ["0.05", "0.95"],
+            "outcomePrices": ["0.15", "0.85"],
             "assetPriceTerms": {
                 "asset": {"symbol": "BTC"},
                 # NO_ONLY: strike above spot so the model favours Down, but
