@@ -4,8 +4,11 @@
     no venue call, a repeat past it does, a stream-connected slug bypasses
     the cache, and no quote older than the TTL is served.
 (b) poly_us_trader.scan_markets: within POLY_DISCOVERY_TTL_SECONDS the cached
-    list tree is reused with no list call, past it both lists re-fetch, and
-    the events path (which carries the near-expiry rows) is never throttled.
+    list tree is reused with no list call, past it both lists re-fetch. The
+    events path (which carries the near-expiry rows) is TTL-cached for
+    POLY_EVENT_SCAN_TTL_SECONDS (A8): within that TTL it makes no venue
+    calls, past it both the updown-15m search and the 6-symbol fallback
+    re-fetch, while the discovery lists stay cached.
 """
 import poly_us_trader
 import polymarket_us_client
@@ -25,6 +28,7 @@ class _FakeClock:
 def _clear_caches():
     poly_us_trader._bbo_ttl_cache.clear()
     poly_us_trader._discovery_lists_cache.clear()
+    poly_us_trader._event_scan_cache.clear()
 
 
 def _disconnected_stream(monkeypatch):
@@ -201,8 +205,14 @@ def test_discovery_past_ttl_refetches_both_lists(monkeypatch):
     assert t.client.list_calls == calls_after_first * 2  # both lists re-fetch
 
 
-def test_events_path_is_never_throttled(monkeypatch):
+def test_events_path_respects_event_scan_ttl(monkeypatch):
+    """A8 deliberately TTL-caches the event scan (60s). Within the TTL the
+    events path makes no venue calls; past it both the updown-15m search and
+    the 6-symbol fallback re-fetch, while the discovery lists stay cached
+    (event TTL < discovery TTL)."""
     _clear_caches()
+    clock = _FakeClock()
+    monkeypatch.setattr(poly_us_trader.time, "monotonic", clock.monotonic)
     t = _trader_with(_rows())
     ev_calls = {"search": 0, "detail": 0}
 
@@ -217,16 +227,28 @@ def test_events_path_is_never_throttled(monkeypatch):
 
     monkeypatch.setattr(polymarket_us_client, "search_events", _search)
     monkeypatch.setattr(polymarket_us_client, "get_event_by_slug", _detail)
+    # First scan: 7 searches (1 updown-15m + 6 symbols) and 6 details (the
+    # updown-15m slug is not an updown-15m slug, so no detail there; each
+    # fallback symbol fetches one detail).
     t.scan_markets()
+    assert ev_calls["search"] == 7
+    assert ev_calls["detail"] == 6
     calls_after_first = t.client.list_calls
-    for _ in range(4):  # every cycle re-runs the events path inside the TTL
+    # Near-expiry market surfaced.
+    tree = t.scan_markets()
+    assert any(m["slug"] == "cpc-btc-near-expiry-1" for m in tree)
+    # 4 repeats within the TTL: no new search/detail calls, near-expiry still
+    # present, discovery lists stay throttled.
+    for _ in range(4):
         tree = t.scan_markets()
         assert any(m["slug"] == "cpc-btc-near-expiry-1" for m in tree)
-    assert t.client.list_calls == calls_after_first  # lists stay throttled
-    # 7 searches per cycle: the combined "updown 15m" search (3b) plus the
-    # 6-symbol fallback loop (3c, BTC/ETH/SOL/XRP/GOLD/SILVER). The combined
-    # search's slug here is not an updown-15m slug, so it fetches no detail;
-    # each fallback symbol does. Measured at HEAD 00728f9a: 35 searches and
-    # 30 details over 5 cycles (the 3-symbol count predates the 3b/3c split).
-    assert ev_calls["search"] == 35  # 5 cycles x 7 searches: never throttled
-    assert ev_calls["detail"] == 30  # 5 cycles x 6 fallback event slugs
+    assert ev_calls["search"] == 7
+    assert ev_calls["detail"] == 6
+    assert t.client.list_calls == calls_after_first
+    # Advance past the event-scan TTL: a single refetch happens.
+    clock.t += poly_us_trader._EVENT_SCAN_TTL_SECONDS + 1.0
+    t.scan_markets()
+    assert ev_calls["search"] == 14
+    assert ev_calls["detail"] == 12
+    # Discovery lists stay cached (event TTL < discovery TTL).
+    assert t.client.list_calls == calls_after_first
