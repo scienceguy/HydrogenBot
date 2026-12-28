@@ -2724,9 +2724,10 @@ def _refresh_stale_book_ts(market, client) -> bool:
 
     The fetch is measured, never fabricated: a fresh recorded timestamp costs
     NO request; a failed or empty fetch leaves the recorded one, and the gate
-    fails closed exactly as before. Only the timestamp is refreshed - the
-    signal's own entry price (from the per-cycle BBO cache) is untouched, so
-    the decision path changes only through gate5.
+    fails closed exactly as before. The fetched book must confirm the
+    top-of-book prices already used by the signal: a moved, locked, crossed,
+    or malformed book fails closed and leaves the timestamp stale, so a stale
+    quote can never pass gate5 on a refreshed timestamp alone.
     """
     recorded = getattr(state, "_market_book_timestamps", {}).get(market.ticker)
     now = time.time()
@@ -2738,8 +2739,54 @@ def _refresh_stale_book_ts(market, client) -> bool:
     except Exception as e:
         log.debug("book refresh failed for %s: %s", market.ticker, e)
         return False
-    if not isinstance(ob, dict) or not (ob.get("yes") or ob.get("no")):  # reviewed: empty book - keep the recorded timestamp and fail closed
-        return False  # reviewed: empty book - keep the recorded timestamp (fail closed)
+    if not isinstance(ob, dict):  # reviewed: malformed book response fails closed
+        return False
+    yes_levels = ob.get("yes") or []
+    no_levels = ob.get("no") or []
+    # reviewed: empty or one-sided book fails closed - no freshness without both bid sides
+    if not yes_levels or not no_levels:
+        return False
+    try:
+        yes_bid = float(yes_levels[0][0])
+        no_bid = float(no_levels[0][0])
+    except (TypeError, ValueError, IndexError):  # reviewed: malformed book row fails closed
+        return False
+    # reviewed: non-finite or out-of-range prices fail closed
+    if not (math.isfinite(yes_bid) and math.isfinite(no_bid)
+            and 1 <= yes_bid <= 99 and 1 <= no_bid <= 99):
+        return False
+    fresh_yes_bid = int(round(yes_bid))
+    fresh_no_bid = int(round(no_bid))
+    fresh_yes_ask = 100 - fresh_no_bid
+    fresh_no_ask = 100 - fresh_yes_bid
+    # reviewed: signal priced off the recorded quote; a moved fresh book fails closed
+    if (
+        getattr(market, "yes_bid", None) != fresh_yes_bid
+        or getattr(market, "yes_ask", None) != fresh_yes_ask
+        or getattr(market, "no_bid", None) != fresh_no_bid
+        or getattr(market, "no_ask", None) != fresh_no_ask
+    ):
+        log.debug(
+            "book refresh moved for %s: recorded yes %s/%s no %s/%s vs fresh yes %s/%s no %s/%s",
+            market.ticker,
+            getattr(market, "yes_bid", None), getattr(market, "yes_ask", None),
+            getattr(market, "no_bid", None), getattr(market, "no_ask", None),
+            fresh_yes_bid, fresh_yes_ask, fresh_no_bid, fresh_no_ask,
+        )
+        return False
+    market.yes_bid = fresh_yes_bid
+    market.yes_ask = fresh_yes_ask
+    market.no_bid = fresh_no_bid
+    market.no_ask = fresh_no_ask
+    if len(yes_levels[0]) > 1 and len(no_levels[0]) > 1:  # reviewed: refresh quoted sizes only when both levels carry a size
+        try:
+            yes_size = float(yes_levels[0][1])
+            no_size = float(no_levels[0][1])
+        except (TypeError, ValueError):
+            yes_size = no_size = -1.0
+        if math.isfinite(yes_size) and math.isfinite(no_size) and yes_size >= 0 and no_size >= 0:  # reviewed: valid non-negative sizes update depth
+            market.yes_liquidity = int(yes_size)
+            market.no_liquidity = int(no_size)
     stamps = getattr(state, "_market_book_timestamps", None)
     if stamps is None:  # reviewed: state never carried a book-timestamp map yet
         stamps = {}
@@ -4678,15 +4725,18 @@ def cycle(client: KalshiClient) -> None:
             log.info("Cash unknown — evaluating only, skipping order for %s", sig.market.ticker)
             continue
 
+        # reviewed: effective_cash is net cash (dry paper_cash already subtracts MTM exposure;
+        # live shard cash), so adding current_exposure reconstructs equity without double-count.
         max_trade = state.risk.max_trade_dollars(
-            cash, current_exposure,
+            effective_cash, current_exposure,
             resting_orders_value=sum(v["dollars"] for v in state.resting_value.values()),
             paper=config.DRY_RUN,
             mark_to_market_exposure=mark_to_market_exposure,
-        ) * state.risk.compounding_scale_factor(cash + current_exposure)
+        ) * state.risk.compounding_scale_factor(effective_cash + current_exposure)
 
-        total_value = cash + current_exposure
-        if not state._pre_trade_check(sig, sig.market, cash, current_exposure, total_value, client):
+        total_value = effective_cash + current_exposure
+        # reviewed: pre-trade checks receive net cash and equity once, not double-counted exposure
+        if not state._pre_trade_check(sig, sig.market, effective_cash, current_exposure, total_value, client):
             continue
 
         _attempt_key = (sig.market.ticker, sig.side, _window_id(datetime.now(timezone.utc)))

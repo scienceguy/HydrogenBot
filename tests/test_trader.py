@@ -462,7 +462,7 @@ def test_book_refresh_stale_candidate_gets_one_venue_call(fresh_state, monkeypat
     class _Client:
         def get_orderbook(self, ticker, depth=5):
             calls.append((ticker, depth))
-            return {"yes": [[83, 100.0]], "no": [[17, 100.0]]}
+            return {"yes": [[85, 100.0]], "no": [[14, 100.0]]}
 
     market = _mkts()[0]
     fresh_state._market_book_timestamps = {market.ticker: __import__("time").time() - 9.0}
@@ -484,7 +484,7 @@ def test_book_refresh_fresh_candidate_makes_no_request(fresh_state, monkeypatch)
     class _Client:
         def get_orderbook(self, ticker, depth=5):
             calls.append(ticker)
-            return {"yes": [[83, 100.0]], "no": [[17, 100.0]]}
+            return {"yes": [[85, 100.0]], "no": [[14, 100.0]]}
 
     market = _mkts()[0]
     fresh_state._market_book_timestamps = {market.ticker: __import__("time").time() - 0.2}
@@ -508,14 +508,123 @@ def test_book_refresh_failed_fetch_keeps_stale_timestamp(fresh_state, monkeypatc
         def get_orderbook(self, ticker, depth=5):
             return {"yes": [], "no": []}
 
+    class _Malformed:
+        def get_orderbook(self, ticker, depth=5):
+            return {"yes": [[85, 100.0]]}
+
     market = _mkts()[0]
     fresh_state._market_book_timestamps = {market.ticker: stale}
     monkeypatch.setattr(trader, "state", fresh_state)
 
-    for client in (_Failing(), _Empty()):
+    for client in (_Failing(), _Empty(), _Malformed()):
         fresh_state._market_book_timestamps[market.ticker] = stale
         assert trader._refresh_stale_book_ts(market, client) is False
         assert fresh_state._market_book_timestamps[market.ticker] == stale
+
+
+def test_book_refresh_moved_quote_fails_closed(fresh_state, monkeypatch):
+    """A fresh book whose top-of-book moved must not freshen gate5 while the
+    signal's entry price is still the stale quote; fail closed and keep stale."""
+    stale = __import__("time").time() - 9.0
+
+    class _Moved:
+        def get_orderbook(self, ticker, depth=5):
+            return {"yes": [[83, 100.0]], "no": [[17, 100.0]]}
+
+    market = _mkts()[0]  # recorded yes 85/86, no 14/15
+    fresh_state._market_book_timestamps = {market.ticker: stale}
+    monkeypatch.setattr(trader, "state", fresh_state)
+
+    assert trader._refresh_stale_book_ts(market, _Moved()) is False
+    assert fresh_state._market_book_timestamps[market.ticker] == stale
+    assert (market.yes_bid, market.yes_ask, market.no_bid, market.no_ask) == (85, 86, 14, 15)
+
+
+def test_cycle_entry_loop_uses_effective_cash_not_gross_equity(monkeypatch, tmp_path):
+    """Dry-run entry loop must size and check risk from net paper_cash + exposure
+    once, not gross cash (start+pnl) + exposure twice (exposure double-count)."""
+    import config as _cfg
+    from signals import TradeSignal
+    from market_finder import MarketInfo
+    from gates import GateResult
+    from datetime import timedelta
+
+    monkeypatch.setattr(_cfg, "DRY_RUN", True)
+    monkeypatch.setattr(_cfg, "NO_ONLY", False)
+    monkeypatch.setattr(_cfg, "LLM_EVALUATION_ENABLED", False, raising=False)
+    monkeypatch.setattr(_cfg, "GATES_ENABLED", False, raising=False)
+    monkeypatch.setattr(_cfg, "MIN_EV_EDGE_PCT", 0)
+
+    def _paper_cash(open_risk, mtm=None):
+        return 100.0 if mtm is None else 70.0
+
+    monkeypatch.setattr(trader.paper_mode, "cash", _paper_cash)
+    monkeypatch.setattr(trader.paper_mode, "start_balance", lambda: 100.0)
+    monkeypatch.setattr(trader.paper_mode, "pnl", lambda: 0.0)
+    mock_db = MagicMock()
+    mock_db.get_control_state.return_value = None
+    monkeypatch.setattr(trader, "get_local_db", lambda: mock_db)
+    monkeypatch.setattr(trader, "get_n8n_client", lambda: MagicMock())
+    monkeypatch.setattr(trader.gates, "prefetch", lambda assets: None)
+    monkeypatch.setattr(
+        trader.gates, "evaluate_entry", lambda *a, **k: GateResult(True, [], {})
+    )
+
+    client = MagicMock()
+    client.get_balance.return_value = 100.0
+    client.get_positions.return_value = []
+    client.get_orders.return_value = []
+    client.invalidate_markets.return_value = None
+
+    market = MarketInfo(
+        ticker="KXBTC15M-TEST", series="KXBTC15M",
+        close_time=datetime.now(timezone.utc) + timedelta(minutes=10), strike=78000,
+        strike_type="",
+        yes_bid=48, yes_ask=52, no_bid=48, no_ask=52,
+        yes_liquidity=100, no_liquidity=100, minutes_left=8.0,
+        bracket_role="MAIN",
+    )
+    sig = TradeSignal(
+        direction="YES", side="yes", entry_price=52,
+        contracts=2.0, dollar_risk=1.04, reason="test",
+        market=market, strength=10, win_prob=0.99,
+    )
+    monkeypatch.setattr(
+        trader.se, "evaluate",
+        lambda m, cash=None, max_trade_override=None, ws=None: [sig],
+    )
+    monkeypatch.setattr(trader, "find_active_markets", lambda c: [market])
+    trader._ml_model = None
+    trader._ladder_strategy = None
+    _reset_cycle_state(monkeypatch, tmp_path)
+    trader.state.window["budget"] = 1000.0
+    trader.state.window["used"] = 0.0
+    monkeypatch.setattr(trader.state.risk, "compounding_scale_factor", lambda total: 1.0)
+    sizing_calls = []
+
+    def _max_trade(cash, exposure, **kw):
+        sizing_calls.append((cash, exposure))
+        return 1.0
+
+    monkeypatch.setattr(trader.state.risk, "max_trade_dollars", _max_trade)
+    pre_calls = []
+
+    def _pre_trade(sig, mkt, cash, exposure, total_value, client):
+        pre_calls.append((cash, exposure, total_value))
+        return False
+
+    monkeypatch.setattr(trader.state, "_pre_trade_check", _pre_trade)
+
+    trader.cycle(client)
+
+    assert sizing_calls, "entry loop did not reach max_trade_dollars"
+    assert all(c == 70.0 for c, _ in sizing_calls), (
+        f"dry sizing used gross cash instead of effective_cash: {sizing_calls}"
+    )
+    assert pre_calls, "entry loop did not reach _pre_trade_check"
+    assert pre_calls[-1] == (70.0, 0.0, 70.0), (
+        f"exposure double-counted in entry loop: {pre_calls[-1]}"
+    )
 
 
 def test_counterfactual_row_records_every_gate_decision(monkeypatch, tmp_path):
