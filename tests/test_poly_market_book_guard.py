@@ -116,6 +116,22 @@ def test_a_429_backs_off_and_gives_up_bounded(monkeypatch, tmp_path):
     assert sum(waits) <= 8.0, "backoff exceeded the configured ceiling"
 
 
+def test_retry_after_zero_still_waits_the_published_floor(monkeypatch, tmp_path):
+    """Retry-After: 0 must not bypass the ladder or leave the guard unthrottled."""
+    guard = _patch_guard(monkeypatch, tmp_path)
+    waits = []
+    monkeypatch.setattr(time, "sleep", lambda s: waits.append(round(s, 3)))
+    client = _client_with([("raise", _StatusExc(429, {"Retry-After": "0"}))],
+                          book_script=[("raise", _StatusExc(429))])
+    monkeypatch.setattr(puc, "_get_unauth_client", lambda: client)
+    out = puc.get_market_book("cpc-btc-above-hr-2026-12-06-0200z-45650")
+    assert out == {}
+    assert client.markets.bbo.calls == 3
+    assert waits == [1.0, 2.0], waits
+    assert "/v1/markets" in guard.summary()["throttled"]
+    assert guard.allow("/v1/markets/x/bbo")[0] is False
+
+
 def test_a_404_is_recorded_as_not_found_not_a_failure(monkeypatch, tmp_path):
     """A 404 is a business outcome, never a dependency failure: it must not
     advance the breaker (the guard's published invariant 2)."""

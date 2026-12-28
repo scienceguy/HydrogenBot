@@ -256,6 +256,18 @@ _BOOK_429_BACKOFF_S = (1.0, 2.0, 4.0)
 _BOOK_429_ATTEMPTS = 3
 
 
+def _throttle_wait(exc: Exception, attempt: int) -> float:
+    """Seconds to wait after a 429: max(Retry-After, published ladder), capped.
+
+    Retry-After: 0 binds the caller to a zero-second retry, which defeats the
+    published 1s/2s/4s ladder and leaves the discovery guard's throttle window
+    empty; the ladder is therefore a floor, never optional.
+    """
+    floor = _BOOK_429_BACKOFF_S[min(attempt, len(_BOOK_429_BACKOFF_S) - 1)]
+    parsed = _retry_after_seconds(exc)
+    return min(max(parsed if parsed is not None else 0.0, floor), _THROTTLE_MAX_S)
+
+
 def get_market_book(slug: str) -> dict:
     """Fetch order book / BBO for a market slug.
 
@@ -295,16 +307,14 @@ def get_market_book(slug: str) -> dict:
         except Exception as e:
             last_exc = e
             status = getattr(e, "status_code", None)
-            wait = _retry_after_seconds(e)
         else:
             status = None
-            wait = None
         if status == 429:
-            # a throttle, not a failure: honour Retry-After, else the
-            # published exponential backoff; never a tight retry loop.
+            # a throttle, not a failure: honour Retry-After or the published
+            # exponential backoff (whichever is longer) and record it so the
+            # guard blocks the shared endpoint until the window elapses.
             throttled = True
-            if wait is None:
-                wait = _BOOK_429_BACKOFF_S[min(attempt, len(_BOOK_429_BACKOFF_S) - 1)]
+            wait = _throttle_wait(last_exc, attempt)
             if guard is not None:
                 guard.record(path, "throttled", retry_after_s=wait)
             log.warning("Poly get_market_book %s throttled (429): waiting %.1fs "
@@ -403,15 +413,11 @@ def get_event_by_slug(slug: str) -> dict:
         except Exception as e:
             last_exc = e
             status = getattr(e, "status_code", None)
-            wait = _retry_after_seconds(e)
         else:
             status = None
-            wait = None
         if status == 429:
             throttled = True
-            if wait is None:
-                wait = _BOOK_429_BACKOFF_S[min(attempt, len(_BOOK_429_BACKOFF_S) - 1)]
-            wait_s = min(wait, _THROTTLE_MAX_S)
+            wait_s = _throttle_wait(last_exc, attempt)
             log.warning("Poly get_event_by_slug %s throttled (429): waiting %.1fs "
                         "(attempt %d/%d)", slug, wait_s, attempt + 1, _BOOK_429_ATTEMPTS)
             if attempt + 1 < _BOOK_429_ATTEMPTS:
@@ -449,15 +455,11 @@ def search_events(query: str) -> list:
         except Exception as e:
             last_exc = e
             status = getattr(e, "status_code", None)
-            wait = _retry_after_seconds(e)
         else:
             status = None
-            wait = None
         if status == 429:
             throttled = True
-            if wait is None:
-                wait = _BOOK_429_BACKOFF_S[min(attempt, len(_BOOK_429_BACKOFF_S) - 1)]
-            wait_s = min(wait, _THROTTLE_MAX_S)
+            wait_s = _throttle_wait(last_exc, attempt)
             log.warning("Poly search_events %s throttled (429): waiting %.1fs "
                         "(attempt %d/%d)", query, wait_s, attempt + 1, _BOOK_429_ATTEMPTS)
             if attempt + 1 < _BOOK_429_ATTEMPTS:

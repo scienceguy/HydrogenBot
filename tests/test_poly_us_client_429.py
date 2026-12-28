@@ -236,6 +236,24 @@ def test_backoff_sequence():
     assert polymarket_us_client._BOOK_429_ATTEMPTS == 3
 
 
+def test_retry_after_zero_uses_backoff_floor():
+    exc = _make_exc(429, headers={"Retry-After": "0"})
+    assert [polymarket_us_client._throttle_wait(exc, i) for i in range(3)] == [1.0, 2.0, 4.0]
+
+
+def test_zero_retry_after_event_still_waits():
+    exc1 = _make_exc(429, headers={"Retry-After": "0"})
+    exc2 = _make_exc(429, headers={"Retry-After": "0"})
+    data3 = {"event": {"markets": [{"slug": "foo"}]}}
+    with patch("polymarket_us_client._get_events_unauth_client") as mock_client:
+        client = _make_client_with_responses([exc1, exc2, data3])
+        mock_client.return_value = client
+        with patch("polymarket_us_client.time.sleep") as sl:
+            res = polymarket_us_client.get_event_by_slug("test-slug")
+    assert res == data3
+    assert [c[0][0] for c in sl.call_args_list] == [1.0, 2.0]
+
+
 def test_events_client_has_max_retries_zero():
     client = polymarket_us_client._get_events_unauth_client()
     assert client.max_retries == 0
