@@ -6,12 +6,16 @@ import argparse
 import json
 import os
 import sqlite3
+import subprocess
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 
 DEFAULT_KALSHI_DB = "/var/lib/hydrogenbot/kalshi_local_dry.db"
 DEFAULT_POLY_DB = "/var/lib/hydrogenbot/poly_us_local_dry.db"
 DEFAULT_WEIGHTS = "/var/lib/hydrogenbot/orch_rm_weights.json"
+
+# Profit claims require at least this many settled rows in a cohort.
+MIN_COHORT_N_FOR_QUOTE = 50
 
 
 def _open_ro(db_path):
@@ -53,6 +57,58 @@ def _parse_dt(s):
         return datetime.fromisoformat(str(s))
     except ValueError:
         return None
+
+
+def _parse_iso_utc(s):
+    """Parse an ISO8601 string into an aware UTC datetime, or None if invalid."""
+    dt = _parse_dt(s)
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _effective_ts(trade):
+    """Settlement/created timestamp used by the tearsheet: settled_at else ts."""
+    return _parse_iso_utc(trade.get("settled_at") or trade.get("ts"))
+
+
+def _filter_since(trades, cutoff):
+    """Split settled rows into (kept, undated_count) for effective ts >= cutoff."""
+    kept = []
+    undated = 0
+    for t in trades:
+        dt = _effective_ts(t)
+        if dt is None:
+            undated += 1
+            continue
+        if dt >= cutoff:
+            kept.append(t)
+    return kept, undated
+
+
+def _resolve_since_commit(ref, repo_root=None):
+    """Resolve a git ref to (committer epoch, ISO8601 UTC) or (None, None).
+
+    Uses the checkout containing this script by default; an explicit
+    repo_root is used by tests. Unresolvable refs return (None, None) so the
+    caller can report a clear error instead of guessing a cutoff.
+    """
+    if repo_root is None:
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", repo_root, "log", "-1", "--format=%ct", ref],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=10,
+        )
+        epoch = int(out.strip())
+    except (subprocess.CalledProcessError, FileNotFoundError, ValueError,
+            subprocess.TimeoutExpired):
+        return None, None
+    return epoch, datetime.fromtimestamp(epoch, timezone.utc).isoformat()
 
 
 def _stats(trades):
@@ -172,7 +228,7 @@ def _reward_summary(weights_path, all_trades):
         return None
 
 
-def build_tearsheet(kalshi_db, poly_db, weights_path):
+def build_tearsheet(kalshi_db, poly_db, weights_path, since_dt=None, since_meta=None):
     kc = _open_ro(kalshi_db)
     pc = _open_ro(poly_db)
     kalshi_trades = _fetch_settled(kc)
@@ -186,7 +242,7 @@ def build_tearsheet(kalshi_db, poly_db, weights_path):
     for t in poly_trades:
         t.setdefault("venue", "polymarket_us")
     combined = kalshi_trades + poly_trades
-    return {
+    result = {
         "kalshi": _stats(kalshi_trades),
         "polymarket_us": _stats(poly_trades),
         "combined": _stats(combined),
@@ -195,6 +251,16 @@ def build_tearsheet(kalshi_db, poly_db, weights_path):
         "poly_db": poly_db,
         "weights_path": weights_path,
     }
+    if since_dt is not None:
+        k_cohort, k_undated = _filter_since(kalshi_trades, since_dt)
+        p_cohort, p_undated = _filter_since(poly_trades, since_dt)
+        cohort = _stats(k_cohort + p_cohort)
+        cohort["claim_ready"] = cohort["n"] >= MIN_COHORT_N_FOR_QUOTE
+        cohort["excluded_undated"] = k_undated + p_undated
+        if since_meta:
+            cohort.update(since_meta)
+        result["cohort"] = cohort
+    return result
 
 
 def check_rollback(ts, min_n, dd_threshold):
@@ -227,12 +293,47 @@ def main(argv=None):
     parser.add_argument("--poly-db", default=DEFAULT_POLY_DB)
     parser.add_argument("--weights-path", default=DEFAULT_WEIGHTS)
     parser.add_argument("--json", action="store_true", dest="as_json")
-    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--check", action="store_true",
+                        help="rollback check on the all-time combined cohort "
+                             "(the slice is reported in JSON but does not "
+                             "change the check)")
     parser.add_argument("--min-n", type=int, default=20)
     parser.add_argument("--dd-threshold", type=float, default=15.0)
+    parser.add_argument("--since-ts", default=None,
+                        help="ISO8601 cutoff; include settled rows whose "
+                             "settlement/created timestamp is >= this "
+                             "(naive treated as UTC)")
+    parser.add_argument("--since-commit", default=None,
+                        help="git ref (commit/tag/branch) resolved via local git "
+                             "to its committer timestamp, used as --since-ts")
     args = parser.parse_args(argv)
 
-    ts = build_tearsheet(args.kalshi_db, args.poly_db, args.weights_path)
+    cutoff = None
+    since_meta = None
+    if args.since_ts and args.since_commit:
+        print("error: --since-ts and --since-commit are mutually exclusive",
+              file=sys.stderr)
+        return 2
+    if args.since_commit:
+        epoch, iso = _resolve_since_commit(args.since_commit)
+        if epoch is None:
+            print("error: --since-commit %r: cannot resolve via local git "
+                  "in the script's checkout" % args.since_commit, file=sys.stderr)
+            return 2
+        cutoff = _parse_iso_utc(iso)
+        since_meta = {"since_ts": iso, "since_commit": args.since_commit,
+                      "commit_ts": epoch}
+    elif args.since_ts:
+        cutoff = _parse_iso_utc(args.since_ts)
+        if cutoff is None:
+            print("error: --since-ts %r is not a valid ISO8601 timestamp"
+                  % args.since_ts, file=sys.stderr)
+            return 2
+        since_meta = {"since_ts": cutoff.isoformat(), "since_commit": None,
+                      "commit_ts": None}
+
+    ts = build_tearsheet(args.kalshi_db, args.poly_db, args.weights_path,
+                         since_dt=cutoff, since_meta=since_meta)
 
     if args.check:
         status, code = check_rollback(ts, args.min_n, args.dd_threshold)
@@ -258,6 +359,19 @@ def main(argv=None):
                 ("%.4f" % s["profit_factor"]) if s["profit_factor"] is not None else "n/a",
                 s["win_rate_pct"] if s["win_rate_pct"] is not None else 0.0,
                 s["avg_pnl"], s["max_drawdown_dollars"], s["dollars_per_hour"] or 0.0))
+        if "cohort" in ts:
+            c = ts["cohort"]
+            print("cohort[since=%s]: n=%d net=%.4f pf=%s wr=%.2f%% dd=%.4f "
+                  "$/hr=%.4f span=%.2fh claim_ready=%s excluded_undated=%d" % (
+                      c["since_ts"], c["n"], c["net_pnl"],
+                      ("%.4f" % c["profit_factor"])
+                      if c["profit_factor"] is not None else "n/a",
+                      c["win_rate_pct"] if c["win_rate_pct"] is not None else 0.0,
+                      c["max_drawdown_dollars"],
+                      c["dollars_per_hour"] or 0.0,
+                      c["span_hours"],
+                      "yes" if c["claim_ready"] else "no",
+                      c["excluded_undated"]))
         rs = ts["reward_summary"]
         if rs is not None:
             print("reward: total=%.4f z_w=%s z_l=%s neutral=%s" % (
