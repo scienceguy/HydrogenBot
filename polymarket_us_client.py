@@ -421,6 +421,8 @@ def get_event_by_slug(slug: str) -> dict:
     if throttled:
         log.warning("Poly get_event_by_slug %s still throttled after %d attempts: %s",
                     slug, _BOOK_429_ATTEMPTS, type(last_exc).__name__)
+    elif last_exc is not None:
+        log.warning("Poly get_event_by_slug %s failed: %s", slug, type(last_exc).__name__)
     return {}
 
 def search_events(query: str) -> list:
@@ -465,6 +467,8 @@ def search_events(query: str) -> list:
     if throttled:
         log.warning("Poly search_events %s still throttled after %d attempts: %s",
                     query, _BOOK_429_ATTEMPTS, type(last_exc).__name__)
+    elif last_exc is not None:
+        log.warning("Poly search_events %s failed: %s", query, type(last_exc).__name__)
     return []
 
 # ── Authenticated API (portfolio & balances) ─────────────────────────────

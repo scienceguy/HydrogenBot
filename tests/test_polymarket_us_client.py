@@ -704,6 +704,8 @@ def test_sdk_exception_logs_exclude_exception_payload(
                         lambda: mock_client)
     monkeypatch.setattr(polymarket_us_client, "_get_unauth_client",
                         lambda: mock_client)
+    monkeypatch.setattr(polymarket_us_client, "_get_events_unauth_client",
+                        lambda: mock_client)
     monkeypatch.setattr(polymarket_us_client, "_get_authenticated_client",
                         lambda: mock_client)
     monkeypatch.setattr(polymarket_us_client.config, "DRY_RUN", False)
