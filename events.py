@@ -84,6 +84,7 @@ EVENT_TYPES = frozenset({
     "control.report",      # response to request_report (N4)
     "outbox.failed",       # I4: critical outbox delivery failed, sidecar written
     "operational.alert",   # scheduled job alerts (heartbeat, sync, position)
+    "maker_depth.cycle",   # Poly US maker-depth study cycle telemetry
 })
 
 # Delivery class per event type (N2: three lanes).
@@ -101,6 +102,7 @@ TELEMETRY_TYPES = frozenset({
     "heartbeat", "tick_bus.health", "latency.alert", "sync.lag", "calibration.alert",
     "daily.summary", "cycle.degraded",
     "control.applied", "control.status", "control.report",
+    "maker_depth.cycle",
 })
 
 LANES = ("critical", "normal", "telemetry")
