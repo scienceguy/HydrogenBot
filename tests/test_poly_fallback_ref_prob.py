@@ -51,7 +51,7 @@ def _fixture_defaults(monkeypatch):
     monkeypatch.setattr(config, "NO_ONLY", False)
 
 
-def _market(end_hours=2, long_p="0.95", short_p="0.05"):
+def _market(end_hours=2, long_p="0.85", short_p="0.15"):
     end = (datetime.now(timezone.utc) + timedelta(hours=end_hours)).isoformat()
     return {
         "slug": "btc-fallback-prob",
@@ -71,7 +71,7 @@ def _below_hurdle_cv_edge():
     return {
         "best_edge_cents": 0.1,
         "ref_prob": 0.97,
-        "best_price": 0.95,
+        "best_price": 0.85,
         "best_side": "yes",
         "spot": 100000.0,
         "strike": 100000,
@@ -86,16 +86,18 @@ def test_fallback_carries_the_models_own_ref_prob(temp_trader, monkeypatch):
     with patch("poly_us_trader.crossvenue_edge.evaluate_crossvenue_edge",
                return_value=_below_hurdle_cv_edge()), \
          patch("poly_us_trader.crossvenue_edge.get_cached_spot",
-               return_value=100000.0):
+               return_value=100000.0), \
+         patch("poly_us_trader._depth_at_price", return_value=10.0):
         opp = temp_trader.evaluate_opportunity(_market())
 
     assert opp is not None
     assert opp["source"] == "fallback"
     assert opp["side"] == "yes"
-    assert opp["price"] == 0.95
+    assert opp["price"] == 0.85
+    assert opp["depth_at_price"] == 10.0
     assert opp["ref_prob"] == pytest.approx(0.97)
     # The A2 arithmetic that used to be (0 - fill) * 100 now sees a real margin.
-    assert (opp["ref_prob"] - 0.95) * 100.0 == pytest.approx(2.0)
+    assert (opp["ref_prob"] - 0.85) * 100.0 == pytest.approx(12.0)
 
 
 def test_fallback_ref_prob_maps_to_the_chosen_side(temp_trader, monkeypatch):
@@ -105,13 +107,15 @@ def test_fallback_ref_prob_maps_to_the_chosen_side(temp_trader, monkeypatch):
     with patch("poly_us_trader.crossvenue_edge.evaluate_crossvenue_edge",
                return_value=_below_hurdle_cv_edge()), \
          patch("poly_us_trader.crossvenue_edge.get_cached_spot",
-               return_value=100000.0):
-        opp = temp_trader.evaluate_opportunity(_market(long_p="0.05",
-                                                      short_p="0.95"))
+               return_value=100000.0), \
+         patch("poly_us_trader._depth_at_price", return_value=10.0):
+        opp = temp_trader.evaluate_opportunity(_market(long_p="0.15",
+                                                      short_p="0.85"))
 
     assert opp is not None
     assert opp["side"] == "no"
-    assert opp["price"] == 0.95
+    assert opp["price"] == 0.85
+    assert opp["depth_at_price"] == 10.0
     assert opp["ref_prob"] == pytest.approx(0.03)  # 1 - 0.97, our side only
 
 
@@ -122,7 +126,7 @@ def test_primary_bbo_backed_path_is_unchanged(temp_trader, monkeypatch):
     cv_edge = {
         "best_edge_cents": 10.0,
         "ref_prob": 0.99,
-        "best_price": 0.95,
+        "best_price": 0.85,
         "best_side": "yes",
         "spot": 130000.0,
         "strike": 100000,
@@ -136,7 +140,7 @@ def test_primary_bbo_backed_path_is_unchanged(temp_trader, monkeypatch):
 
     assert opp is not None
     assert opp["source"] == "crossvenue"
-    assert opp["price"] == 0.95
+    assert opp["price"] == 0.85
     assert opp["ref_prob"] == pytest.approx(0.99)  # side_prob, not the raw Up/long
     assert opp["cross_edge_cents"] == 10.0
 
@@ -150,13 +154,15 @@ def test_unmodelled_flag_on_lets_the_market_proceed_with_no_model_number(
         "slug": "soccer-final-winner",
         "question": "Will the favourite win?",
         "category": "sports",
-        "outcomePrices": ["0.95", "0.05"],
+        "outcomePrices": ["0.85", "0.15"],
         "endDate": (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat(),
     }
     with patch("poly_us_trader.crossvenue_edge.evaluate_crossvenue_edge",
-               return_value=None):
+               return_value=None), \
+         patch("poly_us_trader._depth_at_price", return_value=10.0):
         opp = temp_trader.evaluate_opportunity(market)
 
     assert opp is not None, "the PM_ALLOW_UNMODELLED policy was overridden"
     assert opp["source"] == "fallback"
+    assert opp["depth_at_price"] == 10.0
     assert opp["ref_prob"] is None, "no model number must never be imputed as zero"

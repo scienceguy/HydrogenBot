@@ -3159,6 +3159,7 @@ class PolyUSPaperTrader:
             # model number - never a zero dressed as one.
             "ref_prob": (_own_side_prob(cv_edge["ref_prob"], side)
                          if cv_edge is not None else None),
+            "depth_at_price": _depth_at_price(slug, side, price),
             "source": "fallback",
         }
 
