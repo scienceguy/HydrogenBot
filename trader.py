@@ -2775,6 +2775,14 @@ def _entry_gate_inputs(market) -> tuple:
     return spot_state, {"timestamp": book_ts}
 
 
+def _skip_feedless_market(market) -> bool:
+    """True when the market's asset has no usable spot feed (gate5 fails closed)."""
+    asset = gates.asset_for(market)
+    if not asset:  # reviewed: unknown series still reach gate0 rather than skipped here
+        return False
+    return gates.spot_for(asset) is None  # reviewed: feedless assets cannot pass gate5; skip costly evaluation
+
+
 def _zero_tradeable_webhook_due(streak: int) -> bool:
     """Webhook cadence for the zero-tradeable alert: fire on the threshold
     crossing, then every ZERO_TRADEABLE_WEBHOOK_EVERY cycles above it.
@@ -4444,6 +4452,8 @@ def cycle(client: KalshiClient) -> None:
     for m in markets:
         ticker = m.ticker
         if ticker in state.positions:
+            continue
+        if _skip_feedless_market(m):  # reviewed: feedless non-crypto series cannot pass gate5 and must not consume LLM slots
             continue
         for sig in se.evaluate(m, effective_cash, max_trade_override=max_trade):
             if sig.is_trade:
