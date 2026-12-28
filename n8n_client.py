@@ -207,20 +207,30 @@ def _outbox_sender(db=None, lane: str = "normal"):
     drains coalesced telemetry.
     """
     if db is None:
+        if _outbox_stop.is_set():
+            return
         from local_db import get_local_db
         db = get_local_db()
+        if _outbox_stop.is_set():
+            return
 
     while not _outbox_stop.is_set():
         try:
+            if _outbox_stop.is_set():
+                break
             if not _outbox_breaker.allow():
                 _outbox_stop.wait(5.0)
                 continue
+            if _outbox_stop.is_set():
+                break
             rows = db.claim_pending_outbox_events(limit=50, lane=lane)
             if not rows:
                 if lane == "normal":
                     _drain_telemetry()
                 _outbox_stop.wait(1.0)
                 continue
+            if _outbox_stop.is_set():
+                break
             for row in rows:
                 if _outbox_stop.is_set() or not _outbox_breaker.allow():
                     break
