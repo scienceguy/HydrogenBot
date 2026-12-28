@@ -1705,3 +1705,67 @@ class TestSpotForUnmappedAsset:
                 "get_shm_spot_with_age must NOT be called for unmapped assets")):
             result = gates.spot_with_age("INX")
             assert result == (None, None)
+
+    def test_coinbase_fallback_blocked_for_unmapped_asset(self, monkeypatch):
+        """spot_for("INX") must not probe Binance or Coinbase REST fallbacks."""
+        import gates
+        from unittest.mock import patch
+        monkeypatch.setattr(gates, "SHM_SPOT_AVAILABLE", True)
+        with patch.object(gates, "TICK_BUS_AVAILABLE", False), \
+                patch("gates.get_shm_spot_with_age",
+                      side_effect=AssertionError("SHM must not be called")) as mock_shm, \
+                patch.object(gates.binance_feed, "spot_price",
+                             return_value=None) as mock_binance, \
+                patch.object(gates.coinbase_feed, "spot_price",
+                             return_value=None) as mock_coinbase_ws, \
+                patch("urllib.request.urlopen") as mock_urlopen:
+            # Simulate Coinbase REST returning 0.0027 for INX if called.
+            import json as _json
+            mock_urlopen.return_value.__enter__.return_value.read.return_value = (
+                _json.dumps({"price": "0.0027"}).encode())
+            result = gates.spot_for("INX")
+            assert result is None
+            mock_shm.assert_not_called()
+            mock_binance.assert_not_called()
+            mock_coinbase_ws.assert_not_called()
+            mock_urlopen.assert_not_called()
+
+    def test_coinbase_fallback_allowed_for_mapped_crypto(self, monkeypatch):
+        """spot_for("BTC") still falls back to Coinbase REST when Binance is down."""
+        import gates
+        from unittest.mock import patch
+        monkeypatch.setattr(gates, "SHM_SPOT_AVAILABLE", False)
+        with patch.object(gates, "TICK_BUS_AVAILABLE", False), \
+                patch.object(gates.binance_feed, "spot_price",
+                             return_value=None) as mock_binance, \
+                patch.object(gates.coinbase_feed, "spot_price",
+                             return_value=None) as mock_coinbase_ws, \
+                patch("urllib.request.urlopen") as mock_urlopen:
+            import json as _json
+            mock_urlopen.return_value.__enter__.return_value.read.return_value = (
+                _json.dumps({"price": "45000.00"}).encode())
+            result = gates.spot_for("BTC")
+            assert result == 45000.00
+            mock_binance.assert_called_once_with("BTCUSDT")
+            mock_coinbase_ws.assert_called_once_with("BTC")
+            assert mock_urlopen.call_count == 1
+
+    def test_spot_with_age_unmapped_asset_via_coinbase_guard(self, monkeypatch):
+        """spot_with_age("INX") returns (None, None) without feed probes."""
+        import gates
+        from unittest.mock import patch
+        monkeypatch.setattr(gates, "SHM_SPOT_AVAILABLE", True)
+        with patch.object(gates, "TICK_BUS_AVAILABLE", False), \
+                patch("gates.get_shm_spot_with_age",
+                      side_effect=AssertionError("SHM must not be called")) as mock_shm, \
+                patch.object(gates.binance_feed, "spot_price",
+                             return_value=None) as mock_binance, \
+                patch.object(gates.coinbase_feed, "spot_price",
+                             return_value=None) as mock_coinbase_ws, \
+                patch("urllib.request.urlopen") as mock_urlopen:
+            result = gates.spot_with_age("INX")
+            assert result == (None, None)
+            mock_shm.assert_not_called()
+            mock_binance.assert_not_called()
+            mock_coinbase_ws.assert_not_called()
+            mock_urlopen.assert_not_called()

@@ -266,9 +266,18 @@ def spot_for(asset: str) -> float | None:
             log.debug("tick_bus spot_price failed for %s: %s", asset, e)
     # Fallback to binance_feed (REST composite or WS if running), then Coinbase
     def _spot_from_binance() -> float | None:
+        # Non-crypto assets (e.g. INX, NDQ) have no Binance pair; skip network probes.
+        if asset.upper() not in binance_feed._KNOWN_BASES:  # reviewed: no Binance pair for non-crypto; fail closed
+            return None
         return binance_feed.spot_price(f"{asset}USDT")
 
     def _spot_from_coinbase() -> float | None:
+        # Restrict Coinbase WS/REST to assets with a known Coinbase product symbol.
+        # Unmapped assets (e.g. INX, NDQ, DJIA) have no Coinbase ticker and would
+        # query arbitrary product names; fail closed to None rather than return a
+        # bogus spot price (measured: 0.0027 for INX via /products/INX-USD/ticker).
+        if asset.upper() not in coinbase_feed._KNOWN_BASES:  # reviewed: non-crypto has no Coinbase product; INX was 0.0027
+            return None
         try:
             ws_price = coinbase_feed.spot_price(asset)
             if ws_price is not None:
