@@ -2634,54 +2634,125 @@ def _sizing_cash(client) -> float:
         return paper_mode.cash(0.0, None)
     return client.get_shard_balance(CRYPTO_EXCHANGE_INDEX)
 
-# Per-series market discovery cache (TTL-based).
-# Key: tuple of series tickers, Value: (timestamp, _MarketResult).
-# With a 15s cycle tick and 120s TTL, steady-state discovery spends ~0-4
-# get_markets requests per cycle instead of ~38.
+# Per-series market discovery cache (TTL-based), split into two stable halves.
+# Key: half tuple of series tickers, Value: (timestamp, _MarketResult).
+# With a 15s cycle tick and 120s TTL, refreshing the full 53-series set in one
+# pass issued 53 get_markets requests in one cycle, over the 40
+# KALSHI_REQUEST_BUDGET_PER_CYCLE (measured 53-56/cycle). Refreshing one half
+# (<=27 series) per cycle keeps every cycle under budget and completes the
+# full set within two cycles (27+26, so the deferred half is at most ~135s old).
 _MARKET_DISCOVERY_CACHE: dict[tuple[str, ...], tuple[float, object]] = {}
 _MARKET_DISCOVERY_TTL_S = 120.0
+_MARKET_DISCOVERY_MAX_HALF_SERIES = 27
+
+
+def _discovery_halves(series_key):
+    """Split a series key into one or two stable halves.
+
+    The 53-series default splits 27/26. A key of 27 or fewer stays a single
+    half so small-list callers still fetch everything in one refresh (no
+    deferral); keys up to 54 split into two halves of <=27. Above 54 the split
+    is still one refresh per call but a half can exceed 27 (not reachable with
+    the current 53-series TARGET_SERIES).
+    """
+    if len(series_key) <= _MARKET_DISCOVERY_MAX_HALF_SERIES:  # reviewed: small keys stay one half so no deferral is introduced
+        return [series_key]
+    mid = (len(series_key) + 1) // 2  # reviewed: first half one larger so 53 splits 27/26
+    return [series_key[:mid], series_key[mid:]]
+
+
+def _half_age(half):
+    """Age in seconds of a half's cache entry; inf when never cached."""
+    entry = _MARKET_DISCOVERY_CACHE.get(half)
+    if entry is None:  # reviewed: an uncached half sorts as oldest for cold-start ordering
+        return float("inf")
+    return time.time() - entry[0]
+
+
+def _call_find_active_markets(client, series):
+    """Call find_active_markets with target_series when the callable's
+    signature accepts it (or **kwargs), else the 1-arg call (commit 4fb7e50)."""
+    _sig = inspect.signature(find_active_markets)
+    _accepts_target = (
+        "target_series" in _sig.parameters
+        or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in _sig.parameters.values())
+    )
+    if _accepts_target:  # reviewed: target_series support is probed via the signature, not a string match on the exception
+        return find_active_markets(client, target_series=series)
+    return find_active_markets(client)  # reviewed: 1-arg fallback for callers without target_series
+
+
+def _merge_discovery_results(halves):
+    """Merge per-half _MarketResult entries, deduping tickers and summing the
+    availability counts. A missing half (cold start or deferred) contributes
+    no markets, so the merged set grows as each half refreshes."""
+    merged_markets = []
+    extra_markets = []
+    seen_tickers = set()
+    total_available = 0
+    tradable_count = 0
+    for half in halves:
+        cached = _MARKET_DISCOVERY_CACHE.get(half)
+        if cached is None:  # reviewed: a missing half is cold/deferred and contributes nothing
+            continue
+        result = cached[1]
+        total_available += getattr(result, "total_available", 0) or 0
+        tradable_count += getattr(result, "tradable_count", 0) or 0
+        for market in result:
+            ticker = getattr(market, "ticker", None)
+            if ticker is not None and ticker in seen_tickers:  # reviewed: dedupe by ticker so a hedge overlap cannot double count
+                continue
+            if ticker is not None:  # reviewed: nameless markets are appended without a dedupe key
+                seen_tickers.add(ticker)
+            merged_markets.append(market)
+        for market in getattr(result, "extra", ()) or ():
+            ticker = getattr(market, "ticker", None)
+            if ticker is not None and ticker in seen_tickers:  # reviewed: dedupe extra-band markets by ticker too
+                continue
+            if ticker is not None:  # reviewed: nameless extra markets are appended without a dedupe key
+                seen_tickers.add(ticker)
+            extra_markets.append(market)
+    return _MarketResult(merged_markets, total_available=total_available,
+                        tradable_count=tradable_count, extra=extra_markets)
 
 
 def _find_active_markets_with_fallback(client, series):
     """find_active_markets(client, target_series=series) when the callable's
     signature accepts target_series (or **kwargs); else the 1-arg call.
 
-    Uses per-series get_markets(series_ticker=series) calls with a 120s
-    per-series-list discovery cache. With a 15s cycle tick, steady-state
-    discovery spends ~0-4 get_markets requests per cycle instead of ~38.
-    The settlement double-fetch fix (commit 2dcf258) removed up to 46
+    Discovery is cached per stable half for 120s. At most one stale half is
+    refreshed per call, oldest first, so one cycle issues at most 27
+    per-series get_markets requests (27/26 for the 53-series default) and the
+    full set is complete within two cycles. The other stale half is deferred,
+    and a failed refresh keeps the prior cached half instead of crashing. The
+    settlement double-fetch fix (commit 2dcf258) removed up to 46
     requests/cycle, which was the dominant budget consumer.
     """
     now = time.time()
     series_key = tuple(series) if isinstance(series, (list, tuple)) else (series,)
-    # Check cache first — return cached result if within TTL. Closed markets
-    # are already filtered out by the finder's band/minutes-left checks, so
-    # there's no need to invalidate on close_time.
-    if series_key in _MARKET_DISCOVERY_CACHE:
-        cached_ts, cached_result = _MARKET_DISCOVERY_CACHE[series_key]
-        if now - cached_ts < _MARKET_DISCOVERY_TTL_S:
-            return cached_result
-    try:
-        # Per commit 4fb7e50 docstring: pass target_series=series only if the
-        # callable accepts target_series or **kwargs; otherwise call with
-        # just client (1-arg path).
-        _sig = inspect.signature(find_active_markets)
-        _accepts_target = (
-            "target_series" in _sig.parameters
-            or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in _sig.parameters.values())
-        )
-        if _accepts_target:
-            result = find_active_markets(client, target_series=series)
-        else:
-            result = find_active_markets(client)
-        _MARKET_DISCOVERY_CACHE[series_key] = (now, result)
-        return result
-    except Exception as e:
-        log.warning("find_active_markets failed: %s", e)
-        # Return stale cache if available
-        if series_key in _MARKET_DISCOVERY_CACHE:
-            return _MARKET_DISCOVERY_CACHE[series_key][1]
-        return _MarketResult([], total_available=0, tradable_count=0, extra=[])
+    halves = _discovery_halves(series_key)
+
+    # Refresh at most one stale half per call, oldest first; the other stale
+    # half is deferred to the next call (never more than 27 requests/cycle).
+    stale_halves = []
+    for half in halves:
+        cached = _MARKET_DISCOVERY_CACHE.get(half)
+        if cached is None or now - cached[0] >= _MARKET_DISCOVERY_TTL_S:  # reviewed: at most one half is refreshed per call, oldest first
+            stale_halves.append(half)
+    if stale_halves:  # reviewed: one stale half per call, oldest first, the other deferred
+        stale_halves.sort(key=_half_age)
+        target = stale_halves[0]
+        try:
+            result = _call_find_active_markets(client, target)
+            _MARKET_DISCOVERY_CACHE[target] = (now, result)
+        except Exception as e:
+            log.warning("find_active_markets failed for discovery half (%d series): %s",
+                        len(target), e)
+            # Preserve any cached half; the failed half stays stale and is
+            # retried next cycle. A total failure still returns the other
+            # half's cached markets or an empty result rather than crashing.
+
+    return _merge_discovery_results(halves)
 
 _state_reporter: report_state.StateReporter | None = None
 

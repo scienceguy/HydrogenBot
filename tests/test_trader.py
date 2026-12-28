@@ -2394,6 +2394,7 @@ def test_cycle_detects_partial_fill_on_resting_order(monkeypatch):
     mock_market.no_bid = 14
     mock_market.no_ask = 15
     mock_market.minutes_left = 10.0  # within entry window
+    mock_market.close_time = datetime.now(timezone.utc) + timedelta(minutes=10)
     
     monkeypatch.setattr(trader, "find_active_markets", lambda c, target_series=None: [mock_market])
     monkeypatch.setattr(trader, "get_n8n_client", lambda: MagicMock())
@@ -2412,6 +2413,7 @@ def test_cycle_detects_partial_fill_on_resting_order(monkeypatch):
     mock_db.get_sync_lag_stats.return_value = {"lag_ms": 0, "healthy": True}
     mock_db.maybe_nightly_maintenance.return_value = {}
     monkeypatch.setattr(trader, "get_local_db", lambda: mock_db)
+    trader._MARKET_DISCOVERY_CACHE.clear()
 
     # Should not raise and should detect the partial fill
     trader.cycle(client)
@@ -2449,6 +2451,7 @@ def test_p2_balance_unknown_does_not_crash_cycle(monkeypatch):
 
     monkeypatch.setattr(trader, "find_active_markets", lambda c, target_series=None: [])
     monkeypatch.setattr(trader, "get_n8n_client", lambda: MagicMock())
+    trader._MARKET_DISCOVERY_CACHE.clear()
 
     test_state = trader.BotState()
     monkeypatch.setattr(trader, "state", test_state)
@@ -2474,6 +2477,7 @@ def test_p3_positions_failure_sentinel_blocks_order_placement(monkeypatch):
     monkeypatch.setattr(trader, "_sizing_cash", lambda c: 100.0)
     monkeypatch.setattr(trader, "find_active_markets", lambda c, target_series=None: [])
     monkeypatch.setattr(trader, "get_n8n_client", lambda: MagicMock())
+    trader._MARKET_DISCOVERY_CACHE.clear()
 
     trader.cycle(client)
     # Existing positions must NOT be wiped/treated as settled
@@ -2498,6 +2502,7 @@ def test_p4_foreign_position_not_adopted(monkeypatch):
     monkeypatch.setattr(trader, "get_local_db", lambda: mock_db)
     monkeypatch.setattr(trader, "find_active_markets", lambda c, target_series=None: [])
     monkeypatch.setattr(trader, "_sizing_cash", lambda c: 100.0)
+    trader._MARKET_DISCOVERY_CACHE.clear()
 
     test_state = trader.BotState()
     monkeypatch.setattr(trader, "state", test_state)
