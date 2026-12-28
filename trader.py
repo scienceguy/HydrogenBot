@@ -1689,7 +1689,6 @@ def _replay_settlement_queue(client=None):
                     # New credit applied: credit state, risk, and paper AFTER successful DB write
                     st.session_pnl = new_session_pnl
                     st.risk.update_daily_pnl(pnl)  # reviewed: credit risk only after state persisted
-                    pnl_to_add = pnl
                     if config.DRY_RUN:  # reviewed: credit paper ledger only after state persisted
                         ptype = "exit" if payload.get("action") == "exit" else "settlement"
                         paper_mode.add_pnl(pnl, pnl_type=ptype, reason="settlement replay")
@@ -1697,7 +1696,6 @@ def _replay_settlement_queue(client=None):
                 elif applied is False:
                     # Duplicate: do NOT credit state/risk/paper; log info, entry stays queued but gets no credit
                     log.info("Settlement PnL already recorded (duplicate) for %s - skipping credit", order_id)
-                    pnl_to_add = 0.0
                 else:
                     # None: DB error transaction rolled back; re-queue entry for retry; no credits
                     log.warning("Atomic settlement PnL write failed for %s — PnL NOT credited, will retry", order_id)
@@ -1706,7 +1704,6 @@ def _replay_settlement_queue(client=None):
             else:
                 # pnl is None: nothing to credit; proceed to webhook with already_recorded=True
                 applied = True  # reviewed: no ledger write; treat as already recorded for webhook
-                pnl_to_add = 0.0
 
             # Step 2: Fire n8n webhook with idempotency key so downstream workflows can dedupe
             n8n_client = get_n8n_client()

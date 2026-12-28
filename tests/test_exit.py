@@ -342,12 +342,12 @@ def test_replay_exit_books_at_exit_key_not_settlement(monkeypatch, tmp_path):
     client.get_market.side_effect = AssertionError(
         "exit replay must not fetch the settlement price")
     ldb = MagicMock()
-    ldb.apply_settlement_pnl.return_value = True
+    ldb.apply_settlement_pnl_atomic.return_value = True
     monkeypatch.setattr(trader, "get_local_db", lambda: ldb)
 
     trader._replay_settlement_queue(client)
 
-    key = ldb.apply_settlement_pnl.call_args[0][0]
+    key = ldb.apply_settlement_pnl_atomic.call_args[0][0]
     assert key.startswith("exit:KXBTC15M-1:exit-oid:2:52")
     assert trader.state.session_pnl == pytest.approx(expected, abs=1e-9)
     assert json.loads(qfile.read_text()) == []  # drained
@@ -408,12 +408,12 @@ def test_replay_legacy_exit_none_pnl_resolves_from_payload(monkeypatch, tmp_path
     client.get_market.side_effect = AssertionError(
         "legacy exit replay must not fetch the settlement price")
     ldb = MagicMock()
-    ldb.apply_settlement_pnl.return_value = True
+    ldb.apply_settlement_pnl_atomic.return_value = True
     monkeypatch.setattr(trader, "get_local_db", lambda: ldb)
 
     trader._replay_settlement_queue(client)
 
-    key = ldb.apply_settlement_pnl.call_args[0][0]
+    key = ldb.apply_settlement_pnl_atomic.call_args[0][0]
     assert key.startswith("exit:KXBTC15M-1:exit-oid:2:52")
     assert trader.state.session_pnl == pytest.approx(expected, abs=1e-9)
     assert json.loads(qfile.read_text()) == []  # drained
