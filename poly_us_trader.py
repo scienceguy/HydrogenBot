@@ -288,6 +288,12 @@ log = logging.getLogger("poly_us_trader")
 _SCAN_PAGE_SIZE = 100
 _SCAN_MAX_PAGES = 10
 
+# A8: per-cycle request cap for scan_markets. The venue publishes a 20 req/s
+# per-IP public ceiling; this cap keeps a single cycle's counted requests
+# (discovery lists + event scan) within budget so coincident refreshes never
+# exceed 40 counted requests.
+_POLY_SCAN_REQUEST_CAP = 40
+
 # == Alpha 429 remedy (b): TTL on the two /v1/markets list calls ==
 # Measured on the 60-min AFTER journal (66 cycles): the crypto list and the
 # general list in scan_markets are 1,321 of 3,962 venue GETs = 22.0/min =
@@ -2286,6 +2292,7 @@ class PolyUSPaperTrader:
         parent event slug for each market is carried on the payload
         (`eventSlug`) and stored with positions when they are opened.
         """
+        budget = _POLY_SCAN_REQUEST_CAP
         if not self.client:
             return []
         markets_by_slug = {}
@@ -2326,12 +2333,17 @@ class PolyUSPaperTrader:
         else:
             event_markets: list = []
             try:
+                if int(getattr(self, "_cycle_requests", 0)) + 1 > budget:
+                    raise RuntimeError("budget exhausted before updown search")
                 self._note_request(1)
                 events = polymarket_us_client.search_events("updown 15m")
                 for ev in events:
                     ev_slug = ev.get("slug", "")
                     if "updown-15m" not in ev_slug:
                         continue  # keep only the 15m family; 5m filtered below too
+                    # Budget guard: stop detail fetches once we hit 40 counted requests
+                    if int(getattr(self, "_cycle_requests", 0)) + 1 > budget:
+                        break
                     self._note_request(1)
                     ev_full = polymarket_us_client.get_event_by_slug(ev_slug)
                     for m in ev_full.get("event", {}).get("markets", []):
@@ -2343,14 +2355,20 @@ class PolyUSPaperTrader:
                 log.debug("Failed updown-15m event search: %s", type(e).__name__)
             for symbol in ("BTC", "ETH", "SOL", "XRP", "GOLD", "SILVER"):
                 try:
+                    # Budget guard: skip remaining symbol searches if budget exhausted
+                    if int(getattr(self, "_cycle_requests", 0)) + 1 > budget:
+                        break
                     self._note_request(1)
                     events = polymarket_us_client.search_events(symbol)
-                    for ev in events[:8]:  # Top 8 events per symbol (was 4: rank-fragile)
+                    for ev in events[:4]:  # Top 4 events per symbol (was 8: budget cap to stay <=40 req/cycle)
                         ev_slug = ev.get("slug")
                         if not ev_slug or "updown-5m" in ev_slug or "-5m-" in ev_slug:
                             continue
                         if "updown-15m" in ev_slug:
                             continue  # already covered by the 3b single search
+                        # Budget guard: stop detail fetches once we hit 40 counted requests
+                        if int(getattr(self, "_cycle_requests", 0)) + 1 > budget:
+                            break
                         self._note_request(1)
                         ev_full = polymarket_us_client.get_event_by_slug(ev_slug)
                         for m in ev_full.get("event", {}).get("markets", []):
