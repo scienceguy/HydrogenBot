@@ -95,6 +95,24 @@ def _blocked_create_connection(address, *args, **kwargs):
 
 
 @pytest.fixture(autouse=True)
+def _hold_n8n_outbox_senders():
+    """Keep background n8n outbox sender threads from outliving tests.
+
+    A real sender thread spawned by one test polls the shared LocalDB for the
+    whole session; later tests can block it in SQLite busy waits or HTTP, and
+    the x1 stop-gate regression cannot join it within its timeout. Hold the
+    stop gate for every test and drop leaked telemetry; the x1 module clears
+    the gate itself when it explicitly exercises the stop contract.
+    """
+    import n8n_client
+    n8n_client._outbox_stop.set()
+    n8n_client._telemetry_pending.clear()
+    yield
+    n8n_client._telemetry_pending.clear()
+    n8n_client._outbox_stop.set()
+
+
+@pytest.fixture(autouse=True)
 def _restore_pm_us_client_module():
     """Keep sys.modules["polymarket_us_client"] bound to one stable module object.
 
