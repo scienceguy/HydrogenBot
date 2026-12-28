@@ -165,6 +165,20 @@ def default_backup_dir() -> str:
     return str(Path(config.SUPERBOT_DATA_DIR) / "backups" / "sqlite")
 
 
+_db_init_locks: dict[str, threading.RLock] = {}
+_db_init_locks_meta = threading.Lock()
+
+
+def _db_init_lock(db_path: str) -> threading.RLock:
+    """Per-path init lock so concurrent threads cannot race schema migration."""
+    with _db_init_locks_meta:
+        lock = _db_init_locks.get(db_path)
+        if lock is None:
+            lock = threading.RLock()
+            _db_init_locks[db_path] = lock
+        return lock
+
+
 class LocalDB:
     """Local SQLite database; no credentials or remote services required."""
 
@@ -183,24 +197,25 @@ class LocalDB:
         self._lock = threading.RLock()
         # compatibility: auto_sync is ignored; SQLite is always local-only.
 
-        try:
-            self._init_db()
-            self._startup_integrity()
-        except sqlite3.OperationalError:  # reviewed: migration/lock/disk errors must fail loud, not trigger backup restore or critical emit
-            raise
-        except sqlite3.DatabaseError as e:
-            log.error("Local SQLite DB image corrupted (%s) - attempting verified restore", e)
-            if self.restore_latest_backup():
-                self._emit_critical("db.integrity_failed",
-                                    {"status": "restored", "db": self.db_path,
-                                     "error": str(e)})
-                self._local = threading.local()
+        with _db_init_lock(self.db_path):
+            try:
                 self._init_db()
-                return
-            self._emit_critical("db.integrity_failed",
-                                {"status": "unrecoverable", "db": self.db_path,
-                                 "error": str(e)})
-            raise
+                self._startup_integrity()
+            except sqlite3.OperationalError:  # reviewed: migration/lock/disk errors must fail loud, not trigger backup restore or critical emit
+                raise
+            except sqlite3.DatabaseError as e:
+                log.error("Local SQLite DB image corrupted (%s) - attempting verified restore", e)
+                if self.restore_latest_backup():
+                    self._emit_critical("db.integrity_failed",
+                                        {"status": "restored", "db": self.db_path,
+                                         "error": str(e)})
+                    self._local = threading.local()
+                    self._init_db()
+                    return
+                self._emit_critical("db.integrity_failed",
+                                    {"status": "unrecoverable", "db": self.db_path,
+                                     "error": str(e)})
+                raise
 
     def _ensure_tmpdir(self) -> None:
         """Ensure the TMPDIR environment variable points to an existing directory.
@@ -2711,26 +2726,34 @@ class LocalDB:
 
 
 _local_dbs: dict[str, LocalDB] = {}
+_local_dbs_lock = threading.Lock()
 
 
 def get_local_db(db_path: str | None = None) -> LocalDB:
     """Get or create the mode-isolated LocalDB instance."""
     path_str = str(db_path or get_db_path())
-    if path_str not in _local_dbs:
-        _local_dbs[path_str] = LocalDB(db_path=path_str)
-    return _local_dbs[path_str]
+    with _local_dbs_lock:
+        db = _local_dbs.get(path_str)
+        if db is None:
+            db = LocalDB(db_path=path_str)
+            _local_dbs[path_str] = db
+        return db
 
 
 _shared_exposure_dbs: dict[str, LocalDB] = {}
+_shared_exposure_dbs_lock = threading.Lock()
 
 
 def get_shared_exposure_db(db_path: str | None = None) -> LocalDB:
     """Return the one cross-venue reservation DB, separate from trader state."""
     path_str = str(db_path or os.environ.get("SUPERBOT_SHARED_EXPOSURE_DB_PATH")
                    or DB_DIR / "superbot_shared_exposure.db")
-    if path_str not in _shared_exposure_dbs:
-        _shared_exposure_dbs[path_str] = LocalDB(db_path=path_str)
-    return _shared_exposure_dbs[path_str]
+    with _shared_exposure_dbs_lock:
+        db = _shared_exposure_dbs.get(path_str)
+        if db is None:
+            db = LocalDB(db_path=path_str)
+            _shared_exposure_dbs[path_str] = db
+        return db
 
 
 def get_poly_db_path(mode: str = "dry") -> Path:
