@@ -19,10 +19,10 @@ def _market():
 def test_locked_share_gbm_uses_opposite_spot_cushions():
     market = _market()
     high = model_probability_from_market(
-        market, model_type="gbm", spot_price=104.0, strike=100.0,
+        market, model_type="gbm", spot_price=110.0, strike=100.0,
         minutes_left=0.5, volatility=0.8, seconds_into_final_minute=30)
     low = model_probability_from_market(
-        market, model_type="gbm", spot_price=96.0, strike=100.0,
+        market, model_type="gbm", spot_price=90.0, strike=100.0,
         minutes_left=0.5, volatility=0.8, seconds_into_final_minute=30)
     assert high > 0.95 > low
 

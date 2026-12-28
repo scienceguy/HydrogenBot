@@ -93,6 +93,7 @@ def _cycle_harness(monkeypatch, market, sig):
     monkeypatch.setattr(trader, "_save_paper_positions", lambda positions: None)
     monkeypatch.setattr(trader, "find_active_markets",
                         lambda client, target_series=None: [market])
+    trader._MARKET_DISCOVERY_CACHE.clear()
     monkeypatch.setattr(trader.se, "evaluate",
                         lambda m, cash=None, max_trade_override=None, ws=None: [sig])
     monkeypatch.setattr(trader, "_ml_model", None)
@@ -169,7 +170,9 @@ def test_aggressive_gtc_unfilled_remainder_is_not_cleaned_as_ioc(monkeypatch):
     state, client = _cycle_harness(monkeypatch, market, sig)
     monkeypatch.setattr(config, "AGGRESSIVE_FILL", True)
     monkeypatch.setattr(config, "ORDER_TIME_IN_FORCE", "good_till_canceled")
-    monkeypatch.setattr(config, "GATES_ENABLED", False)
+    monkeypatch.setattr(trader.gates, "prefetch", lambda assets: None)
+    monkeypatch.setattr(trader.gates, "asset_for", lambda m: "BTC")
+    monkeypatch.setattr(trader.gates, "evaluate_entry", lambda *a, **k: MagicMock(allowed=True))
     trader.cycle(client)
     assert state.positions == {}
     assert state.resting_value["paper-1"]["paper_maker"] is True

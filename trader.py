@@ -2765,7 +2765,7 @@ def _entry_gate_inputs(market) -> tuple:
         "timestamp": now - age if age is not None else None,
         "spot_age_seconds": age,
     }
-    book_ts = getattr(state, "_market_book_timestamps", {}).get(market.ticker)
+    book_ts = getattr(get_state(), "_market_book_timestamps", {}).get(market.ticker)
     return spot_state, {"timestamp": book_ts}
 
 
@@ -2797,7 +2797,7 @@ def _refresh_stale_book_ts(market, client) -> bool:
     or malformed book fails closed and leaves the timestamp stale, so a stale
     quote can never pass gate5 on a refreshed timestamp alone.
     """
-    recorded = getattr(state, "_market_book_timestamps", {}).get(market.ticker)
+    recorded = getattr(get_state(), "_market_book_timestamps", {}).get(market.ticker)
     now = time.time()
     max_age = float(getattr(config, "GATES_MAX_BOOK_AGE_SECONDS", 5.0))
     if isinstance(recorded, (int, float)) and 0 <= now - recorded <= max_age:  # reviewed: fresh book timestamp - no request issued

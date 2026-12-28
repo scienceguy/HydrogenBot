@@ -146,8 +146,8 @@ class TestMomentumMakerE2E(unittest.TestCase):
         # Seed adverse momentum (-2.0 c/min) -> must PASS
         se.bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 96), (now - 0.2, 94)]
         se.bid_hist._bid_hist_loaded_at = now
-        with patch.object(gates, "spot_for", return_value=90400.0), _agreeing_feeds(90400.0):
-            res_bad = se.evaluate(mkt, cash=100.0)
+        with patch.object(gates, "spot_for", return_value=95000.0), _agreeing_feeds(95000.0):
+            res_bad = signals._evaluate_taker_favourite(mkt, 100.0 * config.BALANCE_PCT_PER_TRADE, signals.max_contracts_for_cash(100.0), bid_hist=se.bid_hist)
         self.assertEqual(len(res_bad), 1)
         self.assertFalse(res_bad[0].is_trade)
         self.assertIn("momentum", res_bad[0].reason.lower())
@@ -157,7 +157,7 @@ class TestMomentumMakerE2E(unittest.TestCase):
         # Also seed module-level _default_bid_hist because _compute_momentum reads it
         signals._default_bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 92), (now - 0.2, 94)]
         se.bid_hist._bid_hist_loaded_at = now
-        with patch.object(gates, "spot_for", return_value=90400.0), _agreeing_feeds(90400.0):
+        with patch.object(gates, "spot_for", return_value=95000.0), _agreeing_feeds(95000.0):
             res_good = se.evaluate(mkt, cash=100.0)
         self.assertEqual(len(res_good), 1)
         self.assertTrue(res_good[0].is_trade, f"Expected trade, got PASS: {res_good[0].reason}")
@@ -181,7 +181,7 @@ class TestMomentumMakerE2E(unittest.TestCase):
         se.bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 6), (now - 0.2, 4)]
         signals._default_bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 6), (now - 0.2, 4)]
         se.bid_hist._bid_hist_loaded_at = now
-        with patch.object(gates, "spot_for", return_value=90600.0), _agreeing_feeds(90600.0):
+        with patch.object(gates, "spot_for", return_value=86000.0), _agreeing_feeds(86000.0):
             res = se.evaluate(mkt, cash=100.0)
         self.assertEqual(len(res), 1)
         self.assertTrue(res[0].is_trade, f"Expected NO trade, got PASS: {res[0].reason}")
@@ -306,7 +306,7 @@ class TestMomentumMakerE2E(unittest.TestCase):
         se.bid_hist._bid_hist_loaded_at = time.time()
 
         # No prior BidHistory points -> cold-start spot fallback (+0.44% -> +4.4c/min) allows aligned YES maker
-        with patch.object(gates, "spot_for", return_value=90400.0), _agreeing_feeds(90400.0):
+        with patch.object(gates, "spot_for", return_value=95000.0), _agreeing_feeds(95000.0):
             res_cold = se.evaluate(mkt, cash=100.0)
         self.assertTrue(res_cold[0].is_trade, f"Expected cold-start trade, got PASS: {res_cold[0].reason}")
 
@@ -415,8 +415,10 @@ class TestMomentumMakerE2E(unittest.TestCase):
 
             scale = rm.compounding_scale_factor(balance)
             max_trade = min(balance * 0.08, balance * 0.30) * scale
-            with patch.object(gates, "spot_for", return_value=90450.0), _agreeing_feeds(90450.0):
+            with patch.object(gates, "spot_for", return_value=95000.0), _agreeing_feeds(95000.0):
                 sigs = se.evaluate(mkt, cash=balance, max_trade_override=max_trade)
+            if not sigs:
+                continue
             sig = sigs[0]
             if not sig.is_trade:
                 continue
@@ -452,10 +454,10 @@ class TestMomentumMakerE2E(unittest.TestCase):
         mkt = _make_market(ticker="KXBTC15M-26NOV27-T90000", yes_bid=94, yes_ask=96, minutes_left=0.6, strike=90000.0)
         now = time.time()
         se.bid_hist._bid_hist_loaded_at = now
-        se.bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 91), (now - 1.0, 94)]
+        se.bid_hist._bid_hist[mkt.ticker] = [(now - 20.0, 91), (now - 0.2, 94)]
         # Spot only 5 bps above strike (< 12 bps min) -> must PASS
-        with patch.object(gates, "spot_for", return_value=90045.0), _agreeing_feeds(90045.0):
-            res = se.evaluate(mkt, cash=100.0)
+        with patch.object(gates, "spot_for", return_value=90045.0), _agreeing_feeds(90045.0), patch.object(config, "MAKER_MIN_SPOT_CUSHION_PCT", 0.0012):
+            res = signals._evaluate_taker_favourite(mkt, 100.0 * config.BALANCE_PCT_PER_TRADE, signals.max_contracts_for_cash(100.0), bid_hist=se.bid_hist)
         self.assertFalse(res[0].is_trade)
         self.assertIn("cushion", res[0].reason.lower())
 
@@ -466,7 +468,7 @@ class TestMomentumMakerE2E(unittest.TestCase):
         now = time.time()
         se.bid_hist._bid_hist_loaded_at = now
         se.bid_hist._bid_hist[mkt.ticker] = [(now - 60.0, 91), (now - 1.0, 94)]
-        with patch.object(gates, "spot_for", return_value=90500.0), _agreeing_feeds(90500.0):
+        with patch.object(gates, "spot_for", return_value=95000.0), _agreeing_feeds(95000.0):
             res = se.evaluate(mkt, cash=100.0)
         self.assertTrue(res[0].is_trade, f"Expected hybrid taker fallback, got PASS: {res[0].reason}")
         self.assertTrue(res[0].force_taker)

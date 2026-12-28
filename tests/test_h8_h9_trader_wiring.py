@@ -11,8 +11,9 @@ rows are asserted against actual SQLite, not a mock. No network, no venue.
 """
 import sqlite3
 import sys
+import time
 import types
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 import pytest
@@ -32,7 +33,7 @@ TICKER = "KXBTC15M-26NOV15-45"
 def _market(ticker=TICKER):
     return MarketInfo(
         ticker=ticker, series="KXBTC15M",
-        close_time=datetime.now(timezone.utc), strike=0, strike_type="",
+        close_time=datetime.now(timezone.utc) + timedelta(minutes=5), strike=0, strike_type="",
         yes_bid=92, yes_ask=93, no_bid=7, no_ask=8,
         yes_liquidity=100, no_liquidity=100, minutes_left=5.0,
         bracket_role="MAIN",
@@ -146,10 +147,14 @@ def _isolated(monkeypatch, tmp_path, db):
     monkeypatch.setattr(trader.state, "last_order_time", 0.0)
     monkeypatch.setattr(trader.state, "trades_placed", 0)
     monkeypatch.setattr(trader.state, "consecutive_no_trade_cycles", 0)
+    monkeypatch.setattr(trader.state, "_market_book_timestamps", {TICKER: time.time()}, raising=False)
     monkeypatch.setattr(trader.state, "today",
                         datetime.now(timezone.utc).date().isoformat())
-    monkeypatch.setattr(trader, "find_active_markets", lambda c: [])
+    monkeypatch.setattr(trader.state, "_market_book_timestamps",
+                        {TICKER: time.time()}, raising=False)
+    monkeypatch.setattr(trader, "find_active_markets", lambda c, **kw: [])
     monkeypatch.setattr(trader, "get_n8n_client", lambda: MagicMock())
+    trader._MARKET_DISCOVERY_CACHE.clear()
     yield
 
 
@@ -174,7 +179,7 @@ def _placement_cycle(monkeypatch, place_resp=_SUCCESS_RESP):
     monkeypatch.setattr(trader.gates, "asset_for", lambda m: "BTC")
     monkeypatch.setattr(trader.gates, "evaluate_entry",
                         lambda *a, **k: types.SimpleNamespace(allowed=True))
-    monkeypatch.setattr(trader, "find_active_markets", lambda c: [mkt])
+    monkeypatch.setattr(trader, "find_active_markets", lambda c, **kw: [mkt])
     monkeypatch.setattr(trader.state, "_place_order",
                         lambda client, sig, coid: place_resp)
     trader.cycle(_client())
