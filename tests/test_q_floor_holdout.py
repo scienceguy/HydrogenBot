@@ -67,7 +67,8 @@ def _evaluate(tmp_path, *, floor_enabled=None, q_file_body=None, q_file_name="q_
         q_file.write_text(q_file_body if isinstance(q_file_body, str) else json.dumps(q_file_body))
     with patch.object(gates, "_Q_FLOOR_FILE", q_file), \
          patch.object(gates, "normal_cdf", return_value=0.50), \
-         patch.object(gates, "spot_for", return_value=market.strike + 50.0), \
+         patch.object(gates, "spot_with_age",
+                      return_value=(market.strike + 50.0, 0.0)), \
          patch.object(gates, "atr_1m", return_value=10.0), \
          patch.object(config, "GATES_ATR_ENABLED", False), \
          patch.object(config, "GATES_EV_ENABLED", False), \

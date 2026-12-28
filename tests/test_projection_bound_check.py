@@ -7,10 +7,19 @@ a projection's OUTPUT must carry, not about the sim's internals.
 import sys
 from pathlib import Path
 
+import pytest
+
 TOOL = Path(__file__).resolve().parents[1] / "tools" / "projection_bound_check.py"
 sys.path.insert(0, str(TOOL.parent))
 
 import projection_bound_check as pbc  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _production_bound(monkeypatch):
+    """Tests below pin the production bound (0.0018); isolate from .env."""
+    import config
+    monkeypatch.setattr(config, "PER_TRADE_PCT", 0.0018)
 
 
 def test_production_bound_is_publishable_with_nothing_extra():

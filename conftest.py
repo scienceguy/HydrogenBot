@@ -39,6 +39,8 @@ for _k in ("KALSHI_KEY_ID", "KALSHI_KEY_FILE", "KALSHI_PRIVATE_KEY",
            "SUPABASE_KEY_FILE", "SUPABASE_JWKS_URL",
            "SUPERBOT_WEBHOOK_SECRET", "SUPERBOT_WEBHOOK_SECRET_FILE"):
     os.environ.pop(_k, None)
+os.environ["TWELVE_DATA_API_KEY"] = ""
+os.environ["TWELVE_DATA_API_KEY_FILE"] = ""
 
 # Redirect every runtime file the bot writes into a throwaway dir BEFORE the
 # modules below read these env vars at import time. Previously the suite wrote

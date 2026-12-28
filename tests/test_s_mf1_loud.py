@@ -58,6 +58,8 @@ def _mode(monkeypatch):
         ("STABILITY_ENABLED", False), ("MAKER_MOMENTUM_ENABLED", False),
         ("MAKER_TAKER_FALLBACK_ENABLED", False),
         ("MAKER_MIN_SPOT_CUSHION_PCT", 0.0012),
+        ("PER_TRADE_PCT", 0.0018),
+        ("BOOTSTRAP_MAX_FRACTION", 0.0018),
     ):
         monkeypatch.setattr(config, name, value)
 

@@ -437,8 +437,8 @@ def test_book_exit_books_paper_pnl_after_idempotency_gate(monkeypatch, tmp_path)
     def _add_pnl(*a, **k):
         booked.append((a, k))
 
-    trader.paper_mode.add_pnl = _add_pnl
-    trader.paper_mode.cash = lambda *a, **k: 1000.0
+    monkeypatch.setattr(trader.paper_mode, "add_pnl", _add_pnl)
+    monkeypatch.setattr(trader.paper_mode, "cash", lambda *a, **k: 1000.0)
 
     pos = {
         "side": "yes", "entry_price": 30, "contracts": 2,

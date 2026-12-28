@@ -179,29 +179,14 @@ def test_retention_skips_verified_segments(tmp_path, monkeypatch):
     breaking the operator's hash-match delete-after-ship rule."""
     import recorder_retention
     from pathlib import Path
+    import hashlib
     import json
 
-    # Create a temporary manifest with a verified row for a known path
+    # Create a temporary manifest directory and reporter family path
     manifest_dir = tmp_path / "terabox_stage"
     manifest_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = manifest_dir / "manifest.jsonl"
-
-    # Write a verified row (JSONL format: one JSON object per line)
-    # The "local" field must match os.path.abspath(raw_path) which is the
-    # absolute path of the cold raw segment.
     test_family = tmp_path / "test_family"
-    with open(manifest_path, "w") as f:
-        f.write(json.dumps({
-            "status": "verified",
-            "local": str(test_family / "kxbtc15m.jsonl.1"),
-            "remote": "l2_data/kalshi/kxbtc15m/2026-12-10/kxbtc15m.jsonl.zst",
-            "snap_bytes": 123456,
-            "bytes": 9876,
-            "sha256": "a" * 64,
-            "zst_sha256": "b" * 64,
-            "lines": 1000,
-            "ts": 1234567890,
-        }) + "\n")
 
     # Create a proper recorder family structure:
     # /tmp/test_family/kxbtc15m.jsonl (active), /tmp/test_family/kxbtc15m.jsonl.1 (raw cold)
@@ -222,6 +207,21 @@ def test_retention_skips_verified_segments(tmp_path, monkeypatch):
     with open(cold_raw, "w") as f:
         for i in range(100, 200):
             f.write('{"price": %d, "side": "yes"}\n' % i)
+
+    # Manifest verified row must carry the raw segment's real content sha256
+    # (content-match check); local matches os.path.abspath(cold_raw).
+    with open(manifest_path, "w") as f:
+        f.write(json.dumps({
+            "status": "verified",
+            "local": str(cold_raw),
+            "remote": "l2_data/kalshi/kxbtc15m/2026-12-10/kxbtc15m.jsonl.zst",
+            "snap_bytes": 123456,
+            "bytes": 9876,
+            "sha256": hashlib.sha256(cold_raw.read_bytes()).hexdigest(),
+            "zst_sha256": "b" * 64,
+            "lines": 1000,
+            "ts": 1234567890,
+        }) + "\n")
 
     # Now call retain on the active file path - it will find the .1 raw segment
     recorder_retention.retain(str(active), log=None)
