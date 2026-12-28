@@ -561,7 +561,11 @@ def _market_book(slug: str) -> dict:
     except Exception:
         return {}
     if book:
-        _book_ttl_put(slug, book)
+        # A one-sided book/BBO must not be cached: it would be served for the
+        # TTL and block recovery of a complete two-sided maker quote.
+        bid, ask = _book_yes_prices(book)
+        if bid is not None and ask is not None:  # reviewed: partial REST book is not cacheable for maker entry
+            _book_ttl_put(slug, book)
     return book
 
 
@@ -669,7 +673,10 @@ def _bbo_for_slug(slug: str) -> tuple[Optional[float], Optional[float]]:
     else:
         if stream is not None and stream.is_connected():
             bbo = stream.get_bbo(slug)
-            if bbo is not None and (bbo.yes_bid is not None or bbo.yes_ask is not None):
+            # Only a two-sided stream quote is usable for maker entry; a partial
+            # (one side None) must fall through to the TTL cache / REST fallback
+            # instead of poisoning the maker path with an unquoted book.
+            if bbo is not None and (bbo.yes_bid is not None and bbo.yes_ask is not None):  # reviewed: partial stream BBO is not a maker-ready quote
                 return bbo.yes_bid, bbo.yes_ask
     hit = _bbo_ttl_get(slug)
     if hit is not None:
@@ -681,7 +688,9 @@ def _bbo_for_slug(slug: str) -> tuple[Optional[float], Optional[float]]:
     # old try/except carried - an empty book is not cached and not a quote.
     book = _market_book(slug)
     quote = _book_yes_prices(book)
-    if book and (quote[0] is not None or quote[1] is not None):
+    # Cache only a complete two-sided quote: a partial REST quote must never
+    # poison the TTL cache and block the maker path for the TTL window.
+    if book and (quote[0] is not None and quote[1] is not None):  # reviewed: partial REST quote is not cacheable for maker entry
         _bbo_ttl_put(slug, quote)
     return quote
 
