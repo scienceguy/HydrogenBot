@@ -150,6 +150,11 @@ def test_maker_rejects_edge_below_the_floor(_maker_env):
     """A candidate whose net-of-fee edge is under the floor must not trade."""
     market = _maker_env
     market.yes_bid, market.yes_ask = 90, 92
+    # Keep NO outside the 15-99 favorite/underdog candidate bands so only the
+    # favorite reaches the edge floor; minutes_left <=4 disables the separate
+    # near-strike pin-risk gate (spot == strike in this fixture).
+    market.no_bid, market.no_ask = 4, 6
+    market.minutes_left = 3.0
     out = _eval_maker(market)
     traded = [s for s in out if s.is_trade]
     assert not traded, "a %.1fc-floor run admitted a sub-floor signal" % FLOOR

@@ -34,6 +34,12 @@ from core.shm_spot_bus import INDEX_SLOTS, ShmSpotBus
 KALSHI_WS_URL = os.getenv("KALSHI_WS_URL", "wss://external-api-ws.kalshi.com/trade-api/ws/v2")
 KALSHI_REST_BASE = os.getenv("KALSHI_REST_BASE", "https://api.elections.kalshi.com")
 KALSHI_KEY_ID = os.environ.get("KALSHI_KEY_ID", "")
+_KALSHI_KEY_ID_FILE = os.environ.get("KALSHI_KEY_ID_FILE", "")
+if _KALSHI_KEY_ID_FILE:
+    try:
+        KALSHI_KEY_ID = Path(_KALSHI_KEY_ID_FILE).read_text(encoding="utf-8").strip()
+    except OSError:
+        pass
 KALSHI_KEY_PATH = os.environ.get("KALSHI_PRIVATE_KEY_PATH", "")
 
 FIVE_HZ_INDICES = ["BRTI", "ETHUSD_RTI", "SOLUSD_RTI", "XRPUSD_RTI", "DOGEUSD_RTI"]

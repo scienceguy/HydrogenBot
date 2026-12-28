@@ -39,8 +39,11 @@ SWEEP_UNITS = {"hydrogenbot-sweep.service"}
 # (task-reports/NEXT_SIGNALS.md:182, LIVE_READINESS_CHECKLIST.md:156,
 # OPERATOR_CHECKLIST.md:151, vps-runbook.md:32); guards n8n credentials from
 # ~/.secrets/bw mirror, places no orders, idempotent. Dry: no venue credentials.
+# cfb-spot-daemon.service: CF Benchmarks RTI spot feed daemon (zero-copy SHM
+# bus). Dry feed only; credentials are wired by file-path drop-in.
 DRY_UNITS = set(UNITS) | SWEEP_UNITS | {"hydrogenbot-jobs.service",
-    "hydrogenbot-jobs-hang-watch.service", "superbot-creds-guard.service"}
+    "hydrogenbot-jobs-hang-watch.service", "superbot-creds-guard.service",
+    "cfb-spot-daemon.service"}
 
 # Live drop-in parity (Gamma lane 2026-12-05): every live drop-in under
 # /etc/systemd/system/hydrogenbot-*.service.d/ must have a deploy template with
@@ -179,10 +182,10 @@ def test_no_hydrogenbot_live_unit_is_shipped():
     #   box (task-reports/NEXT_SIGNALS.md:182, LIVE_READINESS_CHECKLIST.md:151);
     #   guards n8n credentials from ~/.secrets/bw mirror, places no orders.
     # The glob already picks up hydrogenbot-jobs-hang-watch.service; we only
-    # add superbot-creds-guard.service since it isn't matched by the glob.
+    # add superbot-creds-guard.service and cfb-spot-daemon.service since they
+    # aren't matched by the hydrogenbot*.service glob.
     deploy_units = sorted(path.name for path in DEPLOY.glob("hydrogenbot*.service"))
-    # Remove the hang-watch unit from the add-set since the glob already covers it
-    extra_units = {"superbot-creds-guard.service"}
+    extra_units = {"superbot-creds-guard.service", "cfb-spot-daemon.service"}
     assert sorted(deploy_units + list(extra_units)) == sorted(DRY_UNITS)
     for unit in UNITS:
         environment = _environment(unit)
@@ -285,6 +288,44 @@ def test_every_dropin_template_has_a_live_counterpart():
             f"deploy template {template} has no live counterpart {live}"
         assert _effective(live.read_text()) == _effective(template.read_text()), \
             f"deploy template {template} no longer mirrors live drop-in {live}"
+
+
+def test_cfb_spot_daemon_wires_secret_files_and_is_dry():
+    dropin = DROPINS / "cfb-spot-daemon.service" / "10-credentials.conf"
+    assert dropin.is_file(), "cfb-spot-daemon credential drop-in template missing"
+    template = dropin.read_text()
+    live = Path("/etc/systemd/system/cfb-spot-daemon.service.d/10-credentials.conf")
+    if live.is_file():
+        assert _effective(live.read_text()) == _effective(template), \
+            "cfb-spot-daemon live drop-in diverged from repo template"
+    env = {}
+    for text in (_raw("cfb-spot-daemon.service"), template):
+        for line in _effective(text):
+            if line.startswith("Environment="):
+                key, _, value = line.split("=", 1)[1].partition("=")
+                env[key] = value
+    assert env.get("DRY_RUN") == "true"
+    assert env.get("KALSHI_CONFIRM_LIVE") == "false"
+    assert env.get("POLY_CONFIRM_LIVE") == "false"
+    expected = {
+        "KALSHI_KEY_ID_FILE": "/var/lib/hydrogenbot/secrets/kalshi_key_id",
+        "KALSHI_PRIVATE_KEY_PATH": "/var/lib/hydrogenbot/secrets/kalshi_private.pem",
+        "POLYMARKET_KEY_ID_FILE": "/var/lib/hydrogenbot/secrets/polymarket_key_id",
+        "POLYMARKET_SECRET_KEY_FILE": "/var/lib/hydrogenbot/secrets/polymarket_secret_key",
+    }
+    for key, path in expected.items():
+        assert env.get(key) == path, "%s must point at %s" % (key, path)
+    for key, value in env.items():
+        if any(tag in key for tag in ("KEY", "SECRET", "TOKEN", "PASSWORD")):
+            assert value.startswith("/var/lib/hydrogenbot/secrets/"), \
+                "%s must be a file-path reference, not an inline value" % key
+            assert "BEGIN " not in value
+    import stat
+    for key in expected:
+        path = env[key]
+        if os.path.exists(path):
+            assert stat.S_IMODE(os.stat(path).st_mode) == 0o600, \
+                "%s must be mode 600" % path
 
 
 # User-unit drop-in parity (Gamma lane 2026-12-05): user-manager drop-ins live

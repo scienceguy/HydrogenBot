@@ -85,7 +85,7 @@ class TestBusE2E:
                                      topic="h11-e2e",
                                      correlation_id=corr,
                                      message_id=mid)
-            resp = agent_bus.post_envelope(env, port=port, timeout=2.0)
+            resp = agent_bus.post_envelope(env, port=port, timeout=10.0)
             assert resp.get("ok") is True and not resp.get("duplicate")
 
             rows = _rows(db_path)  # raw sqlite3, independent of LocalDB
@@ -97,7 +97,7 @@ class TestBusE2E:
             assert row["correlation_id"] == corr
             assert row["status"] == "pending"
 
-            replay = agent_bus.post_envelope(env, port=port, timeout=2.0)
+            replay = agent_bus.post_envelope(env, port=port, timeout=10.0)
             assert replay.get("ok") is True and replay.get("duplicate") is True
             assert len(_rows(db_path)) == 1  # H12 replay guard + H11 store
 

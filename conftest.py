@@ -191,8 +191,9 @@ def _isolate_config():
                         setattr(mod, name, mod_snapshot[name])
                     except (TypeError, AttributeError):
                         pass
-    # Reset paper_mode module state
-    paper_mode._state = paper_state
+    # Reset paper_mode module state: always clear (never restore cached state,
+    # which can leak a stale ledger across tests in a full-suite run).
+    paper_mode._state = None
 
     # ── Reset module-level singletons/caches that leak state between tests ──
     # These are lowercase attributes NOT covered by the uppercase snapshot

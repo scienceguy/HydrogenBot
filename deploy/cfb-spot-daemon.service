@@ -1,6 +1,6 @@
 [Unit]
 Description=CF Benchmarks RTI spot daemon (zero-copy SHM bus)
-Documentation=file:///tmp/opencode/HydrogenBot/feeds/cfb_ws_client.py
+Documentation=file:///opt/HydrogenBot/feeds/cfb_ws_client.py
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=300
@@ -10,7 +10,7 @@ StartLimitBurst=5
 Type=simple
 User=ubuntu
 Group=superbot
-WorkingDirectory=/tmp/opencode/HydrogenBot
+WorkingDirectory=/opt/HydrogenBot
 EnvironmentFile=-/etc/hydrogenbot/cfb.env
 Environment=DRY_RUN=true
 Environment=KALSHI_CONFIRM_LIVE=false
@@ -23,7 +23,7 @@ Environment=TMPDIR=/var/lib/hydrogenbot/tmp/cfb
 CPUAffinity=1
 # No CPU quota — pinned vCPU runs unrestricted for sub-5us SHM reads.
 CPUQuota=100%
-ExecStart=/tmp/opencode/HydrogenBot/.venv/bin/python /tmp/opencode/HydrogenBot/feeds/cfb_ws_client.py
+ExecStart=/opt/HydrogenBot/.venv/bin/python /opt/HydrogenBot/feeds/cfb_ws_client.py
 Restart=on-failure
 RestartSec=15
 TimeoutStopSec=90
@@ -31,8 +31,8 @@ StandardOutput=journal
 StandardError=journal
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=/dev/shm /tmp/opencode/HydrogenBot /var/lib/hydrogenbot /var/lib/superbot/mempalace
-# No PrivateTmp: code lives under /tmp/opencode/HydrogenBot which must be visible
+ReadWritePaths=/dev/shm /opt/HydrogenBot /var/lib/hydrogenbot /var/lib/superbot/mempalace
+# No PrivateTmp: code lives under /opt/HydrogenBot which must be visible
 LimitNOFILE=65536
 MemoryMax=512M
 UMask=0007

@@ -200,7 +200,7 @@ def test_find_active_markets_sig_detection(monkeypatch):
 
 def test_fallback_signature_check_uses_inspect():
     import trader
-    fn = trader._find_active_markets_with_fallback
+    fn = trader._call_find_active_markets
     src = inspect.getsource(fn)
     assert "inspect.signature" in src
     assert '"target_series" in str' not in src

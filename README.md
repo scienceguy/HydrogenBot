@@ -109,6 +109,8 @@ sudo install -d -m 0755 /etc/systemd/system/hydrogenbot-job-bridge.service.d
 sudo install -m 0644 deploy/dropins/hydrogenbot-job-bridge.service/*.conf /etc/systemd/system/hydrogenbot-job-bridge.service.d/
 sudo install -m 0644 deploy/dropins/hydrogenbot-jobs.service/zz-backoff.conf /etc/systemd/system/hydrogenbot-jobs.service.d/
 sudo install -m 0644 deploy/dropins/hydrogenbot-recorder-kalshi-depth.service/zz-l2-record.conf /etc/systemd/system/hydrogenbot-recorder-kalshi-depth.service.d/
+sudo install -d -m 0755 /etc/systemd/system/cfb-spot-daemon.service.d
+sudo install -m 0644 deploy/dropins/cfb-spot-daemon.service/10-credentials.conf /etc/systemd/system/cfb-spot-daemon.service.d/
 
 # Enable (dry only, no live activation)
 systemctl enable --now hydrogenbot-kalshi-dry.service
