@@ -85,7 +85,7 @@ def temp_trader(tmp_path, monkeypatch, spot):
         yield trader
 
 
-def _row(slug, strike=None, hours_left=24.0, quote=("0.95", "0.05"),
+def _row(slug, strike=None, hours_left=24.0, quote=("0.85", "0.15"),
          symbol="btc", terms=True):
     """A discovered /v1/markets row carrying its own strike in assetPriceTerms."""
     end = None
@@ -154,7 +154,7 @@ NEAR_MULTS = (0.96, 0.98)
 def _ladder_rows(mults, prefix):
     """A discovered-ladder slice whose every row carries its own strike."""
     return [_row(f"{prefix}-{m:.2f}", strike=round(SPOT * m, 2),
-                 quote=("0.93", "0.07")) for m in mults]
+                 quote=("0.85", "0.15")) for m in mults]
 
 
 def _cycle_call_counts(trader, rows):
@@ -184,7 +184,7 @@ def _cycle_call_counts(trader, rows):
     _now = datetime.now(_tz.utc).isoformat()
     trader.state["resting_orders"] = [{
         "order_id": "SEED-%s" % r["slug"], "slug": r["slug"], "question": "Q",
-        "side": "yes", "price": 0.93, "qty": 1, "cost": 0.93, "fee": 0.0,
+        "side": "yes", "price": 0.85, "qty": 1, "cost": 0.85, "fee": 0.0,
         "source": "", "category": "", "state": "resting",
         "paper_fill_model": "maker", "placed_at": _now,
     } for r in rows]
@@ -331,7 +331,7 @@ def test_pruned_rows_are_gate_admissible_far_tail_rows(temp_trader):
         assert admitted is True, row["slug"]
         opp = temp_trader.evaluate_opportunity(row)
         assert opp is not None, row["slug"]
-        assert 0.92 <= opp["price"] <= 0.98, opp
+        assert 0.80 <= opp["price"] <= 0.90, opp
 
 
 # --- the filter's boundaries -------------------------------------------------
@@ -436,9 +436,9 @@ def test_pruned_slug_never_reaches_bbo_or_market_book(temp_trader):
     from datetime import datetime, timezone
     rows = [
         _row("cpc-btc-updown-1h-2026-12-06-inside",
-             strike=round(SPOT * 0.90, 2), quote=("0.93", "0.07")),
+             strike=round(SPOT * 0.90, 2), quote=("0.85", "0.15")),
         _row("cpc-btc-updown-1h-2026-12-06-30500",
-             strike=round(SPOT * 0.70, 2), quote=("0.93", "0.07")),
+             strike=round(SPOT * 0.70, 2), quote=("0.85", "0.15")),
     ]
     # MEASURED 2026-12-06 and it is why this fixture failed at published HEAD:
     # cycle() reaches _bbo_for_slug / get_market_book ONLY for a resting order
@@ -456,7 +456,7 @@ def test_pruned_slug_never_reaches_bbo_or_market_book(temp_trader):
     # POLY_RESTING_ORDER_TTL_SECONDS, 900s by default, before it ever polls).
     temp_trader.state["resting_orders"] = [{
         "order_id": "SEED-INSIDE", "slug": "cpc-btc-updown-1h-2026-12-06-inside",
-        "question": "Q", "side": "yes", "price": 0.93, "qty": 1, "cost": 0.93,
+        "question": "Q", "side": "yes", "price": 0.85, "qty": 1, "cost": 0.85,
         "fee": 0.0, "source": "", "category": "", "state": "resting",
         "paper_fill_model": "maker",
         "placed_at": datetime.now(timezone.utc).isoformat(),

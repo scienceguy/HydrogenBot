@@ -69,33 +69,19 @@ class TestRegimeClassification:
 
     def test_regime_entry_thresholds(self):
         """Test that regime-specific thresholds are returned."""
-        # Trending: should return 70
-        t_market = _make_market("KXTEST15M", 70, 95, 5, 6)
-        threshold = signals._regime_entry_threshold("trending")
-        assert threshold == 70
-
-        # Ranging: should return 75
-        r_market = _make_market("KXTEST15M", 51, 54, 49, 48)
-        threshold = signals._regime_entry_threshold("ranging")
-        assert threshold == 75
-
-        # Volatile: should return 80
-        v_market = _make_market("KXTEST15M", 85, 5, 15, 4)
-        threshold = signals._regime_entry_threshold("volatile")
-        assert threshold == 80
-
-        # Unknown: should return 75 (default)
-        u_market = _make_market("KXTEST15M", 51, 52, 50, 49)
-        threshold = signals._regime_entry_threshold("unknown")
-        assert threshold == 75
+        # Current policy (f6d40da): all regimes use the 15-99c band.
+        assert signals._regime_entry_threshold("trending") == 15
+        assert signals._regime_entry_threshold("ranging") == 15
+        assert signals._regime_entry_threshold("volatile") == 15
+        assert signals._regime_entry_threshold("unknown") == 15
 
     def test_get_regime_threshold_public_api(self):
         """Test the public get_regime_threshold API."""
-        assert signals.get_regime_threshold("trending") == 70
-        assert signals.get_regime_threshold("ranging") == 75
-        assert signals.get_regime_threshold("volatile") == 80
-        assert signals.get_regime_threshold("unknown") == 75
-        assert signals.get_regime_threshold() == 75  # default
+        assert signals.get_regime_threshold("trending") == 15
+        assert signals.get_regime_threshold("ranging") == 15
+        assert signals.get_regime_threshold("volatile") == 15
+        assert signals.get_regime_threshold("unknown") == 15
+        assert signals.get_regime_threshold() == 15  # default
 
 
 class TestRegimeIntegration:

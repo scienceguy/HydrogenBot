@@ -8,8 +8,11 @@ this repo four times this wake).
 
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
+
+REPO = Path(__file__).resolve().parents[1]
 
 
 def _run_identity(args, sudo=False):
@@ -42,7 +45,8 @@ def test_identity_by_path_kalshi_dry_db():
         f"Expected path in output, got: {stdout}"
     )
     # The trader process cmdline should contain the trader.py invocation
-    assert 'cmdline:"/tmp/opencode/HydrogenBot/.venv/bin/python /tmp/opencode/HydrogenBot/trader.py' in stdout, (
+    expected = f'cmdline:"{REPO}/.venv/bin/python {REPO}/trader.py'
+    assert expected in stdout, (
         f"Expected trader.py cmdline in output, got: {stdout}"
     )
 
@@ -56,7 +60,8 @@ def test_identity_by_path_poly_us_dry_db():
         f"Expected path in output, got: {stdout}"
     )
     # The poly trader process cmdline should contain the poly_us_trader.py invocation
-    assert 'cmdline:"/tmp/opencode/HydrogenBot/.venv/bin/python /tmp/opencode/HydrogenBot/poly_us_trader.py' in stdout, (
+    expected = f'cmdline:"{REPO}/.venv/bin/python {REPO}/poly_us_trader.py'
+    assert expected in stdout, (
         f"Expected poly_us_trader.py cmdline in output, got: {stdout}"
     )
 
