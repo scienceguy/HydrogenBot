@@ -220,6 +220,9 @@ def _build(mkt, series, ct, ml, ob, role="MAIN"):
         yb = ys[0][0]; yq = ys[0][1]
     if ns:
         nb = ns[0][0]; nq = ns[0][1]
+    if ys and ns:  # reviewed: derive both asks from the same orderbook top bids, not stale summary asks
+        ya = 100 - nb
+        na = 100 - yb
 
     # Validate / clamp: prices must be 0-100, liquidity must be >= 0
     clamped = []

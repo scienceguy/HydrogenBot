@@ -563,6 +563,27 @@ def test_book_refresh_stricter_max_age_refreshes_sub_gate_stale_book(fresh_state
     assert calls == [market.ticker]
 
 
+def test_book_refresh_stamps_receipt_time_not_request_start(fresh_state, monkeypatch):
+    """A slow venue fetch must stamp when the response arrived, not when the
+    request started; otherwise a >1s refresh still fails the 1.0s risk line."""
+    calls = []
+
+    class _Client:
+        def get_orderbook(self, ticker, depth=5):
+            calls.append(ticker)
+            return {"yes": [[85, 100.0]], "no": [[14, 100.0]]}
+
+    market = _mkts()[0]
+    fresh_state._market_book_timestamps = {market.ticker: 100.0}
+    monkeypatch.setattr(trader, "state", fresh_state)
+    ticks = iter([1000.0, 1001.2])
+    monkeypatch.setattr(trader.time, "time", lambda: next(ticks))
+
+    assert trader._refresh_stale_book_ts(market, _Client(), max_age=1.0) is True
+    assert calls == [market.ticker]
+    assert fresh_state._market_book_timestamps[market.ticker] == 1001.2
+
+
 def test_pre_trade_check_refreshes_stale_book_before_risk(fresh_state, monkeypatch):
     """A gate-allowed candidate whose book aged past 1.0s (but under gate5's
     10s line) gets a real venue refresh right before risk.check so the final

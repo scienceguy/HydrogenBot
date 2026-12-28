@@ -252,6 +252,33 @@ class TestMarketFinderConfig:
                         assert markets.tradable_count == 0
 
 
+def test_build_derives_consistent_asks_from_orderbook_bids():
+    """Orderbook top bids define both complement asks for the same snapshot.
+
+    Mixing fresh orderbook bids with slower /markets summary asks made
+    MarketInfo internally inconsistent and caused the risk-time refresh to
+    reject real quotes as moved.
+    """
+    now = datetime.now(timezone.utc)
+    close = now + timedelta(minutes=5)
+    mkt = {
+        "ticker": "KXBTC15M-26DEC281300-00",
+        "series_ticker": "KXBTC15M",
+        "status": "active",
+        "close_time": close.isoformat(),
+        "floor_strike": 95000.0,
+        "yes_bid_dollars": "0.45",
+        "yes_ask_dollars": "0.46",
+        "no_bid_dollars": "0.54",
+        "no_ask_dollars": "0.55",
+        "yes_bid_size_fp": "100",
+        "no_bid_size_fp": "100",
+    }
+    ob = {"yes": [[36, 100]], "no": [[63, 200]]}
+    info = market_finder._build(mkt, "KXBTC15M", close, 5.0, ob, "MAIN")
+    assert (info.yes_bid, info.yes_ask, info.no_bid, info.no_ask) == (36, 37, 63, 64)
+
+
 class TestMarketFinderOrderbook:
     """Test orderbook integration."""
 

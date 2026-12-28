@@ -2868,7 +2868,7 @@ def _refresh_stale_book_ts(market, client, max_age: float | None = None) -> bool
     if stamps is None:  # reviewed: state never carried a book-timestamp map yet
         stamps = {}
         state._market_book_timestamps = stamps
-    stamps[market.ticker] = now
+    stamps[market.ticker] = time.time()  # reviewed: receipt time after fetch, so a slow fetch cannot age past risk line
     return True
 
 
