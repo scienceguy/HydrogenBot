@@ -381,23 +381,23 @@ LAYERS = [
         "chat_path": "/chat/completions",
         "auth_header": "Authorization",
         "auth_prefix": "Bearer ",
-        "max_tokens": 600,
+        "max_tokens": 256,
+        "extra_payload": {"chat_template_kwargs": {"enable_thinking": False}},
         "free_models": [
             "nvidia/nemotron-3.5-lightning-30b-a3b",
         ],
     },
 ]
 
-# -- Layer ordering: measured latency, fastest first (2026-12-04) --
-# Measured through this module's own _call_layer path (AGENTS.md section 11,
-# re-probed 2026-12-04 by this lane: nvidia_bolt 2.82s OK,
-# nvidia_lightning 8.53s FAIL/unparseable CoT; groq_qwen 0.48s was removed
-# per operator directive (Groq no longer a tier model provider). LAYERS order is no longer the call
-# order: _ordered_layers() sorts by this table so a quorum is satisfied by the
-# fast layers before a dead one is ever reached.
+# -- Layer ordering: measured latency, fastest first (2026-12-28) --
+# Re-probed 2026-12-28 by Supervisor live API probe: nvidia_lightning with
+# chat_template_kwargs.enable_thinking=False and max_tokens=256 returns HTTP
+# 200 in 0.54s with clean JSON; nvidia_bolt hangs (15.18s TimeoutError).
+# _ordered_layers() sorts by this table so a quorum is satisfied by the fast
+# layer before a dead one is ever reached.
 LAYER_MEASURED_SECONDS = {
-    "nvidia_bolt": 0.69,
-    "nvidia_lightning": 24.1,
+    "nvidia_lightning": 0.54,
+    "nvidia_bolt": 15.2,
 }
 
 def _ordered_layers():

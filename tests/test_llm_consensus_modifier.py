@@ -51,8 +51,8 @@ def test_layers_ordered_fastest_first():
     names = [l["name"] for l in llm_eval._ordered_layers()]
     measured = [llm_eval.LAYER_MEASURED_SECONDS[n] for n in names]
     assert measured == sorted(measured), names
-    assert names[0] == "nvidia_bolt"      # 0.69s measured
-    assert names[-1] == "nvidia_lightning"  # 24.1s measured, not working
+    assert names[0] == "nvidia_lightning"   # 0.54s with thinking disabled
+    assert names[-1] == "nvidia_bolt"       # 15.2s / hangs
 
 
 def test_fastest_layer_used_first_then_falls_back(monkeypatch):
@@ -63,17 +63,51 @@ def test_fastest_layer_used_first_then_falls_back(monkeypatch):
 
     def fake(layer, messages, deadline=None):
         calls.append(layer["name"])
-        if layer["name"] == "nvidia_bolt":
+        if layer["name"] == "nvidia_lightning":
             return None  # fastest layer is down
         return dict(OK)
 
     with patch.object(llm_eval, "_call_layer", side_effect=fake):
         result = llm_eval.evaluate_trade({"ticker": "K", "side": "yes",
                                           "entry_price": 90})
-    assert calls[0] == "nvidia_bolt"                 # tried fastest first
+    assert calls[0] == "nvidia_lightning"           # tried fastest first
     assert result is not None                       # no block on a dead layer
-    assert "nvidia_bolt" not in result["layer"]
+    assert "nvidia_lightning" not in result["layer"]
     assert result["probability_of_net_profit"] == pytest.approx(0.80)
+
+
+def test_lightning_payload_has_thinking_disabled_and_256_tokens():
+    """Supervisor live probe 2026-12-28: lightning returns HTTP 200 in 0.54s
+    only when enable_thinking is false with max_tokens 256; bolt must not get
+    the lightning-only kwargs."""
+    posted = {}
+
+    class Resp:
+        status_code = 200
+        headers = {}
+
+        def json(self):
+            return {"choices": [{"message": {
+                "content": '{"probability_of_net_profit": 0.8, '
+                           '"confidence_hold_to_expiry": 0.7, "reasoning": "ok"}'
+            }}]}
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        posted[json["model"]] = json
+        return Resp()
+
+    layers = {l["name"]: l for l in llm_eval.LAYERS}
+    with patch.object(llm_eval, "_resolve_api_key", return_value="test-key"), \
+         patch.object(llm_eval.requests, "post", side_effect=fake_post):
+        llm_eval._call_layer(layers["nvidia_lightning"], [])
+        llm_eval._call_layer(layers["nvidia_bolt"], [])
+
+    lightning = posted["nvidia/nemotron-3.5-lightning-30b-a3b"]
+    assert lightning["max_tokens"] == 256
+    assert lightning["chat_template_kwargs"] == {"enable_thinking": False}
+    bolt = posted["nvidia/nemotron-3.5-bolt-e4b"]
+    assert bolt["max_tokens"] == 256
+    assert "chat_template_kwargs" not in bolt
 
 
 # ---------- 2. dead / unparseable layer is a failure, not a block ----------
@@ -133,7 +167,7 @@ def test_per_layer_budget_bounds_one_slow_layer(monkeypatch):
     with patch.object(llm_eval, "_call_layer", side_effect=fake):
         llm_eval.evaluate_trade({"ticker": "K", "side": "yes",
                                  "entry_price": 90})
-    assert 0.0 < seen["nvidia_bolt"] <= 2.0
+    assert 0.0 < seen["nvidia_lightning"] <= 2.0
 
 
 # ---------- 3. modifier changes size/rank, never permission ----------
