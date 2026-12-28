@@ -7,7 +7,7 @@ import sys
 import json
 import pytest
 from unittest.mock import MagicMock, patch
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 # Set sys.argv before importing trader to avoid argparse SystemExit
 sys.argv = ["trader.py"]
@@ -431,7 +431,7 @@ def test_cycle_logs_signal_pass_reasons_at_info(monkeypatch, tmp_path, caplog):
     # minutes_left=15 -> minutes_in=0.0 -> the signals-stage Early() PASS.
     early_mkt = MarketInfo(
         ticker="KXBTC15M-PASSTEST", series="KXBTC15M",
-        close_time=datetime.now(timezone.utc), strike=0, strike_type="",
+        close_time=datetime.now(timezone.utc) + timedelta(minutes=15), strike=0, strike_type="",
         yes_bid=85, yes_ask=86, no_bid=14, no_ask=15,
         yes_liquidity=100, no_liquidity=100, minutes_left=15.0,
         bracket_role="MAIN",
@@ -783,6 +783,7 @@ def test_cycle_cancels_marketable_stale_limit_order(monkeypatch, tmp_path):
     mock_market.mid_yes = 85
     mock_market.yes_liquidity = 100
     mock_market.no_liquidity = 0  # zero depth → no actual fill, order stays resting for stale detection  # numeric so _mark_to_market_exposure returns a number
+    mock_market.close_time = datetime.now(timezone.utc) + timedelta(minutes=10)  # future, consistent with minutes_left=10.0
 
     monkeypatch.setattr(trader, "find_active_markets", lambda c, target_series=None: [mock_market])
     monkeypatch.setattr(trader, "get_n8n_client", lambda: MagicMock())
@@ -898,7 +899,11 @@ def test_replay_resolves_pending_and_credits(monkeypatch, tmp_path):
     client = MagicMock()
     client.get_market.return_value = {"expiration_value": 1.0}
     # Mock local DB to return True (new settlement, not duplicate)
-    monkeypatch.setattr(trader, "get_local_db", lambda: MagicMock(apply_settlement_pnl=MagicMock(return_value=True)))
+    # NOTE: production _replay_settlement_queue calls apply_settlement_pnl_atomic
+    # (atomic ledger+session_pnl UPSERT), not the older apply_settlement_pnl.
+    monkeypatch.setattr(trader, "get_local_db", lambda: MagicMock(
+        apply_settlement_pnl=MagicMock(return_value=True),
+        apply_settlement_pnl_atomic=MagicMock(return_value=True)))
     # Mock Supabase to succeed
 
     trader._replay_settlement_queue(client)  # tests _replay_settlement_queue fix
@@ -1464,7 +1469,7 @@ def _llm_cycle_fixture(monkeypatch, tmp_path, eval_result):
     from market_finder import MarketInfo
     market = MarketInfo(
         ticker="KXBTC15M-LLM", series="KXBTC15M",
-        close_time=datetime.now(timezone.utc), strike=0, strike_type="",
+        close_time=datetime.now(timezone.utc) + timedelta(minutes=1), strike=0, strike_type="",
         yes_bid=85, yes_ask=86, no_bid=14, no_ask=15,
         yes_liquidity=100, no_liquidity=100, minutes_left=1.0,
         bracket_role="MAIN",
@@ -1666,7 +1671,7 @@ class TestLLMVetoAdvisoryVsEnforced:
         from market_finder import MarketInfo
         market = MarketInfo(
             ticker="KXBTC15M-LLM", series="KXBTC15M",
-            close_time=datetime.now(timezone.utc), strike=0, strike_type="",
+            close_time=datetime.now(timezone.utc) + timedelta(minutes=1), strike=0, strike_type="",
             yes_bid=85, yes_ask=86, no_bid=14, no_ask=15,
             yes_liquidity=100, no_liquidity=100, minutes_left=1.0,
             bracket_role="MAIN",
@@ -1718,7 +1723,7 @@ class TestLLMVetoAdvisoryVsEnforced:
         from market_finder import MarketInfo
         market = MarketInfo(
             ticker="KXBTC15M-LLM", series="KXBTC15M",
-            close_time=datetime.now(timezone.utc), strike=0, strike_type="",
+            close_time=datetime.now(timezone.utc) + timedelta(minutes=1), strike=0, strike_type="",
             yes_bid=85, yes_ask=86, no_bid=14, no_ask=15,
             yes_liquidity=100, no_liquidity=100, minutes_left=1.0,
             bracket_role="MAIN",
