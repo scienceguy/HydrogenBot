@@ -2936,7 +2936,8 @@ class PolyUSPaperTrader:
                         fee_adjusted_net_ev=fee_adjusted_net_ev,
                         now_utc=now_utc,
                     )
-                    if not allowed:
+                    if not allowed:  # reviewed: observability-only expiry count; no gate/size/flow change
+                        self._reject("expiry", slug)
                         log.debug("Expiry gate rejected %s: %s", slug, telemetry.get('reason', 'unknown'))
                         return None
                     _expiry_telemetry = telemetry
@@ -4333,7 +4334,7 @@ class PolyUSPaperTrader:
         # reward score, fail-open to base expiry order on any failure.
         new_opps = _orch_rm_rerank_opportunities(new_opps, _opp_sort_key)
         log.info(
-            "Found %d high-certainty (92-99c) opportunity brackets (%d unheld)",
+            "Found %d high-certainty (80-90c fallback / 85-90c cross-venue) opportunity brackets (%d unheld)",
             len(opportunities), len(new_opps)
         )
         trades_placed = 0

@@ -746,6 +746,36 @@ def test_crossvenue_candidate_below_z_gate_rejected(temp_trader):
     assert opp["source"] == "crossvenue"
 
 
+def test_expiry_rejection_is_counted(temp_trader):
+    """A rejected expiry_core candidate is counted as an 'expiry' reject class.
+
+    The count feeds BRACKET_REJECT_SUMMARY (observability only); this pins the
+    new class without changing any gate, size, or flow admission.
+    """
+    from datetime import datetime, timezone, timedelta
+    temp_trader.adjusted_min_z = 2.0
+    end = datetime.now(timezone.utc) + timedelta(hours=2)
+    start = end - timedelta(minutes=15)
+    market = {
+        "slug": f"btc-updown-15m-{start:%Y%m%d}-{start:%H%M}z",
+        "question": "BTC vs strike?",
+        "outcomePrices": ["0.95", "0.05"],
+        "assetPriceTerms": {
+            "asset": {"symbol": "BTC"},
+            "strike": {"value": 100000},
+            "windowEnd": end.isoformat(),
+        },
+    }
+    cv_edge = {"best_edge_cents": 10.0, "ref_prob": 0.97, "best_price": 0.87,
+               "best_side": "yes", "spot": 130000.0, "strike": 100000}
+    with patch("poly_us_trader.crossvenue_edge.evaluate_crossvenue_edge", return_value=cv_edge), \
+         patch("poly_us_trader.crossvenue_edge.get_cached_spot", return_value=130000.0), \
+         patch("poly_us_trader.crossvenue.fetch_kalshi_ladder", return_value=None), \
+         patch("poly_us_trader.evaluate_expiry_candidate", return_value=(False, {"reason": "test"})):
+        assert temp_trader.evaluate_opportunity(market) is None
+    assert temp_trader._reject_counts.get("expiry") == 1
+
+
 def test_entry_gate_uses_edge_sigma(temp_trader):
     """A7: the z-gate is scored with the same sigma the edge model used."""
     from datetime import datetime, timezone, timedelta
