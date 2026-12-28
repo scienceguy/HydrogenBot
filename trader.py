@@ -3300,6 +3300,31 @@ def stop_kalshi_snapshot_publish_loop(timeout: float = 2.0) -> None:
     _kalshi_snapshot_thread = None
 
 
+def _refresh_market_minutes_left(markets, now_utc=None):
+    """Recompute minutes_left from close_time so cached discovery markets stay current."""
+    if now_utc is None:  # reviewed: default now to UTC at call time so tests can inject a fixed clock
+        now_utc = datetime.now(timezone.utc)
+    updated = 0
+    for m in markets:
+        ct = getattr(m, "close_time", None)
+        if ct is None:  # reviewed: unknown close_time cannot be refreshed here
+            continue
+        if getattr(ct, "tzinfo", None) is None:  # reviewed: naive close_time treated as UTC
+            ct = ct.replace(tzinfo=timezone.utc)
+        try:
+            ml = (ct - now_utc).total_seconds() / 60.0
+        except Exception:
+            continue
+        if not math.isfinite(ml):  # reviewed: non-finite expiry never reaches signal timing
+            continue
+        try:
+            m.minutes_left = ml
+            updated += 1
+        except Exception:
+            pass
+    return updated
+
+
 def _drop_post_close_markets(markets, now_utc=None):
     """Drop markets whose close_time has passed, before signal evaluation.
 
@@ -3446,6 +3471,9 @@ def cycle(client: KalshiClient) -> None:
         state.latest_markets = markets
         state._cached_markets_ts = _now_read
 
+    # Recompute minutes_left on cached MarketInfo objects so entry-window and
+    # expiry checks use current time, not the discovery-cache fetch time.
+    _refresh_market_minutes_left(markets)
     # Post-expiry filter at the eval-list boundary: drop markets whose close_time
     # has passed so gate5 never sees a stale book on an untradeable market.
     # (Helper docstring carries the measured KXCRYPTOLEAD15M case.)
