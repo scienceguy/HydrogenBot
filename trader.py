@@ -554,6 +554,7 @@ class BotState:
         )
         if not allowed:
             log.info("RISK BLOCK %s — %s", ticker, reason)
+            state._pre_trade_check_reason = reason
             return False
 
         return True
@@ -4880,7 +4881,37 @@ def cycle(client: KalshiClient) -> None:
         total_value = effective_cash + current_exposure
         # reviewed: pre-trade checks receive net cash and equity once, not double-counted exposure
         if not state._pre_trade_check(sig, sig.market, effective_cash, current_exposure, total_value, client):
-            continue
+            # kappa/eta: on a stale-book block, REGENERATE the signal from the
+            # market's current state instead of reusing the stale-priced one:
+            # _place_order prices from sig.entry_price, so a healed book must
+            # never place an order at the pre-refresh price (Eta review dim 1).
+            # The gate re-run's internal _refresh_stale_book_ts (ledger 229,
+            # update_market=False) is the single bounded re-fetch - an explicit
+            # refresh here would double the venue calls (Eta review dim 3). A
+            # moved book leaves the timestamp stale and fails closed in the
+            # gate exactly as before; an unchanged book freshens it and the
+            # regenerated signal prices identically.
+            if (hasattr(state, '_pre_trade_check_reason')  # reviewed: reason string is set by the failed check above and matched exactly, non-stale blocks never enter this branch
+                    and 'stale market data' in state._pre_trade_check_reason):
+                reeval_ok = False
+                for fresh_sig in se.evaluate(sig.market, effective_cash,
+                                             max_trade_override=max_trade):
+                    if not fresh_sig.is_trade:  # reviewed: only tradeable regenerated signals may replace the blocked candidate; PASS signals are skipped
+                        continue
+                    if not _evaluate_signal_gate(fresh_sig, client).allowed:  # reviewed: the regenerated signal must pass the full gate re-run - the gate's internal refresh (ledger 229) is the single bounded fetch and a moved book fails closed here
+                        continue
+                    if state._pre_trade_check(fresh_sig, fresh_sig.market,  # reviewed: fresh signal still faces every pre-trade check; a moved book leaves the timestamp stale and blocks exactly as before
+                                              effective_cash, current_exposure,
+                                              total_value, client):
+                        sig = fresh_sig  # proceed to placement with the re-priced signal
+                        reeval_ok = True
+                        break
+                if not reeval_ok:  # reviewed: fail-closed default - any gate/check refusal drops the candidate instead of falling back to the stale-priced signal
+                    log.info("STALE RE-EVAL dropped %s", sig.market.ticker)
+                    continue
+            else:
+                # not a stale-book block; drop as today (no re-eval)
+                continue
 
         _attempt_key = (sig.market.ticker, sig.side, _window_id(datetime.now(timezone.utc)))
         _attempt = getattr(state, "reentry_attempts", {}).get(_attempt_key, 0)
