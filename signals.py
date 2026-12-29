@@ -1095,20 +1095,23 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
     # regardless of direction - which picked the mirror side whenever spot sat
     # below strike, and the mirror then died on the cushion gate.
     fav_dir = None
-    _series = market.ticker.split("-")[0] if "-" in market.ticker else market.ticker
-    _asset = _series[2:] if _series.startswith("KX") else _series
-    if _asset.endswith("15M"):
+    series = fees.series_from_ticker(market.ticker)
+    asset = series[2:] if series.startswith("KX") else series
+    if asset.endswith("15M"):  # reviewed: strip 15M suffix once for all spot lookups
         # Same strip the taker and maker paths apply (see below and at the
         # maker guard chain): without it the feed is asked for "SOL15M" and
         # answers None, silently disabling this ordering in production.
-        _asset = _asset[:-3]
-    _spot = gates.spot_for(_asset)
+        asset = asset[:-3]
+    # Snapshot once per evaluation: a second spot_for() call can flap to None
+    # at the 1.0s freshness boundary and abort an already-valid candidate set.
+    # Gate5 still re-checks spot freshness fail-closed.
+    spot_price = gates.spot_for(asset)
     try:
-        _strike = float(market.strike) if market.strike else None
+        strike = float(market.strike) if market.strike else None
     except (TypeError, ValueError):
-        _strike = None
-    if _spot is not None and _strike is not None and _spot > 0 and _strike > 0:
-        fav_dir = "YES" if _spot > _strike else "NO"
+        strike = None
+    if spot_price is not None and strike is not None and spot_price > 0 and strike > 0:  # reviewed: single snapshot; invalid fails closed
+        fav_dir = "YES" if spot_price > strike else "NO"
     if fav_dir is not None and len(cands) > 1:
         # Stable sort: within a class the favourite direction comes first, the
         # existing order survives every other case.
@@ -1122,19 +1125,10 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
     pin_risk_active = False
     for direction, side, entry_c in cands:
         bullish = (direction == "YES")
-        series = fees.series_from_ticker(market.ticker)
-        asset = series[2:] if series.startswith("KX") else series
-        if asset.endswith("15M"):
-            asset = asset[:-3]
 
         # Near-strike pin-risk gate (Tier-1 proposal evt_20261224T095819_ca69eef39b7f):
         # block entries within 0.10% of strike when min_left > 4.0. Applies to
         # both taker and maker paths.
-        spot_price = gates.spot_for(asset)
-        try:
-            strike = float(market.strike) if market.strike else None
-        except (TypeError, ValueError):
-            strike = None
         if spot_price is not None and strike is not None and spot_price > 0 and strike > 0:
             rel_dist = abs(spot_price - strike) / strike
             if rel_dist < 0.001 and market.minutes_left > 4.0:
@@ -1273,15 +1267,6 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
         if config.AGGRESSIVE_FILL:
             fee_cents = fees.taker_fee_cents(1.0, entry_c / 100.0, series=series)
             momentum = _compute_momentum(market.ticker, time.time(), lookback_min=2.0)
-            asset = series[2:] if series.startswith("KX") else series
-            # reviewed: asset name parsing is not a money-path guard
-            if asset.endswith("15M"):
-                asset = asset[:-3]
-            spot_price = gates.spot_for(asset)
-            try:
-                strike = float(market.strike) if market.strike else None
-            except (TypeError, ValueError):
-                strike = None
             if (spot_price is None or not math.isfinite(spot_price) or spot_price <= 0
                     or strike is None or not math.isfinite(strike) or strike <= 0):
                 _pass("TAKER missing or invalid spot/strike")

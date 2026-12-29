@@ -655,6 +655,43 @@ def test_taker_signal_carries_edge(monkeypatch):
         assert isinstance(sig.edge, (int, float))
 
 
+def test_taker_uses_single_spot_snapshot(monkeypatch):
+    """Spot is snapshotted once per evaluation: a second spot_for() call that
+    flaps to None must not abort an already-valid candidate (live 03:20:11
+    emitted SIGNAL_EVAL then PASS TAKER missing spot/strike)."""
+    import datetime as dt
+
+    monkeypatch.setattr(config, "NO_ONLY", False)
+    monkeypatch.setattr(config, "ALLOW_YES_BUYS", True)
+    monkeypatch.setattr(config, "ALLOW_NO_BUYS", False)
+    monkeypatch.setattr(config, "MODEL_MIN_EDGE_CENTS", 0.0)
+    monkeypatch.setattr(config, "MODEL_PROB_MIN", 0.0)
+    monkeypatch.setattr(config, "ENTRY_WINDOW_START_MIN", 8.0)
+    monkeypatch.setattr(config, "ENTRY_WINDOW_END_MIN", 14.5)
+    monkeypatch.setattr(config, "AGGRESSIVE_FILL", True)
+    calls = []
+
+    def _spot(asset):
+        calls.append(asset)
+        return 200.0 if len(calls) == 1 else None
+
+    monkeypatch.setattr(gates, "spot_for", _spot)
+    se = SignalEngine(default_cash=100.0)
+    mkt = MarketInfo(
+        ticker="KXBTC15M-TEST-SPOT-SNAPSHOT", series="KXBTC15M",
+        close_time=dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=10.0),
+        strike=100.0, strike_type="greater",
+        yes_bid=80, yes_ask=85,
+        no_bid=15, no_ask=20,
+        yes_liquidity=1000, no_liquidity=1000,
+        minutes_left=5.0,
+    )
+    res = signals._evaluate_taker_favourite(mkt, 3.0, 10, bid_hist=se.bid_hist)
+    assert calls == ["BTC"], f"expected one BTC spot snapshot, got {calls}"
+    assert all("TAKER missing or invalid spot/strike" not in (r.reason or "") for r in res)
+    assert any(getattr(r, "direction", None) not in ("PASS", None) for r in res), res
+
+
 def test_model_prob_calibration_flag_off_returns_unchanged(monkeypatch):
     """When MODEL_PROB_CALIBRATION_ENABLED is False, model_prob is byte-identical
     to the raw claimed value (no calibration applied)."""
