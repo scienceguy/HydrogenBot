@@ -1656,6 +1656,69 @@ def test_live_resting_order_cancelled_after_ttl_releases_cash(temp_trader):
     assert temp_trader.state.get("resting_orders", []) == []
 
 
+def test_live_ttl_cancel_books_partial_fill_before_releasing(temp_trader):
+    """A partially filled order cancelled at TTL keeps the filled contracts."""
+    temp_trader.live_mode = True
+    temp_trader.state["cash"] = 35.0
+    temp_trader.state["window_budget"] = 1.05
+    temp_trader.state["window_spent"] = 0.0
+    temp_trader.preview_order = MagicMock(return_value=True)
+    opp = {"slug": "ttl-partial", "question": "Q", "side": "yes", "price": 0.95,
+           "ref_prob": 0.98, "depth_at_price": 1000.0, "symbol": "BTC"}
+    book = {"bbo": {"yes_bid": "0.89", "yes_ask": "0.91"}}
+    with patch("poly_us_trader.polymarket_us_client.get_market_book", return_value=book), \
+         patch("polymarket_us_client.place_maker_order", return_value={"id": "OID-TTL-P"}):
+        assert temp_trader.execute_paper_trade(opp) is True
+    oid = temp_trader.state["resting_orders"][0]["order_id"]
+    temp_trader.state["resting_orders"][0]["placed_at"] = (
+        datetime.now(timezone.utc) - timedelta(seconds=910)).isoformat()
+    with patch("polymarket_us_client.get_open_orders",
+               return_value=[{"id": oid, "marketSlug": "ttl-partial"}]), \
+         patch("polymarket_us_client.cancel_order", return_value=True), \
+         patch("polymarket_us_client.get_portfolio_positions",
+               return_value={"positions": [{"marketSlug": "ttl-partial", "qty": 1}]}):
+        assert temp_trader.reconcile_live_orders() is True
+    pos = [p for p in temp_trader.state["positions"] if p["order_id"] == oid]
+    assert len(pos) == 1 and pos[0]["qty"] == 1
+    assert temp_trader.state["cash"] == pytest.approx(35.0 - pos[0]["cost"])
+    assert temp_trader.state.get("resting_orders", []) == []
+
+
+def test_settlement_duplicate_recovers_committed_state_after_crash(tmp_path, monkeypatch):
+    """Duplicate settlement after a crash restores DB snapshot cash/PnL."""
+    import local_db
+    import poly_us_trader as put
+    db = local_db.LocalDB(db_path=str(tmp_path / "crash.db"), auto_sync=False)
+    monkeypatch.setattr(local_db, "get_local_db", lambda path=None: db)
+    monkeypatch.setattr(put, "get_local_db", lambda path=None: db)
+    state_file = tmp_path / "state.json"
+    ledger_file = tmp_path / "ledger.jsonl"
+    with patch("poly_us_trader.STATE_FILE", state_file), \
+            patch("poly_us_trader.LEDGER_FILE", ledger_file):
+        trader = put.PolyUSPaperTrader(initial_cash=35.0, reset=True, live_mode=False)
+    pos = {"slug": "crash-slug", "side": "yes", "price": 0.95, "qty": 5,
+           "cost": 4.75, "order_id": "ORD-CRASH", "unrealized_pnl": 0.25}
+    trader.state.update({"positions": [pos], "cash": 95.25, "realized_pnl": 0.0,
+                         "unrealized_pnl": 0.25, "total_pnl": 0.25})
+    post = dict(trader.state)
+    post.update({"positions": [], "cash": 100.25, "realized_pnl": 0.25,
+                 "lifetime_realized_pnl": 0.25, "unrealized_pnl": 0.0,
+                 "total_pnl": 0.25, "settlements_count": 1,
+                 "settled_realized_pnl": 0.25})
+    key = "poly_settle:crash-slug:ORD-CRASH:5"
+    assert db.apply_poly_settlement(key, "crash-slug", 0.25, post,
+                                    venue="polymarket_us", mode="dry") is True
+    with patch("poly_us_trader.polymarket_us_client.get_market_settlement",
+               return_value={"slug": "crash-slug", "settlement": 1.0}):
+        trader.check_settlements({"crash-slug": {"closed": True}})
+    assert trader.state["cash"] == pytest.approx(100.25)
+    assert trader.state["realized_pnl"] == pytest.approx(0.25)
+    assert trader.state["positions"] == []
+    conn = db._get_conn()  # noqa: SLF001
+    assert conn.execute("SELECT COUNT(*) FROM pnl_ledger WHERE idempotency_key = ?",
+                        (key,)).fetchone()[0] == 1
+
+
 def test_live_partial_fill_books_filled_qty_only(temp_trader):
     """Only the venue-confirmed filled quantity is booked; the unfilled
     reservation is released."""

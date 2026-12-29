@@ -1076,6 +1076,10 @@ class LocalDB:
                 conn.commit()
                 return new_rows
             except Exception as e:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
                 log.warning("apply_poly_settlement(%s) error: %s",
                             idempotency_key, e)
                 return None

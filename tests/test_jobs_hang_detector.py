@@ -236,3 +236,31 @@ def test_secondary_alarm_path_written_when_primary_failing():
     subprocess_mod.run = original_run
 
     print("PASS: secondary alarm path written when primary systemd-cat fails")
+
+def test_get_active_enter_timestamp_parses_systemd_unix_output(monkeypatch):
+    """systemd --timestamp=unix returns @epoch; parse it and use that flag."""
+    spec = importlib.util.spec_from_file_location("jobs_hang_detector", DETECTOR)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        return mock.Mock(stdout="ActiveEnterTimestamp=@1734700000\n", stderr="")
+
+    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+    assert mod.get_active_enter_timestamp() == 1734700000
+    assert "--timestamp=unix" in calls[0]
+
+
+def test_get_active_enter_timestamp_parses_human_utc_fallback(monkeypatch):
+    """Human UTC output from older systemctl still parses."""
+    import calendar
+    spec = importlib.util.spec_from_file_location("jobs_hang_detector", DETECTOR)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setattr(
+        mod.subprocess, "run",
+        lambda *a, **k: mock.Mock(
+            stdout="ActiveEnterTimestamp=Tue 2026-12-29 00:33:03 UTC\n", stderr=""))
+    assert mod.get_active_enter_timestamp() == calendar.timegm((2026, 12, 29, 0, 33, 3, 0, 0, 0))

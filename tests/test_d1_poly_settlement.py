@@ -51,6 +51,20 @@ def test_apply_poly_settlement_returns_none_on_error(tmp_path, monkeypatch):
     assert result is None, f"expected None on DB error, got {result!r}"
 
 
+def test_apply_poly_settlement_rolls_back_partial_ledger_on_state_error(tmp_path):
+    """A state snapshot serialization failure must not leave a ledger row open."""
+    db = _db(tmp_path)
+    result = db.apply_poly_settlement(
+        "poly_settle:slug-rb:order-1:1", "slug-rb", 1.0,
+        {"cash": 35.0, "bad": object()}, venue="polymarket_us", mode="dry")
+    assert result is None
+    conn = db._get_conn()  # noqa: SLF001
+    assert conn.execute(
+        "SELECT COUNT(*) FROM pnl_ledger WHERE idempotency_key = ?",
+        ("poly_settle:slug-rb:order-1:1",),
+    ).fetchone()[0] == 0
+
+
 def test_apply_poly_settlement_stores_venue_mode_origin(tmp_path):
     """Ledger row carries venue/mode/origin_host for venue separation."""
     db = _db(tmp_path)

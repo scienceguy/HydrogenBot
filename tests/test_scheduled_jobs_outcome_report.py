@@ -151,3 +151,23 @@ def test_a_job_reporting_its_own_failed_count_keeps_it():
     assert row["failed"] == 2
     assert row["shipped"] == 0
     assert row["ok"] is True
+
+def test_run_job_nonzero_exit_with_json_stdout_is_an_alert():
+    result = sj.run_job(
+        ["-c", "import json,sys; print(json.dumps({'ok': True})); sys.exit(7)"],
+        timeout=10.0)
+    assert result["alert"] is True
+    assert "exited 7" in result["error"]
+
+
+def test_alert_key_includes_distinct_identity_fields():
+    generic = sj._alert_key({"alert": True})
+    assert sj._alert_key({"alert": True, "error": "error-A"}) != generic
+    assert sj._alert_key({"alert": True, "error": "error-A"}) != sj._alert_key(
+        {"alert": True, "error": "error-B"})
+    assert sj._alert_key({"alert": True, "drift": ["row-a"]}) != sj._alert_key(
+        {"alert": True, "drift": ["row-b"]})
+    assert sj._alert_key({"alert": True, "moved": ["KEY_A"]}) != sj._alert_key(
+        {"alert": True, "moved": ["KEY_B"]})
+    assert sj._alert_key({"alert": True, "tag": "round-1"}) != sj._alert_key(
+        {"alert": True, "tag": "round-2"})

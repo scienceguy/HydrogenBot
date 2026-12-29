@@ -12,6 +12,7 @@ for the l2-terabox-export job, so the alarm never fires on a legitimate long
 pass and never fires when the unit is inactive/healthy idle).
 """
 
+import calendar
 import os
 import subprocess
 import sys
@@ -43,20 +44,34 @@ def _write_flag_timestamp(ts):
         pass
 
 
+def _parse_timestamp(value):
+    """Parse systemd timestamp (epoch, @epoch, or human UTC date)."""
+    value = value.strip()
+    if value.startswith("@"):
+        value = value[1:]
+    try:
+        return int(float(value))
+    except ValueError:
+        pass
+    for fmt in ("%a %Y-%m-%d %H:%M:%S %Z", "%Y-%m-%d %H:%M:%S %Z"):
+        try:
+            return int(calendar.timegm(time.strptime(" ".join(value.split()), fmt)))
+        except ValueError:
+            continue
+    return None
+
+
 def get_active_enter_timestamp():
     """Get the timestamp when the service entered its current ActiveState."""
     try:
         result = subprocess.run(
-            ["systemctl", "show", SERVICE_NAME, "--property=ActiveEnterTimestamp"],
+            ["systemctl", "show", SERVICE_NAME, "--property=ActiveEnterTimestamp",
+             "--timestamp=unix"],
             capture_output=True, text=True, timeout=10,
         )
         output = result.stdout.strip()
-        # Property format: ActiveEnterTimestamp=NNNNNNNNNNN.NNNNNNNN+TZ
         if "=" in output:
-            value = output.split("=", 1)[1].strip()
-            # Extract epoch seconds (before any fractional part or timezone)
-            epoch = value.split(".")[0].split("+")[0].split("-")[0]
-            return int(epoch)
+            return _parse_timestamp(output.split("=", 1)[1])
     except Exception:
         pass
     return None

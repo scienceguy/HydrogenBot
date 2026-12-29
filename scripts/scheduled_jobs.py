@@ -246,7 +246,13 @@ def run_job(argv: list, timeout: float) -> dict:
     except ValueError:
         return {"alert": True, "error": f"{argv[0]} printed non-JSON",
                 "stdout": out[-800:]}
-    return parsed if isinstance(parsed, dict) else {"alert": True, "result": parsed}
+    if not isinstance(parsed, dict):
+        return {"alert": True, "error": f"{argv[0]} printed non-object JSON",
+                "result": parsed, "exit_code": proc.returncode}
+    if proc.returncode != 0 and not parsed.get("alert"):
+        parsed["alert"] = True
+        parsed.setdefault("error", f"{argv[0]} exited {proc.returncode}")
+    return parsed
 
 
 def _alert_key(result: dict) -> str:
@@ -265,6 +271,14 @@ def _alert_key(result: dict) -> str:
     if "digest_text" in result:
         # For digest, use date prefix
         key_parts.append(f"digest:{result.get('since_utc', '')[:10]}")
+    if "error" in result and result["error"] is not None:
+        key_parts.append(f"error:{result['error']}")
+    if "drift" in result:
+        key_parts.append(f"drift:{','.join(result.get('drift') or [])}")
+    if "moved" in result:
+        key_parts.append(f"moved:{','.join(result.get('moved') or [])}")
+    if "tag" in result and result["tag"] is not None:
+        key_parts.append(f"tag:{result['tag']}")
     if not key_parts:
         key_parts.append("generic")
     raw = "|".join(key_parts).encode("utf-8")

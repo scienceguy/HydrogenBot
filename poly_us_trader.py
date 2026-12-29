@@ -1926,6 +1926,9 @@ class PolyUSPaperTrader:
                                 if o.get("state") != "resting":
                                     continue
                                 self._resolve_order(o, oid, filled_qty)
+                            if filled_qty > 0:
+                                _slug = o.get("slug", "")
+                                booked_by_slug[_slug] = booked_by_slug.get(_slug, 0.0) + filled_qty
                             continue
 
             # Fallback to REST polling if stream unavailable or data stale
@@ -1942,6 +1945,21 @@ class PolyUSPaperTrader:
             if oid in open_ids:
                 cancelled = polymarket_us_client.cancel_order(oid, o.get("slug", ""))
                 if cancelled:
+                    held = self._held_position_qty(o.get("slug", ""))
+                    if held is None:
+                        continue  # venue didn't answer — leave order for retry next cycle
+                    slug_held = max(0.0, held - booked_by_slug.get(o.get("slug", ""), 0.0))
+                    filled_qty = int(min(float(o.get("qty", 0) or 0), slug_held)) if slug_held > 0 else 0
+                    if filled_qty > 0:
+                        with self._guard_lock:
+                            if o.get("state") != "resting":
+                                continue
+                            self._resolve_order(o, oid, filled_qty)
+                        _slug = o.get("slug", "")
+                        booked_by_slug[_slug] = booked_by_slug.get(_slug, 0.0) + filled_qty
+                        log.info("Live order %s filled partially (%d) before TTL cancel on %s",
+                                 oid, filled_qty, _slug)
+                        continue
                     with self._guard_lock:
                         if o.get("state") != "resting":
                             continue
@@ -1966,6 +1984,9 @@ class PolyUSPaperTrader:
                 if o.get("state") != "resting":
                     continue
                 self._resolve_order(o, oid, filled_qty)
+            if filled_qty > 0:
+                _slug = o.get("slug", "")
+                booked_by_slug[_slug] = booked_by_slug.get(_slug, 0.0) + filled_qty
 
         self.state["resting_orders"] = [o for o in self.state.get("resting_orders") or [] if o.get("state") == "resting"]
         return True
@@ -2568,10 +2589,11 @@ class PolyUSPaperTrader:
 
             # D1: atomically apply ledger row + state snapshot in one SQLite transaction.
             db = get_local_db()
+            mode = "live" if self.live_mode else "dry"
             applied = db.apply_poly_settlement(
                 settle_key, slug, pnl, post_state,
                 venue="polymarket_us",
-                mode="live" if self.live_mode else "dry",
+                mode=mode,
             )
 
             if applied is True:
@@ -2612,11 +2634,19 @@ class PolyUSPaperTrader:
                             "settle_key": settle_key},
                            key=f"position.settled:{settle_key}")
             elif applied is False:
-                # Duplicate — already applied in a prior cycle. Don't re-credit.
-                # Just detach the position from memory; cash/pnl already reflect it.
-                self.state["positions"] = [p for p in self.state.get("positions", []) if p is not pos]
+                # Duplicate — already applied in a prior cycle. Recover the
+                # committed post-settlement snapshot so a crash between the DB
+                # transaction and the JSON save cannot drop cash/PnL credit.
+                try:
+                    recovered = db.get_bot_state(f"poly_us_state:{mode}")
+                except Exception:
+                    recovered = None
+                if isinstance(recovered, dict) and "cash" in recovered and "positions" in recovered:
+                    self.state = recovered
+                else:
+                    self.state = post_state
                 log.info(
-                    "🏆 SETTLED (dup) %s %s: already applied, position removed, PnL not re-credited",
+                    "SETTLED (dup) %s %s: recovered post-settlement state, PnL not re-credited",
                     slug, pos["side"].upper(),
                 )
             else:
