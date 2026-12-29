@@ -1593,7 +1593,7 @@ class _SpyLocalDB:
         return getattr(self._real, name)
 
 
-def _llm_cycle_fixture(monkeypatch, tmp_path, eval_result):
+def _llm_cycle_fixture(monkeypatch, tmp_path, eval_result, minutes_left=1.0):
     """Shared harness for the advisory/enforced veto tests."""
     monkeypatch.setattr(trader.config, "LLM_EVALUATION_ENABLED", True, raising=False)
     monkeypatch.setattr(trader.config, "ENTRY_WINDOW_START_MIN", 14.0, raising=False)
@@ -1613,7 +1613,7 @@ def _llm_cycle_fixture(monkeypatch, tmp_path, eval_result):
         ticker="KXBTC15M-LLM", series="KXBTC15M",
         close_time=datetime.now(timezone.utc) + timedelta(minutes=1), strike=0, strike_type="",
         yes_bid=85, yes_ask=86, no_bid=14, no_ask=15,
-        yes_liquidity=100, no_liquidity=100, minutes_left=1.0,
+        yes_liquidity=100, no_liquidity=100, minutes_left=minutes_left,
         bracket_role="MAIN",
     )
     sig = TradeSignal(
@@ -1629,6 +1629,34 @@ def _llm_cycle_fixture(monkeypatch, tmp_path, eval_result):
     trader.state.window["budget"] = 100.0
     trader.state.window["used"] = 0.0
     return client
+
+
+def test_cycle_llm_enabled_signal_outside_llm_window_does_not_crash(monkeypatch, tmp_path):
+    """trader.cycle with LLM eval enabled must not touch eval_result outside its window.
+
+    Regression: the fail-open audit block was dedented outside the
+    ENTRY_WINDOW branch, raising UnboundLocalError for flow-calibrated signals
+    before the LLM window opened.
+    """
+    import trader
+
+    eval_result = {
+        "probability_of_net_profit": 0.30,
+        "confidence_hold_to_expiry": 0.20,
+        "layer": "test",
+        "reasoning": "low prob",
+    }
+    client = _llm_cycle_fixture(monkeypatch, tmp_path, eval_result, minutes_left=7.0)
+    called = []
+
+    def fail_if_called(*a, **k):
+        called.append(1)
+        return (True, eval_result)
+
+    monkeypatch.setattr(trader, "should_block_trade", fail_if_called)
+    trader.state.window["budget"] = 0.0
+    trader.cycle(client)
+    assert called == []
 
 
 class TestLLMVetoAdvisoryVsEnforced:
