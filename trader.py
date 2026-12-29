@@ -2124,7 +2124,11 @@ def _manage_exits(client):
                     has_pos = True
                 if not has_pos:
                     _tp_p = pos.get("exit_tp_price") or min(99, int(entry) + int(config.EXIT_TAKE_PROFIT_CENTS))
-                    _book_exit(ticker, pos, int(_tp_p), contracts, f"maker take profit +{int(_tp_p) - int(entry)}c", client, exit_taker=False)
+                    _book_exit(
+                        client, ticker, pos, int(_tp_p), contracts,
+                        f"maker take profit +{int(_tp_p) - int(entry)}c",
+                        pos.get("exit_order_id", ""),
+                    )  # reviewed: pass the real _book_exit argument order so rapid maker TP fills book instead of raising TypeError
                     state.positions.pop(ticker, None)
                     state.position_risk.pop(ticker, None)
                     _ak_tp = (ticker, side, _window_id(datetime.now(timezone.utc)))

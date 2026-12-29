@@ -718,11 +718,19 @@ class TestMomentumMakerE2E(unittest.TestCase):
                 ticker: {"side": "yes", "entry_price": 86, "contracts": 5, "exit_order_id": "tp-rapid-1", "exit_tp_price": 90}
             }
             trader.state.live_resting_orders = []
+            booked = []
 
-            with patch.object(trader, "_exit_quote", return_value=(89, 11, 6.0)),                  patch.object(trader, "_book_exit") as mock_book,                  patch.object(trader, "_save_paper_positions"):
+            def fake_book_exit(client, ticker, pos, exit_cents, filled, reason, exit_order_id=""):
+                booked.append((client, ticker, pos, exit_cents, filled, reason, exit_order_id))
+
+            with patch.object(trader, "_exit_quote", return_value=(89, 11, 6.0)),                  patch.object(trader, "_book_exit", side_effect=fake_book_exit),                  patch.object(trader, "_save_paper_positions"):
                 trader._manage_exits(mock_client)
 
-            mock_book.assert_called_once()
+            self.assertEqual(len(booked), 1)
+            self.assertEqual(booked[0][1], ticker)
+            self.assertEqual(booked[0][3], 90)
+            self.assertEqual(booked[0][4], 5)
+            self.assertEqual(booked[0][6], "tp-rapid-1")
             self.assertNotIn(ticker, trader.state.positions)
         finally:
             config.EXIT_ENABLED = saved_exit
