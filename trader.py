@@ -2646,6 +2646,10 @@ def _sizing_cash(client) -> float:
 # full set within two cycles (27+26, so the deferred half is at most ~135s old).
 _MARKET_DISCOVERY_CACHE: dict[tuple[str, ...], tuple[float, object]] = {}
 _MARKET_DISCOVERY_TTL_S = 120.0
+# An empty result is usually the finder's early-skip while no market is inside
+# the entry band. Caching that for the full TTL would hide the next window
+# crossing for up to two minutes; retry on the next cycle instead.
+_MARKET_DISCOVERY_EMPTY_TTL_S = 15.0
 _MARKET_DISCOVERY_MAX_HALF_SERIES = 27
 
 
@@ -2740,7 +2744,11 @@ def _find_active_markets_with_fallback(client, series):
     stale_halves = []
     for half in halves:
         cached = _MARKET_DISCOVERY_CACHE.get(half)
-        if cached is None or now - cached[0] >= _MARKET_DISCOVERY_TTL_S:  # reviewed: at most one half is refreshed per call, oldest first
+        if cached is None:  # reviewed: cold/deferred halves are stale and refreshed oldest first
+            stale_halves.append(half)
+            continue
+        ttl = _MARKET_DISCOVERY_EMPTY_TTL_S if len(cached[1]) == 0 else _MARKET_DISCOVERY_TTL_S  # reviewed: empty early-skip results must not hide the next entry window for the full TTL
+        if now - cached[0] >= ttl:  # reviewed: at most one half is refreshed per call, oldest first
             stale_halves.append(half)
     if stale_halves:  # reviewed: one stale half per call, oldest first, the other deferred
         stale_halves.sort(key=_half_age)

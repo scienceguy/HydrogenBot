@@ -219,3 +219,32 @@ def test_real_finder_no_cycle_over_budget(monkeypatch):
     assert max(per_call) <= 40
     assert per_call[0] == 27 + 1
     assert per_call[1] == 26 + 1
+
+
+def test_empty_early_skip_result_refreshes_after_short_ttl(monkeypatch):
+    """An empty early-skip result retries on the next cycle instead of waiting
+    the full 120s discovery TTL; a non-empty result keeps the normal TTL."""
+    trader._MARKET_DISCOVERY_CACHE.clear()
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(trader.time, "time", lambda: clock["now"])
+    calls = {"n": 0}
+
+    def fake_finder(client, target_series=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return _MarketResult([], total_available=12, tradable_count=0)
+        return _result(target_series)
+
+    monkeypatch.setattr(trader, "find_active_markets", fake_finder)
+    series = ["S1", "S2", "S3"]
+
+    first = trader._find_active_markets_with_fallback(object(), series)
+    assert len(first) == 0 and calls["n"] == 1
+
+    clock["now"] += trader._MARKET_DISCOVERY_EMPTY_TTL_S + 1.0
+    second = trader._find_active_markets_with_fallback(object(), series)
+    assert len(second) == 3 and calls["n"] == 2
+
+    clock["now"] += trader._MARKET_DISCOVERY_EMPTY_TTL_S + 1.0
+    third = trader._find_active_markets_with_fallback(object(), series)
+    assert len(third) == 3 and calls["n"] == 2  # non-empty result still cached
