@@ -1213,7 +1213,9 @@ class PolyUSPaperTrader:
         Positions discarded by the reset are booked at the best available mark
         with a "forfeit" ledger event.
         """
-        old = getattr(self, "state", None) or {}
+        old = getattr(self, "state", None)
+        if old is None:
+            old = {}
         old_realized = float(old.get("realized_pnl", 0.0) or 0.0)
         old_lifetime = float(old.get("lifetime_realized_pnl", 0.0) or 0.0)
         self._preview_validated.clear()   # L6: new session re-validates orders
@@ -1237,6 +1239,8 @@ class PolyUSPaperTrader:
                 "cash_after": initial_cash,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             })
+        # Preserve and increment epoch_id across resets (auto-reset will increment it).
+        epoch_id = int(old.get("epoch_id", 0) or 0) + 1
         state = {
             "start_balance": initial_cash,
             "cash": initial_cash,
@@ -1254,6 +1258,7 @@ class PolyUSPaperTrader:
             "window_spent": 0.0,
             "cycles": 0,
             "updated_at": datetime.now(timezone.utc).isoformat(),
+            "epoch_id": epoch_id,
         }
         # A reset starts a new bankroll epoch; pre-epoch P&L is recomputed from
         # the ledger by _reconcile_ledger().
@@ -1271,6 +1276,135 @@ class PolyUSPaperTrader:
         self.flush_ledger()
         log.info("Reset Polymarket US paper state (bankroll redacted)")
         return state
+
+    def _try_auto_reset(self) -> bool:
+        """Attempt auto-reset when ruin halt fires.
+
+        Hard gate: ALL must hold, else the auto-reset MUST NOT fire and we
+        log + continue halted.  Gate: DRY_RUN=True AND POLY_CONFIRM_LIVE=False
+        AND KALSHI_CONFIRM_LIVE=False AND live_mode=False.
+
+        Returns True if auto-reset was performed, False if halt remains latched.
+        """
+        # Hard gate — every condition must be True for auto-reset to fire.
+        # KALSHI_CONFIRM_LIVE is an env-var-only flag (config.py reads it via
+        # os.environ in its live gate); fail-closed without AttributeError.
+        kalshi_confirm_live = (
+            bool(getattr(config, "KALSHI_CONFIRM_LIVE", False))
+            or os.environ.get("KALSHI_CONFIRM_LIVE", "").strip().lower()
+            in ("1", "true", "yes", "on"))
+        if not (bool(config.DRY_RUN)  # reviewed: S-44 hard gate for auto-reset
+                and not bool(config.POLY_CONFIRM_LIVE)
+                and not kalshi_confirm_live
+                and not bool(self.live_mode)):
+            log.critical(
+                "AUTO-REFUSE: ruin halt auto-reset disabled in current config "
+                "(DRY_RUN=%s, POLY_CONFIRM_LIVE=%s, KALSHI_CONFIRM_LIVE=%s, live_mode=%s); "
+                "halt remains latched",
+                config.DRY_RUN, config.POLY_CONFIRM_LIVE, kalshi_confirm_live, self.live_mode)
+            return False
+
+        # Compute the new epoch_id: increment from current state, or derive as 1 if absent.
+        old_epoch_id = int(self.state.get("epoch_id", 0) or 0)
+        new_epoch_id = old_epoch_id + 1
+
+        # Snapshot the halted epoch before resetting — per S-44 / R5 spec.
+        now_ts = datetime.now(timezone.utc).isoformat()
+        trades_count = int(self.state.get("trades_count", 0) or 0)
+        realized_pnl = float(self.state.get("realized_pnl", 0.0) or 0.0)
+        realized_loss = -realized_pnl
+        max_drawdown = float(self.state.get("max_drawdown", 0.0) or 0.0)
+        halt_reason = "realized_loss" if realized_loss >= max_drawdown else "drawdown"
+        epoch_pf = self._epoch_profit_factor()
+
+        self._append_ledger({
+            "event": "auto_reset",
+            "epoch_id": old_epoch_id,
+            "new_epoch_id": new_epoch_id,
+            "epoch_started_at": self.state.get("epoch_started_at", ""),
+            "epoch_ended_at": now_ts,
+            "trades_count": trades_count,
+            "realized_net_pnl": round(realized_pnl, 4),
+            "pf": epoch_pf,
+            "max_drawdown": round(max_drawdown, 4),
+            "halt_reason": halt_reason,
+            "triggering_loss": round(realized_loss, 4),
+            "timestamp": now_ts,
+        })
+
+        # Perform the reset — reset_state increments epoch_id from old to new.
+        initial_cash = self._validated_reset_cash()
+        self.reset_state(initial_cash=initial_cash)
+
+        log.info(
+            "AUTO-RESET: ruin halt auto-reset fired - new epoch %d funded at $%.2f, "
+            "ruin_halted=False, prior ledger rows preserved",
+            new_epoch_id, initial_cash)
+        return True
+
+    def _epoch_profit_factor(self):
+        """Profit factor of the CURRENT epoch from ledger realized rows.
+
+        Returns gp/gl; 0.00 only when gp==0 and gl>0; None when unavailable
+        (no realized rows, or gross loss 0 with wins present - infinite PF is
+        not fabricable as a float). Never returns a fabricated 0.0 on an
+        epoch that had wins.
+        """
+        epoch_start = str(self.state.get("epoch_started_at") or "")
+        # Normalize ISO timestamps so Z and +00:00 spellings compare correctly.
+        def _ts_key(value):
+            try:
+                return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            except ValueError:
+                return None
+
+        start_ts = _ts_key(epoch_start)
+        gp = 0.0
+        gl = 0.0
+        try:
+            with open(self.ledger_file) as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        rec = json.loads(line)
+                    except ValueError:
+                        continue
+                    if rec.get("event") not in ("settlement", "rotate_exit", "forfeit"):
+                        continue
+                    if start_ts is not None:
+                        rec_ts = _ts_key(rec.get("timestamp"))
+                        if rec_ts is not None and rec_ts < start_ts:
+                            continue
+                    pnl = float(rec.get("pnl") or 0.0)
+                    if pnl > 0:
+                        gp += pnl
+                    elif pnl < 0:
+                        gl -= pnl
+        except OSError:
+            return None
+        if gl > 0:
+            return round(gp / gl, 4)
+        if gp > 0:
+            return None  # infinite PF: wins with no losses - not representable
+        return None  # no realized rows in this epoch
+
+    def _validated_reset_cash(self) -> float:
+        """POLY_DRY_EPOCH_RESET_CASH validated: non-bool, finite, > 0.
+
+        Falls back cleanly to 10000.0 on any invalid value (never raises).
+        """
+        raw = getattr(config, "POLY_DRY_EPOCH_RESET_CASH", 10000.0)
+        if isinstance(raw, bool):
+            return 10000.0
+        try:
+            cash = float(raw)
+        except (TypeError, ValueError):
+            return 10000.0
+        if not math.isfinite(cash) or cash <= 0:
+            return 10000.0
+        return cash
 
     def _daily_loss_key(self) -> str:
         """Return today's date key (YYYY-MM-DD) for daily loss tracking."""
@@ -3975,6 +4109,17 @@ class PolyUSPaperTrader:
         self._cycle_requests = 0
         _poll_reset()  # reviewed: accounting only - the S-42 polled register
 
+        # S-43: if ruin halt is already latched at cycle start, attempt auto-reset
+        # when the hard gate holds (dry-run + no confirm-live flags).  If the gate
+        # fails, the halt remains latched and the cycle proceeds with halt active.
+        if self.state.get("ruin_halted"):  # reviewed: S-43 cycle-start auto-reset gate
+            if not self._try_auto_reset():
+                # Gate failed — halt remains latched; cycle continues with halt active.
+                log.debug("Cycle start: ruin halt auto-reset disabled by config, halt remains latched")
+            else:
+                # Auto-reset happened — state has been replaced for a fresh epoch.
+                log.debug("Cycle start: ruin halt auto-reset fired, fresh epoch active")
+
         # B6: harvest real slugs from the venue first, so downstream
         # _bbo_for_slug calls can skip guesswork-enumerated slugs that 404.
         # list_pm_slugs returns a DISTINGUISHABLE source, so only a genuine
@@ -4219,18 +4364,28 @@ class PolyUSPaperTrader:
         if (not self.state.get("ruin_halted")
                 and (realized_loss >= float(getattr(config, "POLY_RUIN_REALIZED_LOSS_DOLLARS", 10.0))
                      or drawdown >= float(getattr(config, "POLY_MAX_DRAWDOWN_DOLLARS", 15.0)))):
-            self.state["ruin_halted"] = True
-            self.state["ruin_events"] = int(self.state.get("ruin_events", 0) or 0) + 1
-            log.error(
-                "RUIN HALT: loss/drawdown limit hit - no new entries until "
-                "a manual --reset (amounts redacted; lifetime stats preserved)")
-            self._append_ledger({
-                "event": "ruin_halt",
-                "realized_loss": realized_loss,
-                "drawdown": drawdown,
-                "peak_equity": peak,
-                "timestamp": now.isoformat(),
-            })
+            # Attempt auto-reset first.  If the hard gate holds, _try_auto_reset()
+            # will reset the state (epoch_id incremented, cash=$10K, ruin_halted=False)
+            # and return True.  If the gate fails, it returns False and we fall
+            # through to set ruin_halted latched below.
+            if self._try_auto_reset():
+                # Auto-reset happened — ruin_halted is now False for the new epoch.
+                # The rest of the cycle continues with the fresh state.
+                pass
+            else:
+                # Hard gate failed — latch the halt and log.
+                self.state["ruin_halted"] = True
+                self.state["ruin_events"] = int(self.state.get("ruin_events", 0) or 0) + 1
+                log.error(
+                    "RUIN HALT: loss/drawdown limit hit - no new entries until "
+                    "a manual --reset (amounts redacted; lifetime stats preserved)")
+                self._append_ledger({
+                    "event": "ruin_halt",
+                    "realized_loss": realized_loss,
+                    "drawdown": drawdown,
+                    "peak_equity": peak,
+                    "timestamp": now.isoformat(),
+                })
 
         self.state["unrealized_pnl"] = round(total_unrealized, 4)
         self.state["total_pnl"] = total_pnl

@@ -953,7 +953,11 @@ def test_reset_preserves_lifetime_stats(temp_trader):
     assert '"event": "forfeit"' in ledger
 
 
-def test_ruin_halt_blocks_entries_after_realized_loss(temp_trader):
+def test_ruin_halt_blocks_entries_after_realized_loss(temp_trader, monkeypatch):
+    # Auto-reset (S-44) would consume the halt in the DRY gate-holding default;
+    # pin POLY_CONFIRM_LIVE=true so this test exercises the LATCH path it was
+    # written for (halt stays latched until manual --reset).
+    monkeypatch.setattr(config, "POLY_CONFIRM_LIVE", True)
     """A realized loss beyond the ruin limit halts entries until manual --reset (R4)."""
     from datetime import datetime, timezone, timedelta
     now = datetime.now(timezone.utc)
@@ -974,6 +978,114 @@ def test_ruin_halt_blocks_entries_after_realized_loss(temp_trader):
     ok = temp_trader.execute_paper_trade({"slug": "new", "question": "Q", "side": "yes", "price": 0.95})
     assert ok is False
     assert "ruin_halt" in temp_trader.ledger_file.read_text()
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Auto-reset tests (S-44 / R5)
+# ──────────────────────────────────────────────────────────────────────
+
+
+def test_auto_reset_fires_on_dry_ruin_halt(temp_trader, monkeypatch):
+    """DRY_RUN=true/CONFIRM_LIVEs false: halt -> auto-reset fires, epoch_id
+    incremented, cash==10000, prior ledger/orders rows preserved."""
+    # Arrange: drive the trader into ruin halt with a large realized loss.
+    temp_trader.state["realized_pnl"] = -20.0   # beyond POLY_RUIN_REALIZED_LOSS_DOLLARS=10
+    temp_trader.state["cash"] = 50.0
+    temp_trader.state["trades_count"] = 3
+    temp_trader.state["max_drawdown"] = 5.0
+    temp_trader.state["positions"] = []  # no open positions
+    # Ensure epoch_id is absent so it gets derived from the state default (0 -> 1).
+    temp_trader.state.pop("epoch_id", None)
+
+    # Act: run one cycle — the ruin condition fires, _try_auto_reset() runs,
+    # the hard gate holds (conftest pins DRY_RUN=true, POLY_CONFIRM_LIVE=false,
+    # KALSHI_CONFIRM_LIVE=false), so auto-reset occurs.
+    temp_trader.cycle()
+
+    # Assert: auto-reset fired — state is fresh for the new epoch.
+    assert temp_trader.state.get("ruin_halted") is False, "ruin_halted should be False after auto-reset"
+    assert temp_trader.state.get("cash") == 10000.0, f"cash should be 10000.0 after auto-reset, got {temp_trader.state.get('cash')}"
+    # epoch_id should have been incremented (0 -> 1 since it was absent).
+    assert temp_trader.state.get("epoch_id") is not None, "epoch_id should be set after auto-reset"
+    # Prior ledger rows must still be present (reset preserves lifetime data).
+    # In the auto-reset flow the ruin_halt row is NOT written (the reset
+    # consumes the halt); the auto_reset snapshot records halt_reason instead.
+    temp_trader.flush_ledger()
+    ledger = temp_trader.ledger_file.read_text()
+    assert '"event": "auto_reset"' in ledger, "auto_reset snapshot should be in ledger"
+    assert '"event": "reset"' in ledger, "reset event should be in ledger after auto-reset"
+    # Lifetime stats must be preserved across the reset.
+    assert temp_trader.state.get("lifetime_realized_pnl") is not None, "lifetime_realized_pnl must be preserved"
+    # Snapshot attribution: the halted epoch's LOSS must be recorded SIGNED
+    # (negative realized_net_pnl) and attributed to the OLD epoch id (0),
+    # never to the new funded epoch (1).
+    auto_reset_rows = []
+    for line in ledger.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if rec.get("event") == "auto_reset":
+            auto_reset_rows.append(rec)
+    assert auto_reset_rows, "auto_reset snapshot event must be in the ledger"
+    snap = auto_reset_rows[-1]
+    assert snap["realized_net_pnl"] < 0, (
+        f"realized_net_pnl must be signed negative on a losing halt, got {snap['realized_net_pnl']}")
+    assert snap["epoch_id"] == 0, (
+        f"snapshot epoch_id must be the OLD epoch (0), got {snap['epoch_id']}")
+    assert snap["new_epoch_id"] == 1, (
+        f"snapshot new_epoch_id must be 1, got {snap['new_epoch_id']}")
+    assert snap["triggering_loss"] > 0, "triggering_loss must be the positive loss magnitude"
+
+
+def test_auto_reset_disabled_in_live_config(temp_trader, monkeypatch):
+    """For each of DRY_RUN=false, POLY_CONFIRM_LIVE=true, env KALSHI_CONFIRM_LIVE
+    true, and live_mode=True: the auto-reset path MUST NOT reset — ruin_halted
+    stays True, cash unchanged, and logs the refusal.  KALSHI_CONFIRM_LIVE is an
+    env-var-only flag (no config attribute), so it is set via monkeypatch.setenv."""
+    test_cases = [
+        ("DRY_RUN false", {"config": {"DRY_RUN": False}, "env": {}}),
+        ("POLY_CONFIRM_LIVE true", {"config": {"POLY_CONFIRM_LIVE": True}, "env": {}}),
+        ("KALSHI_CONFIRM_LIVE true", {"config": {}, "env": {"KALSHI_CONFIRM_LIVE": "true"}}),
+        ("live_mode true", {"config": {}, "env": {}, "live_mode": True}),
+    ]
+
+    for label, case in test_cases:
+        # Arrange: drive the trader into ruin halt.
+        temp_trader.live_mode = False
+        temp_trader.state["realized_pnl"] = -20.0
+        temp_trader.state["cash"] = 50.0
+        temp_trader.state["trades_count"] = 3
+        temp_trader.state["max_drawdown"] = 5.0
+        temp_trader.state["positions"] = []
+        if case.get("live_mode"):
+            temp_trader.live_mode = True
+
+        # Act: apply config mutations via monkeypatch (no bare config.X).
+        for attr, value in case.get("config", {}).items():
+            monkeypatch.setattr(config, attr, value)
+        for env_key, env_value in case.get("env", {}).items():
+            monkeypatch.setenv(env_key, env_value)
+
+        # Trigger the ruin halt + auto-reset path by running a cycle.
+        # The hard gate should now fail, so ruin_halted stays True.
+        temp_trader.cycle()
+
+        # Assert: auto-reset was disabled — halt remains latched.
+        assert temp_trader.state.get("ruin_halted") is True, (
+            f"{label}: ruin_halted should remain True, got {temp_trader.state.get('ruin_halted')}"
+        )
+        assert temp_trader.state.get("cash") == 50.0, (
+            f"{label}: cash should remain unchanged at 50.0, got {temp_trader.state.get('cash')}"
+        )
+
+        # The CRITICAL log confirming refusal should be in the ledger/text.
+        # (We can't easily capture log output here, but the _try_auto_reset
+        # method logs CRITICAL via log.critical; verify the halt is still active.)
+        assert temp_trader.state.get("ruin_halted") is True  # re-confirm
 
 
 def test_available_markets_and_tradeable_brackets_tracked_separately(temp_trader, monkeypatch):
@@ -3099,6 +3211,9 @@ def test_ruin_rule_uses_bid_based_mtm(temp_trader, monkeypatch):
     Displayed-mid equity stays flat at 109 (bid-based equity is 20), so the
     pre-A13 mid-MTM rule would not have halted.
     """
+    # Pin POLY_CONFIRM_LIVE=true so auto-reset (S-44) does not consume the
+    # halt; this test exercises the bid-based TRIGGER + LATCH path.
+    monkeypatch.setattr(config, "POLY_CONFIRM_LIVE", True)
     pos = {"slug": "bidmtm-test", "side": "yes", "price": 0.99, "current_price": 0.99,
            "qty": 100, "cost": 10.0, "event_slug": "ev-bidmtm"}
     temp_trader.state["positions"] = [pos]
