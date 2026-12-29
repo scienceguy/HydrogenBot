@@ -840,7 +840,7 @@ def _evaluate_common(
     # accounting for regime-appropriate risk tolerance
     
     # Entry band check (allow 1c inside spread for maker orders resting below ask)
-    # Underdog entries (15-45c) where EV positive are allowed below regime_min_allowed
+    # Underdog entries (30-45c) where EV positive are allowed below regime_min_allowed
     underdog_min = getattr(config, "UNDERDOG_ENTRY_MIN", 30)
     underdog_max = getattr(config, "UNDERDOG_ENTRY_MAX", regime_min_allowed - 1)
     is_underdog = ep < regime_min_allowed
@@ -1069,7 +1069,7 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
     
     cands = []
     # Allow both favorite (>= entry_min) and underdog (< entry_min) entries
-    # when net EV is positive after fees. Underdog entries (15-45c) where
+    # when net EV is positive after fees. Underdog entries (30-45c) where
     # model_prob * 100 > entry_price + fees provide asymmetric positive EV.
     underdog_min = getattr(config, "UNDERDOG_ENTRY_MIN", 30)
     underdog_max = getattr(config, "UNDERDOG_ENTRY_MAX", entry_min - 1)
@@ -1332,7 +1332,7 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
 
             # High-EV hurdle for taker: model prob >= 0.96
             # reviewed: MODEL_PROB_MIN gate prevents EV collapse per backtest evidence
-            # Underdog entries (15-45c) where EV positive are allowed below MODEL_PROB_MIN
+            # Underdog entries (30-45c) where EV positive are allowed below MODEL_PROB_MIN
             is_underdog = entry_c < getattr(config, "UNDERDOG_ENTRY_MAX", entry_min - 1) + 1
             if not is_underdog and trade_prob < config.MODEL_PROB_MIN:
                 edge = edge_cents(trade_prob, entry_c, fee_cents)
