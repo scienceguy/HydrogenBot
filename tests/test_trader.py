@@ -621,6 +621,25 @@ def test_pre_trade_check_refreshes_stale_book_before_risk(fresh_state, monkeypat
     assert time.time() - fresh_state._market_book_timestamps[market.ticker] < 1.0
 
 
+def test_book_refresh_moved_quote_update_market_heals_cached_quotes(fresh_state, monkeypatch):
+    """update_market=True heals cached discovery quotes for next cycle only."""
+    import time
+
+    class _Moved:
+        def get_orderbook(self, ticker, depth=5):
+            return {"yes": [[80, 100.0]], "no": [[20, 100.0]]}
+
+    market = _mkts()[0]
+    stale = time.time() - 9.0
+    fresh_state._market_book_timestamps = {market.ticker: stale}
+    monkeypatch.setattr(trader, "state", fresh_state)
+
+    assert trader._refresh_stale_book_ts(market, _Moved(), update_market=True) is False
+    assert fresh_state._market_book_timestamps[market.ticker] == stale
+    assert (market.yes_bid, market.yes_ask, market.no_bid, market.no_ask) == (80, 80, 20, 20)
+    assert (market.yes_liquidity, market.no_liquidity) == (100, 100)
+
+
 def test_pre_trade_check_moved_book_at_risk_fails_closed(fresh_state, monkeypatch, caplog):
     """If the risk-time refresh sees a moved book, it must not freshen the
     timestamp: risk.check blocks stale exactly as before the fix."""
@@ -656,6 +675,10 @@ def test_pre_trade_check_moved_book_at_risk_fails_closed(fresh_state, monkeypatc
 
     assert allowed is False
     assert fresh_state._market_book_timestamps[market.ticker] == stale
+    # The moved book heals the cached discovery quotes for the next cycle only;
+    # this stale-priced signal still fails closed via the old timestamp.
+    assert (market.yes_bid, market.yes_ask, market.no_bid, market.no_ask) == (80, 80, 20, 20)
+    assert (market.yes_liquidity, market.no_liquidity) == (100, 100)
     assert any("stale market data" in r.getMessage() for r in caplog.records)
 
 

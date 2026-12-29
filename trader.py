@@ -532,7 +532,8 @@ class BotState:
         # risk.check rejects quote_timestamp older than 1.0s. Refresh the real
         # venue book immediately before the final guard (moved/failed books
         # still fail closed) so the 1.0s guard scores a genuinely fresh quote.
-        _refresh_stale_book_ts(market, client, max_age=risk_policy.QUOTE_MAX_AGE_SECONDS)
+        _refresh_stale_book_ts(market, client, max_age=risk_policy.QUOTE_MAX_AGE_SECONDS,
+                               update_market=True)
 
         risk_style = {}
         if "aggressive_fill" in inspect.signature(self.risk.check).parameters:
@@ -2808,7 +2809,8 @@ def _zero_tradeable_webhook_due(streak: int) -> bool:
     return (streak - threshold) % config.ZERO_TRADEABLE_WEBHOOK_EVERY == 0
 
 
-def _refresh_stale_book_ts(market, client, max_age: float | None = None) -> bool:
+def _refresh_stale_book_ts(market, client, max_age: float | None = None,
+                           update_market: bool = False) -> bool:
     """Re-fetch the book for a candidate whose recorded timestamp is stale
     (Iota design, ledger 229): the finder fetches all books in a batch and the
     gates evaluate them sequentially, so the LAST book evaluated is aged past
@@ -2821,7 +2823,9 @@ def _refresh_stale_book_ts(market, client, max_age: float | None = None) -> bool
     fails closed exactly as before. The fetched book must confirm the
     top-of-book prices already used by the signal: a moved, locked, crossed,
     or malformed book fails closed and leaves the timestamp stale, so a stale
-    quote can never pass gate5 on a refreshed timestamp alone.
+    quote can never pass gate5 on a refreshed timestamp alone. With
+    update_market=True a valid moved book updates the cached market quotes for
+    the next cycle while this stale-priced signal still fails closed.
     """
     recorded = getattr(get_state(), "_market_book_timestamps", {}).get(market.ticker)
     now = time.time()
@@ -2856,6 +2860,16 @@ def _refresh_stale_book_ts(market, client, max_age: float | None = None) -> bool
     fresh_no_bid = int(round(no_bid))
     fresh_yes_ask = 100 - fresh_no_bid
     fresh_no_ask = 100 - fresh_yes_bid
+    yes_size = no_size = None
+    if len(yes_levels[0]) > 1 and len(no_levels[0]) > 1:  # reviewed: refresh quoted sizes only when both levels carry a size
+        try:
+            _ys = float(yes_levels[0][1])
+            _ns = float(no_levels[0][1])
+            if math.isfinite(_ys) and math.isfinite(_ns) and _ys >= 0 and _ns >= 0:  # reviewed: valid non-negative sizes update depth
+                yes_size = int(_ys)
+                no_size = int(_ns)
+        except (TypeError, ValueError):
+            pass
     # reviewed: signal priced off the recorded quote; a moved fresh book fails closed
     if (
         getattr(market, "yes_bid", None) != fresh_yes_bid
@@ -2870,20 +2884,22 @@ def _refresh_stale_book_ts(market, client, max_age: float | None = None) -> bool
             getattr(market, "no_bid", None), getattr(market, "no_ask", None),
             fresh_yes_bid, fresh_yes_ask, fresh_no_bid, fresh_no_ask,
         )
+        if update_market:  # reviewed: heal cached discovery quotes for the next cycle, never for this stale-priced signal
+            market.yes_bid = fresh_yes_bid
+            market.yes_ask = fresh_yes_ask
+            market.no_bid = fresh_no_bid
+            market.no_ask = fresh_no_ask
+            if yes_size is not None and no_size is not None:  # reviewed: apply parsed sizes only when both sides carried valid size
+                market.yes_liquidity = yes_size
+                market.no_liquidity = no_size
         return False
     market.yes_bid = fresh_yes_bid
     market.yes_ask = fresh_yes_ask
     market.no_bid = fresh_no_bid
     market.no_ask = fresh_no_ask
-    if len(yes_levels[0]) > 1 and len(no_levels[0]) > 1:  # reviewed: refresh quoted sizes only when both levels carry a size
-        try:
-            yes_size = float(yes_levels[0][1])
-            no_size = float(no_levels[0][1])
-        except (TypeError, ValueError):
-            yes_size = no_size = -1.0
-        if math.isfinite(yes_size) and math.isfinite(no_size) and yes_size >= 0 and no_size >= 0:  # reviewed: valid non-negative sizes update depth
-            market.yes_liquidity = int(yes_size)
-            market.no_liquidity = int(no_size)
+    if yes_size is not None and no_size is not None:  # reviewed: apply parsed sizes only when both sides carried valid size
+        market.yes_liquidity = yes_size
+        market.no_liquidity = no_size
     stamps = getattr(state, "_market_book_timestamps", None)
     if stamps is None:  # reviewed: state never carried a book-timestamp map yet
         stamps = {}
