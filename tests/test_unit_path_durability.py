@@ -44,6 +44,8 @@ def _collect_unit_files() -> list[Path]:
 
 
 def _read_text(path: Path) -> str:
+    if not path.is_file():
+        return ""  # skip directories, symlinks to dirs, etc.
     return path.read_text(encoding="utf-8", errors="replace")
 
 
