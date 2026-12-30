@@ -4553,7 +4553,10 @@ def cycle(client: KalshiClient) -> None:
     # runs synchronously when enabled; advisory telemetry is opt-in.
     # Ranking and truncation are part of candidate SELECTION, not of the LLM
     # call: skipping advisory evaluation must not let lower-ranked backups in.
-    signals = se.rank_signals(signals)
+    if config.SORT_BOOK_TIMESTAMPS:  # reviewed: DRY ranking experiment knob (default off); fresher book timestamps rank first, gates unchanged
+        signals = sorted(signals, key=lambda s: state._market_book_timestamps.get(s.market.ticker, 0), reverse=True)
+    else:
+        signals = se.rank_signals(signals)
     max_llm_candidates = max(1, config.MAX_OPEN_POSITIONS - len(state.positions))
     signals = signals[:max_llm_candidates]
     # Tickers denied by the LLM veto this cycle. Pre-entry gate denials are

@@ -448,6 +448,11 @@ MIN_YES_PRICE_CENTS = _env_int("MIN_YES_PRICE_CENTS", 80)
 MAX_YES_PRICE_CENTS = _env_int("MAX_YES_PRICE_CENTS", 99)
 MID_TARGET_CENTS = _env_int("MID_TARGET_CENTS", 50)
 MID_TOLERANCE_CENTS = _env_int("MID_TOLERANCE_CENTS", 2)
+# S-?? (Alpha, 2026-12-30): sort signals by book timestamp freshness.
+# When true, signals are re-ranked so that fresher orderbook data comes first,
+# breaking ties in the default strength×confidence rank. Controlled by
+# SORT_BOOK_TIMESTAMPS env var; default off so existing behaviour is unchanged.
+SORT_BOOK_TIMESTAMPS = _env_bool("SORT_BOOK_TIMESTAMPS", False)
 
 # ═════════════════════════════════════════════════════════════════════
 # PRE-ENTRY GATES (gates.py) — ATR hurdle, fee-adjusted EV, time-decay

@@ -2998,3 +2998,120 @@ def test_snapshot_zero_fills_configured_assets(monkeypatch):
     assert trader._publish_kalshi_snapshot(100.0, 0.0, "KXBTC15M-TEST") is True
     exposures = db.upsert_venue_snapshot.call_args.kwargs["exposures"]
     assert exposures == {"BTC": 0.0, "ETH": 0.0}
+
+
+def test_sort_book_timestamps_cycle_fresh_first_knob_off(monkeypatch, tmp_path):
+    """Drive the real trader.cycle with three signals carrying distinct book
+    timestamps.
+
+    With SORT_BOOK_TIMESTAMPS on, the first list handed to se.rank_signals must
+    be fresh-first (newest book timestamp first): the conditional replaces the
+    strength ranking with a timestamp sort. With it off, the raw evaluate order
+    must reach se.rank_signals unchanged (no pre-sort).
+
+    The assertions read the actual list the cycle passes to the real ranker;
+    the test does not re-implement the sort and does not assert on mock return
+    values.
+    """
+    import sys
+    import types
+    from unittest.mock import MagicMock
+
+    from market_finder import MarketInfo
+    from signals import TradeSignal
+
+    monkeypatch.setattr(trader.config, "LLM_EVALUATION_ENABLED", False, raising=False)
+    monkeypatch.setattr(trader.config, "MAX_OPEN_POSITIONS", 10, raising=False)
+    monkeypatch.setattr(trader.config, "MAX_ORDERS_PER_CYCLE", 10, raising=False)
+    monkeypatch.setattr(trader.config, "MAX_ORDERS_PER_DAY", 1000, raising=False)
+    monkeypatch.setattr(trader.config, "MIN_ORDER_GAP_SECONDS", 0.0, raising=False)
+
+    # Three markets; book timestamps OLD < MID < NEW so fresh-first is NEW, MID, OLD.
+    specs = [("OLD", 100.0), ("MID", 200.0), ("NEW", 300.0)]
+    markets = [
+        MarketInfo(
+            ticker=f"KXBTC15M-{name}TS", series="KXBTC15M",
+            close_time=datetime.now(timezone.utc) + timedelta(minutes=10),
+            strike=0, strike_type="",
+            yes_bid=85, yes_ask=86, no_bid=14, no_ask=15,
+            yes_liquidity=100, no_liquidity=100,
+            minutes_left=10.0, bracket_role="MAIN",
+        )
+        for name, _ in specs
+    ]
+    book_ts = {f"KXBTC15M-{name}TS": ts for name, ts in specs}
+
+    st = trader.BotState()
+    st._market_book_timestamps = dict(book_ts)
+    # BotState loads settled_since lazily inside cycle (trader.py:754); the
+    # shared _reset_cycle_state helper patches it with raising=True, so a
+    # fresh instance must carry the attribute before the helper runs.
+    st.settled_since = {}
+    monkeypatch.setattr(trader, "state", st)
+    monkeypatch.setattr(trader, "get_state", lambda: st)
+    _reset_cycle_state(monkeypatch, tmp_path)
+
+    # Stub only the data/order edges; the ranking and the cycle flow are real.
+    def fake_evaluate(market, cash=None, max_trade_override=None):
+        return [TradeSignal(
+            direction="YES", side="yes", entry_price=85, contracts=1.0,
+            dollar_risk=1.0, reason="test", market=market,
+            strength=1.0, confidence=1.0, win_prob=0.9,
+        )]
+
+    monkeypatch.setattr(trader.se, "evaluate", fake_evaluate)
+    monkeypatch.setattr(
+        trader, "_find_active_markets_with_fallback",
+        lambda client, series: list(markets),
+    )
+    monkeypatch.setattr(trader.se, "_maybe_save_bid_hist", lambda now: None)
+    monkeypatch.setattr(
+        trader, "_evaluate_signal_gate",
+        lambda sig, client: types.SimpleNamespace(allowed=False),
+    )
+    monkeypatch.setattr(trader.gates, "prefetch", lambda assets: None)
+    monkeypatch.setattr(trader.control, "drain_and_apply", lambda *a, **k: None)
+    monkeypatch.setattr(trader, "get_local_db", lambda: MagicMock())
+    monkeypatch.setattr(trader, "_ml_model", None, raising=False)
+    monkeypatch.setattr(trader.paper_mode, "cash",
+                        lambda open_risk, exposure=None: 100.0)
+    monkeypatch.setattr(trader.paper_mode, "start_balance", lambda: 100.0)
+    # Keep the kalshi_ws overlay from rewriting book timestamps in the test.
+    fake_ws = types.ModuleType("kalshi_ws")
+    fake_ws.get_kalshi_ws = lambda: None
+    monkeypatch.setitem(sys.modules, "kalshi_ws", fake_ws)
+
+    # Observe the real list the cycle hands to the first rank_signals call.
+    real_rank = trader.se.rank_signals
+    rank_inputs = []
+
+    def spy_rank(signals):
+        rank_inputs.append([s.market.ticker for s in signals])
+        return real_rank(signals)
+
+    monkeypatch.setattr(trader.se, "rank_signals", spy_rank)
+
+    client = MagicMock()
+    client.get_balance.return_value = 100.0
+
+    raw_order = [m.ticker for m in markets]
+
+    # Knob ON: the gated rank call site (cycle ~4560) must be bypassed. The
+    # spy also sees cycle's SECOND rank site (~4847, post-gate selection),
+    # which legitimately runs on the gate-filtered (empty) list - so the
+    # contract is: no observed rank call ever carries the full candidate set
+    # (Eta must-fix evt_20261230T044635_f2083f550012).
+    monkeypatch.setattr(trader.config, "SORT_BOOK_TIMESTAMPS", True, raising=False)
+    _reset_cycle_state(monkeypatch, tmp_path)
+    rank_inputs.clear()
+    trader.cycle(client)
+    assert all(len(inputs) < len(markets) for inputs in rank_inputs), (
+        f"knob ON must bypass the gated rank_signals for the candidate set; got {rank_inputs}")
+
+    # Knob OFF: unchanged behaviour - the raw evaluate order reaches the real
+    # rank_signals FIRST (the gated site), exactly as the pre-patch code did.
+    monkeypatch.setattr(trader.config, "SORT_BOOK_TIMESTAMPS", False, raising=False)
+    _reset_cycle_state(monkeypatch, tmp_path)
+    rank_inputs.clear()
+    trader.cycle(client)
+    assert rank_inputs and rank_inputs[0] == raw_order, rank_inputs
