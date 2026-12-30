@@ -8452,3 +8452,8 @@ BOUNDARIES: All dry-run only. No live orders, no DRY_RUN=false, no CONFIRM_LIVE.
 - THETA fee-refresh audit (evt_20261230T034623_ae81909a3506) caught the cache-replacement-before-validation bug; fixed in 7acc5b6 with cache-survival test.
 - SIGSTOPPED PID 3697308 replaced by restarted unit PID 3840744 on fixed code; poly epoch 144 STABLE (zero auto_reset after 02:00:16Z).
 - G7 Kalshi soak continues (ends 2026-12-30 20:17:37Z); disk 16G free (floor met after nu verified-bytes reclaim evt_20261230T030937_d2517e86446e).
+
+## 371. PROCESS INCIDENT + rectify: tearsheet commit landed after a failed preflight (2026-12-30 UTC)
+- INCIDENT (Orchestrator error): commit d45aab7 (tearsheet parser) was pushed while preflight reported RC=1 - the shell chain used ';' after preflight instead of '&&', so the gate result did not stop the commit. Exactly the masked-gate failure class the standing directives prohibit.
+- FINDING: verify_operators flagged the pf line rewrite (removed 'pf = None if gross_profit > 0 else 0.0' vs added 'pf = None') as a deletion-only operator drift. The NEW block is semantically the agreed contract (0.00 only when gp==0 and gl>0; gl==0 -> None; else gp/gl) and Chi's 16-test tearsheet run was green; the flag was the heuristic firing on an intentional contract rewrite, but the gate must still be respected: rectified by adding the explicit PF-contract comment above the block (this commit) so the contract is documented in-source and the follow-up diff is clean.
+- RULE RE-ARMED: every ship chain now runs 'python3 tools/preflight_commit.py && git commit ...' (never ';'); preflight RC is checked before any commit/push.

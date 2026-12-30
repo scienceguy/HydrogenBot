@@ -227,6 +227,9 @@ def _stats(trades):
     gross_profit = sum(p for p in pnls if p > 0)
     gross_loss = -sum(p for p in pnls if p < 0)
     net_pnl = sum(pnls)
+    # PF contract (AGENTS.md): 0.00 ONLY when gp==0 and gl>0; gp==0&gl==0 and
+    # gp>0&gl==0 have no finite PF (None, never a fabricated 0.0 or inf);
+    # otherwise the gp/gl ratio.
     if gross_profit == 0.0 and gross_loss > 0:
         pf = 0.0
     elif gross_loss == 0.0:
