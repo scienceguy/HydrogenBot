@@ -1,7 +1,7 @@
 # CHANGELOG — 2026-12-30
 
 **Scope:** Shipped commits landing on origin/main on 2026-12-30, with their
-review/verification evidence from TASK_LEDGER.MD entries 366-369 and the
+review/verification evidence from TASK_LEDGER.MD entries 366-376 and the
 mempalace logstream. ASCII only, factual, no fabrication.
 
 ---
@@ -87,9 +87,21 @@ quote heals cached quotes for next cycle).
 **REVIEW EVIDENCE:** Chi 7 passed (evt_20261230T033118_a0f19ac1daac).
 Test-only; NO production change.
 
+### 1g. fc6cf69 — MemPalace logstream heartbeat throttle
+**CHANGE:** mempalace_bridge.py heartbeat() gated by time.monotonic +
+MEMPALACE_HEARTBEAT_INTERVAL_S (default 900s; startup sentinel 0.0 fires
+immediately) - kills the ~60/min heartbeat flood. 2.0s shared-exposure
+snapshot loops UNTOUCHED (interlock <5.0s preserved).
+**REVIEW EVIDENCE:**
+- Chi flock tests/test_mempalace_bridge.py 25 passed 0 failed
+  (evt_20261230T084615_c50e791d1caf).
+- Staged diff sha 415f4288b35f5dcc066071acac76b6b2cf8f9a846ad500244e6559bb711522bd;
+  preflight RC=0. Push verified ls-remote==HEAD fc6cf693.
+- Revert: git revert fc6cf69 cbeb7ad (one line each, no deps between them).
+
 ---
 
-## 2. opencode.service Backoff Drop-In (USER UNIT — NOT REPO)
+## 3. opencode.service Backoff Drop-In (USER UNIT — NOT REPO)
 
 **OPCODE MODE:** The open-code service on this host was diagnosed
 read-only on 2026-12-30T00:57Z: NO OOM (dmesg empty; free -h 23Gi total,
@@ -107,7 +119,7 @@ commit; evidence from TASK_LEDGER entry 368 (poly section) and entry 369
 
 ---
 
-## 3. Poly Restart Post-Conditions VERIFIED (2026-12-30)
+## 4. Poly Restart Post-Conditions VERIFIED (2026-12-30)
 
 **HERMES RESTART:** hydrogenbot-poly-us-dry.service restarted at
 2026-12-30T01:50:49Z (MainPID 3840744) on the 877056d emergency fix.
@@ -125,7 +137,7 @@ evt_20261230T010708_0e5501d4134a / evt_20261230T011930_00bfaefe436c).
 
 ---
 
-## 4. PLATT stays default-OFF (pi gate BLOCKED n=72 < 100)
+## 5. PLATT stays default-OFF (pi gate BLOCKED n=72 < 100)
 
 **STATUS:** `PLATT_CALIBRATION_ENABLED=False` is unchanged and confirmed
 default-OFF. The pi gate (evt_20261230T000035_120000a7239e) was BLOCKED
@@ -135,7 +147,7 @@ beats raw Brier 0.2143. The integrator (295a579) preserves this.
 
 ---
 
-## 5. alpha Fail-Open Snapshot Fallback REJECTED
+## 6. alpha Fail-Open Snapshot Fallback REJECTED
 
 **STATUS:** alpha's proposed zero-exposure fallback in
 `local_db._fresh_snapshots` when venue snapshots go stale was REJECTED
@@ -146,11 +158,11 @@ while a venue snapshot is stale is the designed FAIL-CLOSED behavior.
 
 ---
 
-## 6. Supervisor Items (2026-12-30, from entry 369)
+## 7. Supervisor Items (2026-12-30, from entry 369)
 
 - kalshi_depth 2 PIDs verified single-writer (3341554 primary writer;
   3341714 designed standby, zero collected-file fds; no kill).
-- opencode.service hardened with backoff drop-in (see section 2; user
+- opencode.service hardened with backoff drop-in (see section 3; user
   unit, not repo).
 - Disk 14G free vs 15G floor -> verified-bytes reclaim dispatched to Nu.
 - llm_eval env-override shipped in 877056d (0.54 default preserved;
@@ -158,7 +170,7 @@ while a venue snapshot is stale is the designed FAIL-CLOSED behavior.
 
 ---
 
-## 7. Boundaries (all dry-run)
+## 8. Boundaries (all dry-run)
 
 - No live orders, no DRY_RUN=false, no CONFIRM_LIVE, no live account funded.
 - No risk cap or sizing bound loosened (§5-alt APPROVED where applicable).
@@ -168,7 +180,7 @@ while a venue snapshot is stale is the designed FAIL-CLOSED behavior.
 
 ---
 
-## 8. Manifest
+## 9. Manifest
 
 | SHA | Subject | Files | Money-path? |
 |-----|---------|-------|-------------|
@@ -177,3 +189,4 @@ while a venue snapshot is stale is the designed FAIL-CLOSED behavior.
 | 295a579 | hardened-20261229 remainder | config.py, llm_eval.py, scripts/retrain_ml.sh, docs/HARDENED_20261229_INTEGRATION.md | YES (dry-run only) |
 | a279ac6 | BRENT family tag | scripts/lip_programs.py | NO (discovery) |
 | 2b865cf | stale-book state-binding tests | tests/test_refresh_stale_book_state.py | NO (test-only) |
+| fc6cf69 | MemPalace logstream heartbeat throttle | mempalace_bridge.py | NO (ops) |
