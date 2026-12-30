@@ -150,12 +150,13 @@ class MLFairValueLGB:
         if len(np.unique(y)) < 2:
             raise ValueError("need both YES and NO settled outcomes to train")
 
-        # Split into train and calibration sets
+        # Split into train and calibration sets (chronological, not random shuffle).
+        # Rows are already time-ordered from train_from_history; split by index
+        # position to preserve temporal separation between train and calibration subsets.
         if len(X) > 10 and calibration_fraction > 0:
-            X_train, X_cal, y_train, y_cal = train_test_split(
-                X, y, test_size=calibration_fraction,
-                random_state=self.random_state, stratify=y
-            )
+            split_idx = int(len(X) * (1 - calibration_fraction))
+            X_train, X_cal = X[:split_idx], X[split_idx:]
+            y_train, y_cal = y[:split_idx], y[split_idx:]
         else:
             X_train, y_train = X, y
             X_cal, y_cal = None, None

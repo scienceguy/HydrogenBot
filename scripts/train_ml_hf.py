@@ -170,13 +170,19 @@ def calibration(df: pd.DataFrame, p_yes: np.ndarray, label=""):
     return brier, auc
 
 
-def split_train_test(df: pd.DataFrame, test_days: int = 3) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Split prepared dataframe into train and test sets by day."""
+def split_train_test(df: pd.DataFrame, test_days: int = 3, gap_days: int = 1) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Split prepared dataframe into train and test sets by day with optional embargo gap.
+
+    train = all_days[:-test_days-gap_days]   (excludes gap)
+    gap   = all_days[-test_days-gap_days:-test_days]  (unused, held out)
+    test  = all_days[-test_days:]
+    """
     days = sorted(df.day.unique())
-    if len(days) <= test_days:
-        raise ValueError(f"need more than {test_days} days, have {len(days)}")
-    train_days, test_days_list = days[:-test_days], days[-test_days:]
+    if len(days) <= test_days + gap_days:
+        raise ValueError(f"need more than {test_days + gap_days} days, have {len(days)}")
+    train_days, gap_days_list, test_days_list = days[:-test_days-gap_days], days[-test_days-gap_days:-test_days], days[-test_days:]
     tr = df[df.day.isin(train_days)].reset_index(drop=True)
+    # te intentionally omitted from df.day.isin(gap_days_list) to avoid cross-day leakage
     te = df[df.day.isin(test_days_list)].reset_index(drop=True)
     return tr, te
 

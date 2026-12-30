@@ -24,23 +24,23 @@ def _reset_module():
     mr._inventory.clear()
 
 
-def _enable():
-    config.MAKER_DEPTH_ENABLED = True
+def _enable(monkeypatch):
+    monkeypatch.setattr(config, "MAKER_DEPTH_ENABLED", True)
     mr._LOG_FILE = Path(tempfile.mktemp(suffix=".jsonl"))
 
 
-def test_record_fill_noop_when_disabled():
+def test_record_fill_noop_when_disabled(monkeypatch):
     """record_fill returns None when MAKER_DEPTH_ENABLED is False."""
     _reset_module()
-    config.MAKER_DEPTH_ENABLED = False
+    monkeypatch.setattr(config, "MAKER_DEPTH_ENABLED", False)
     result = mr.record_fill(market_id="X", side="yes", size=1.0, fill_price=0.5)
     assert result is None
 
 
-def test_record_fill_basic():
+def test_record_fill_basic(monkeypatch):
     """record_fill captures fill fields, depth tier, latency tier."""
     _reset_module()
-    _enable()
+    _enable(monkeypatch)
     entry = mr.record_fill(
         market_id="M1", side="yes", size=10.0, fill_price=0.60,
         book_mid_at_fill=0.61, order_id="O1", depth_ticks=2,
@@ -61,20 +61,20 @@ def test_record_fill_basic():
     assert entry["markout_T+0s"] == 0.01
 
 
-def test_record_fill_no_side():
+def test_record_fill_no_side(monkeypatch):
     """record_fill with unknown side produces no markout."""
     _reset_module()
-    _enable()
+    _enable(monkeypatch)
     entry = mr.record_fill(market_id="M1", side="maybe", size=1.0, fill_price=0.5,
                            book_mid_at_fill=0.55)
     assert entry is not None
     assert "markout_T+0s" not in entry
 
 
-def test_record_fill_inventory():
+def test_record_fill_inventory(monkeypatch):
     """record_fill updates per-market/side inventory."""
     _reset_module()
-    _enable()
+    _enable(monkeypatch)
     mr.record_fill(market_id="M1", side="yes", size=10.0, fill_price=0.60)
     mr.record_fill(market_id="M1", side="no", size=5.0, fill_price=0.40)
     mr.record_fill(market_id="M2", side="yes", size=3.0, fill_price=0.70)
@@ -84,10 +84,10 @@ def test_record_fill_inventory():
         assert mr._inventory[("M2", "yes")] == 3.0
 
 
-def test_tick_records_book_mids():
+def test_tick_records_book_mids(monkeypatch):
     """tick() records book mids per market."""
     _reset_module()
-    _enable()
+    _enable(monkeypatch)
     mr.tick(book_mid_by_market={"M1": 0.60, "M2": 0.70})
     with mr._book_mids_lock:
         mids = [m for _, m in mr._book_mids["M1"]]
@@ -95,10 +95,10 @@ def test_tick_records_book_mids():
         assert len(mr._book_mids["M1"]) == 1
 
 
-def test_tick_computes_markout_at_offset():
+def test_tick_computes_markout_at_offset(monkeypatch):
     """tick() computes markout at T+1s when a future book mid exists."""
     _reset_module()
-    _enable()
+    _enable(monkeypatch)
     # Record a fill at T0 (in the past so fill_ts + offset is before tick's now)
     fill_dt = datetime.now(timezone.utc) - timedelta(seconds=30)
     mr._LOG.append({
@@ -126,10 +126,10 @@ def test_tick_computes_markout_at_offset():
     assert entry["markout_T+1s"] == 0.05
 
 
-def test_tick_no_markout_without_future_mid():
+def test_tick_no_markout_without_future_mid(monkeypatch):
     """tick() does not compute a markout when no future book mid exists."""
     _reset_module()
-    _enable()
+    _enable(monkeypatch)
     fill_dt = datetime.now(timezone.utc)
     mr._LOG.append({
         "ts": fill_dt.isoformat(),
@@ -153,18 +153,18 @@ def test_tick_no_markout_without_future_mid():
     assert "markout_T+1s" not in entry
 
 
-def test_cycle_summary_disabled():
+def test_cycle_summary_disabled(monkeypatch):
     """cycle_summary returns disabled when MAKER_DEPTH_ENABLED is False."""
     _reset_module()
-    config.MAKER_DEPTH_ENABLED = False
+    monkeypatch.setattr(config, "MAKER_DEPTH_ENABLED", False)
     summary = mr.cycle_summary()
     assert summary == {"maker_depth": {"enabled": False}}
 
 
-def test_cycle_summary_enabled():
+def test_cycle_summary_enabled(monkeypatch):
     """cycle_summary returns fills, inventory, and markout stats."""
     _reset_module()
-    _enable()
+    _enable(monkeypatch)
     mr.record_fill(market_id="M1", side="yes", size=10.0, fill_price=0.60,
                    book_mid_at_fill=0.61)
     mr.record_fill(market_id="M1", side="no", size=5.0, fill_price=0.40)
@@ -201,10 +201,10 @@ def test_markout_for_no_side():
     assert result == 0.05
 
 
-def test_jsonl_output():
+def test_jsonl_output(monkeypatch):
     """Fill entries are written to the JSONL log file."""
     _reset_module()
-    _enable()
+    _enable(monkeypatch)
     mr.record_fill(market_id="M1", side="yes", size=10.0, fill_price=0.60,
                    book_mid_at_fill=0.61, order_id="O1")
     mr.tick(book_mid_by_market={"M1": 0.65})
