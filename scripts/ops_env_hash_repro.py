@@ -117,7 +117,14 @@ def _resolve_pid(token: str) -> int:
             capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError) as exc:
         raise SourceError(f"cannot resolve unit {token} without systemctl: {exc}")
-    pid = int((proc.stdout or "0").strip() or 0)
+    if proc.returncode != 0:
+        raise SourceError(
+            f"cannot resolve unit {token}: systemctl exited {proc.returncode}")
+    try:
+        pid = int((proc.stdout or "0").strip() or 0)
+    except ValueError as exc:
+        raise SourceError(
+            f"cannot resolve unit {token}: systemctl returned an invalid MainPID") from exc
     if pid <= 0:
         raise SourceError(f"unit {token} has no MainPID (not running?)")
     return pid

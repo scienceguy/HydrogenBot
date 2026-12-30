@@ -91,6 +91,30 @@ def test_unreadable_root_only_rows_never_become_drift(repro, tmp_path, monkeypat
     assert out["alert"] is False and out["drift"] == [] and rc == 0
 
 
+def test_unavailable_systemd_unit_is_unverifiable(repro, tmp_path, monkeypatch, capsys):
+    """A missing systemd runtime must not crash or be reported as config drift."""
+    refs = tmp_path / "refs"
+    refs.write_text("dry 0123456789abcdef pid:hydrogenbot-kalshi-dry.service\n")
+    monkeypatch.setattr(repro, "REFERENCES", refs)
+    monkeypatch.setattr(
+        repro.subprocess,
+        "run",
+        lambda *args, **kwargs: type(
+            "Completed", (), {
+                "returncode": 1,
+                "stdout": "",
+                "stderr": "systemd is not running",
+            })(),
+    )
+
+    rc = repro.check()
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert rc == 0
+    assert out["rows"][0]["status"] == "unverifiable"
+    assert "systemctl exited 1" in out["rows"][0]["detail"]
+    assert out["alert"] is False and out["drift"] == []
+
+
 def test_permission_denied_detail_carries_the_unblock(repro, monkeypatch):
     """The root-only skip must say how to unblock, not just fail."""
     def _deny(self):
