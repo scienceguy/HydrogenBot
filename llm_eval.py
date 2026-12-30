@@ -395,9 +395,20 @@ LAYERS = [
 # 200 in 0.54s with clean JSON; nvidia_bolt hangs (15.18s TimeoutError).
 # _ordered_layers() sorts by this table so a quorum is satisfied by the fast
 # layer before a dead one is ever reached.
+def _env_measured_seconds(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        val = float(raw)
+        return val if val >= 0.0 else default
+    except ValueError:
+        return default
+
+
 LAYER_MEASURED_SECONDS = {
-    "nvidia_lightning": 0.54,
-    "nvidia_bolt": 15.2,
+    "nvidia_lightning": _env_measured_seconds("LLM_NVIDIA_LIGHTNING_MEASURED_SECONDS", 0.54),
+    "nvidia_bolt": _env_measured_seconds("LLM_NVIDIA_BOLT_MEASURED_SECONDS", 15.2),
 }
 
 def _ordered_layers():

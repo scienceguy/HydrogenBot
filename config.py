@@ -712,6 +712,19 @@ ML_MODEL_PATH = _env_str("ML_MODEL_PATH", "")
 # Minimum ML probability required for the chosen side to pass the entry gate.
 # 0.50 = ML must at least agree with direction; raise (e.g. 0.80) for a stricter filter.
 ML_PROB_MIN = _env_float("ML_PROB_MIN", 0.50)
+# Canonical directory for versioned ML artifacts (shared by continuous_ml_trainer.py,
+# retrain_ml.sh, and ml_model_lgb.retrain_all_assets).
+ML_CANONICAL_MODEL_DIR = _env_str("ML_CANONICAL_MODEL_DIR", "local_data/models")
+# Shadow mode logs/compares ML predictions without hard-blocking trades until OOS beats baseline.
+ML_SHADOW_MODE = _env_bool("ML_SHADOW_MODE", True)
+# Continuous ML retrain cadence and minimum OOS sample gate before champion promotion.
+ML_RETRAIN_INTERVAL_SECONDS = _env_int("ML_RETRAIN_INTERVAL_SECONDS", 3600)
+ML_PROMOTION_MIN_SAMPLES = _env_int("ML_PROMOTION_MIN_SAMPLES", 50)
+# Platt scaling calibration (opt-in, default OFF until OOS verified).
+# Identity parameters: a=1.0, b=0.0 => sigmoid(1.0 * logit(p) + 0.0) == p.
+PLATT_CALIBRATION_ENABLED = _env_bool("PLATT_CALIBRATION_ENABLED", False)
+PLATT_CALIBRATION_A = _env_float("PLATT_CALIBRATION_A", 1.0)
+PLATT_CALIBRATION_B = _env_float("PLATT_CALIBRATION_B", 0.0)
 
 # AGGRESSIVE_FILL=false enforces post_only=True so resting limit orders never pay taker fees
 AGGRESSIVE_FILL = _env_bool("AGGRESSIVE_FILL", False)
@@ -784,9 +797,10 @@ ENTRY_BAND_MIN = _env_int("ENTRY_BAND_MIN", 80)
 ENTRY_BAND_MAX = _env_int("ENTRY_BAND_MAX", 99)
 MAX_NO_ENTRY_CENTS = _env_int("MAX_NO_ENTRY_CENTS", 99)
 MIN_NO_ENTRY_CENTS = _env_int("MIN_NO_ENTRY_CENTS", 85)
-# YES favourites enabled; NO favourites disabled by default to prevent mean-reversion short traps (opt-in via ALLOW_NO_BUYS=true)
+# YES favourites enabled; NO favourites controlled solely by the
+# _default_allow_no_buys(NO_ONLY, DRY_RUN, env) resolution below (single
+# authoritative assignment; the earlier duplicate was removed 2026-12-30).
 ALLOW_YES_BUYS = _env_bool("ALLOW_YES_BUYS", True)
-ALLOW_NO_BUYS = _env_bool("ALLOW_NO_BUYS", False)
 # Strategy override (operator directive, 2026-12-01): BOTH YES AND NO allowed.
 # Operator has authorized both YES and NO orders during dry runs and backtests,
 # superseding the v17 NO-only gate. NO_ONLY blocks every YES entry at
@@ -833,25 +847,6 @@ MODEL_VOL_MAX = _env_float("MODEL_VOL_MAX", 5.00)
 # estimation. Enables money-path measurement only; no live behavior change
 # until operator/Tier 1 explicitly sets this=true.
 MODEL_PROB_CALIBRATION_ENABLED = _env_bool("MODEL_PROB_CALIBRATION_ENABLED", False)
-MODEL_VOL_MAX = _env_float("MODEL_VOL_MAX", 5.00)
-# Empirical model_prob calibration flag. Default OFF; when ON, a bucket-wise
-# empirical correction is applied to model_prob to fix systematic over/under-
-# estimation. Enables money-path measurement only; no live behavior change
-# until operator/Tier 1 explicitly sets this=true.
-MODEL_PROB_CALIBRATION_ENABLED = _env_bool("MODEL_PROB_CALIBRATION_ENABLED", False)
-MODEL_VOL_MAX = _env_float("MODEL_VOL_MAX", 5.00)
-# Empirical model_prob calibration flag. Default OFF; when ON, a bucket-wise
-# empirical correction is applied to model_prob to fix systematic over/under-
-# estimation. Enables money-path measurement only; no live behavior change
-# until operator/Tier 1 explicitly sets this=true.
-MODEL_PROB_CALIBRATION_ENABLED = _env_bool("MODEL_PROB_CALIBRATION_ENABLED", False)
-MODEL_VOL_MAX = _env_float("MODEL_VOL_MAX", 5.00)
-# Empirical model_prob calibration flag. Default OFF; when ON, a bucket-wise
-# empirical correction is applied to model_prob to fix systematic over/under-
-# estimation. Enables money-path measurement only; no live behavior change
-# until operator/Tier 1 explicitly sets this=true.
-MODEL_PROB_CALIBRATION_ENABLED = _env_bool("MODEL_PROB_CALIBRATION_ENABLED", False)
-MODEL_VOL_MAX = _env_float("MODEL_VOL_MAX", 5.00)
 # Settlement-index terms: the 15M/threshold contracts settle on the CF
 # Benchmarks BRTI 60s average, not on the feed the model prices from.
 # Measured 2026-11-21 (45 settled windows, all nine crypto series): the index
@@ -989,9 +984,7 @@ TOTAL_CASH_TRADABLE_PCT = _env_float("TOTAL_CASH_TRADABLE_PCT", 0.70)
 # ═════════════════════════════════════════════════════════════════════
 # CASH_FLOOR_PCT + EXPOSURE_CEILING_PCT must sum to <= 1.0 (validated at import).
 # Defaults sum to 1.0 exactly; 1e-9 epsilon in validator handles float rounding.
-CASH_FLOOR_PCT = _env_float("CASH_FLOOR_PCT", 0.70)
-EXPOSURE_CEILING_PCT = _env_float("EXPOSURE_CEILING_PCT", 0.30)
-MIN_CASH_ABSOLUTE = _env_float("MIN_CASH_ABSOLUTE", 0.02)
+# CASH_FLOOR_PCT, EXPOSURE_CEILING_PCT, and MIN_CASH_ABSOLUTE are defined once below.
 
 # Sizing parameters — shared between dry (paper) and live modes.
 # PER_TRADE_PCT is the per-trade percentage of cash used for each trade.
