@@ -37,7 +37,7 @@ FAMILY_PATTERNS = (
     ("crypto", ("KXBTC", "KXETH", "KXSOL", "KXXRP", "KXDOGE", "KXBNB", "KXHYPE",
                 "BTCPERP", "ETHPERP", "SOLPERP", "XRPPERP", "DOGEPERP",
                 "BNBPERP", "HYPEPERP")),
-    ("commodity", ("CRUDE", "OIL", "GASOLINE", "NATGAS", "ENERGY")),
+    ("commodity", ("BRENT", "CRUDE", "OIL", "GASOLINE", "NATGAS", "ENERGY")),
 )
 
 
