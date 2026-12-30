@@ -118,3 +118,45 @@ def test_refresh_refuses_live_on_unknown_type(monkeypatch, caplog):
         trader._refresh_series_fee_models(FakeClient(), live=True)
     # Dry run logs a warning and survives.
     trader._refresh_series_fee_models(FakeClient(), live=False)
+
+
+def test_midcycle_refresh_respects_dry_run(monkeypatch, caplog):
+    """Mirrors the trader.py mid-cycle fix: the refresh call uses
+    live=not config.DRY_RUN, so an unknown fee_type refuses in live mode
+    (keeping the previous cached model) and degrades to the standard model
+    in DRY_RUN mode. Mirrors fees.require_known_fee_type semantics."""
+    monkeypatch.setattr(sys, "argv", ["trader.py"])
+    import trader
+
+    class FakeClient:
+        def __init__(self, fee_type):
+            self._fee_type = fee_type
+
+        def get_series_fee_models(self):
+            return {"KXBAD15M": {"fee_type": self._fee_type, "fee_multiplier": 1.0}}
+
+    monkeypatch.setattr(trader.config, "TARGET_SERIES", ["KXBAD15M"])
+
+    # 1. Establish a cached known fee model (first refresh with a known type)
+    trader._refresh_series_fee_models(FakeClient("quadratic"), live=True)
+
+    # 2. In DRY_RUN mode: mid-cycle refresh with unknown fee_type should CONTINUE
+    monkeypatch.setattr(trader.config, "DRY_RUN", True)
+    effective_live = not trader.config.DRY_RUN  # the fix's contract: live=not DRY_RUN
+    assert effective_live is False  # DRY_RUN=True -> live=False -> degrades
+    trader._refresh_series_fee_models(FakeClient("mystery"), live=effective_live)
+    # Should NOT raise; previous cached model (or standard) kept
+
+    # 3. In live mode: mid-cycle refresh with unknown fee_type should REFUSE
+    # and the previously cached KNOWN model must survive the refused refresh
+    # (theta audit evt_20261230T034623_ae81909a3506: validate BEFORE
+    # set_series_fees, never half-apply).
+    trader._refresh_series_fee_models(FakeClient("quadratic"), live=True)
+    monkeypatch.setattr(trader.config, "DRY_RUN", False)
+    effective_live = not trader.config.DRY_RUN  # the fix's contract: live=not DRY_RUN
+    assert effective_live is True  # DRY_RUN=False -> live=True -> refuses
+    with pytest.raises(ValueError):
+        trader._refresh_series_fee_models(FakeClient("mystery"), live=effective_live)
+    info = fees.series_fee_info("KXBAD15M")
+    assert info is not None and info.get("fee_type") == "quadratic", (
+        "refused live refresh must keep the previous cached fee model")

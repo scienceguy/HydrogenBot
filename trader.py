@@ -5244,10 +5244,20 @@ def _refresh_series_fee_models(client, live: bool) -> None:
         log.warning("Series fee catalogue fetch failed: %s — "
                     "using standard fee model (dry run)", e)
         return
-    fees.set_series_fees(models)
     targets = list(getattr(config, "TARGET_SERIES", []) or [])
     targets += list(getattr(config, "TARGET_SERIES_MAJOR", []) or [])
-    for series in dict.fromkeys(t.upper() for t in targets):
+    target_series = list(dict.fromkeys(t.upper() for t in targets))
+    # Validate BEFORE replacing the cache: a live refresh with an unknown
+    # fee_type on a targeted series must keep the previous model intact
+    # (theta audit evt_20261230T034623_ae81909a3506), not half-apply.
+    if live:  # reviewed: dry runs may degrade to the standard model; live must refuse without clobbering the cache
+        for series in target_series:
+            info = (models or {}).get(series)
+            if info is None:  # reviewed: series absent from the fresh catalogue falls back to the standard model (conservative, known)
+                continue
+            fees.require_known_fee_type(series, (info or {}).get("fee_type"), live=True)
+    fees.set_series_fees(models)
+    for series in target_series:
         info = fees.series_fee_info(series)  # reviewed: only targeted series can refuse a start; a random non-target series never blocks trading
         if info is None:  # reviewed: series absent from the catalogue falls back to the standard model (conservative, known)
             log.warning("Series %s not in /series fee catalogue — using standard fee model", series)
@@ -5839,9 +5849,9 @@ def _run_loop(args) -> None:
         cycle_start = time.time()
         # B6: periodic refresh of per-series fee models; mid-run refreshes keep the
         # previous cache on failure and never crash a live trader mid-cycle.
-        if time.time() - state.last_series_fee_refresh > config.SERIES_FEE_REFRESH_HOURS * 3600:  # reviewed: fee models change rarely; a stale-but-known cache beats crashing a running live bot
+        if time.time() - state.last_series_fee_refresh > config.SERIES_FEE_REFRESH_HOURS * 3600:  # reviewed: fee models change rarely; a stale-but-known cache beats crashing a running live bot — mid-cycle refresh must respect live/dry mode so an unknown fee_type refuses in live but degrades in DRY_RUN
             try:
-                _refresh_series_fee_models(client, live=False)
+                _refresh_series_fee_models(client, live=not config.DRY_RUN)
             except Exception as e:
                 log.warning("Series fee refresh failed (keeping previous model): %s", e)
             state.last_series_fee_refresh = time.time()
