@@ -201,9 +201,12 @@ def test_metrics_track_queued_and_sent():
     with patch.object(mempalace_bridge.Logstream, "append_event", return_value=None):
         b.start()
         try:
+            # Three DISTINCT events: the heartbeat throttle (900s gate) makes a
+            # second rapid heartbeat() a no-op, so this test exercises one
+            # heartbeat plus two other queued kinds.
             b.heartbeat(1)
-            b.heartbeat(2)
             b.checkpoint({"x": 1})
+            b.status("tick", {})
             time.sleep(0.5)  # let writer deliver
 
             m = b.get_metrics()
@@ -382,3 +385,40 @@ def test_offer_inbound_dedup_is_bounded():
     # an id evicted from the window is deliverable again
     b._offer_inbound({"id": "evt_0", "event_id": "evt_0", "type": "status"})
     assert b.get_metrics()["inbound_received"] == 601
+
+
+# --- Operator directive 2026-12-30: logstream heartbeat throttle to 15min ---
+
+def test_heartbeat_throttle_first_call_fires_immediately(monkeypatch):
+    """The startup sentinel (0.0) is falsy, so the first heartbeat enqueues."""
+    b = _make_bridge()
+    enqueued = []
+    monkeypatch.setattr(b, "_enqueue", lambda *a, **k: enqueued.append(a))
+    monkeypatch.setenv("MEMPALACE_HEARTBEAT_INTERVAL_S", "900")
+    b.heartbeat(cycles_completed=0)
+    assert len(enqueued) == 1
+
+
+def test_heartbeat_throttle_rapid_calls_enqueue_once(monkeypatch):
+    """3 rapid heartbeat() calls enqueue exactly 1 heartbeat (900s gate)."""
+    b = _make_bridge()
+    enqueued = []
+    monkeypatch.setattr(b, "_enqueue", lambda *a, **k: enqueued.append(a))
+    monkeypatch.setenv("MEMPALACE_HEARTBEAT_INTERVAL_S", "900")
+    b.heartbeat(1)
+    b.heartbeat(2)
+    b.heartbeat(3)
+    assert len(enqueued) == 1
+    assert enqueued[0][0] == "status" and enqueued[0][1] == "heartbeat"
+
+
+def test_heartbeat_throttle_interval_expiry_fires_again(monkeypatch):
+    """A call after the interval expires enqueues the 2nd heartbeat."""
+    b = _make_bridge()
+    enqueued = []
+    monkeypatch.setattr(b, "_enqueue", lambda *a, **k: enqueued.append(a))
+    monkeypatch.setenv("MEMPALACE_HEARTBEAT_INTERVAL_S", "900")
+    b.heartbeat(1)
+    b._last_heartbeat_mono = time.monotonic() - 900.0
+    b.heartbeat(2)
+    assert len(enqueued) == 2

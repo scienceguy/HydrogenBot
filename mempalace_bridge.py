@@ -198,6 +198,7 @@ class MemPalaceBridge:
 
     def __init__(self, agent_identity: str):
         self.agent_identity = agent_identity
+        self._last_heartbeat_mono: float = 0.0
         self._outbound: "queue.Queue[tuple]" = queue.Queue(maxsize=1000)
         self._inbound: "queue.Queue[dict]" = queue.Queue(maxsize=1000)
         self._stop = threading.Event()
@@ -262,7 +263,17 @@ class MemPalaceBridge:
     # ── non-blocking public API (under 1ms each) ─────────────────────
 
     def heartbeat(self, cycles_completed: int = 0) -> None:
-        """Queue a heartbeat status event. Non-blocking."""
+        """Queue a heartbeat status event. Non-blocking.
+
+        Throttled to MEMPALACE_HEARTBEAT_INTERVAL_S (default 900s = 15min):
+        rapid per-cycle calls are no-ops; the first call on startup fires
+        immediately (_last_heartbeat_mono == 0.0 sentinel).
+        """
+        interval = float(os.environ.get("MEMPALACE_HEARTBEAT_INTERVAL_S", "900"))
+        now = time.monotonic()
+        if self._last_heartbeat_mono and (now - self._last_heartbeat_mono) < interval:
+            return
+        self._last_heartbeat_mono = now
         self._enqueue("status", "heartbeat",
                       {"cycles_completed": cycles_completed})
 
