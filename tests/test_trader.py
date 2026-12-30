@@ -1330,6 +1330,7 @@ class TestMLFairValueFilter:
         mock_plan = MagicMock()
         mock_plan.tradeable = False
 
+        monkeypatch.setattr(config, "ML_SHADOW_MODE", False)
         monkeypatch.setattr(ls, "plan_orders", MagicMock(return_value=[mock_plan]))
         monkeypatch.setattr(trader.gates, "spot_for", MagicMock(return_value=78000.0))
 
@@ -1340,6 +1341,31 @@ class TestMLFairValueFilter:
         result = trader._ml_filter_signals(signals, [m], mock_ml)
 
         assert len(result) == 0
+
+    def test_ml_filter_shadow_mode_passes_through_below_entry_bar(self, monkeypatch, caplog):
+        """ML_SHADOW_MODE=True logs would_block without filtering signals."""
+        import trader
+        import ladder_strategy as ls
+
+        mock_ml = MagicMock()
+        trader._ml_model = mock_ml
+        trader._ladder_strategy = ls
+
+        mock_plan = MagicMock()
+        mock_plan.tradeable = False
+
+        monkeypatch.setattr(config, "ML_SHADOW_MODE", True)
+        monkeypatch.setattr(ls, "plan_orders", MagicMock(return_value=[mock_plan]))
+        monkeypatch.setattr(trader.gates, "spot_for", MagicMock(return_value=78000.0))
+
+        m = self._make_market()
+        sig = self._make_signal(side="yes", entry_price=45)
+        with caplog.at_level("INFO"):
+            result = trader._ml_filter_signals([sig], [m], mock_ml)
+
+        assert len(result) == 1
+        assert result[0] is sig
+        assert "would_block=True" in caplog.text
 
     def test_ml_filter_blocks_disagreement_on_direction(self, monkeypatch):
         """ML filter drops signal when ML side disagrees with venue side."""
@@ -1354,6 +1380,7 @@ class TestMLFairValueFilter:
         mock_plan.tradeable = True
         mock_plan.side = "NO"  # Opposite of signal side ("yes")
 
+        monkeypatch.setattr(config, "ML_SHADOW_MODE", False)
         monkeypatch.setattr(ls, "plan_orders", MagicMock(return_value=[mock_plan]))
         monkeypatch.setattr(trader.gates, "spot_for", MagicMock(return_value=78000.0))
 

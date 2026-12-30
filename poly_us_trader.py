@@ -1205,7 +1205,7 @@ class PolyUSPaperTrader:
         self.state["venue_recon_halted"] = unknown_cost
         self._save_state(self.state)
 
-    def reset_state(self, initial_cash: float = 35.0) -> dict:
+    def reset_state(self, initial_cash: float = 35.0, reason: str = "manual_reset") -> dict:
         """Manual reset to a fresh bankroll (--reset only; the bot never auto-resets).
 
         Lifetime stats (lifetime_realized_pnl, peak_equity, max_drawdown,
@@ -1235,7 +1235,7 @@ class PolyUSPaperTrader:
                 "mark": mark,
                 "payout": payout,
                 "pnl": pnl,
-                "reason": "manual_reset",
+                "reason": reason,
                 "cash_after": initial_cash,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             })
@@ -1251,7 +1251,9 @@ class PolyUSPaperTrader:
             "trades_count": int(old.get("trades_count", 0) or 0),
             "lifetime_realized_pnl": round(old_lifetime + old_realized + forfeit_pnl, 4),
             "peak_equity": round(max(float(old.get("peak_equity", initial_cash) or initial_cash), initial_cash), 4),
+            "epoch_peak_equity": float(initial_cash),
             "max_drawdown": float(old.get("max_drawdown", 0.0) or 0.0),
+            "epoch_max_drawdown": 0.0,
             "ruin_events": int(old.get("ruin_events", 0) or 0),
             "ruin_halted": False,
             "milestones_reached": [float(initial_cash)],
@@ -1313,7 +1315,9 @@ class PolyUSPaperTrader:
         trades_count = int(self.state.get("trades_count", 0) or 0)
         realized_pnl = float(self.state.get("realized_pnl", 0.0) or 0.0)
         realized_loss = -realized_pnl
-        max_drawdown = float(self.state.get("max_drawdown", 0.0) or 0.0)
+        max_drawdown = float(
+            self.state.get("epoch_max_drawdown",
+                           self.state.get("max_drawdown", 0.0)) or 0.0)
         halt_reason = "realized_loss" if realized_loss >= max_drawdown else "drawdown"
         epoch_pf = self._epoch_profit_factor()
 
@@ -1334,7 +1338,7 @@ class PolyUSPaperTrader:
 
         # Perform the reset — reset_state increments epoch_id from old to new.
         initial_cash = self._validated_reset_cash()
-        self.reset_state(initial_cash=initial_cash)
+        self.reset_state(initial_cash=initial_cash, reason="auto_reset")
 
         log.info(
             "AUTO-RESET: ruin halt auto-reset fired - new epoch %d funded at $%.2f, "
@@ -3283,9 +3287,15 @@ class PolyUSPaperTrader:
                     ml_side_p = ml_p if side == "yes" else (1.0 - ml_p)
                     ml_min = getattr(config, "ML_PROB_MIN", 0.50)
                     if ml_side_p < ml_min:
-                        log.debug("ML gate denies %s: side_prob=%.3f < min=%.2f (ml_p=%.3f)",
-                                  slug, ml_side_p, ml_min, ml_p)
-                        return None
+                        if getattr(config, "ML_SHADOW_MODE", True):
+                            log.info(
+                                "ML SHADOW %s: side_prob=%.3f < min=%.2f would_block=True "
+                                "(ml_p=%.3f) — shadow mode non-blocking",
+                                slug, ml_side_p, ml_min, ml_p)
+                        else:
+                            log.debug("ML gate denies %s: side_prob=%.3f < min=%.2f (ml_p=%.3f)",
+                                      slug, ml_side_p, ml_min, ml_p)
+                            return None
                 except Exception as e:
                     log.debug("ML gate skipped for %s: %s", slug, type(e).__name__)
 
@@ -4356,10 +4366,20 @@ class PolyUSPaperTrader:
         con_equity = round(self.state["cash"] + con_mtm, 2)
 
         peak = max(float(self.state.get("peak_equity", con_equity) or 0.0), con_equity)
-        drawdown = round(peak - con_equity, 4)
+        lifetime_drawdown = round(peak - con_equity, 4)
         self.state["peak_equity"] = round(peak, 4)
         self.state["max_drawdown"] = round(
-            max(float(self.state.get("max_drawdown", 0.0) or 0.0), drawdown), 4)
+            max(float(self.state.get("max_drawdown", 0.0) or 0.0), lifetime_drawdown), 4)
+        # Ruin trigger uses the CURRENT EPOCH's peak, not the preserved lifetime
+        # peak: a reset must not re-trip on pre-reset drawdown (epoch loop fix).
+        epoch_peak = max(
+            float(self.state.get("epoch_peak_equity", con_equity) or con_equity),
+            con_equity,
+        )
+        drawdown = round(epoch_peak - con_equity, 4)
+        self.state["epoch_peak_equity"] = round(epoch_peak, 4)
+        self.state["epoch_max_drawdown"] = round(
+            max(float(self.state.get("epoch_max_drawdown", 0.0) or 0.0), drawdown), 4)
         realized_loss = -float(self.state.get("realized_pnl", 0.0) or 0.0)
         if (not self.state.get("ruin_halted")
                 and (realized_loss >= float(getattr(config, "POLY_RUIN_REALIZED_LOSS_DOLLARS", 10.0))

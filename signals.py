@@ -44,7 +44,34 @@ _CALIBRATION_BUCKETS = [
     (0.80, 0.99, 0.00),        # no measured data, neutral
 ]
 
+def platt_scale(prob: float, a: Optional[float] = None, b: Optional[float] = None) -> float:
+    """Apply numerically stable Platt scaling: sigmoid(a * logit(p) + b)."""
+    import math
+    if a is None:  # reviewed: default Platt A knob (identity 1.0)
+        a = float(getattr(config, "PLATT_CALIBRATION_A", 1.0))
+    if b is None:  # reviewed: default Platt B knob (identity 0.0)
+        b = float(getattr(config, "PLATT_CALIBRATION_B", 0.0))
+    try:
+        raw = float(prob)
+        a = float(a)
+        b = float(b)
+    except (TypeError, ValueError):
+        return 0.5
+    # Check finiteness BEFORE clamping: NaN must not be silently turned into a
+    # finite clip bound (0.99) and pass as a valid scaled probability.
+    if not (math.isfinite(raw) and math.isfinite(a) and math.isfinite(b)):  # reviewed: non-finite platt input must return 0.5, never clamp NaN
+        return 0.5
+    p = max(1e-6, min(1.0 - 1e-6, raw))
+    z = a * math.log(p / (1.0 - p)) + b
+    z = max(-30.0, min(30.0, z))
+    scaled = 1.0 / (1.0 + math.exp(-z))
+    return max(0.01, min(0.99, scaled))
+
+
 def _calibrate_model_prob(claimed: float) -> float:
+    # Platt scaling takes precedence when explicitly enabled (opt-in, default OFF).
+    if getattr(config, "PLATT_CALIBRATION_ENABLED", False):  # reviewed: Platt default-OFF; enable only after leakage-free n>=100 gate
+        return platt_scale(claimed)
     # reviewed: bucket-wise empirical calibration per 2026-12-26 measurement (n=658, Brier 0.16)
     if not getattr(config, "MODEL_PROB_CALIBRATION_ENABLED", False):  # reviewed: calibration gating per 2026-12-26 operator directive
         return claimed

@@ -1041,6 +1041,32 @@ def test_auto_reset_fires_on_dry_ruin_halt(temp_trader, monkeypatch):
     assert snap["triggering_loss"] > 0, "triggering_loss must be the positive loss magnitude"
 
 
+def test_auto_reset_does_not_loop_on_flat_cycles(temp_trader):
+    """Regression: one auto-reset must not re-trigger on subsequent flat cycles.
+
+    reset_state() preserves lifetime peak_equity for reporting; the ruin-trigger
+    drawdown must use the new epoch's epoch_peak_equity (== new cash), so flat
+    cycles after a reset see zero epoch drawdown and epoch_id stays at 1.
+    """
+    temp_trader.state["peak_equity"] = 10090.16
+    temp_trader.state["cash"] = 50.0
+    temp_trader.state["realized_pnl"] = -20.0
+    temp_trader.state["positions"] = []
+    temp_trader.state["epoch_id"] = 0
+    temp_trader.state.pop("epoch_peak_equity", None)
+    with patch.object(temp_trader, "scan_markets", return_value=[]):
+        temp_trader.cycle()
+        assert temp_trader.state["epoch_id"] == 1, "auto-reset should fire exactly once"
+        assert temp_trader.state["cash"] == 10000.0
+        assert temp_trader.state["epoch_peak_equity"] == 10000.0
+        for _ in range(3):
+            temp_trader.cycle()
+        assert temp_trader.state["epoch_id"] == 1, (
+            "flat cycles after reset must not re-trigger auto-reset "
+            f"(epoch_id={temp_trader.state['epoch_id']})"
+        )
+
+
 def test_auto_reset_disabled_in_live_config(temp_trader, monkeypatch):
     """For each of DRY_RUN=false, POLY_CONFIRM_LIVE=true, env KALSHI_CONFIRM_LIVE
     true, and live_mode=True: the auto-reset path MUST NOT reset — ruin_halted
@@ -3219,6 +3245,7 @@ def test_ruin_rule_uses_bid_based_mtm(temp_trader, monkeypatch):
     temp_trader.state["positions"] = [pos]
     temp_trader.state["cash"] = 10.0
     temp_trader.state["peak_equity"] = 40.0
+    temp_trader.state["epoch_peak_equity"] = 40.0
     book = {"bbo": {"yes_bid": "0.10", "yes_ask": "0.12"}}
     with patch.object(temp_trader, "scan_markets", return_value=[]), \
          patch("polymarket_us_client.get_market_book", return_value=book), \

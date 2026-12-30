@@ -2572,6 +2572,7 @@ def _ml_filter_signals(signals: list, markets: list, ml_model) -> list:
     if ml_model is None:
         return list(signals)
 
+    shadow_mode = bool(getattr(config, "ML_SHADOW_MODE", True))
     global _ladder_strategy
     if _ladder_strategy is None:
         import ladder_strategy as ls
@@ -2591,9 +2592,14 @@ def _ml_filter_signals(signals: list, markets: list, ml_model) -> list:
         if asset not in spot_cache:
             spot_cache[asset] = gates.spot_for(asset)
         spot = spot_cache[asset]
-        if spot is None:
-            log.warning("ML BLOCK %s — no spot for %s, skipping ML filter",
-                        m.ticker, asset)
+        if spot is None:  # reviewed: no spot row is unscorable; shadow passes through, gate blocks
+            if shadow_mode:
+                log.warning("ML SHADOW %s: no spot for %s would_block=True — shadow mode non-blocking",
+                            m.ticker, asset)
+                ml_filtered.append(sig)
+            else:
+                log.warning("ML BLOCK %s — no spot for %s, skipping ML filter",
+                            m.ticker, asset)
             continue
 
         minutes_left = m.minutes_left
@@ -2609,14 +2615,24 @@ def _ml_filter_signals(signals: list, markets: list, ml_model) -> list:
         plans = _ladder_strategy.plan_orders([row], spot=spot, sigma_min=0.0007,
                                ml=ml_model, basis_stdev_dollars=0.0,
                                min_minutes=1.0, max_minutes=15.5)
-        if not plans or not plans[0].tradeable:
-            log.info("ML BLOCK %s — ML fair below entry bar", m.ticker)
+        if not plans or not plans[0].tradeable:  # reviewed: below entry bar; shadow logs would_block without dropping
+            if shadow_mode:
+                log.info("ML SHADOW %s: ML fair below entry bar would_block=True — shadow mode non-blocking",
+                         m.ticker)
+                ml_filtered.append(sig)
+            else:
+                log.info("ML BLOCK %s — ML fair below entry bar", m.ticker)
             continue
         # ML and venue must agree on direction (YES vs NO).
         ml_side = plans[0].side.lower()
-        if ml_side != sig.side:
-            log.info("ML BLOCK %s — venue side %s vs ML side %s",
-                     m.ticker, sig.side, ml_side)
+        if ml_side != sig.side:  # reviewed: direction disagreement; shadow logs would_block without dropping
+            if shadow_mode:
+                log.info("ML SHADOW %s: venue side %s vs ML side %s would_block=True — shadow mode non-blocking",
+                         m.ticker, sig.side, ml_side)
+                ml_filtered.append(sig)
+            else:
+                log.info("ML BLOCK %s — venue side %s vs ML side %s",
+                         m.ticker, sig.side, ml_side)
             continue
         ml_filtered.append(sig)
     return ml_filtered
@@ -2828,7 +2844,8 @@ def _refresh_stale_book_ts(market, client, max_age: float | None = None,
     update_market=True a valid moved book updates the cached market quotes for
     the next cycle while this stale-priced signal still fails closed.
     """
-    recorded = getattr(get_state(), "_market_book_timestamps", {}).get(market.ticker)
+    state = get_state()
+    recorded = getattr(state, "_market_book_timestamps", {}).get(market.ticker)
     now = time.time()
     if max_age is None:  # reviewed: gate5 callers keep the configured book-age line
         max_age = float(getattr(config, "GATES_MAX_BOOK_AGE_SECONDS", 5.0))
