@@ -40,21 +40,25 @@ def test_lock_acquire_and_release(tmp_path):
 
 def test_reentrant_nesting_no_deadlock(tmp_path):
     """Same process can acquire lock multiple times; no self-deadlock."""
+    import scheduler.greek_slot_scheduler as sched
+    sched._lock_depth = 0
     lock_file = tmp_path / "sched.lock"
 
-    with scheduler_lock():           # depth 1 -> acquire flock
-        assert True
-        with scheduler_lock():       # depth 2 -> reentrant, no flock call
-            assert True
-            with scheduler_lock():   # depth 3
-                assert True
-        assert True
-    assert True
+    assert sched._lock_depth == 0
+
+    with scheduler_lock():
+        assert sched._lock_depth == 1
+        with scheduler_lock():
+            assert sched._lock_depth == 2
+            with scheduler_lock():
+                assert sched._lock_depth == 3
+            assert sched._lock_depth == 2
+        assert sched._lock_depth == 1
+    assert sched._lock_depth == 0
 
 
 def test_lock_depth_matches_nesting(tmp_path):
     """Internal _lock_depth tracks nesting level."""
-    # Import module to access _lock_depth
     import scheduler.greek_slot_scheduler as sched
     sched._lock_depth = 0
     lock_file = tmp_path / "sched.lock"
@@ -92,21 +96,34 @@ def test_lock_released_on_exception(tmp_path):
 
 # ── Concurrent exclusive lock blocks ────────────────────────────────────
 
-def _child_try_acquire(lock_file: str, result: "multiprocessing.connection.Connection") -> None:
-    """Child process: try to acquire lock (blocks until available), then signal."""
+def _child_try_acquire(lock_file: str, result_file: str) -> None:
+    """Child process: try to acquire lock (blocks until available), write result to file, then release."""
     sys.path.insert(0, "/opt/HydrogenBot")
+    from scheduler.greek_slot_scheduler import scheduler_lock  # noqa: E402
+
     import scheduler.greek_slot_scheduler as sched
     sched._lock_depth = 0
     sched.LOCK_FILE = Path(lock_file)
 
-    with scheduler_lock():
-        result.send(True)
+    acquired = False
+    try:
+        with scheduler_lock():
+            acquired = True
+    except SystemExit:
+        pass
+
+    # Write result to file for parent to read
+    with open(result_file, "w") as f:
+        f.write("1" if acquired else "0")
 
 
 def test_exclusive_lock_blocks_second_process(tmp_path):
     """An exclusive lock blocks a second process until the first releases it."""
     lock_file = tmp_path / "sched.lock"
-    child_got, child_got_r = multiprocessing.Pipe()
+    result_file = tmp_path / "result.txt"
+    # Remove result file from prior runs
+    if result_file.exists():
+        result_file.unlink()
 
     # Parent acquires lock first
     import scheduler.greek_slot_scheduler as sched
@@ -117,7 +134,7 @@ def test_exclusive_lock_blocks_second_process(tmp_path):
         # Now start child — it should block trying to acquire
         proc = multiprocessing.Process(
             target=_child_try_acquire,
-            args=(str(lock_file), child_got),
+            args=(str(lock_file), str(result_file)),
         )
         proc.start()
 
@@ -125,14 +142,15 @@ def test_exclusive_lock_blocks_second_process(tmp_path):
         time.sleep(0.5)
 
         # Child should NOT have acquired yet (parent holds the exclusive lock)
-        assert not child_got_r.poll(timeout=0.5), \
+        assert not result_file.read_text().strip(), \
             "Child should be blocked waiting for parent's lock"
 
     # Parent releases lock here (exiting the with block)
 
     # Child should now acquire the lock
-    assert child_got_r.recv(timeout=10) is True, \
-        "Child should acquire lock after parent releases"
+    result_text = result_file.read_text().strip()
+    assert result_text == "1", \
+        f"Child should acquire lock after parent releases, got: {result_text}"
     proc.join(timeout=10)
 
 
