@@ -149,6 +149,18 @@ def main(argv=None):
     elif not args.quiet:
         print("[  ok  ] no oversized staged files")
 
+    # --- 6. Zero duplicate top-level constant assignments in config.py via AST ---
+    ok &= _run("config no duplicate constants",
+               ["python3", "scripts/verify_config_dupes.py", str(REPO / "config.py")],
+               "Remove duplicate top-level constant assignment in config.py.",
+               args.quiet)
+
+    # --- 7. bash -n syntax check for scripts/retrain_ml.sh ---
+    ok &= _run("retrain_ml.sh syntax",
+               ["bash", "-n", str(REPO / "scripts/retrain_ml.sh")],
+               "Fix bash syntax error in scripts/retrain_ml.sh.",
+               args.quiet)
+
     print()
     if ok:
         print("PRE-FLIGHT CLEAN: the pre-commit hook's checks should pass.")
