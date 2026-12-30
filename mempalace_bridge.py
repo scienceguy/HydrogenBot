@@ -114,8 +114,6 @@ EXPECTED_PALACE_DIR = os.environ.get("MEMPALACE_EXPECTED_DIR") or ""
 # Log the resolved palace directory at startup
 if _MEMPALACE_AVAILABLE:
     log.info("MemPalace bridge using directory: %s", PALACE_DIR)
-else:
-    log.warning("MemPalace library not available — running with no-op bridge. Palace dir would be: %s", PALACE_DIR)
 
 
 # Gamma 2026-12-04 (TASK_LEDGER #11): the heartbeat body token used to be the
@@ -158,8 +156,6 @@ def degraded_reason(palace_dir: Optional[str] = None,
     return ""
 
 
-if degraded_reason():
-    log.warning("MemPalace degraded: %s", degraded_reason())
 
 # Back-compat alias: the coding agent identity is the historical default.
 DEFAULT_AGENT_IDENTITY = agent_identity.CODING_AGENT
@@ -471,10 +467,6 @@ class MemPalaceBridge:
 
     def _deliver(self, cmd_type: str, subtype: str, payload: dict,
                  correlation_id: str) -> None:
-        if not _MEMPALACE_AVAILABLE:
-            # No-op when mempalace library is not available (H3)
-            self._breaker_success()  # Track as successful no-op
-            return
         try:
             if cmd_type == "status":
                 self._deliver_status(subtype, payload, correlation_id)
