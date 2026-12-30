@@ -85,6 +85,7 @@ POLY_LADDER_TRACK_CAP = int(os.environ.get("POLY_LADDER_TRACK_CAP", "200") or 20
 # closing rows. Everything above the cap keeps its REST fallback in
 # _bbo_for_slug - never unpriced, only un-streamed.
 POLY_STREAM_SYMBOL_BUDGET = int(os.environ.get("POLY_STREAM_SYMBOL_BUDGET", "24") or 24)
+POLY_STREAM_ENABLED = bool(os.environ.get("POLY_STREAM_ENABLED", False))
 LOCK_FILE = config.SUPERBOT_DATA_DIR / ".lock_poly"
 CALIBRATION_FILE = DATA_DIR / "bs_calibration_ledger.jsonl"  # D2 legacy importer
 
@@ -657,6 +658,12 @@ def _bbo_for_slug(slug: str) -> tuple[Optional[float], Optional[float]]:
     unavailable or has no data for the slug. L4: streaming price feed with
     REST fallback; Alpha 429 remedy (a): the REST fallback is TTL-cached."""
     stream = poly_us_stream.get_poly_stream()
+    # S-73: POLY_STREAM_ENABLED gating — only preference WS when explicitly
+    # enabled in DRY mode; fail-closed: when disabled, fall through to exact
+    # same REST paths as today (TTL cache + fresh _market_book).
+    poly_stream_enabled = bool(os.environ.get("POLY_STREAM_ENABLED", False)) and bool(
+        config.DRY_RUN
+    )
     # S-42: this is the BBO poll - record the slug whichever branch serves it.
     # The REST fallback is also recorded inside _market_book, which is the
     # point _depth_at_price uses, so the union covers every book poll.
@@ -677,7 +684,7 @@ def _bbo_for_slug(slug: str) -> tuple[Optional[float], Optional[float]]:
         # code falls through to _market_book which handles 404s gracefully.
         pass
     else:
-        if stream is not None and stream.is_connected():
+        if stream is not None and stream.is_connected() and poly_stream_enabled:
             bbo = stream.get_bbo(slug)
             # Only a two-sided stream quote is usable for maker entry; a partial
             # (one side None) must fall through to the TTL cache / REST fallback
@@ -701,17 +708,72 @@ def _bbo_for_slug(slug: str) -> tuple[Optional[float], Optional[float]]:
     return quote
 
 
+def _poly_ws_metrics_log() -> None:
+    """Log WS trial metrics for Hermes review (DRY-only, no LIVE impact).
+
+    Silent unless POLY_STREAM_ENABLED is set AND DRY_RUN is true — default OFF
+    means exact current behavior (no WS preference, no metrics line).
+    """
+    if not (bool(os.environ.get("POLY_STREAM_ENABLED", False)) and bool(config.DRY_RUN)):
+        return
+    stream = poly_us_stream.get_poly_stream()
+    if stream is None:
+        log.debug("WS metrics: no stream instance available")
+        return
+    if not stream.is_connected():
+        log.debug("WS metrics: stream not connected")
+        return
+    import time as _time
+    now = _time.time()
+    # Connection uptime in SECONDS this cycle (report as seconds, not a
+    # fraction - the fraction needs the cycle window, which the caller has).
+    uptime_seconds = 0.0
+    connected_since = float(getattr(stream, "_connected_since", 0.0) or 0.0)
+    if connected_since > 0.0:
+        uptime_seconds = max(0.0, now - connected_since)
+    # Subscription budget spent per connection
+    subs = stream.subscription_stats()
+    # BBO fetch latency: approximate — WS cache hit vs REST fallback
+    # measured per-cycle in the caller; here we just record the connection state
+    log.info(
+        "WS TRIAL metrics: connected=%s uptime_seconds=%.1f "
+        "markets_requests=%d private_requests=%d tracked=%d",
+        stream.is_connected(),
+        uptime_seconds,
+        subs.get("markets_requests", 0),
+        subs.get("private_requests", 0),
+        subs.get("tracked", 0),
+    )
+
+    # 429 rate on REST BBO: will be measured externally via cycle-level tally;
+    # this log line is a placeholder for the Hermes-reviewed metric.
+    log.info("WS TRIAL 429_rate: placeholder — measured per-cycle in gate validation")
+
+    # Slug coverage: tracked vs polled via REST
+    tracked = subs.get("tracked", 0)
+    rest_fallback_slugs = max(0, POLY_STREAM_SYMBOL_BUDGET - tracked)
+    log.info(
+        "WS TRIAL slug_coverage: tracked_by_ws=%d fallback_to_rest=%d "
+        "total_budget=%d",
+        tracked, rest_fallback_slugs, POLY_STREAM_SYMBOL_BUDGET,
+    )
+
+
 def _bbo_for_slug_cached(slug: str) -> tuple[Optional[float], Optional[float]]:
     """H7: cache-only BBO for the resting guard — never makes a REST call.
 
     A missing or disconnected stream returns (None, None); the guard then
     reports feed_stale for that slug instead of blocking on the network.
+    S-73: the WS path is gated exactly like _bbo_for_slug - only DRY with
+    POLY_STREAM_ENABLED set may read the stream; live always returns
+    (None, None) here (the guard then uses its non-stream staleness path).
     """
-    stream = poly_us_stream.get_poly_stream()
-    if stream is not None and stream.is_connected():
-        bbo = stream.get_bbo(slug)
-        if bbo is not None:
-            return bbo.yes_bid, bbo.yes_ask
+    if bool(os.environ.get("POLY_STREAM_ENABLED", False)) and bool(config.DRY_RUN):
+        stream = poly_us_stream.get_poly_stream()
+        if stream is not None and stream.is_connected():
+            bbo = stream.get_bbo(slug)
+            if bbo is not None:
+                return bbo.yes_bid, bbo.yes_ask
     return None, None
 
 
@@ -725,10 +787,15 @@ def _depth_at_price(slug: str, side: str, limit_price: float) -> float:
     if not limit_price or limit_price <= 0:
         return 0.0
     side = (side or "yes").lower()
+    # S-73: same DRY-only gate as _bbo_for_slug - live never reads stream
+    # depth; the REST book path below is the only live depth source.
+    ws_enabled = bool(os.environ.get("POLY_STREAM_ENABLED", False)) and bool(
+        config.DRY_RUN)
     try:
         stream = poly_us_stream.get_poly_stream()
         ob = (stream.get_orderbook(slug)
-              if stream is not None and stream.is_connected() else None)
+              if ws_enabled and stream is not None and stream.is_connected()
+              else None)
         if ob is not None:
             age = time.time() - float(ob.updated_at or 0.0)
             if 0.0 <= age <= 2.0:
@@ -4173,7 +4240,11 @@ class PolyUSPaperTrader:
                       if o.get("state") == "resting" and o.get("slug")]
         stream = poly_us_stream.get_poly_stream()
         if stream is not None and stream.has_credentials():
-            stream.track_batch(own_slugs, private=True)
+            # S-73: POLY_STREAM_ENABLED gating — only track when explicitly
+            # enabled in DRY mode; fail-closed: when disabled, skip tracking
+            # and let _bbo_for_slug fall through to REST (identical to today).
+            if config.DRY_RUN and POLY_STREAM_ENABLED:
+                stream.track_batch(own_slugs, private=True)
 
         # Ensure market data is available for all open positions. A8: the
         # parent event slug comes from the market payload field stored on the
@@ -4213,6 +4284,9 @@ class PolyUSPaperTrader:
                         log.warning("Failed to fetch market %s even after parent event lookup: %s", s, type(e).__name__)
 
         self.check_settlements(market_map)
+
+        # S-73: log WS trial metrics for Hermes review (DRY-only, no LIVE impact)
+        _poly_ws_metrics_log()
 
         # Live mode: reconcile resting orders against venue fills (R3) — book
         # only confirmed filled quantity, cancel stale ones, release reserved cash.

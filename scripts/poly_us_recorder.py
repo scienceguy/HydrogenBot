@@ -40,8 +40,12 @@ def __roll__(path: str) -> None:
             # the active file never waits for a compression.
             import recorder_retention
             recorder_retention.retain_async(path, log=log)
-    except OSError:
-        pass
+    except OSError as e:
+        # GAP 2026-12-04: the roll branch used to swallow OSError with a
+        # bare pass, which left a closed/stale handle cached in
+        # self.files - every later write for this family then failed
+        # while the heartbeat still reported health. Log the failure.
+        log("ROLL_FAIL path=%s err=%r" % (path, e))
 import threading
 import time
 import urllib.request

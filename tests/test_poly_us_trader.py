@@ -3588,6 +3588,11 @@ class TestDepthAtPrice:
         stream = MagicMock()
         stream.is_connected.return_value = True
         stream.get_orderbook.return_value = book
+        # S-73: exercise the gated DRY trial path explicitly - the WS read in
+        # _depth_at_price requires POLY_STREAM_ENABLED AND DRY_RUN; the live
+        # fail-closed path is covered by test_missing_book_fails_closed.
+        monkeypatch.setenv("POLY_STREAM_ENABLED", "1")
+        monkeypatch.setattr(put.config, "DRY_RUN", True)
         monkeypatch.setattr(put.poly_us_stream, "get_poly_stream", lambda: stream)
         monkeypatch.setattr(put.polymarket_us_client, "get_market_book",
                             lambda slug: (_ for _ in ()).throw(AssertionError("REST used")))

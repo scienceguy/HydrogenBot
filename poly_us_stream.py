@@ -825,6 +825,9 @@ def get_poly_stream() -> Optional[PolyStream]:
     (scripts/poly_us_recorder.py) and the trader reserves its 10 per-connection
     requests for lite+full, which is what the BBO/depth path reads.
     """
+    # S-73: POLY_STREAM_ENABLED is checked by the trader (poly_us_trader.py),
+    # not here. The stream always creates if credentials exist; the gate is
+    # in the trader's cycle() and _bbo_for_slug.
     global _poly_stream
     if _poly_stream is None:
         key_id = polymarket_us_client._load_key_id()
