@@ -9,10 +9,15 @@ import sqlite3
 import subprocess
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
 
 DEFAULT_KALSHI_DB = "/var/lib/hydrogenbot/kalshi_local_dry.db"
 DEFAULT_POLY_DB = "/var/lib/hydrogenbot/superbot_local_poly_dry.db"
 DEFAULT_WEIGHTS = "/var/lib/hydrogenbot/orch_rm_weights.json"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_POLY_LEDGER = str(
+    REPO_ROOT / "local_data" / "poly_us" / "poly_us_paper_ledger.jsonl"
+)
 
 # Profit claims require at least this many settled rows in a cohort.
 MIN_COHORT_N_FOR_QUOTE = 50
@@ -225,7 +230,7 @@ def _stats(trades):
     if gross_profit == 0.0 and gross_loss > 0:
         pf = 0.0
     elif gross_loss == 0.0:
-        pf = None if gross_profit > 0 else 0.0
+        pf = None
     else:
         pf = gross_profit / gross_loss
     # max drawdown on cumulative realized P&L sequence
@@ -279,6 +284,309 @@ def _stats(trades):
         "realized_pnl_cents_mean": (None if realized_mean is None else round(realized_mean, 6)),
         "edge_gap_cents": (None if edge_gap is None else round(edge_gap, 6)),
     }
+
+
+def _load_ledger(path):
+    """Read a JSONL ledger file into a list of dicts. Returns [] on any error."""
+    rows = []
+    try:
+        with open(path) as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    try:
+                        rows.append(json.loads(line))
+                    except (json.JSONDecodeError, ValueError):
+                        continue
+    except (OSError, FileNotFoundError):
+        pass
+    return rows
+
+
+def _close_epoch(epoch_id, start_dt, end_dt, trades, net_pnl, pf, dd,
+                 halt_reason, has_stats, new_epoch_id=None,
+                 triggering_loss=None, epoch_max_dd=None):
+    """Build a closed-epoch dict from parsed fields."""
+    return {
+        "epoch_id": epoch_id,
+        "start_ts": start_dt.isoformat() if start_dt else None,
+        "end_ts": end_dt.isoformat() if end_dt else None,
+        "trades": trades,
+        "net_pnl": net_pnl,
+        "profit_factor": pf,
+        "max_drawdown_dollars": dd,
+        "epoch_max_drawdown_dollars": epoch_max_dd,
+        "triggering_loss": triggering_loss,
+        "halt_reason": halt_reason,
+        "has_stats": has_stats,
+        "new_epoch_id": new_epoch_id,
+    }
+
+
+def _build_epochs(ledger_rows):
+    """Parse ledger JSONL rows into closed epoch intervals plus open epoch.
+
+    Returns (epochs, open_start_dt, open_epoch_id) where:
+      - epochs: list of closed epoch dicts (see _close_epoch)
+      - open_start_dt: start of the current open epoch (None if no open epoch)
+      - open_epoch_id: epoch_id of the current open epoch (None if unknown)
+
+    Supported ledger events (see design contract):
+      epoch_start / epoch_end -- canonical epoch bracket pair
+      auto_reset -- ruin-halt auto-reset; carries stats for the ended epoch
+      reset -- legacy manual reset; treated as zero-length epoch boundary
+    """
+    epochs = []
+    reset_seq = 0
+    current_start = None
+    current_epoch_id = None
+
+    for row in ledger_rows:
+        event = row.get("event")
+        ts = _parse_iso_utc(row.get("timestamp"))
+
+        if event == "epoch_start":
+            # Close any open epoch at this timestamp (no stats from ledger).
+            if current_start is not None:
+                epochs.append(_close_epoch(
+                    current_epoch_id, current_start, ts,
+                    trades=None, net_pnl=None, pf=None, dd=None,
+                    halt_reason=None, has_stats=False,
+                ))
+            current_epoch_id = row.get("epoch_id")
+            current_start = ts
+
+        elif event == "epoch_end":
+            end_ts = _parse_iso_utc(row.get("end_ts") or row.get("timestamp"))
+            if current_start is not None:
+                epochs.append(_close_epoch(
+                    row.get("epoch_id", current_epoch_id), current_start, end_ts,
+                    trades=row.get("trades"),
+                    net_pnl=row.get("net_pnl"),
+                    pf=row.get("profit_factor"),
+                    dd=row.get("max_drawdown_dollars"),
+                    halt_reason=row.get("halt_reason"),
+                    has_stats=True,
+                    epoch_max_dd=row.get("epoch_max_drawdown"),
+                ))
+            current_start = None
+            current_epoch_id = None
+
+        elif event == "auto_reset":
+            end_ts = _parse_iso_utc(row.get("epoch_ended_at") or row.get("timestamp"))
+            start_ts = _parse_iso_utc(row.get("epoch_started_at") or row.get("timestamp"))
+            start_dt = start_ts or current_start
+            if start_dt is not None:
+                epochs.append(_close_epoch(
+                    row.get("epoch_id"), start_dt, end_ts,
+                    trades=row.get("trades_count"),
+                    net_pnl=row.get("realized_net_pnl"),
+                    pf=row.get("pf"),
+                    dd=None,
+                    halt_reason=row.get("halt_reason"),
+                    has_stats=True,
+                    new_epoch_id=row.get("new_epoch_id"),
+                    triggering_loss=row.get("triggering_loss"),
+                    epoch_max_dd=row.get("max_drawdown"),
+                ))
+            current_start = end_ts
+            current_epoch_id = (row.get("epoch_id") or 0) + 1
+
+        elif event == "reset":
+            reset_seq += 1
+            if current_start is not None:
+                epochs.append(_close_epoch(
+                    current_epoch_id, current_start, ts,
+                    trades=None, net_pnl=None, pf=None, dd=None,
+                    halt_reason=None, has_stats=False,
+                ))
+            current_epoch_id = reset_seq
+            current_start = ts
+
+    return epochs, current_start, current_epoch_id
+
+
+def _trades_in_range(trades, start_dt, end_dt):
+    """Filter trades whose effective timestamp is in [start_dt, end_dt)."""
+    out = []
+    for t in trades:
+        dt = _effective_ts(t)
+        if dt is None:
+            continue
+        if start_dt is not None and dt < start_dt:
+            continue
+        if end_dt is not None and dt >= end_dt:
+            continue
+        out.append(t)
+    return out
+
+
+def _epoch_stats(trades):
+    """Compute the tearsheet subset of stats for a list of trades."""
+    if not trades:
+        return {
+            "n": 0, "net_pnl": 0.0, "profit_factor": None,
+            "max_drawdown_dollars": 0.0, "win_rate_pct": None,
+        }
+    s = _stats(trades)
+    return {
+        "n": s["n"],
+        "net_pnl": s["net_pnl"],
+        "profit_factor": s["profit_factor"],
+        "max_drawdown_dollars": s["max_drawdown_dollars"],
+        "win_rate_pct": s["win_rate_pct"],
+    }
+
+
+def build_epoch_tearsheet(trades, epochs, open_start_dt, open_epoch_id,
+                          cutoff_dt=None):
+    """Build the epoch-mode tearsheet.
+
+    Args:
+        trades: all settled trades (list of dicts with settled_at/ts + pnl_dollars)
+        epochs: closed epoch dicts from _build_epochs
+        open_start_dt: start of the current open epoch (None if none)
+        open_epoch_id: epoch_id of the current open epoch
+        cutoff_dt: optional ISO8601 UTC cutoff; trades/epochs fully before it
+                   are excluded, partial epochs are clipped
+
+    Returns dict with keys: all_time, epochs, current_epoch.
+    """
+    epoch_rows = []
+    all_epoch_trades = []
+
+    for ep in epochs:
+        start_dt = _parse_iso_utc(ep["start_ts"]) if ep["start_ts"] else None
+        end_dt = _parse_iso_utc(ep["end_ts"]) if ep["end_ts"] else None
+
+        # Exclude epochs entirely before the cutoff.
+        if cutoff_dt is not None and end_dt is not None and end_dt <= cutoff_dt:
+            continue
+
+        epoch_trades = _trades_in_range(trades, start_dt, end_dt)
+
+        # Clip trades to the cutoff.
+        if cutoff_dt is not None:
+            epoch_trades = [
+                t for t in epoch_trades
+                if _effective_ts(t) is not None and _effective_ts(t) >= cutoff_dt
+            ]
+
+        if ep["has_stats"] and ep["trades"] is not None and not epoch_trades:
+            # Ledger carried authoritative stats but no trades in range;
+            # use ledger stats directly.
+            s = {
+                "n": ep["trades"] or 0,
+                "net_pnl": round(ep["net_pnl"] or 0.0, 6),
+                "profit_factor": ep["profit_factor"],
+                "max_drawdown_dollars": round(ep["max_drawdown_dollars"] or 0.0, 6),
+                "win_rate_pct": None,
+            }
+        else:
+            s = _epoch_stats(epoch_trades)
+
+        epoch_rows.append({
+            "epoch_id": ep["epoch_id"],
+            "start_ts": ep["start_ts"],
+            "end_ts": ep["end_ts"],
+            "n": s["n"],
+            "net_pnl": s["net_pnl"],
+            "profit_factor": s["profit_factor"],
+            "max_drawdown_dollars": s["max_drawdown_dollars"],
+            "win_rate_pct": s["win_rate_pct"],
+            "halt_reason": ep["halt_reason"],
+        })
+        all_epoch_trades.extend(epoch_trades)
+
+    # Current (open) epoch -- from last boundary to now (no end_ts).
+    current = None
+    if open_start_dt is not None:
+        current_trades = _trades_in_range(trades, open_start_dt, None)
+        if cutoff_dt is not None:
+            current_trades = [
+                t for t in current_trades
+                if _effective_ts(t) is not None and _effective_ts(t) >= cutoff_dt
+            ]
+        current = {
+            "epoch_id": open_epoch_id,
+            "start_ts": open_start_dt.isoformat(),
+            "end_ts": None,
+        }
+        current.update(_epoch_stats(current_trades))
+        all_epoch_trades.extend(current_trades)
+
+    # All-time cumulative across all epochs.
+    all_s = _epoch_stats(all_epoch_trades)
+
+    return {
+        "mode": "epoch",
+        "all_time": {
+            "epoch_id": open_epoch_id,
+            "n": all_s["n"],
+            "net_pnl": all_s["net_pnl"],
+            "profit_factor": all_s["profit_factor"],
+            "win_rate_pct": all_s["win_rate_pct"],
+            "max_drawdown_dollars": all_s["max_drawdown_dollars"],
+            "span_hours": all_s.get("span_hours", 0.0),
+        },
+        "epochs": epoch_rows,
+        "current_epoch": current,
+    }
+
+
+def _format_pf(v):
+    if v is None:
+        return "n/a"
+    return "%.4f" % v
+
+
+def _format_dd(v):
+    if v is None:
+        return "0.0000"
+    return "%.4f" % v
+
+
+def _format_wr(v):
+    if v is None:
+        return "n/a"
+    return "%.2f%%" % v
+
+
+def _format_net(v):
+    if v is None:
+        return "0.0000"
+    return "%+.4f" % v
+
+
+def _print_epoch_tearsheet(ts):
+    """Human-readable output for --epoch mode."""
+    at = ts["all_time"]
+    print("ALL-TIME: epoch_id=%s n=%d net=%s pf=%s wr=%s dd=%s span=%.2fh" % (
+        at["epoch_id"] if at["epoch_id"] is not None else "-",
+        at["n"], _format_net(at["net_pnl"]), _format_pf(at["profit_factor"]),
+        _format_wr(at["win_rate_pct"]), _format_dd(at["max_drawdown_dollars"]),
+        at["span_hours"],
+    ))
+    print("EPOCHS:")
+    for ep in ts["epochs"]:
+        print("  epoch_id=%s start=%s end=%s n=%d net=%s pf=%s wr=%s dd=%s %s" % (
+            ep["epoch_id"],
+            ep["start_ts"] or "-",
+            ep["end_ts"] or "-",
+            ep["n"], _format_net(ep["net_pnl"]), _format_pf(ep["profit_factor"]),
+            _format_wr(ep["win_rate_pct"]), _format_dd(ep["max_drawdown_dollars"]),
+            ("halt=%s" % ep["halt_reason"]) if ep["halt_reason"] else "",
+        ))
+    cur = ts["current_epoch"]
+    if cur is not None:
+        print("CURRENT EPOCH: epoch_id=%s start=%s end=open n=%d net=%s pf=%s wr=%s dd=%s" % (
+            cur["epoch_id"],
+            cur["start_ts"] or "-",
+            cur["n"], _format_net(cur["net_pnl"]), _format_pf(cur["profit_factor"]),
+            _format_wr(cur["win_rate_pct"]), _format_dd(cur["max_drawdown_dollars"]),
+        ))
+    else:
+        print("CURRENT EPOCH: none (no open epoch)")
 
 
 def _reward_summary(weights_path, all_trades):
@@ -400,6 +708,13 @@ def main(argv=None):
     parser.add_argument("--since-commit", default=None,
                         help="git ref (commit/tag/branch) resolved via local git "
                              "to its committer timestamp, used as --since-ts")
+    parser.add_argument("--epoch", action="store_true",
+                        help="Output per-epoch P&L/DD rows plus all-time "
+                             "cumulative and current-epoch rows, parsed from "
+                             "the poly ledger JSONL (--poly-ledger).")
+    parser.add_argument("--poly-ledger", default=DEFAULT_POLY_LEDGER,
+                        help="Path to the Polymarket US paper ledger JSONL "
+                             "(required with --epoch; default: %(default)s)")
     args = parser.parse_args(argv)
 
     cutoff = None
@@ -428,6 +743,34 @@ def main(argv=None):
 
     ts = build_tearsheet(args.kalshi_db, args.poly_db, args.weights_path,
                          since_dt=cutoff, since_meta=since_meta)
+
+    # ==== Epoch mode ====
+    if args.epoch:
+        ledger_rows = _load_ledger(args.poly_ledger)
+        epochs, open_start_dt, open_epoch_id = _build_epochs(ledger_rows)
+
+        # Collect all trades from both DBs (already fetched inside
+        # build_tearsheet but not returned; re-fetch here read-only).
+        kc = _open_ro(args.kalshi_db)
+        pc = _open_ro(args.poly_db)
+        kalshi_trades = _fetch_settled(kc)
+        poly_trades = _fetch_poly_settled(pc)
+        if kc is not None:
+            kc.close()
+        if pc is not None:
+            pc.close()
+        all_trades = kalshi_trades + poly_trades
+
+        cutoff_dt = cutoff  # already parsed ISO8601 UTC or None
+        ets = build_epoch_tearsheet(
+            all_trades, epochs, open_start_dt, open_epoch_id, cutoff_dt
+        )
+
+        if args.as_json:
+            print(json.dumps(ets, indent=2, default=str))
+        else:
+            _print_epoch_tearsheet(ets)
+        return 0
 
     if args.check:
         status, code = check_rollback(ts, args.min_n, args.dd_threshold)
