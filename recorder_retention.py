@@ -39,6 +39,7 @@ heartbeat is older than ttl_hours (RECORDER_LOCK_TTL_HOURS, default 6) OR
 its pid is dead - a bounded disk hold, never an infinite pin.
 """
 import errno
+import hashlib
 import json
 import logging
 import os
@@ -164,12 +165,21 @@ def check_headroom(path, log_fn=None):
         # BEFORE the writes fail. Both stay env-overridable.
         total_gb = (st.f_blocks * st.f_frsize) / (1024.0 ** 3)
         threshold = max(min_free_gb(), total_gb * min_free_pct() / 100.0)
-        if free_gb >= threshold:
-            return
+        if free_gb < min_free_gb():
+            if log_fn:
+                log_fn("RETENTION_DISK_REFUSE free=%.1fGiB below minimum 2.0GiB; "
+                       "compression refused, raw kept" % free_gb)
+            return False
+        if free_gb < threshold:
+            if log_fn:
+                log_fn("RETENTION_DISK_REFUSE free=%.1fGiB below 15%% threshold "
+                       "(%.1fGiB); compression refused, raw kept" % (free_gb, threshold / total_gb * 100.0))
+            return False
         msg = "RETENTION_DISK_LOW free=%.1fGiB threshold=%.1fGiB path=%s" % (
             free_gb, threshold, path)
     except OSError:
         return
+    # After the gate passes — fall through to existing warning path
     if log_fn:
         log_fn(msg)
     else:
@@ -278,7 +288,18 @@ def compress_segment(raw_path, log=None, zstd_bin="zstd"):
                     % (raw_path, before, after))
             os.unlink(zst_path)
             return False
+        if before == 0:
+            if log:
+                log("RETENTION_ZEROBYTE path=%s (raw segment is empty; "
+                    "compression refused, raw kept for manual review)" % raw_path)
         os.unlink(raw_path)
+        # fsync containing dir after unlink for crash-consistency (R5)
+        try:
+            dirfd = os.open(os.path.dirname(raw_path) or ".", os.O_RDONLY | os.O_DIRECTORY)
+            os.fsync(dirfd)
+            os.close(dirfd)
+        except OSError:
+            pass  # best-effort only; do not block deletion on fsync failure
         return True
     except (OSError, subprocess.SubprocessError) as e:
         if log:
@@ -452,6 +473,7 @@ def _segment_verified_by_exporter(raw_path, manifest_path=None):
         return False
     try:
         with open(manifest_path) as f:
+            cur_sha = None  # current raw sha256, computed once (see below)
             for line in f:
                 try:
                     row = json.loads(line)
@@ -470,7 +492,26 @@ def _segment_verified_by_exporter(raw_path, manifest_path=None):
                 # raw path plus the compressor's suffix.
                 if row.get("local") in (os.path.abspath(raw_path),
                                         os.path.abspath(raw_path + ".zst")):
-                    return True
+                    # CONTENT match (2026-12-22): the .1 path is reused every
+                    # roll, so a stale verified row from a previous roll
+                    # matches the path but not the content. Only treat the
+                    # segment as shipped when the row's decompressed sha256
+                    # equals THIS raw's sha256; otherwise it is unshipped and
+                    # must be compressed + exported, not deleted.
+                    # Compute the current raw sha256 ONCE, lazily after the
+                    # first path match, and stream it (hashlib.file_digest) so
+                    # a 400 MiB segment is hashed a single time instead of
+                    # once per append-only manifest row for .1/.1.zst.
+                    if cur_sha is None:
+                        try:
+                            with open(raw_path, "rb") as fh:
+                                cur_sha = hashlib.file_digest(
+                                    fh, "sha256").hexdigest()
+                        except OSError:
+                            # raw missing/unreadable: cannot be shipped-verified
+                            return False
+                    if row.get("sha256") == cur_sha:
+                        return True
     except (OSError, ValueError):
         pass
     return False
