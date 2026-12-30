@@ -125,7 +125,7 @@ class TestSchedulerStaleness:
         mod = _load_module()
         monkeypatch.setattr(mod, "git_head", lambda: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         monkeypatch.setattr(mod, "ledger_head_hash", lambda: "aaaaaaaa")
-        monkeypatch.setattr(mod, "systemd_unit_states", lambda: {})
+        monkeypatch.setattr(mod, "systemd_unit_states", lambda: {"hydrogenbot-kalshi-dry.service": "active"})
         monkeypatch.setattr(mod, "scheduler_updated_ts", lambda: time.time() - 300)
         findings = mod.build_findings()
         stale = [f for f in findings if f.drift and "scheduler_state.json updated_ts" in f.source]
@@ -257,7 +257,7 @@ class TestMainExitCodes:
         head = "abcdef1234567890abcdef1234567890abcdef12"
         monkeypatch.setattr(mod, "git_head", lambda: head)
         monkeypatch.setattr(mod, "ledger_head_hash", lambda: head)
-        monkeypatch.setattr(mod, "systemd_unit_states", lambda: {})
+        monkeypatch.setattr(mod, "systemd_unit_states", lambda: {"hydrogenbot-kalshi-dry.service": "active"})
         monkeypatch.setattr(mod, "scheduler_updated_ts", lambda: time.time())
         assert mod.main() == 0
 
