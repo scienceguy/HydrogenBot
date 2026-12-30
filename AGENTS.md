@@ -845,3 +845,13 @@ Orchestrator and all three lanes:
 - A maker fill model that fills 98-100% of everything is a price-touch model,
   not a queue model. Any fill model must reproduce a loser/winner asymmetry
   before its P&L is reported.
+
+## GitHub Copilot Bidirectional Collaboration Protocol
+- **Task Delegation to Copilot:** When delegating isolated feature implementation, boilerplate, or test generation to GitHub Copilot Coding Agent:
+  1. Create a structured GitHub Issue via `github` MCP with clear acceptance criteria, file targets, and `WHAT IT MAY NEVER CHANGE` guardrails.
+  2. Assign the issue to `copilot` (or apply the `copilot-agent` label/trigger).
+  3. Record the Issue/PR number in the shared task ledger and yield the sub-agent slot (`SLOT_YIELD`) while Copilot executes asynchronously.
+- **Review & Merge Loop:**
+  1. Monitor Copilot's draft PRs via `github` MCP (`list_pull_requests`, `get_pull_request_files`, `get_pull_request_reviews`).
+  2. Request Copilot Code Review on HydrogenBot-authored PRs by requesting review from `copilot` or posting `@copilot review` in PR comments.
+  3. Parse Copilot review comments, apply fixes via a woken sub-agent (`SLOT_WAKE`), resolve review threads, and merge once CI checks pass.

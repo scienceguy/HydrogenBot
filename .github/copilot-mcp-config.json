@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "hydrogenbot-bridge": {
+      "type": "http",
+      "url": "https://<YOUR_VPS_OR_TUNNEL_DOMAIN>/mcp",
+      "headers": {
+        "Authorization": "Bearer $COPILOT_MCP_HBOT_BRIDGE_TOKEN"
+      },
+      "tools": ["*"]
+    }
+  }
+}
