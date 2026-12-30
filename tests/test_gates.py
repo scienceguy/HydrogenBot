@@ -1632,7 +1632,8 @@ class TestSpotAgeCap:
         """
         with patch.object(config, "GATES_ENABLED", True), \
              patch.object(config, "GATES_ATR_ENABLED", False), \
-             patch.object(config, "GATES_EV_ENABLED", False):
+             patch.object(config, "GATES_EV_ENABLED", False), \
+             patch.object(config, "GATES_SHADOW_MODE", False):
             now = time.time()
             market = MockMarket()
             result = gates.evaluate_entry(
@@ -1647,7 +1648,8 @@ class TestSpotAgeCap:
         """Negative spot must also be rejected."""
         with patch.object(config, "GATES_ENABLED", True), \
              patch.object(config, "GATES_ATR_ENABLED", False), \
-             patch.object(config, "GATES_EV_ENABLED", False):
+             patch.object(config, "GATES_EV_ENABLED", False), \
+             patch.object(config, "GATES_SHADOW_MODE", False):
             now = time.time()
             market = MockMarket()
             result = gates.evaluate_entry(
@@ -1663,6 +1665,7 @@ class TestSpotAgeCap:
         with patch.object(config, "GATES_ENABLED", True), \
              patch.object(config, "GATES_ATR_ENABLED", False), \
              patch.object(config, "GATES_EV_ENABLED", False), \
+             patch.object(config, "GATES_SHADOW_MODE", False), \
              patch("gates.spot_with_age", return_value=(None, None)):
             now = time.time()
             market = MockMarket()
