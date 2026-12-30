@@ -148,15 +148,11 @@ def test_helper_forced_taker_is_never_passive(monkeypatch):
     assert trader._is_passive_maker_signal(sig) is False
 
 
-def test_helper_maker_mode_every_non_forced_is_passive():
+def test_helper_maker_mode_every_non_forced_is_passive(monkeypatch):
     main = _market(bracket_role="MAIN")
     sig = _signal(main, side="yes", entry_price=95, force_taker=False)
-    old = config.AGGRESSIVE_FILL
-    config.AGGRESSIVE_FILL = False
-    try:
-        assert trader._is_passive_maker_signal(sig) is True
-    finally:
-        config.AGGRESSIVE_FILL = old
+    monkeypatch.setattr(config, "AGGRESSIVE_FILL", False)
+    assert trader._is_passive_maker_signal(sig) is True
 
 
 # (a) HEDGE_NO under AGGRESSIVE_FILL rests as maker (post_only/GTC), never IOC-released

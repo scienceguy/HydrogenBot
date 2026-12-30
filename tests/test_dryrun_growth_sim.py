@@ -36,38 +36,14 @@ MOD = _load_module()
 
 
 @pytest.fixture(autouse=True)
-def _production_no_buys():
+def _production_no_buys(monkeypatch):
     # Production .env has ALLOW_NO_BUYS=true, but conftest.py pins it false
     # suite-wide. The sim tests replay production config, so NO-side signals
-    # must be reachable; restore the suite's value afterwards.
-    saved = config.ALLOW_NO_BUYS
-    config.ALLOW_NO_BUYS = True
-    # The replay exercises the taker/maker/settlement machinery on the YES
-    # side; the NO_ONLY strategy gate is pinned off here (it has its own
-    # TestNoOnlyStrategy in test_signals.py).
-    saved_no_only = config.NO_ONLY
-    config.NO_ONLY = False
-    # Isolate replay fills from momentum history. Spot, model, edge, and risk
-    # gates remain active under the mandatory momentum-off safety contract.
-    saved_momentum = config.MAKER_MOMENTUM_ENABLED
-    config.MAKER_MOMENTUM_ENABLED = False
-    # These tests replay the maker fill rule, the NO-side ask, the taker fee
-    # and settlement P&L on a $35 synthetic bankroll, not the drawdown bound.
-    # config.PER_TRADE_PCT is a MEASURED portfolio-drawdown bound (0.18% by
-    # default, 2026-12-05; its contract is asserted in
-    # tests/test_bootstrap_sizing.py and tests/test_parity_sizing.py): on $35
-    # that caps a trade at $0.063, risk.py:488 then rejects the 0.079 the
-    # signal asks for ("risk cap: $0.08 > max $0.06"), and every fill the fill
-    # rules assert never happens. Pin the historical 5% magnitude (the value
-    # under which these replays were validated) so a contract is expressible;
-    # no fill/settlement assertion is weakened or re-based.
-    saved_per_trade = config.PER_TRADE_PCT
-    config.PER_TRADE_PCT = 0.05
-    yield
-    config.ALLOW_NO_BUYS = saved
-    config.NO_ONLY = saved_no_only
-    config.MAKER_MOMENTUM_ENABLED = saved_momentum
-    config.PER_TRADE_PCT = saved_per_trade
+    # must be reachable; monkeypatch auto-restores after the test.
+    monkeypatch.setattr(config, "ALLOW_NO_BUYS", True)
+    monkeypatch.setattr(config, "NO_ONLY", False)
+    monkeypatch.setattr(config, "MAKER_MOMENTUM_ENABLED", False)
+    monkeypatch.setattr(config, "PER_TRADE_PCT", 0.05)
 
 
 _TICKERS = iter(range(1, 10_000))
@@ -250,22 +226,19 @@ def test_paper_experiment_flag_does_not_relax_guards(monkeypatch, capsys):
                 "cannot load HF parquet data without outbound access to huggingface.co:443")
     monkeypatch.setattr(MOD, "load_days", _days_without_spot)
     monkeypatch.setattr(config, "PAPER_GUARDS_ENABLED", True)
-    saved_aggressive = config.AGGRESSIVE_FILL
+    monkeypatch.setattr(config, "AGGRESSIVE_FILL", True)
     import sys
     monkeypatch.setattr(sys, "argv", ["dryrun_growth_sim.py", "--paper-experiment", "--taker"])
-    try:
-        rc = MOD.main()
-    finally:
-        config.AGGRESSIVE_FILL = saved_aggressive
+    rc = MOD.main()
     assert rc == 2
     assert config.PAPER_GUARDS_ENABLED is True
     assert "guard blocks bypassed" not in capsys.readouterr().out
 
 
-def test_taker_mode_refuses_when_no_spot_was_recorded(tmp_path, capsys):
+def test_taker_mode_refuses_when_no_spot_was_recorded(tmp_path, capsys, monkeypatch):
     # A historical strike priced against today's feed is a phantom edge; the
     # run must refuse instead of reporting a number nobody can trust.
-    saved = config.AGGRESSIVE_FILL
+    monkeypatch.setattr(config, "AGGRESSIVE_FILL", True)
     import sys
     argv = sys.argv
     try:
@@ -273,8 +246,7 @@ def test_taker_mode_refuses_when_no_spot_was_recorded(tmp_path, capsys):
                     "--collected", _taker_collected(tmp_path, with_spot=False)]
         rc = MOD.main()
     finally:
-        sys.argv = argv
-        config.AGGRESSIVE_FILL = saved
+        pass  # monkeypatch auto-restores AGGRESSIVE_FILL
     assert rc == 2
     assert "--taker needs spot recorded per minute" in capsys.readouterr().out
 
@@ -288,36 +260,34 @@ def test_taker_mode_refuses_on_hf_history(tmp_path, capsys, monkeypatch):
     # When the recorded days carry no underlying spot, --taker --days must
     # refuse rather than price the gate off a mid-price fallback.
     monkeypatch.setattr(MOD, "load_days", _days_without_spot)
-    saved_aggr = config.AGGRESSIVE_FILL
+    monkeypatch.setattr(config, "AGGRESSIVE_FILL", True)
     import sys
     argv = sys.argv
     try:
         sys.argv = ["dryrun_growth_sim.py", "--taker", "--days", "2026-07-23"]
         rc = MOD.main()
     finally:
-        sys.argv = argv
-        config.AGGRESSIVE_FILL = saved_aggr
+        pass  # monkeypatch auto-restores AGGRESSIVE_FILL
     assert rc == 2
     out = capsys.readouterr().out
     assert "--taker needs spot recorded per minute" in out
 
 
-def test_taker_days_allowed_when_spot_was_recorded(tmp_path, capsys):
+def test_taker_days_allowed_when_spot_was_recorded(tmp_path, capsys, monkeypatch):
     # HuggingFace network access is blocked in the test environment
     # (outbound TCP to huggingface.co:443 is restricted). This test requires
     # HF parquet data and cannot run without it.
     pytest.skip("HuggingFace network access blocked in tests; "
                 "cannot load HF parquet data without outbound access to huggingface.co:443")
     # Spot-bearing enriched days are a legitimate taker replay, not a refusal.
-    saved_aggr = config.AGGRESSIVE_FILL
+    monkeypatch.setattr(config, "AGGRESSIVE_FILL", True)
     import sys
     argv = sys.argv
     try:
         sys.argv = ["dryrun_growth_sim.py", "--taker", "--days", "2026-09-29"]
         rc = MOD.main()
     finally:
-        sys.argv = argv
-        config.AGGRESSIVE_FILL = saved_aggr
+        pass  # monkeypatch auto-restores AGGRESSIVE_FILL
     assert rc == 0
     assert "needs spot recorded" not in capsys.readouterr().out
 
@@ -352,14 +322,10 @@ def _taker_meta(spot=104.0, sigma=0.003):
     return _meta(book, yes_won=True)
 
 
-def test_taker_replay_fills_at_the_ask_and_pays_the_taker_fee():
-    saved = config.AGGRESSIVE_FILL
-    try:
-        config.AGGRESSIVE_FILL = True
-        meta = _taker_meta()
-        s = MOD.simulate({meta["ticker"]: meta}, days_n=1, start_balance=35.0)
-    finally:
-        config.AGGRESSIVE_FILL = saved
+def test_taker_replay_fills_at_the_ask_and_pays_the_taker_fee(monkeypatch):
+    monkeypatch.setattr(config, "AGGRESSIVE_FILL", True)
+    meta = _taker_meta()
+    s = MOD.simulate({meta["ticker"]: meta}, days_n=1, start_balance=35.0)
     assert s.attempts == 1
     assert s.fills == 1
     tr = s.trades[0]
@@ -370,17 +336,13 @@ def test_taker_replay_fills_at_the_ask_and_pays_the_taker_fee():
     assert tr["cost"] > 0.85 * tr["contracts"]
 
 
-def test_taker_replay_does_not_fill_without_depth():
-    saved = config.AGGRESSIVE_FILL
-    try:
-        config.AGGRESSIVE_FILL = True
-        # Nobody is bidding NO, so there is no counterparty for a taker lift.
-        book = {m: dict(_q(83, 84, spot=104.0, sigma=0.003), no_vol=0)
-                for m in range(1, 15)}
-        meta = _meta(book, yes_won=True)
-        s = MOD.simulate({meta["ticker"]: meta}, days_n=1, start_balance=35.0)
-    finally:
-        config.AGGRESSIVE_FILL = saved
+def test_taker_replay_does_not_fill_without_depth(monkeypatch):
+    monkeypatch.setattr(config, "AGGRESSIVE_FILL", True)
+    # Nobody is bidding NO, so there is no counterparty for a taker lift.
+    book = {m: dict(_q(83, 84, spot=104.0, sigma=0.003), no_vol=0)
+            for m in range(1, 15)}
+    meta = _meta(book, yes_won=True)
+    s = MOD.simulate({meta["ticker"]: meta}, days_n=1, start_balance=35.0)
     assert s.fills == 0 and s.trades == []
 
 
@@ -496,14 +458,15 @@ def test_index_join_prices_each_row_at_its_minute(tmp_path):
     assert MOD.index_spot_at(ticks, "BTC", 1_700_000_000 + 5 * 60) is None
 
 
-def test_index_priced_replay_replaces_feed_spot_and_skips_bias(tmp_path, capsys):
+def test_index_priced_replay_replaces_feed_spot_and_skips_bias(tmp_path, capsys, monkeypatch):
     # Priced against the index itself, both index terms must be zero by
     # construction — applying the measured bias here would double-count.
     f = _taker_collected(tmp_path)
     idx = _index_ticks_file(tmp_path, {
         "BTC": [(m, 100.5) for m in range(8, 15)]})
-    saved = (config.AGGRESSIVE_FILL, config.MODEL_INDEX_BIAS_BPS,
-             config.MODEL_INDEX_DISPERSION_FRAC)
+    monkeypatch.setattr(config, "AGGRESSIVE_FILL", True)
+    monkeypatch.setattr(config, "MODEL_INDEX_BIAS_BPS", 0.0)
+    monkeypatch.setattr(config, "MODEL_INDEX_DISPERSION_FRAC", 0.0)
     import sys
     argv = sys.argv
     try:
@@ -512,9 +475,7 @@ def test_index_priced_replay_replaces_feed_spot_and_skips_bias(tmp_path, capsys)
         MOD.main()
         out = capsys.readouterr().out
     finally:
-        sys.argv = argv
-        (config.AGGRESSIVE_FILL, config.MODEL_INDEX_BIAS_BPS,
-         config.MODEL_INDEX_DISPERSION_FRAC) = saved
+        pass  # monkeypatch auto-restores config values
     assert "settlement index itself" in out
-    assert config.MODEL_INDEX_BIAS_BPS == saved[1] == 0.0
-    assert config.MODEL_INDEX_DISPERSION_FRAC == saved[2] == 0.0
+    assert config.MODEL_INDEX_BIAS_BPS == 0.0
+    assert config.MODEL_INDEX_DISPERSION_FRAC == 0.0

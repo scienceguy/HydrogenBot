@@ -6,6 +6,7 @@ Covers scripts/bs_calibration.py:
   * AdaptiveVolatilityScaler: sigma/min_z scaling from Brier drift, clamping.
 """
 
+import config
 import os
 import tempfile
 from datetime import datetime, timezone
@@ -65,138 +66,86 @@ def test_price_band_calibration_92_99c():
         assert abs(band["calibration_gap_pp"] - (-4.0)) < 1e-9
 
 
-def test_circuit_breaker_brier_halts():
+def test_circuit_breaker_brier_halts(monkeypatch):
     """Halt when rolling Brier > 0.150 with enough samples (>= 20)."""
-    # Set config to match test expectations
-    import config
-    original_brier_min = config.CAL_BRIER_MIN_SAMPLES
-    original_brier_thresh = config.CAL_BRIER_HALT_THRESHOLD
-    config.CAL_BRIER_MIN_SAMPLES = 20
-    config.CAL_BRIER_HALT_THRESHOLD = 0.150
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            mon = RollingCalibrationMonitor(ledger_path=_make_ledger(tmp))
-            # p=0.50, outcome=0 -> Brier = 0.25 > 0.150 -> halt (20 trades >= min 20).
-            for i in range(20):
-                _settle(mon, f"c{i}", OUTCOME_NO, entry_price=0.50, predicted_p=0.50, z=1.0)
-            halt, reason, probe = mon.circuit_breaker()
-            assert halt is True
-            assert "Brier" in reason, reason
-            assert probe is False
-    finally:
-        config.CAL_BRIER_MIN_SAMPLES = original_brier_min
-        config.CAL_BRIER_HALT_THRESHOLD = original_brier_thresh
+    monkeypatch.setattr(config, "CAL_BRIER_MIN_SAMPLES", 20)
+    monkeypatch.setattr(config, "CAL_BRIER_HALT_THRESHOLD", 0.150)
+    with tempfile.TemporaryDirectory() as tmp:
+        mon = RollingCalibrationMonitor(ledger_path=_make_ledger(tmp))
+        # p=0.50, outcome=0 -> Brier = 0.25 > 0.150 -> halt (20 trades >= min 20).
+        for i in range(20):
+            _settle(mon, f"c{i}", OUTCOME_NO, entry_price=0.50, predicted_p=0.50, z=1.0)
+        halt, reason, probe = mon.circuit_breaker()
+        assert halt is True
+        assert "Brier" in reason, reason
+        assert probe is False
 
 
-def test_circuit_breaker_brier_no_halt_below_min_samples():
+def test_circuit_breaker_brier_no_halt_below_min_samples(monkeypatch):
     """No halt when Brier is high but fewer than min_samples rows."""
-    import config
-    original_brier_min = config.CAL_BRIER_MIN_SAMPLES
-    original_brier_thresh = config.CAL_BRIER_HALT_THRESHOLD
-    config.CAL_BRIER_MIN_SAMPLES = 20
-    config.CAL_BRIER_HALT_THRESHOLD = 0.150
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            mon = RollingCalibrationMonitor(ledger_path=_make_ledger(tmp))
-            # Only 5 trades with terrible Brier — below min_samples=20 -> no halt.
-            for i in range(5):
-                _settle(mon, f"c{i}", OUTCOME_NO, entry_price=0.50, predicted_p=0.50, z=1.0)
-            halt, reason, probe = mon.circuit_breaker()
-            assert halt is False, f"unexpected halt: {reason}"
-            assert probe is False
-    finally:
-        config.CAL_BRIER_MIN_SAMPLES = original_brier_min
-        config.CAL_BRIER_HALT_THRESHOLD = original_brier_thresh
+    monkeypatch.setattr(config, "CAL_BRIER_MIN_SAMPLES", 20)
+    monkeypatch.setattr(config, "CAL_BRIER_HALT_THRESHOLD", 0.150)
+    with tempfile.TemporaryDirectory() as tmp:
+        mon = RollingCalibrationMonitor(ledger_path=_make_ledger(tmp))
+        # Only 5 trades with terrible Brier — below min_samples=20 -> no halt.
+        for i in range(5):
+            _settle(mon, f"c{i}", OUTCOME_NO, entry_price=0.50, predicted_p=0.50, z=1.0)
+        halt, reason, probe = mon.circuit_breaker()
+        assert halt is False, f"unexpected halt: {reason}"
+        assert probe is False
 
 
-def test_circuit_breaker_win_rate_halts():
+def test_circuit_breaker_win_rate_halts(monkeypatch):
     """Halt when trailing win rate Wilson LB < floor with enough samples (>= 30)."""
-    import config
-    original_wr_min = config.CAL_WR_MIN_SAMPLES
-    original_wr_floor = config.CAL_WR_FLOOR
-    original_trailing = config.CAL_TRAILING_WIN_N
-    original_wilson = config.CAL_WILSON_Z
-    config.CAL_WR_MIN_SAMPLES = 30
-    config.CAL_WR_FLOOR = 0.95
-    config.CAL_TRAILING_WIN_N = 10  # test expects trailing 10
-    config.CAL_WILSON_Z = 1.96    # 95% confidence
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            mon = RollingCalibrationMonitor(ledger_path=_make_ledger(tmp))
-            # 30 trades, 27 wins (90% raw, Wilson LB well below 0.95).
-            for i in range(30):
-                outcome = OUTCOME_YES if i < 27 else OUTCOME_NO
-                predicted_p = 0.99 if outcome else 0.01
-                _settle(mon, f"w{i}", outcome, entry_price=0.96, predicted_p=predicted_p, z=2.0)
-            halt, reason, probe = mon.circuit_breaker()
-            assert halt is True, f"expected halt: {reason}"
-            assert "win rate" in reason or "Wilson" in reason, reason
-            assert probe is False
-    finally:
-        config.CAL_WR_MIN_SAMPLES = original_wr_min
-        config.CAL_WR_FLOOR = original_wr_floor
-        config.CAL_TRAILING_WIN_N = original_trailing
-        config.CAL_WILSON_Z = original_wilson
+    monkeypatch.setattr(config, "CAL_WR_MIN_SAMPLES", 30)
+    monkeypatch.setattr(config, "CAL_WR_FLOOR", 0.95)
+    monkeypatch.setattr(config, "CAL_TRAILING_WIN_N", 10)
+    monkeypatch.setattr(config, "CAL_WILSON_Z", 1.96)
+    with tempfile.TemporaryDirectory() as tmp:
+        mon = RollingCalibrationMonitor(ledger_path=_make_ledger(tmp))
+        # 30 trades, 27 wins (90% raw, Wilson LB well below 0.95).
+        for i in range(30):
+            outcome = OUTCOME_YES if i < 27 else OUTCOME_NO
+            predicted_p = 0.99 if outcome else 0.01
+            _settle(mon, f"w{i}", outcome, entry_price=0.96, predicted_p=predicted_p, z=2.0)
+        halt, reason, probe = mon.circuit_breaker()
+        assert halt is True, f"expected halt: {reason}"
+        assert "win rate" in reason or "Wilson" in reason, reason
+        assert probe is False
 
 
-def test_circuit_breaker_win_rate_no_halt_below_min_samples():
+def test_circuit_breaker_win_rate_no_halt_below_min_samples(monkeypatch):
     """No halt when win rate is bad but fewer than min_samples trades."""
-    import config
-    original_wr_min = config.CAL_WR_MIN_SAMPLES
-    original_wr_floor = config.CAL_WR_FLOOR
-    original_trailing = config.CAL_TRAILING_WIN_N
-    original_wilson = config.CAL_WILSON_Z
-    config.CAL_WR_MIN_SAMPLES = 30
-    config.CAL_WR_FLOOR = 0.95
-    config.CAL_TRAILING_WIN_N = 10
-    config.CAL_WILSON_Z = 1.96
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            mon = RollingCalibrationMonitor(ledger_path=_make_ledger(tmp))
-            # 5 trades, all lose (0% win rate) — below min_samples=30 -> no halt.
-            for i in range(5):
-                _settle(mon, f"w{i}", OUTCOME_NO, entry_price=0.96, predicted_p=0.97, z=2.0)
-            halt, reason, probe = mon.circuit_breaker()
-            assert halt is False, f"unexpected halt: {reason}"
-            assert probe is False
-    finally:
-        config.CAL_WR_MIN_SAMPLES = original_wr_min
-        config.CAL_WR_FLOOR = original_wr_floor
-        config.CAL_TRAILING_WIN_N = original_trailing
-        config.CAL_WILSON_Z = original_wilson
+    monkeypatch.setattr(config, "CAL_WR_MIN_SAMPLES", 30)
+    monkeypatch.setattr(config, "CAL_WR_FLOOR", 0.95)
+    monkeypatch.setattr(config, "CAL_TRAILING_WIN_N", 10)
+    monkeypatch.setattr(config, "CAL_WILSON_Z", 1.96)
+    with tempfile.TemporaryDirectory() as tmp:
+        mon = RollingCalibrationMonitor(ledger_path=_make_ledger(tmp))
+        # 5 trades, all lose (0% win rate) — below min_samples=30 -> no halt.
+        for i in range(5):
+            _settle(mon, f"w{i}", OUTCOME_NO, entry_price=0.96, predicted_p=0.97, z=2.0)
+        halt, reason, probe = mon.circuit_breaker()
+        assert halt is False, f"unexpected halt: {reason}"
+        assert probe is False
 
 
-def test_circuit_breaker_no_halt_when_healthy():
+def test_circuit_breaker_no_halt_when_healthy(monkeypatch):
     """No halt when Brier <= 0.150 and trailing win rate >= WR_FLOOR."""
-    import config
-    original_brier_min = config.CAL_BRIER_MIN_SAMPLES
-    original_brier_thresh = config.CAL_BRIER_HALT_THRESHOLD
-    original_wr_min = config.CAL_WR_MIN_SAMPLES
-    original_wr_floor = config.CAL_WR_FLOOR
-    original_trailing = config.CAL_TRAILING_WIN_N
-    original_wilson = config.CAL_WILSON_Z
-    config.CAL_BRIER_MIN_SAMPLES = 20
-    config.CAL_BRIER_HALT_THRESHOLD = 0.150
-    config.CAL_WR_MIN_SAMPLES = 30
-    config.CAL_WR_FLOOR = 0.95
-    config.CAL_TRAILING_WIN_N = 10
-    config.CAL_WILSON_Z = 1.96
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            mon = RollingCalibrationMonitor(ledger_path=_make_ledger(tmp))
-            for i in range(12):
-                _settle(mon, f"h{i}", OUTCOME_YES, entry_price=0.96, predicted_p=0.97, z=2.0)
-            halt, reason, probe = mon.circuit_breaker()
-            assert halt is False, reason
-            assert probe is False
-            assert "within limits" in reason, reason
-    finally:
-        config.CAL_BRIER_MIN_SAMPLES = original_brier_min
-        config.CAL_BRIER_HALT_THRESHOLD = original_brier_thresh
-        config.CAL_WR_MIN_SAMPLES = original_wr_min
-        config.CAL_WR_FLOOR = original_wr_floor
-        config.CAL_TRAILING_WIN_N = original_trailing
-        config.CAL_WILSON_Z = original_wilson
+    monkeypatch.setattr(config, "CAL_BRIER_MIN_SAMPLES", 20)
+    monkeypatch.setattr(config, "CAL_BRIER_HALT_THRESHOLD", 0.150)
+    monkeypatch.setattr(config, "CAL_WR_MIN_SAMPLES", 30)
+    monkeypatch.setattr(config, "CAL_WR_FLOOR", 0.95)
+    monkeypatch.setattr(config, "CAL_TRAILING_WIN_N", 10)
+    monkeypatch.setattr(config, "CAL_WILSON_Z", 1.96)
+    with tempfile.TemporaryDirectory() as tmp:
+        mon = RollingCalibrationMonitor(ledger_path=_make_ledger(tmp))
+        for i in range(12):
+            _settle(mon, f"h{i}", OUTCOME_YES, entry_price=0.96, predicted_p=0.97, z=2.0)
+        halt, reason, probe = mon.circuit_breaker()
+        assert halt is False, reason
+        assert probe is False
+        assert "within limits" in reason, reason
 
 
 def test_circuit_breaker_no_data():
@@ -274,81 +223,61 @@ def test_idempotent_resettle_and_persistence(tmp_path):
 # ── A1: time-bounded halt + probe + shadow calibration tests ──
 
 
-def test_circuit_breaker_halt_expires_after_halt_minutes():
+def test_circuit_breaker_halt_expires_after_halt_minutes(monkeypatch):
     """A halt that trips expires after CAL_HALT_MINUTES and enters probe mode."""
-    import config
-    original_brier_min = config.CAL_BRIER_MIN_SAMPLES
-    original_brier_thresh = config.CAL_BRIER_HALT_THRESHOLD
-    original_halt_min = config.CAL_HALT_MINUTES
-    config.CAL_BRIER_MIN_SAMPLES = 20
-    config.CAL_BRIER_HALT_THRESHOLD = 0.150
-    config.CAL_HALT_MINUTES = 240
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            mon = RollingCalibrationMonitor(ledger_path=_make_ledger(tmp))
-            # Trip the halt with 20 terrible trades.
-            for i in range(20):
-                _settle(mon, f"c{i}", OUTCOME_NO, entry_price=0.50, predicted_p=0.50, z=1.0)
-            halt, reason, probe = mon.circuit_breaker()
-            assert halt is True
-            assert probe is False
+    monkeypatch.setattr(config, "CAL_BRIER_MIN_SAMPLES", 20)
+    monkeypatch.setattr(config, "CAL_BRIER_HALT_THRESHOLD", 0.150)
+    monkeypatch.setattr(config, "CAL_HALT_MINUTES", 240)
+    with tempfile.TemporaryDirectory() as tmp:
+        mon = RollingCalibrationMonitor(ledger_path=_make_ledger(tmp))
+        # Trip the halt with 20 terrible trades.
+        for i in range(20):
+            _settle(mon, f"c{i}", OUTCOME_NO, entry_price=0.50, predicted_p=0.50, z=1.0)
+        halt, reason, probe = mon.circuit_breaker()
+        assert halt is True
+        assert probe is False
 
-            # Simulate time passing: set halt_started_at to 241 minutes ago.
-            mon.halt_started_at = datetime.now(timezone.utc).timestamp() - (241 * 60)
-            mon.halt_reason = reason
-            mon.in_probe = False
-            mon.probe_outcomes_count = 0
-            mon._halt_state_persist()
+        # Simulate time passing: set halt_started_at to 241 minutes ago.
+        mon.halt_started_at = datetime.now(timezone.utc).timestamp() - (241 * 60)
+        mon.halt_reason = reason
+        mon.in_probe = False
+        mon.probe_outcomes_count = 0
+        mon._halt_state_persist()
 
-            halt, reason2, probe = mon.circuit_breaker()
-            assert halt is True, f"should still be in probe (halted=True): {reason2}"
-            assert probe is True, f"should be probing after expiry: {reason2}"
-            assert "probing" in reason2.lower(), reason2
-    finally:
-        config.CAL_BRIER_MIN_SAMPLES = original_brier_min
-        config.CAL_BRIER_HALT_THRESHOLD = original_brier_thresh
-        config.CAL_HALT_MINUTES = original_halt_min
+        halt, reason2, probe = mon.circuit_breaker()
+        assert halt is True, f"should still be in probe (halted=True): {reason2}"
+        assert probe is True, f"should be probing after expiry: {reason2}"
+        assert "probing" in reason2.lower(), reason2
 
 
-def test_circuit_breaker_probe_clears_after_n_outcomes():
+def test_circuit_breaker_probe_clears_after_n_outcomes(monkeypatch):
     """Probe mode clears after CAL_PROBE_OUTCOMES_N new settled outcomes."""
-    import config
-    original_brier_min = config.CAL_BRIER_MIN_SAMPLES
-    original_brier_thresh = config.CAL_BRIER_HALT_THRESHOLD
-    original_halt_min = config.CAL_HALT_MINUTES
-    original_probe_n = config.CAL_PROBE_OUTCOMES_N
-    config.CAL_BRIER_MIN_SAMPLES = 20
-    config.CAL_BRIER_HALT_THRESHOLD = 0.150
-    config.CAL_HALT_MINUTES = 240
-    config.CAL_PROBE_OUTCOMES_N = 5
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            mon = RollingCalibrationMonitor(ledger_path=_make_ledger(tmp))
-            # Trip the halt.
-            for i in range(20):
-                _settle(mon, f"c{i}", OUTCOME_NO, entry_price=0.50, predicted_p=0.50, z=1.0)
-            mon.circuit_breaker()
+    monkeypatch.setattr(config, "CAL_BRIER_MIN_SAMPLES", 20)
+    monkeypatch.setattr(config, "CAL_BRIER_HALT_THRESHOLD", 0.150)
+    monkeypatch.setattr(config, "CAL_HALT_MINUTES", 240)
+    monkeypatch.setattr(config, "CAL_PROBE_OUTCOMES_N", 5)
+    with tempfile.TemporaryDirectory() as tmp:
+        mon = RollingCalibrationMonitor(ledger_path=_make_ledger(tmp))
+        # Trip the halt.
+        for i in range(20):
+            _settle(mon, f"c{i}", OUTCOME_NO, entry_price=0.50, predicted_p=0.50, z=1.0)
+        mon.circuit_breaker()
 
-            # Force into probe mode with 0 outcomes.
-            mon.halt_started_at = datetime.now(timezone.utc).timestamp() - (241 * 60)
-            mon.in_probe = True
-            mon.probe_outcomes_count = 0
-            mon._halt_state_persist()
+        # Force into probe mode with 0 outcomes.
+        mon.halt_started_at = datetime.now(timezone.utc).timestamp() - (241 * 60)
+        mon.in_probe = True
+        mon.probe_outcomes_count = 0
+        mon._halt_state_persist()
 
-            # Settle probe outcomes one at a time; each calls probe_outcome_settled.
-            for i in range(5):
-                mon.probe_outcome_settled()
-                halt, reason, probe = mon.circuit_breaker()
-                if i < 4:
-                    assert probe is True, f"should still probe after {i+1} outcomes: {reason}"
-                else:
-                    assert halt is False, f"should be cleared after 5 outcomes: {reason}"
-                    assert probe is False
-    finally:
-        config.CAL_BRIER_MIN_SAMPLES = original_brier_min
-        config.CAL_BRIER_HALT_THRESHOLD = original_brier_thresh
-        config.CAL_HALT_MINUTES = original_halt_min
-        config.CAL_PROBE_OUTCOMES_N = original_probe_n
+        # Settle probe outcomes one at a time; each calls probe_outcome_settled.
+        for i in range(5):
+            mon.probe_outcome_settled()
+            halt, reason, probe = mon.circuit_breaker()
+            if i < 4:
+                assert probe is True, f"should still probe after {i+1} outcomes: {reason}"
+            else:
+                assert halt is False, f"should be cleared after 5 outcomes: {reason}"
+                assert probe is False
 
 
 def test_circuit_breaker_shadow_log_candidate():

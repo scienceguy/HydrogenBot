@@ -104,7 +104,7 @@ def test_counterfactual_is_the_ablation_of_one_layer():
             "removing the binder lowered the size - the binder is wrong")
 
 
-def test_min_roi_supported_in_true_binder():
+def test_min_roi_supported_in_true_binder(monkeypatch):
     """When min_roi is in constraints_binding, true_binder must report it
     as the binder (the minimum-cap constraint). This ensures the calibration
     item 2 distribution correctly identifies ROI as a recognized constraint."""
@@ -137,29 +137,25 @@ def test_min_roi_supported_in_true_binder():
         f"Expected true_binder to return 'min_roi', got '{binder}'")
 
     # Verify the CLI also handles min_roi in constraints_binding gracefully.
-    orig_roi_pct = getattr(config, "MIN_ROI_PCT", 0.0)
-    try:
-        config.MIN_ROI_PCT = 0.10
-        # Create a tape row; the sizing pipeline will apply the MIN_ROI_PCT check.
-        row_data = {
-            "q": 0.50, "net_ev": 0.01, "entry_price_cents": 50, "side": "no",
-            "depth_at_price": 10.0, "aggressive_fill": False}
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            tape_path = os.path.join(tmp_dir, "min_roi_tape.jsonl")
-            with open(tape_path, "w") as f:
-                f.write(json.dumps(row_data) + "\n")
+    monkeypatch.setattr(config, "MIN_ROI_PCT", 0.10)
+    # Create a tape row; the sizing pipeline will apply the MIN_ROI_PCT check.
+    row_data = {
+        "q": 0.50, "net_ev": 0.01, "entry_price_cents": 50, "side": "no",
+        "depth_at_price": 10.0, "aggressive_fill": False}
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tape_path = os.path.join(tmp_dir, "min_roi_tape.jsonl")
+        with open(tape_path, "w") as f:
+            f.write(json.dumps(row_data) + "\n")
 
-            out = subprocess.run(
-                [sys.executable, str(TOOL), "--tape", tape_path],
-                capture_output=True, text=True, timeout=180, cwd=str(REPO),
-                env={**os.environ, "MIN_ROI_PCT": "0.10"})
-            # Tool should not crash; min_roi may or may not appear in distribution
-            # depending on the row's sizing path, but it must not error.
-            assert out.returncode == 0, out.stderr[-400:]
-            payload = json.loads(out.stdout)
-            assert payload["ok"] is True
-    finally:
-        config.MIN_ROI_PCT = orig_roi_pct
+        out = subprocess.run(
+            [sys.executable, str(TOOL), "--tape", tape_path],
+            capture_output=True, text=True, timeout=180, cwd=str(REPO),
+            env={**os.environ, "MIN_ROI_PCT": "0.10"})
+        # Tool should not crash; min_roi may or may not appear in distribution
+        # depending on the row's sizing path, but it must not error.
+        assert out.returncode == 0, out.stderr[-400:]
+        payload = json.loads(out.stdout)
+        assert payload["ok"] is True
 
 
 def test_counterfactual_min_roi_returns_none():
