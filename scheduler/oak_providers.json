@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "description": "OAK Tier-2 Failover Loop Chain default provider configuration",
+  "chain": [
+    {
+      "provider_id": "github-copilot-primary",
+      "model": "github-copilot/claude-sonnet-4.6",
+      "kind": "api",
+      "base_cooldown_sec": 15.0,
+      "max_cooldown_sec": 180.0,
+      "failure_threshold": 3,
+      "rpm_limit": 24,
+      "weight": 1.0
+    },
+    {
+      "provider_id": "nvidia-kimi-k31-pro",
+      "model": "nvidia/kimi-k3.1-pro",
+      "kind": "api",
+      "base_cooldown_sec": 12.0,
+      "max_cooldown_sec": 150.0,
+      "failure_threshold": 3,
+      "rpm_limit": 20,
+      "weight": 0.95
+    },
+    {
+      "provider_id": "glm-53-flash",
+      "model": "zhipu/glm-5.3-flash",
+      "kind": "api",
+      "base_cooldown_sec": 8.0,
+      "max_cooldown_sec": 120.0,
+      "failure_threshold": 3,
+      "rpm_limit": 40,
+      "weight": 0.90
+    },
+    {
+      "provider_id": "kilo-auto-free",
+      "model": "kilo/auto-free",
+      "kind": "api",
+      "base_cooldown_sec": 20.0,
+      "max_cooldown_sec": 180.0,
+      "failure_threshold": 2,
+      "rpm_limit": 18,
+      "weight": 0.80
+    },
+    {
+      "provider_id": "openrouter-free",
+      "model": "openrouter/free",
+      "kind": "api",
+      "base_cooldown_sec": 25.0,
+      "max_cooldown_sec": 240.0,
+      "failure_threshold": 2,
+      "rpm_limit": 15,
+      "weight": 0.75
+    },
+    {
+      "provider_id": "copilot-cli-local",
+      "model": "copilot-cli/local",
+      "kind": "copilot-cli",
+      "base_cooldown_sec": 30.0,
+      "max_cooldown_sec": 240.0,
+      "failure_threshold": 2,
+      "rpm_limit": 8,
+      "weight": 0.60
+    },
+    {
+      "provider_id": "github-mcp-async",
+      "model": "github-mcp/cloud-agent",
+      "kind": "github-mcp",
+      "base_cooldown_sec": 45.0,
+      "max_cooldown_sec": 300.0,
+      "failure_threshold": 2,
+      "rpm_limit": 6,
+      "weight": 0.50
+    }
+  ],
+  "mono_providers": {
+    "kappa": "copilot-cli",
+    "gamma": "github-mcp"
+  },
+  "reload": {
+    "method": "mtime_or_sighup",
+    "poll_interval_sec": 30,
+    "sighup_signal": "SIGHUP"
+  }
+}
