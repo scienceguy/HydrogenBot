@@ -1566,7 +1566,9 @@ def _evaluate_taker_favourite(market: MarketInfo, max_dollars: float, max_contra
                 # multiplies by it, so the edge test must price it too
                 t_fee_c = fees.taker_fee_cents(1.0, entry_c / 100.0, series=series)
                 t_edge = edge_cents(trade_prob, entry_c, t_fee_c)
-                if t_edge >= float(getattr(config, "MAKER_TAKER_FALLBACK_MIN_EDGE_CENTS", 1.5)):
+                # reviewed: taker floor 30c - all n>=10 sub-30c taker cells measured PF<=0.97 (gamma autopsy evt_20261230T021016)
+                if (t_edge >= float(getattr(config, "MAKER_TAKER_FALLBACK_MIN_EDGE_CENTS", 1.5))
+                        and entry_c >= int(getattr(config, "TAKER_MIN_ENTRY_CENTS", 30))):
                     n_taker = _size(entry_c, max_dollars, max_contracts,
                                     aggressive_fill=True, series=series)
                     avail = market.yes_liquidity if bullish else market.no_liquidity

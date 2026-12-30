@@ -715,6 +715,10 @@ ML_PROB_MIN = _env_float("ML_PROB_MIN", 0.50)
 
 # AGGRESSIVE_FILL=false enforces post_only=True so resting limit orders never pay taker fees
 AGGRESSIVE_FILL = _env_bool("AGGRESSIVE_FILL", False)
+# Taker entries below this price (cents) are blocked. Measured 2026-12-30
+# (gamma autopsy evt_20261230T021016_573ec09682d9): every n>=10 sub-30c taker
+# cell loses (PF<=0.97); the 30-49c taker slice is the only positive one.
+TAKER_MIN_ENTRY_CENTS = _env_int("TAKER_MIN_ENTRY_CENTS", 30)
 # Momentum-maker mode controls (opt-in / configurable via .env.momentum_maker)
 MAKER_MOMENTUM_ENABLED = _env_bool("MAKER_MOMENTUM_ENABLED", True)
 MAKER_MOMENTUM_MIN_SLOPE = _env_float("MAKER_MOMENTUM_MIN_SLOPE", 0.08)

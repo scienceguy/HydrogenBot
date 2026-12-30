@@ -52,6 +52,41 @@ def test_forced_taker_signal_is_resized_with_taker_economics(monkeypatch):
     assert result.dollar_risk == fees.buy_cash_out(expected, 0.95, taker=True)
 
 
+def test_taker_fallback_refused_below_taker_min_entry(monkeypatch):
+    """TAKER_MIN_ENTRY_CENTS floor blocks the hybrid taker fallback on cheap
+    books (gamma autopsy evt_20261230T021016: all sub-30c taker cells lose)."""
+    monkeypatch.setattr(config, "AGGRESSIVE_FILL", False)
+    monkeypatch.setattr(config, "NO_ONLY", False)
+    monkeypatch.setattr(config, "ALLOW_YES_BUYS", True)
+    monkeypatch.setattr(config, "ALLOW_NO_BUYS", True)
+    monkeypatch.setattr(config, "ENTRY_WINDOW_START_MIN", 0.0)
+    monkeypatch.setattr(config, "ENTRY_WINDOW_END_MIN", 15.0)
+    monkeypatch.setattr(config, "ENTRY_BAND_MIN", 75)
+    monkeypatch.setattr(config, "ENTRY_BAND_MAX", 99)
+    monkeypatch.setattr(config, "STABILITY_ENABLED", False)
+    monkeypatch.setattr(config, "MAKER_MOMENTUM_ENABLED", False)
+    monkeypatch.setattr(config, "MAKER_MIN_SPOT_CUSHION_PCT", 0.0)
+    monkeypatch.setattr(config, "MODEL_TYPE", "gbm")
+    monkeypatch.setattr(config, "MODEL_PROB_MIN", 0.75)
+    monkeypatch.setattr(config, "MODEL_MIN_EDGE_CENTS", 0.0)
+    monkeypatch.setattr(config, "MAKER_TAKER_FALLBACK_ENABLED", True)
+    monkeypatch.setattr(config, "MAKER_TAKER_FALLBACK_MAX_MINUTES_LEFT", 0.6)
+    monkeypatch.setattr(config, "MAKER_TAKER_FALLBACK_MIN_EDGE_CENTS", 0.0)
+    monkeypatch.setattr(config, "TAKER_MIN_ENTRY_CENTS", 96)  # floor above the 95c book
+    monkeypatch.setattr(gates, "spot_for", lambda asset: 98000.0)
+    monkeypatch.setattr(signals, "_compute_kl_divergence", lambda market: None)
+    market = MarketInfo(
+        ticker="KXBTC15M-FORCED-FLOOR", series="KXBTC15M",
+        close_time=datetime.now(timezone.utc), strike=90000.0,
+        strike_type="greater", yes_bid=94, yes_ask=95,
+        no_bid=5, no_ask=6, yes_liquidity=100, no_liquidity=100,
+        minutes_left=0.45)
+    result = signals._evaluate_taker_favourite(
+        market, 5.0, 10, bid_hist=signals.BidHistory())[0]
+    assert not getattr(result, "force_taker", False), (
+        "hybrid taker fallback must be refused when entry < TAKER_MIN_ENTRY_CENTS")
+
+
 def test_signal_size_uses_explicit_taker_economics_when_global_is_maker(monkeypatch):
     monkeypatch.setattr(config, "AGGRESSIVE_FILL", False)
     maker = signals._size(50, 0.515, aggressive_fill=False)
