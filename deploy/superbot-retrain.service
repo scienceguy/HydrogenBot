@@ -1,0 +1,31 @@
+[Unit]
+Description=SuperBot continuous ML retraining (hourly oneshot)
+# SCOPE OWNERSHIP (2026-12-30, user-scope deployment):
+# this unit is deployed into the USER systemd scope at
+# ~/.config/systemd/user/superbot-retrain.service. A system-scope copy of
+# this name is NOT a shadowed duplicate - user and system units are separate
+# service managers, so a name in both scopes means TWO schedulers that can
+# both run. To avoid double retrain passes, the system-scope unit (if any)
+# must be masked or removed before deploying this user-scope unit.
+# No rate limiting here, unlike the recorder units. Measured
+# 2026-12-05: with StartLimitBurst=3/600s, a pass that outlives its window
+# can make the queued OnCalendar ticks fire back-to-back when the service
+# finishes, and the unit died permanently with 'start-limit-hit' (ActiveState=failed)
+# -- a oneshot hourly scheduler must not be able to crash-loop into a dead
+# jobs plane. StartLimitIntervalSec=0 disables it.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/HydrogenBot
+ExecStart=/opt/HydrogenBot/scripts/retrain_ml.sh
+# TimeoutStartSec must exceed the longest retrain job timeout, not just
+# the typical pass. MEASURED 2026-12-30: the retrain script's own budget
+# is the per-job backstop; this value is only the backstop for a hung pass.
+TimeoutStartSec=3600
+# Runtime: the script runs once per OnCalendar tick; if it finishes before
+# the next tick the next run fires (OnCalendar re-triggers after exit).
+# No nice adjustment needed for a dry-run idle service.
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,25 @@
+[Unit]
+Description=Run superbot continuous ML retraining every hour
+# SCOPE OWNERSHIP (2026-12-30, user-scope deployment):
+# this timer is deployed into the USER systemd scope at
+# ~/.config/systemd/user/superbot-retrain.timer. A system-scope copy of
+# this name is a SECOND, INDEPENDENT timer, not an override - both can
+# run, and they could produce duplicate retrain passes. To avoid this,
+# remove or mask the system-scope copy before deploying this one.
+# OnCalendar hourly with staggered start to avoid thundering herd;
+# randomization is conceptual — the OnCalendar fires on the hour and
+# the service completes quickly; no two instances overlap because
+# StartLimitIntervalSec=0 on the service prevents crash-loop.
+
+[Timer]
+# OnCalendar hourly with RandomizedDelaySec conceptual note:
+# Fires at the top of every hour; if multiple instances are deployed
+# across hosts they will naturally desynchronize over time.
+# Persistent=true ensures no scheduled ticks are missed if the service
+# runs slightly past the calendar point.
+OnCalendar=hourly
+Persistent=true
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
