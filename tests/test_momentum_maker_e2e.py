@@ -76,47 +76,29 @@ def _make_market(
 
 class TestMomentumMakerE2E(unittest.TestCase):
     def setUp(self):
-        self._saved = {
-            "AGGRESSIVE_FILL": config.AGGRESSIVE_FILL,
-            "NO_ONLY": config.NO_ONLY,
-            "ALLOW_YES_BUYS": config.ALLOW_YES_BUYS,
-            "ALLOW_NO_BUYS": config.ALLOW_NO_BUYS,
-            "ENTRY_WINDOW_START_MIN": config.ENTRY_WINDOW_START_MIN,
-            "ENTRY_WINDOW_END_MIN": config.ENTRY_WINDOW_END_MIN,
-            "ENTRY_BAND_MIN": config.ENTRY_BAND_MIN,
-            "ENTRY_BAND_MAX": config.ENTRY_BAND_MAX,
-            "EXIT_ENABLED": config.EXIT_ENABLED,
-            "MODEL_TYPE": config.MODEL_TYPE,
-            "MODEL_PROB_MIN": config.MODEL_PROB_MIN,
-            "MODEL_MIN_EDGE_CENTS": config.MODEL_MIN_EDGE_CENTS,
-            "MAKER_MOMENTUM_ENABLED": config.MAKER_MOMENTUM_ENABLED,
-            "MAKER_MOMENTUM_MIN_SLOPE": config.MAKER_MOMENTUM_MIN_SLOPE,
-            "MAKER_GATES_ENABLED": config.MAKER_GATES_ENABLED,
-            "KALSHI_RESTING_GUARD_ENABLED": config.KALSHI_RESTING_GUARD_ENABLED,
-            "STABILITY_ENABLED": config.STABILITY_ENABLED,
-        }
-        config.AGGRESSIVE_FILL = False
-        config.NO_ONLY = False
-        config.ALLOW_YES_BUYS = True
-        config.ALLOW_NO_BUYS = True
-        config.ENTRY_WINDOW_START_MIN = 13.5
-        config.ENTRY_WINDOW_END_MIN = 14.8
-        config.ENTRY_BAND_MIN = 90
-        config.ENTRY_BAND_MAX = 99
-        config.EXIT_ENABLED = False
-        config.MODEL_TYPE = "gbm"
-        config.MODEL_PROB_MIN = 0.90
-        config.MODEL_MIN_EDGE_CENTS = 0.5
-        config.MAKER_MOMENTUM_ENABLED = True
-        config.MAKER_MOMENTUM_MIN_SLOPE = 0.5
-        config.MAKER_GATES_ENABLED = True
-        config.KALSHI_RESTING_GUARD_ENABLED = True
-        config.STABILITY_ENABLED = False
+        import pytest
+        self._mp = pytest.MonkeyPatch()
+        self._mp.setattr(config, "AGGRESSIVE_FILL", False)
+        self._mp.setattr(config, "NO_ONLY", False)
+        self._mp.setattr(config, "ALLOW_YES_BUYS", True)
+        self._mp.setattr(config, "ALLOW_NO_BUYS", True)
+        self._mp.setattr(config, "ENTRY_WINDOW_START_MIN", 13.5)
+        self._mp.setattr(config, "ENTRY_WINDOW_END_MIN", 14.8)
+        self._mp.setattr(config, "ENTRY_BAND_MIN", 90)
+        self._mp.setattr(config, "ENTRY_BAND_MAX", 99)
+        self._mp.setattr(config, "EXIT_ENABLED", False)
+        self._mp.setattr(config, "MODEL_TYPE", "gbm")
+        self._mp.setattr(config, "MODEL_PROB_MIN", 0.90)
+        self._mp.setattr(config, "MODEL_MIN_EDGE_CENTS", 0.5)
+        self._mp.setattr(config, "MAKER_MOMENTUM_ENABLED", True)
+        self._mp.setattr(config, "MAKER_MOMENTUM_MIN_SLOPE", 0.5)
+        self._mp.setattr(config, "MAKER_GATES_ENABLED", True)
+        self._mp.setattr(config, "KALSHI_RESTING_GUARD_ENABLED", True)
+        self._mp.setattr(config, "STABILITY_ENABLED", False)
         fees.clear_series_fees()
 
     def tearDown(self):
-        for k, v in self._saved.items():
-            setattr(config, k, v)
+        self._mp.undo()
         fees.clear_series_fees()
 
     def test_preset_env_file_exists_and_has_required_keys(self):
@@ -318,12 +300,17 @@ class TestMomentumMakerE2E(unittest.TestCase):
     def test_kalshi_guard_background_thread_starts_and_stops(self):
         mock_client = MagicMock()
         state = trader.BotState()
-        config.KALSHI_GUARD_INTERVAL_S = 0.25
-        th = trader.start_kalshi_resting_guard_thread(mock_client, state, lambda: [])
-        self.assertIsNotNone(th)
-        self.assertTrue(th.is_alive())
-        trader.stop_kalshi_resting_guard_thread(timeout=1.0)
-        self.assertFalse(th.is_alive())
+        import pytest
+        mp = pytest.MonkeyPatch()
+        try:
+            mp.setattr(config, "KALSHI_GUARD_INTERVAL_S", 0.25)
+            th = trader.start_kalshi_resting_guard_thread(mock_client, state, lambda: [])
+            self.assertIsNotNone(th)
+            self.assertTrue(th.is_alive())
+            trader.stop_kalshi_resting_guard_thread(timeout=1.0)
+            self.assertFalse(th.is_alive())
+        finally:
+            mp.undo()
 
     def test_cross_venue_rejects_mismatches_and_has_no_position_booking_path(self):
         import box_arbitrage
@@ -483,10 +470,12 @@ class TestMomentumMakerE2E(unittest.TestCase):
         saved_sec = config.POLYMARKET_SECRET_KEY
         saved_cli = trader._poly_client
         try:
-            config.POLYMARKET_ENABLED = True
-            config.DRY_RUN = False
-            config.POLYMARKET_KEY_ID = "pk_test"
-            config.POLYMARKET_SECRET_KEY = "sk_test"
+            import pytest
+            _mp = pytest.MonkeyPatch()
+            _mp.setattr(config, "POLYMARKET_ENABLED", True)
+            _mp.setattr(config, "DRY_RUN", False)
+            _mp.setattr(config, "POLYMARKET_KEY_ID", "pk_test")
+            _mp.setattr(config, "POLYMARKET_SECRET_KEY", "sk_test")
 
             mkt = _make_market(ticker="KXETH15M-26NOV27-T3000", series="KXETH15M", strike=3000.0, minutes_left=0.6)
             sig = signals.TradeSignal("YES", "yes", 94, 3, 2.82, "test", mkt)
@@ -519,10 +508,7 @@ class TestMomentumMakerE2E(unittest.TestCase):
                 contracts=3,
             )
         finally:
-            config.POLYMARKET_ENABLED = saved_pm
-            config.DRY_RUN = saved_dry
-            config.POLYMARKET_KEY_ID = saved_kid
-            config.POLYMARKET_SECRET_KEY = saved_sec
+            _mp.undo()
             trader._poly_client = saved_cli
 
 
@@ -618,10 +604,12 @@ class TestMomentumMakerE2E(unittest.TestCase):
         saved_auto = config.HALT_AUTO_RESUME
         saved_min = config.HALT_MIN_MINUTES
         try:
-            config.DAILY_LOSS_LIMIT_PCT = 0.12
-            config.DRAWDOWN_HALT_PCT = 0.15
-            config.HALT_AUTO_RESUME = True
-            config.HALT_MIN_MINUTES = 0  # immediate for test
+            import pytest
+            _mp = pytest.MonkeyPatch()
+            _mp.setattr(config, "DAILY_LOSS_LIMIT_PCT", 0.12)
+            _mp.setattr(config, "DRAWDOWN_HALT_PCT", 0.15)
+            _mp.setattr(config, "HALT_AUTO_RESUME", True)
+            _mp.setattr(config, "HALT_MIN_MINUTES", 0)  # immediate for test
 
             rm = risk.RiskManager()
             rm.initialize(100.0)
@@ -637,10 +625,7 @@ class TestMomentumMakerE2E(unittest.TestCase):
             self.assertTrue(rm.state.probe_after_halt)
             self.assertEqual(rm.compounding_scale_factor(84.0), 0.35)
         finally:
-            config.DAILY_LOSS_LIMIT_PCT = saved_daily
-            config.DRAWDOWN_HALT_PCT = saved_halt
-            config.HALT_AUTO_RESUME = saved_auto
-            config.HALT_MIN_MINUTES = saved_min
+            _mp.undo()
 
 
 
@@ -652,12 +637,14 @@ class TestMomentumMakerE2E(unittest.TestCase):
         saved_no_only = config.NO_ONLY
         saved_dry = config.DRY_RUN
         try:
-            config.EXIT_ENABLED = True
-            config.EXIT_TAKE_PROFIT_CENTS = 4
-            config.EXIT_MAKER_TAKE_PROFIT = True
-            config.EXIT_MIN_MINUTES_LEFT = 1.0
-            config.NO_ONLY = False
-            config.DRY_RUN = False
+            import pytest
+            _mp = pytest.MonkeyPatch()
+            _mp.setattr(config, "EXIT_ENABLED", True)
+            _mp.setattr(config, "EXIT_TAKE_PROFIT_CENTS", 4)
+            _mp.setattr(config, "EXIT_MAKER_TAKE_PROFIT", True)
+            _mp.setattr(config, "EXIT_MIN_MINUTES_LEFT", 1.0)
+            _mp.setattr(config, "NO_ONLY", False)
+            _mp.setattr(config, "DRY_RUN", False)
 
             mock_client = MagicMock()
             mock_client.sell_position.return_value = {"order_id": "tp-ord-1"}
@@ -688,12 +675,7 @@ class TestMomentumMakerE2E(unittest.TestCase):
             mock_client.cancel_order.assert_called_once_with("tp-ord-1", market_ticker="KXBTC15M-26NOV27-T90000")
             self.assertNotIn("exit_order_id", trader.state.positions["KXBTC15M-26NOV27-T90000"])
         finally:
-            config.EXIT_ENABLED = saved_exit
-            config.EXIT_TAKE_PROFIT_CENTS = saved_tp
-            config.EXIT_MAKER_TAKE_PROFIT = saved_mtp
-            config.EXIT_MIN_MINUTES_LEFT = saved_min_l
-            config.NO_ONLY = saved_no_only
-            config.DRY_RUN = saved_dry
+            _mp.undo()
 
 
 
@@ -704,11 +686,13 @@ class TestMomentumMakerE2E(unittest.TestCase):
         saved_no_only = config.NO_ONLY
         saved_dry = config.DRY_RUN
         try:
-            config.EXIT_ENABLED = True
-            config.EXIT_TAKE_PROFIT_CENTS = 4
-            config.EXIT_MAKER_TAKE_PROFIT = True
-            config.NO_ONLY = False
-            config.DRY_RUN = False
+            import pytest
+            _mp = pytest.MonkeyPatch()
+            _mp.setattr(config, "EXIT_ENABLED", True)
+            _mp.setattr(config, "EXIT_TAKE_PROFIT_CENTS", 4)
+            _mp.setattr(config, "EXIT_MAKER_TAKE_PROFIT", True)
+            _mp.setattr(config, "NO_ONLY", False)
+            _mp.setattr(config, "DRY_RUN", False)
 
             mock_client = MagicMock()
             # Resting TP order no longer in live_resting_orders and position closed on venue
@@ -733,11 +717,7 @@ class TestMomentumMakerE2E(unittest.TestCase):
             self.assertEqual(booked[0][6], "tp-rapid-1")
             self.assertNotIn(ticker, trader.state.positions)
         finally:
-            config.EXIT_ENABLED = saved_exit
-            config.EXIT_TAKE_PROFIT_CENTS = saved_tp
-            config.EXIT_MAKER_TAKE_PROFIT = saved_mtp
-            config.NO_ONLY = saved_no_only
-            config.DRY_RUN = saved_dry
+            _mp.undo()
 
 
 if __name__ == "__main__":
