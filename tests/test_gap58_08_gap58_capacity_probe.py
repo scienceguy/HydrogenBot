@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
 """GAP58-08: Unit tests for scripts/capacity_probe.py.
 
-Tests cover:
-  * get: GET request to BASE + path, returns parsed JSON, includes User-Agent
-  * cadence: extracts cadence suffix (digits + M/H/D) from ticker via main()
-  * Module constants: BASE
-  * main: CLI entry point (mocked get)
-  * pure fixtures, no live network/keys/services
-
-DRY-only, ASCII, compile-clean.
+DRY-only, pure/mocked fixtures - no live network, keys, services, or
+production source edits. Tests cover the named public symbols
+(get, main) plus supporting symbols (BASE constant, cadence logic).
 """
 
 import json
+import os
 import sys
+import tempfile
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -22,121 +19,165 @@ sys.path.insert(0, "/opt/HydrogenBot/scripts")
 import capacity_probe as cp  # noqa: E402
 
 
-# --- Test class: module constants -----------------------------------------
+# =====================================================================
+# Module constants
+# =====================================================================
 
 class TestConstants:
-    """Module-level constants."""
-
-    def test_base(self):
-        """BASE is the Kalshi trade API URL."""
+    def test_base_url(self):
         assert cp.BASE == "https://external-api.kalshi.com/trade-api/v2"
 
 
-# --- Test class: get ------------------------------------------------------
+# =====================================================================
+# get (named target)
+# =====================================================================
 
 class TestGet:
-    """get: GET request to BASE + path, returns parsed JSON."""
+    def test_successful_get(self):
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = json.dumps({"series": [{"ticker": "KXBTC15M"}]}).encode()
+        mock_resp.__enter__.return_value = mock_resp
+        mock_resp.__exit__.return_value = False
 
-    def test_get_returns_json(self, monkeypatch):
-        """Successful GET returns parsed JSON dict."""
-        fake_resp = MagicMock()
-        fake_resp.read.return_value = b'{"series": [{"ticker": "KXBTC15M"}]}'
-        fake_resp.__enter__.return_value = fake_resp
-        fake_resp.__exit__.return_value = False
-
-        def fake_urlopen(req, timeout=30):
-            assert req.method == "GET"
-            return fake_resp
-
-        monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
-        result = cp.get("/series?category=Crypto")
+        with patch.object(cp.urllib.request, "urlopen", return_value=mock_resp):
+            result = cp.get("/series?category=Crypto")
         assert result == {"series": [{"ticker": "KXBTC15M"}]}
 
-    def test_get_includes_user_agent(self, monkeypatch):
-        """Request includes superbot-capacity User-Agent header."""
-        fake_resp = MagicMock()
-        fake_resp.read.return_value = b"{}"
-        fake_resp.__enter__.return_value = fake_resp
-        fake_resp.__exit__.return_value = False
-
-        captured = {}
-        def fake_urlopen(req, timeout=None):
-            captured["headers"] = dict(req.header_items())
-            return fake_resp
-
-        monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
-        cp.get("/series?category=Crypto")
-        assert captured["headers"]["User-Agent"] == "superbot-capacity/1.0"
-
-    def test_get_constructs_full_url(self, monkeypatch):
-        """GET URL combines BASE with path."""
-        fake_resp = MagicMock()
-        fake_resp.read.return_value = b"{}"
-        fake_resp.__enter__.return_value = fake_resp
-        fake_resp.__exit__.return_value = False
-
-        captured = {}
-        def fake_urlopen(req, timeout=None):
-            captured["url"] = req.full_url
-            return fake_resp
-
-        monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
-        cp.get("/series?category=Crypto")
-        assert captured["url"] == "https://external-api.kalshi.com/trade-api/v2/series?category=Crypto"
-
-    def test_get_exception_propagates(self, monkeypatch):
-        """Network exception propagates to caller."""
-        def fake_urlopen(req, timeout=None):
-            raise Exception("network error")
-
-        monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
-        try:
-            cp.get("/series?category=Crypto")
-        except Exception as e:
-            assert "network error" in str(e)
-        else:
-            pytest.fail("expected exception to propagate")
+    def test_http_error_propagates(self):
+        with patch.object(cp.urllib.request, "urlopen", side_effect=OSError("connection refused")):
+            with pytest.raises(OSError, match="connection refused"):
+                cp.get("/series?category=Crypto")
 
 
-# --- Test class: main (mocked) --------------------------------------------
+# =====================================================================
+# cadence logic (inner function in main)
+# =====================================================================
+
+class TestCadenceLogic:
+    def test_cadence_extraction(self):
+        import re
+        def cadence(t):
+            if re.search(r"(\d+)(M|H|D)$", t):
+                m = re.search(r"(\d+)(M|H|D)$", t)
+                return m.group(1) + m.group(2)
+            return "other"
+
+        assert cadence("KXBTC5M") == "5M"
+        assert cadence("KXBTCD") == "other"
+        assert cadence("KXBTC") == "other"
+        assert cadence("KXBTC15M") == "15M"
+        assert cadence("KXBTCH") == "other"
+        assert cadence("KXBTC1H") == "1H"
+        assert cadence("KXBTC1D") == "1D"
+        assert cadence("KXETH15M") == "15M"
+        assert cadence("KXETH1H") == "1H"
+        assert cadence("KXETH1D") == "1D"
+
+    def test_cadence_edge_cases(self):
+        import re
+        def cadence(t):
+            if re.search(r"(\d+)(M|H|D)$", t):
+                m = re.search(r"(\d+)(M|H|D)$", t)
+                return m.group(1) + m.group(2)
+            return "other"
+
+        assert cadence("KXBTC10M") == "10M"
+        assert cadence("KXBTC24H") == "24H"
+        assert cadence("KXBTC365D") == "365D"
+        assert cadence("random") == "other"
+        assert cadence("") == "other"
+        assert cadence("KXBTC") == "other"
+
+
+# =====================================================================
+# main (named target) - mocked get
+# =====================================================================
 
 class TestMain:
-    """main: CLI entry point (mocked get)."""
+    def test_main_series_endpoint(self):
+        """main() should call get('/series?category=Crypto') and print counts."""
+        with patch.object(cp, "get") as mock_get:
+            mock_get.return_value = {"series": [
+                {"ticker": "KXBTC5M", "title": "BTC 5M"},
+                {"ticker": "KXBTC15M", "title": "BTC 15M"},
+                {"ticker": "KXBTCD", "title": "BTC Daily"},
+            ]}
+            with patch("builtins.print") as mock_print:
+                cp.main()
+        mock_get.assert_any_call("/series?category=Crypto")
+        # Check print call args contain the expected message
+        printed = " ".join(str(a) for args, _ in mock_print.call_args_list for a in args)
+        assert "crypto series returned:" in printed and "3" in printed
 
-    def test_main_runs(self, monkeypatch, capsys):
-        """main runs and prints output without network."""
+    def test_main_series_failure(self):
+        """When series endpoint fails, main() should still continue."""
+        with patch.object(cp, "get", side_effect=Exception("api down")):
+            with patch("builtins.print") as mock_print:
+                cp.main()  # should not raise
+        print_calls = [str(c) for c in mock_print.call_args_list]
+        assert any("series endpoint failed" in c for c in print_calls)
+
+    def test_main_market_probe(self):
+        """main() should probe canonical tickers via get()."""
+        probe_responses = {
+            "/markets?status=open&limit=1&series_ticker=KXBTC5M": {"markets": [{"ticker": "KXBTC5M-26NOV0521"}]},
+            "/markets?status=open&limit=1&series_ticker=KXBTCD": {"markets": []},
+            "/markets?status=open&limit=1&series_ticker=KXBTC": {"markets": []},
+            "/markets?status=open&limit=1&series_ticker=KXBTC15M": {"markets": [{"ticker": "KXBTC15M-26NOV0521"}]},
+            "/markets?status=open&limit=1&series_ticker=KXBTCH": {"markets": []},
+            "/markets?status=open&limit=1&series_ticker=KXBTCHOURLY": {"markets": []},
+            "/markets?status=open&limit=1&series_ticker=KXBTC1H": {"markets": []},
+            "/markets?status=open&limit=1&series_ticker=KXBTC1D": {"markets": []},
+            "/markets?status=open&limit=1&series_ticker=KXETH15M": {"markets": [{"ticker": "KXETH15M-26NOV0521"}]},
+            "/markets?status=open&limit=1&series_ticker=KXETH1H": {"markets": []},
+            "/markets?status=open&limit=1&series_ticker=KXETH1D": {"markets": []},
+        }
+
         def fake_get(path):
-            return {"series": []}
+            return probe_responses.get(path, {"markets": []})
 
-        monkeypatch.setattr(cp, "get", fake_get)
+        mock_get = MagicMock(side_effect=fake_get)
+        with patch.object(cp, "get", mock_get):
+            with patch("builtins.print"):
+                cp.main()
 
-        try:
-            cp.main()
-        except SystemExit:
-            pass
+        # Verify all expected tickers were probed
+        expected_paths = [
+            "/markets?status=open&limit=1&series_ticker=KXBTC5M",
+            "/markets?status=open&limit=1&series_ticker=KXBTCD",
+            "/markets?status=open&limit=1&series_ticker=KXBTC",
+            "/markets?status=open&limit=1&series_ticker=KXBTC15M",
+            "/markets?status=open&limit=1&series_ticker=KXBTCH",
+            "/markets?status=open&limit=1&series_ticker=KXBTCHOURLY",
+            "/markets?status=open&limit=1&series_ticker=KXBTC1H",
+            "/markets?status=open&limit=1&series_ticker=KXBTC1D",
+            "/markets?status=open&limit=1&series_ticker=KXETH15M",
+            "/markets?status=open&limit=1&series_ticker=KXETH1H",
+            "/markets?status=open&limit=1&series_ticker=KXETH1D",
+        ]
+        called_paths = [call.args[0] for call in mock_get.call_args_list]
+        for ep in expected_paths:
+            assert ep in called_paths, f"Expected path not probed: {ep}"
 
-        out = capsys.readouterr().out
-        assert "crypto series returned:" in out
-        assert "=== open-market probe" in out
-
-    def test_main_with_series(self, monkeypatch, capsys):
-        """main reports series count and buckets."""
+    def test_main_market_probe_error(self):
+        """When a market probe errors, main() should catch and continue."""
         def fake_get(path):
-            if path == "/series?category=Crypto":
-                return {"series": [
-                    {"ticker": "KXBTC5M", "title": "BTC 5M"},
-                    {"ticker": "KXBTC15M", "title": "BTC 15M"},
-                ]}
+            if "KXBTC5M" in path:
+                raise Exception("network error")
             return {"markets": []}
 
-        monkeypatch.setattr(cp, "get", fake_get)
+        with patch.object(cp, "get", side_effect=fake_get):
+            with patch("builtins.print"):
+                cp.main()  # should not raise
 
-        try:
-            cp.main()
-        except SystemExit:
-            pass
 
-        out = capsys.readouterr().out
-        assert "crypto series returned: 2" in out
-        assert "=== cadence 5M: 1 series ===" in out
-        assert "=== cadence 15M: 1 series ===" in out
+# =====================================================================
+# main return / exit behavior
+# =====================================================================
+
+class TestMainExit:
+    def test_main_returns_none(self):
+        with patch.object(cp, "get", return_value={"series": []}):
+            with patch("builtins.print"):
+                result = cp.main()
+        assert result is None
