@@ -403,15 +403,16 @@ class TestStdinPath:
 
 
 class TestDocumentedGap:
-    @pytest.mark.xfail(strict=False, reason=(
+    @pytest.mark.xfail(strict=True, reason=(
         "GAP (module-side, pinned not fixed; production fix belongs to the "
         "orchestrator): valid JSON but not an object on stdin (\"5\", \"[]\", "
         "\"null\") raises AttributeError inside _from_stdin before any refusal "
         "path, so the CLI exits 1 with a traceback instead of the documented "
         "exit 2 clean refusal. Suggested one-line fix after json.loads: "
         "if not isinstance(payload, dict): return _refuse(\"stdin body must "
-        "be a JSON object\"). If this test XPASSes the gap is closed and the "
-        "assertion becomes the contract."))
+        "be a JSON object\"). Strict: if this test XPASSes the gap is closed, "
+        "the run fails until the marker is dropped and the assertion becomes "
+        "the contract."))
     def test_stdin_non_object_json_is_refused_not_crashing(self, harness, monkeypatch):
         # GAP: valid JSON but not an object on stdin ("5", "[]", "null") raises
         # AttributeError inside _from_stdin before any refusal path, so the CLI
