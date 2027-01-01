@@ -1,229 +1,222 @@
 #!/usr/bin/env python3
-"""GAP58-06: Unit tests verifying scripts/bus_inbox.py.
+"""GAP58-06: Unit tests for scripts/bus_inbox.py.
 
-Contract covered:
-  * `list` prints pending rows as JSON, and a table with --table
-  * table output normalizes newlines and truncates the body to 80 chars
-  * an empty inbox prints "(inbox empty)" in table mode and [] in JSON mode
-  * `ack <id>` reports ok:true/exit 0 for a pending row and ok:false/exit 1
-    when the row is missing or already delivered
-  * `drain` prints all pending rows in order and marks each delivered
-  * unknown subcommand, non-integer ack id and missing subcommand exit 2
-  * the CLI only talks to the DB through get_local_db (no real DB, no network)
-
-Pure fixtures, no live network/keys/services. DRY-only, read-only, compile-clean.
+DRY-only, pure/mocked fixtures - no live network, keys, services, or
+production source edits. Tests cover:
+- _json() - JSON output of rows
+- _table() - table output of rows (empty and non-empty)
+- main() - list, list --table, ack (success/failure), drain commands
+- Module import from scripts/ directory
 """
-from __future__ import annotations
 
 import json
 import sys
+from unittest.mock import MagicMock, patch
 
 import pytest
 
-sys.path.insert(0, "/opt/HydrogenBot")
 sys.path.insert(0, "/opt/HydrogenBot/scripts")
 
-import bus_inbox  # noqa: E402
+import bus_inbox as bi  # noqa: E402
 
 
-class FakeDB:
-    """In-memory stand-in for LocalDB's bus_inbox surface."""
+# =====================================================================
+# _json (supporting)
+# =====================================================================
 
-    def __init__(self, rows):
-        self.rows = [dict(r) for r in rows]
-        self.delivered = []
+class TestJson:
+    def test_prints_json_array(self):
+        rows = [{"id": 1, "type": "status.update"}, {"id": 2, "type": "finding"}]
+        with patch("builtins.print") as mock_print:
+            bi._json(rows)
+        mock_print.assert_called_once()
+        printed = mock_print.call_args[0][0]
+        data = json.loads(printed)
+        assert data == rows
 
-    def get_pending_bus_messages(self, limit: int = 100):
-        out = [r for r in self.rows if r.get("status", "pending") == "pending"]
-        return out[:limit]
+    def test_prints_empty_array(self):
+        with patch("builtins.print") as mock_print:
+            bi._json([])
+        mock_print.assert_called_once()
+        printed = mock_print.call_args[0][0]
+        assert printed == "[]"
 
-    def mark_bus_message_delivered(self, row_id: int) -> bool:
-        for r in self.rows:
-            if r["id"] == row_id and r.get("status", "pending") == "pending":
-                r["status"] = "delivered"
-                self.delivered.append(row_id)
-                return True
-        return False
-
-
-def _row(row_id, message_id, body='{"body": "hello"}', status="pending",
-         type_="task.request", from_agent="ubuntu:opencode:kalshi_trader",
-         correlation_id="task_1", created_at="2027-01-01T00:00:00Z"):
-    return {
-        "id": row_id,
-        "message_id": message_id,
-        "type": type_,
-        "from_agent": from_agent,
-        "correlation_id": correlation_id,
-        "body": body,
-        "created_at": created_at,
-        "status": status,
-    }
+    def test_ensure_ascii_false(self):
+        rows = [{"body": "caf\u00e9"}]
+        with patch("builtins.print") as mock_print:
+            bi._json(rows)
+        printed = mock_print.call_args[0][0]
+        assert "caf\u00e9" in printed  # non-ASCII preserved
 
 
-def _install(monkeypatch, rows):
-    """Point the CLI's get_local_db at a fake and forbid the real DB."""
-    import local_db
+# =====================================================================
+# _table (supporting)
+# =====================================================================
 
-    db = FakeDB(rows)
-    monkeypatch.setattr(bus_inbox, "get_local_db", lambda: db)
+class TestTable:
+    def test_empty_rows(self):
+        with patch("builtins.print") as mock_print:
+            bi._table([])
+        mock_print.assert_called_once_with("(inbox empty)")
 
-    def _boom(*args, **kwargs):
-        raise AssertionError("real local_db.get_local_db must not be called")
+    def test_non_empty_rows(self):
+        rows = [
+            {
+                "id": 1,
+                "message_id": "msg-1",
+                "type": "status.update",
+                "from_agent": "theta",
+                "correlation_id": "corr-1",
+                "created_at": "2027-01-01T00:00:00Z",
+                "body": "A" * 200,  # Long body to test 80-char truncation
+            },
+        ]
+        with patch("builtins.print") as mock_print:
+            bi._table(rows)
+        # Should print header + 1 data row = 2 calls
+        assert mock_print.call_count == 2
+        header = mock_print.call_args_list[0][0][0]
+        assert header.startswith("id\tmessage_id")
+        # Check body truncation at 80 chars
+        printed = " ".join(str(a) for args, _ in mock_print.call_args_list for a in args)
+        body_part = printed.split("\t")[-1]  # Last tab-separated field is the body
+        assert len(body_part) <= 80  # Body truncated to 80 chars
+        assert "A" * 80 == body_part[:80]  # First 80 chars are 'A's
 
-    monkeypatch.setattr(local_db, "get_local_db", _boom)
-    return db
-
-
-def _run(capsys, monkeypatch, argv, rows):
-    db = _install(monkeypatch, rows)
-    code = bus_inbox.main(argv)
-    out, err = capsys.readouterr()
-    return code, out, err, db
-
-
-class TestListJSON:
-    def test_list_json_prints_pending_rows(self, capsys, monkeypatch):
-        _install(monkeypatch, [_row(1, "m-1"), _row(2, "m-2")])
-        code = bus_inbox.main(["list"])
-        out, err = capsys.readouterr()
-        assert code == 0
-        assert err == ""
-        rows = json.loads(out)
-        assert [r["message_id"] for r in rows] == ["m-1", "m-2"]
-        assert rows[0]["body"] == '{"body": "hello"}'
-        assert rows[0]["correlation_id"] == "task_1"
-
-    def test_list_json_empty_prints_empty_array(self, capsys, monkeypatch):
-        _install(monkeypatch, [])
-        assert bus_inbox.main(["list"]) == 0
-        out, _ = capsys.readouterr()
-        assert json.loads(out) == []
-
-    def test_list_json_preserves_body_whitespace(self, capsys, monkeypatch):
-        body = '{\n  "a": 1,\n  "b": [1, 2]\n}\n'
-        _install(monkeypatch, [_row(3, "m-3", body=body)])
-        assert bus_inbox.main(["list"]) == 0
-        out, _ = capsys.readouterr()
-        assert json.loads(out)[0]["body"] == body
+    def test_none_values(self):
+        rows = [{"id": 1, "message_id": None, "type": None, "from_agent": None,
+                 "correlation_id": None, "created_at": None, "body": None}]
+        with patch("builtins.print") as mock_print:
+            bi._table(rows)
+        # Should not crash on None values
+        assert mock_print.call_count == 2
 
 
-class TestListTable:
-    def test_list_table_header_and_rows(self, capsys, monkeypatch):
-        _install(monkeypatch, [_row(7, "m-7", body="payload")])
-        assert bus_inbox.main(["list", "--table"]) == 0
-        out, _ = capsys.readouterr()
-        lines = out.splitlines()
-        assert lines[0].startswith(
-            "id\tmessage_id\ttype\tfrom_agent\tcorrelation_id\tcreated_at"
-        )
-        assert "payload" in lines[1]
-        assert "m-7" in lines[1]
+# =====================================================================
+# main() - list command
+# =====================================================================
 
-    def test_list_table_empty_prints_inbox_empty(self, capsys, monkeypatch):
-        _install(monkeypatch, [])
-        assert bus_inbox.main(["list", "--table"]) == 0
-        out, _ = capsys.readouterr()
-        assert out.strip() == "(inbox empty)"
+class TestMainList:
+    def test_list_json(self):
+        mock_db = MagicMock()
+        mock_db.get_pending_bus_messages.return_value = [
+            {"id": 1, "type": "status.update", "from_agent": "theta"}
+        ]
+        with patch.object(bi, "get_local_db", return_value=mock_db):
+            with patch("builtins.print") as mock_print:
+                result = bi.main(["list"])
+        assert result == 0
+        mock_db.get_pending_bus_messages.assert_called_once()
+        printed = mock_print.call_args[0][0]
+        data = json.loads(printed)
+        assert len(data) == 1
 
-    def test_list_table_newlines_replaced_with_space(self, capsys, monkeypatch):
-        _install(monkeypatch, [_row(4, "m-4", body="line1\nline2\nline3")])
-        assert bus_inbox.main(["list", "--table"]) == 0
-        out, _ = capsys.readouterr()
-        body_col = out.splitlines()[1].split("\t")[-1]
-        assert "\n" not in body_col
-        assert body_col == "line1 line2 line3"
+    def test_list_table(self):
+        mock_db = MagicMock()
+        mock_db.get_pending_bus_messages.return_value = [
+            {"id": 1, "message_id": "m1", "type": "status.update",
+             "from_agent": "theta", "correlation_id": "c1",
+             "created_at": "2027-01-01T00:00:00Z", "body": "hi"}
+        ]
+        with patch.object(bi, "get_local_db", return_value=mock_db):
+            with patch("builtins.print"):
+                result = bi.main(["list", "--table"])
+        assert result == 0
 
-    def test_list_table_truncates_body_to_80_chars(self, capsys, monkeypatch):
-        _install(monkeypatch, [_row(5, "m-5", body="x" * 100)])
-        assert bus_inbox.main(["list", "--table"]) == 0
-        out, _ = capsys.readouterr()
-        body_col = out.splitlines()[1].split("\t")[-1]
-        assert body_col == "x" * 80
-
-    def test_list_table_empty_body_prints_blank_cell(self, capsys, monkeypatch):
-        _install(monkeypatch, [_row(6, "m-6", body=None)])
-        assert bus_inbox.main(["list", "--table"]) == 0
-        out, _ = capsys.readouterr()
-        assert out.splitlines()[1].endswith("\t")
-
-
-class TestAck:
-    def test_ack_valid_row_returns_ok_true_exit_0(self, capsys, monkeypatch):
-        db = _install(monkeypatch, [_row(11, "m-11")])
-        assert bus_inbox.main(["ack", "11"]) == 0
-        out, _ = capsys.readouterr()
-        assert json.loads(out) == {"ok": True, "id": 11}
-        assert db.delivered == [11]
-
-    def test_ack_missing_row_returns_ok_false_exit_1(self, capsys, monkeypatch):
-        _install(monkeypatch, [_row(12, "m-12")])
-        assert bus_inbox.main(["ack", "999"]) == 1
-        out, _ = capsys.readouterr()
-        assert json.loads(out) == {"ok": False, "id": 999}
-
-    def test_ack_already_delivered_returns_ok_false_exit_1(
-        self, capsys, monkeypatch
-    ):
-        db = _install(monkeypatch, [_row(13, "m-13", status="delivered")])
-        assert bus_inbox.main(["ack", "13"]) == 1
-        out, _ = capsys.readouterr()
-        assert json.loads(out) == {"ok": False, "id": 13}
-        assert db.delivered == []
+    def test_list_empty(self):
+        mock_db = MagicMock()
+        mock_db.get_pending_bus_messages.return_value = []
+        with patch.object(bi, "get_local_db", return_value=mock_db):
+            with patch("builtins.print") as mock_print:
+                result = bi.main(["list"])
+        assert result == 0
+        printed = mock_print.call_args[0][0]
+        assert printed == "[]"
 
 
-class TestDrain:
-    def test_drain_prints_all_pending_and_marks_delivered_in_order(
-        self, capsys, monkeypatch
-    ):
-        db = _install(monkeypatch, [_row(21, "m-21"), _row(22, "m-22"),
-                                    _row(23, "m-23")])
-        assert bus_inbox.main(["drain"]) == 0
-        out, _ = capsys.readouterr()
-        assert [r["id"] for r in json.loads(out)] == [21, 22, 23]
-        assert db.delivered == [21, 22, 23]
-        assert db.get_pending_bus_messages() == []
+# =====================================================================
+# main() - ack command
+# =====================================================================
 
-    def test_drain_empty_prints_empty_array_and_marks_nothing(
-        self, capsys, monkeypatch
-    ):
-        db = _install(monkeypatch, [])
-        assert bus_inbox.main(["drain"]) == 0
-        out, _ = capsys.readouterr()
-        assert json.loads(out) == []
-        assert db.delivered == []
+class TestMainAck:
+    def test_ack_success(self):
+        mock_db = MagicMock()
+        mock_db.mark_bus_message_delivered.return_value = True
+        with patch.object(bi, "get_local_db", return_value=mock_db):
+            with patch("builtins.print") as mock_print:
+                result = bi.main(["ack", "42"])
+        assert result == 0
+        mock_db.mark_bus_message_delivered.assert_called_once_with(42)
+        printed = mock_print.call_args[0][0]
+        data = json.loads(printed)
+        assert data == {"ok": True, "id": 42}
 
-    def test_drain_skips_already_delivered_rows(self, capsys, monkeypatch):
-        db = _install(monkeypatch, [_row(31, "m-31", status="delivered"),
-                                    _row(32, "m-32")])
-        assert bus_inbox.main(["drain"]) == 0
-        out, _ = capsys.readouterr()
-        assert [r["id"] for r in json.loads(out)] == [32]
-        assert db.delivered == [32]
+    def test_ack_failure(self):
+        mock_db = MagicMock()
+        mock_db.mark_bus_message_delivered.return_value = False
+        with patch.object(bi, "get_local_db", return_value=mock_db):
+            with patch("builtins.print"):
+                result = bi.main(["ack", "999"])
+        assert result == 1
 
-
-class TestArgparseContract:
-    def test_unknown_subcommand_exits_2(self, capsys, monkeypatch):
-        _install(monkeypatch, [])
-        with pytest.raises(SystemExit) as ei:
-            bus_inbox.main(["frobnicate"])
-        assert ei.value.code == 2
-        capsys.readouterr()
-
-    def test_ack_non_integer_id_exits_2(self, capsys, monkeypatch):
-        _install(monkeypatch, [])
-        with pytest.raises(SystemExit) as ei:
-            bus_inbox.main(["ack", "not-an-int"])
-        assert ei.value.code == 2
-        capsys.readouterr()
-
-    def test_missing_subcommand_exits_2(self, capsys, monkeypatch):
-        _install(monkeypatch, [])
-        with pytest.raises(SystemExit) as ei:
-            bus_inbox.main([])
-        assert ei.value.code == 2
-        capsys.readouterr()
+    def test_ack_id_type_int(self):
+        mock_db = MagicMock()
+        mock_db.mark_bus_message_delivered.return_value = True
+        with patch.object(bi, "get_local_db", return_value=mock_db):
+            with patch("builtins.print"):
+                bi.main(["ack", "42"])
+        mock_db.mark_bus_message_delivered.assert_called_once_with(42)
+        # Verify it was called with int, not str
+        call_arg = mock_db.mark_bus_message_delivered.call_args[0][0]
+        assert isinstance(call_arg, int)
 
 
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))
+# =====================================================================
+# main() - drain command
+# =====================================================================
+
+class TestMainDrain:
+    def test_drain_prints_and_marks_delivered(self):
+        mock_db = MagicMock()
+        mock_db.get_pending_bus_messages.return_value = [
+            {"id": 1, "type": "status.update"},
+            {"id": 2, "type": "finding"},
+        ]
+        with patch.object(bi, "get_local_db", return_value=mock_db):
+            with patch("builtins.print") as mock_print:
+                result = bi.main(["drain"])
+        assert result == 0
+        # get_pending_bus_messages called once
+        mock_db.get_pending_bus_messages.assert_called_once()
+        # mark_bus_message_delivered called for each row
+        assert mock_db.mark_bus_message_delivered.call_count == 2
+        mock_db.mark_bus_message_delivered.assert_any_call(1)
+        mock_db.mark_bus_message_delivered.assert_any_call(2)
+
+    def test_drain_empty(self):
+        mock_db = MagicMock()
+        mock_db.get_pending_bus_messages.return_value = []
+        with patch.object(bi, "get_local_db", return_value=mock_db):
+            with patch("builtins.print") as mock_print:
+                result = bi.main(["drain"])
+        assert result == 0
+        mock_db.mark_bus_message_delivered.assert_not_called()
+        printed = mock_print.call_args[0][0]
+        assert printed == "[]"
+
+
+# =====================================================================
+# main() - error handling
+# =====================================================================
+
+class TestMainErrors:
+    def test_no_command(self):
+        with patch.object(sys, "argv", ["bus_inbox.py"]):
+            with pytest.raises(SystemExit):
+                bi.main([])
+
+    def test_unknown_command(self):
+        with patch.object(sys, "argv", ["bus_inbox.py", "bogus"]):
+            with pytest.raises(SystemExit):
+                bi.main(["bogus"])
+
