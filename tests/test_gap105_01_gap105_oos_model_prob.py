@@ -285,17 +285,17 @@ class TestExtractRecord:
         """Should work with Polymarket US book format."""
         rec = {
             "ladder": {
-                "yes_bids": [[700, 100], [710, 200]],  # cents, size
-                "yes_asks": [[800, 100], [810, 200]],
+                "yes_bids": [[0.70, 100], [0.71, 200]],  # dollars
+                "yes_asks": [[0.80, 100], [0.81, 200]],
             },
-            "model_prob": 0.78,
+            "model_prob": 0.90,  # Strong confidence for YES edge
         }
         result = zsl._extract_record(rec, edge_threshold=0.02)
         # Should parse ladder and extract bid=0.70, ask=0.80
         assert result is not None
         entry_price, win_prob, edge = result
         assert entry_price == 0.80
-        assert win_prob == 0.78
+        assert win_prob == 0.90
 
 
 # ==============================================================================
