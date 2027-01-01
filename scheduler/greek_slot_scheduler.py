@@ -94,6 +94,8 @@ PROVIDER_CONCURRENCY_OVERRIDES = {
 HEARTBEAT_STALE_SEC = int(os.environ.get("HBOT_HEARTBEAT_STALE_SEC", "90"))
 TASK_ORPHAN_SEC = int(os.environ.get("HBOT_TASK_ORPHAN_SEC", "300"))
 STALE_REQUEUE_CONFIRM_POLLS = 2
+MAX_TASK_REQUEUES = int(os.environ.get("HBOT_MAX_TASK_REQUEUES", "1"))
+SESSION_IDLE_GRACE_SEC = int(os.environ.get("HBOT_SESSION_IDLE_GRACE_SEC", "1800"))
 DEFAULT_BACKOFF_MIN_SEC = 5.0
 DEFAULT_BACKOFF_MAX_SEC = 300.0
 
@@ -166,8 +168,10 @@ class TaskItem:
     preferred_agent: Optional[str] = None
     target_paths: List[str] = field(default_factory=list)
     depends_on: List[str] = field(default_factory=list)
-    status: str = "READY"  # READY | IN_PROGRESS | DONE | FAILED
+    status: str = "READY"  # READY | IN_PROGRESS | DONE | FAILED | BLOCKED
     assigned_agent: Optional[str] = None
+    owner_agent: Optional[str] = None  # sticky first agent; prevents cross-agent reassignment
+    requeue_count: int = 0  # bounded orphan/stale retries per task
     created_ts: float = field(default_factory=time.time)
     updated_ts: float = field(default_factory=time.time)
     attempts: int = 0
@@ -447,6 +451,18 @@ def ensure_session_titled(session_id: str, agent: str, slot_num: int, task_id: s
 
 def _dispatch_task(slot: SlotRecord, task: TaskItem) -> None:
     """Dispatch task to agent's persistent OpenCode session via HTTP."""
+    if task.status != "READY":
+        log.warning("Refusing duplicate dispatch of %s to %s (status=%s, owner=%s)",
+                    task.task_id, slot.agent, task.status, task.owner_agent)
+        emit_logstream("SLOT_DISPATCH_BLOCKED", agent=slot.agent, task_id=task.task_id,
+                       reason="task_not_ready")
+        return
+    if task.owner_agent and task.owner_agent != slot.agent:
+        log.warning("Refusing dispatch of %s to %s (owned by %s)",
+                    task.task_id, slot.agent, task.owner_agent)
+        emit_logstream("SLOT_DISPATCH_BLOCKED", agent=slot.agent, task_id=task.task_id,
+                       reason="owned_by_other_agent", owner_agent=task.owner_agent)
+        return
     now = time.time()
     slot.status = "RUNNING"
     slot.current_task_id = task.task_id
@@ -465,6 +481,7 @@ def _dispatch_task(slot: SlotRecord, task: TaskItem) -> None:
 
     task.status = "IN_PROGRESS"
     task.assigned_agent = slot.agent
+    task.owner_agent = slot.agent
     task.attempts += 1
     task.updated_ts = now
 
@@ -482,9 +499,10 @@ def _dispatch_task(slot: SlotRecord, task: TaskItem) -> None:
         f"LOCKED_PATHS: {json.dumps(task.target_paths)}\n"
         f"WORKTREE: {slot.worktree_path or '/tmp/hb-worktrees/' + slot.agent.lower()}\n"
         f"DIRECTIVE:\n{task.prompt}\n\n"
-        f"SHARED PYTEST LOCK: run focused pytest ONLY via "
+        f"SHARED PYTEST RUNNER: run focused pytest ONLY via "
         f"`python3 scripts/run_locked_pytest.py --timeout 600 -q <test path>` "
-        f"(FIFO bounded wait, duplicate-run suppression; never `flock -n`, never bypass, never start retry loops; "
+        f"(24-slot sharded pool so lanes run concurrently, per-file dedupe cache; "
+        f"never `flock -n`, never bypass the runner, never start retry loops; "
         f"on exit 75 wait and re-run once later).\n"
         f"MANDATORY GIT COMMIT & PUSH: after tests pass, from /opt/HydrogenBot run "
         f"`python3 tools/subagent_commit_push.py --agent {slot.agent} --task-id {task.task_id} --paths <locked path(s)>` "
@@ -580,6 +598,8 @@ class GreekSlotScheduler:
                         depends_on=list(item.get("depends_on", [])),
                         status=str(item.get("status", "READY")),
                         assigned_agent=item.get("assigned_agent"),
+                        owner_agent=item.get("owner_agent") or item.get("assigned_agent"),
+                        requeue_count=int(item.get("requeue_count", 0)),
                         created_ts=float(item.get("created_ts", time.time())),
                         updated_ts=float(item.get("updated_ts", time.time())),
                         attempts=int(item.get("attempts", 0)),
@@ -652,7 +672,8 @@ class GreekSlotScheduler:
     def completed_task_ids(self) -> Set[str]:
         return {t.task_id for t in self.tasks if t.status == "DONE"}
 
-    def select_next_task(self, agent: str) -> Optional[TaskItem]:
+    def select_next_task(self, agent: str,
+                         exclude_ids: Optional[Set[str]] = None) -> Optional[TaskItem]:
         done_ids = self.completed_task_ids()
         busy_paths = self.active_locked_paths(exclude_agent=agent)
 
@@ -682,8 +703,30 @@ class GreekSlotScheduler:
             # Never re-assign a task that has an outstanding assignment (assigned_agent set)
             if task.assigned_agent is not None:
                 continue
+            # Sticky ownership: a dispatched task is retried only by its first agent
+            if task.owner_agent and task.owner_agent != agent:
+                continue
+            if exclude_ids and task.task_id in exclude_ids:
+                continue
             # Dedupe: skip if task_id already assigned to any slot or still IN_PROGRESS
             if task.task_id in assigned_task_ids:
+                continue
+            # Skip paths held by another in-progress task, even across slot status changes
+            if paths_overlap(task.target_paths, [
+                p for t in self.tasks if t.status == "IN_PROGRESS" for p in t.target_paths
+            ]):
+                continue
+            # Never run two queued tasks for the same path: earlier READY wins
+            if any(
+                other.task_id != task.task_id
+                and other.status in ("IN_PROGRESS", "READY")
+                and paths_overlap(task.target_paths, other.target_paths)
+                and (
+                    other.status == "IN_PROGRESS"
+                    or (other.created_ts, other.task_id) < (task.created_ts, task.task_id)
+                )
+                for other in self.tasks
+            ):
                 continue
             # Dedupe: skip if paths overlap with any RUNNING slot
             if paths_overlap(task.target_paths, assigned_paths):
@@ -759,6 +802,7 @@ class GreekSlotScheduler:
         if slot.current_task_id:
             for task in self.tasks:
                 if task.task_id == slot.current_task_id and task.status == "IN_PROGRESS":
+                    task.owner_agent = task.owner_agent or agent
                     task.status = "READY"
                     task.assigned_agent = None
                     task.updated_ts = now
@@ -794,18 +838,35 @@ class GreekSlotScheduler:
 
     def poll_session_liveness(self) -> Optional[int]:
         """One lightweight HTTP poll of /api/session/active; refreshes heartbeats for live sessions.
+        A session with recent busy activity (< SESSION_IDLE_GRACE_SEC) is also treated as
+        alive so an agent waiting on a background shell is not stale-requeued every 5 min.
         Returns None when liveness is unknown (server timeout) so tick skips stale requeue."""
         live = 0
         try:
             payload = http_request("GET", "/api/session/active", timeout=15.0)
             active = payload.get("data", payload) if isinstance(payload, dict) else {}
+            recent_ids: Set[str] = set()
+            try:
+                lp = http_request("GET", "/api/session", timeout=15.0)
+                items = lp.get("data", lp) if isinstance(lp, dict) else lp
+                if isinstance(items, list):
+                    now_ms = time.time() * 1000.0
+                    for item in items:
+                        if not isinstance(item, dict) or not item.get("id"):
+                            continue
+                        t = item.get("time") or {}
+                        busy_ms = float(t.get("busy") or 0)
+                        if busy_ms > 0 and (now_ms - busy_ms) <= SESSION_IDLE_GRACE_SEC * 1000.0:
+                            recent_ids.add(str(item["id"]))
+            except Exception as exc:
+                log.warning("Session list poll failed: %s", exc)
             if isinstance(active, dict):
                 now = time.time()
                 for slot in self.slots.values():
                     if slot.status != "RUNNING" or not slot.session_id:
                         continue
                     state = active.get(slot.session_id)
-                    if state is not None:
+                    if state is not None or slot.session_id in recent_ids:
                         slot.last_heartbeat_ts = now
                         slot.stale_polls = 0
                         live += 1
@@ -823,11 +884,22 @@ class GreekSlotScheduler:
             if s.status == "RUNNING" and s.current_task_id
         }
         done_ids = {t.task_id for t in self.tasks if t.status == "DONE"}
+        requeued_ids: Set[str] = set()
         for task in self.tasks:
             if task.status == "IN_PROGRESS" and task.task_id not in running_task_ids and task.task_id not in done_ids:
+                task.assigned_agent = None
+                if task.requeue_count >= MAX_TASK_REQUEUES:
+                    task.status = "BLOCKED"
+                    task.updated_ts = now
+                    log.warning("Blocked orphaned task %s after %d requeues",
+                                task.task_id, task.requeue_count)
+                    emit_logstream("TASK_BLOCKED_MAX_REQUEUES", task_id=task.task_id)
+                    continue
+                task.requeue_count += 1
                 task.status = "READY"
                 task.assigned_agent = None
                 task.updated_ts = now
+                requeued_ids.add(task.task_id)
                 log.warning("Re-queued orphaned IN_PROGRESS task %s", task.task_id)
                 emit_logstream("TASK_ORPHAN_REQUEUED", task_id=task.task_id)
 
@@ -853,9 +925,17 @@ class GreekSlotScheduler:
                 if slot.current_task_id:
                     for task in self.tasks:
                         if task.task_id == slot.current_task_id and task.status == "IN_PROGRESS":
-                            task.status = "READY"
-                            task.assigned_agent = None
-                            task.updated_ts = now
+                            if task.requeue_count >= MAX_TASK_REQUEUES:
+                                task.status = "BLOCKED"
+                                task.assigned_agent = None
+                                task.updated_ts = now
+                                emit_logstream("TASK_BLOCKED_MAX_REQUEUES", task_id=task.task_id)
+                            else:
+                                task.requeue_count += 1
+                                task.status = "READY"
+                                task.assigned_agent = None
+                                task.updated_ts = now
+                                requeued_ids.add(task.task_id)
                 slot.status = "IDLE"
                 slot.current_task_id = None
                 slot.locked_paths = []
@@ -871,7 +951,7 @@ class GreekSlotScheduler:
         for slot in idle_slots:
             if launched >= max_launches:
                 break
-            next_task = self.select_next_task(slot.agent)
+            next_task = self.select_next_task(slot.agent, exclude_ids=requeued_ids)
             if next_task is None:
                 continue
             self.dispatch_to_opencode(slot, next_task)
@@ -879,15 +959,17 @@ class GreekSlotScheduler:
             # Jittered staggering to avoid thundering herd
             time.sleep(random.uniform(0.15, 0.40))
 
+        idle_depth = sum(1 for s in self.slots.values() if s.status == "IDLE")
         ready_depth = sum(1 for t in self.tasks if t.status == "READY")
-        # Only alert when the queue genuinely runs low, and at most once per 10 minutes,
-        # so the refill watcher does not spam the Orchestrator session.
-        if ready_depth < 12 and (now - self.backlog_alert_ts) > 600.0:
+        # Only alert when idle slots actually have no ready work, and at most once
+        # per 10 minutes, so busy saturated swarms do not spam refill requests.
+        if idle_depth > 0 and ready_depth < idle_depth and (now - self.backlog_alert_ts) > 600.0:
             self.backlog_alert_ts = now
             emit_logstream(
                 "BACKLOG_REFILL_NEEDED",
                 ready_tasks=ready_depth,
                 target_depth=MAX_ACTIVE_SLOTS,
+                idle_slots=idle_depth,
             )
 
         return launched
@@ -1009,6 +1091,14 @@ def main() -> int:
         elif args.cmd == "enqueue":
             if any(t.task_id == args.task_id for t in sched.tasks):
                 log.warning("Duplicate task_id %s ignored; not appending", args.task_id)
+            elif any(
+                any(normalize_path(p) == normalize_path(q)
+                    for p in t.target_paths for q in args.paths)
+                or (t.status in ("READY", "IN_PROGRESS")
+                    and paths_overlap(t.target_paths, args.paths))
+                for t in sched.tasks
+            ):
+                log.warning("Duplicate/overlapping task paths for %s ignored; not appending", args.task_id)
             else:
                 sched.tasks.append(
                     TaskItem(
