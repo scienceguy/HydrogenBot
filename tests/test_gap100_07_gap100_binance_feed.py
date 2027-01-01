@@ -430,6 +430,26 @@ class TestPriceSources:
         assert "commodity" in binance_feed._LAST_SOURCES_TRIED
         assert "binance" in binance_feed._LAST_SOURCES_TRIED
 
+    @pytest.mark.xfail(strict=False, reason=(
+        "GAP (module-side, pinned not fixed; production fix belongs to the "
+        "orchestrator): price_sources strips USDT/USDC/USD but not '-USD', so "
+        "BTC-USD builds the invalid Binance symbol BTC-USDT (its own "
+        "_base_asset handles '-USD'), 400s and loses the venue before the "
+        "fallbacks. If this XPASSes the gap is closed and the assertion "
+        "becomes the contract."))
+    def test_hyphen_suffix_stripped_before_binance_request(self, monkeypatch):
+        # GAP: price_sources strips USDT/USDC/USD but not "-USD", so "BTC-USD"
+        # builds the invalid Binance symbol "BTC-USDT" (its own _base_asset
+        # handles "-USD"); the request 400s and the venue is lost before the
+        # fallbacks run. If this XPASSes the gap is closed and the assertion
+        # becomes the contract.
+        session = _RoutingSession([("/ticker/price", {"price": "1.0"})])
+        monkeypatch.setattr(binance_feed, "_session", session)
+        monkeypatch.setattr(binance_feed, "_commodity_price",
+                            lambda symbol, timeout=10: pytest.fail("no commodity path"))
+        binance_feed.price_sources("BTC-USD")
+        assert session.calls[0][1]["params"]["symbol"] == "BTCUSDT"
+
     def test_symbol_suffixes_stripped(self, monkeypatch):
         session = _RoutingSession([("/ticker/price", {"price": "3.0"})])
         monkeypatch.setattr(binance_feed, "_session", session)
