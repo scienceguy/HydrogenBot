@@ -129,3 +129,17 @@ class TestDocstring:
         """Docstring mentions markout computation."""
         doc = sca.__doc__.lower()
         assert "markout" in doc
+
+
+# --- GAP: the cancel-ahead math contract is not implemented ----------------
+
+@pytest.mark.skip(reason=(
+    "GAP: tools/shadow_cancel_ahead.py is a docstring-only stub (no functions, "
+    "no __main__); the cancel-ahead math (jump thresholds 5/10/20/50bps, "
+    "persistence, markout with/without cancel, saved-loss distribution) is "
+    "not implemented, so there is no entry point to exercise. Recorded as a "
+    "gap, not a pass."
+))
+def test_cancel_ahead_math_contract_not_implemented():
+    """Would exercise the cancel-ahead math if the stub were implemented."""
+    assert False, "unreachable: stub has no math entry point"
