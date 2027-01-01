@@ -3,7 +3,7 @@
 Contract (from the module source):
 - _load_state(path): {} on FileNotFoundError or bad JSON.
 - _load_correlated_reservations(db_path): [] when the DB is missing; reads
-  correlated_reservations (8 columns) into dicts; ANY exception -> [] (silent).
+  correlated_reservations (9 columns) into dicts; ANY exception -> [] (silent).
 - _detect_vol_spike(state): sigma from ladder_funnel.sigma (default 0.8, also
   when ladder_funnel is not a dict); base 0.80; is_spike = ratio > 1.25 (strict);
   scale = min(ratio, 2.0).
@@ -143,6 +143,19 @@ class TestLoaders:
         p.write_text('{"start_balance": 5}', encoding="utf-8")
         assert slr._load_state(p) == {"start_balance": 5}
 
+    @pytest.mark.xfail(strict=False, reason=(
+        "GAP (module-side, pinned not fixed; production fix belongs to the "
+        "orchestrator): a state document that is valid JSON but not an object "
+        "(e.g. [1, 2, 3]) is returned by _load_state and then crashes "
+        "compute_liquidity_risk with AttributeError on .get instead of being "
+        "treated as an empty state. If this XPASSes the non-dict guard is "
+        "added and the assertion becomes the contract."))
+    def test_non_dict_state_json_does_not_crash(self, tmp_path):
+        p = tmp_path / "state.json"
+        p.write_text("[1, 2, 3]", encoding="utf-8")
+        b = slr.compute_liquidity_risk(p, tmp_path / "nope.db")
+        assert b.btc_total == 0.0 and b.eth_total == 0.0
+
     def test_reservations_missing_db_returns_empty(self, tmp_path):
         assert slr._load_correlated_reservations(tmp_path / "nope.db") == []
 
@@ -153,6 +166,12 @@ class TestLoaders:
         conn.commit()
         conn.close()
         # silent failure: a missing table yields [] not an error
+        assert slr._load_correlated_reservations(p) == []
+
+    def test_reservations_malformed_db_file_returns_empty(self, tmp_path):
+        # a non-sqlite file must be swallowed silently (any exception -> [])
+        p = tmp_path / "bad.db"
+        p.write_text("this is not a sqlite database", encoding="utf-8")
         assert slr._load_correlated_reservations(p) == []
 
     def test_reservations_rows_mapped(self, tmp_path):
@@ -220,7 +239,8 @@ class TestCompute:
         assert b.correlated_exposure == 0.0
 
     def test_cap_exceeded_when_greater(self, tmp_path):
-        # correlated == cap exactly -> not exceeded (strict >)
+        # large exceedance (not the boundary); the strict > boundary is
+        # covered by the just-below/just-above tests below
         b = _compute(tmp_path, start_balance=1000.0, positions=[
             _pos("BTC", 1000.0, "W1"), _pos("ETH", 1000.0, "W1")])
         # overlap 2000 * 0.85 = 1700; cap 150 -> exceeded
@@ -260,6 +280,25 @@ class TestCompute:
             {"symbol": "BTC", "cost": None, "end_date": "W1"},
             {"symbol": "ETH", "cost": "0", "end_date": "W1"}])
         assert b.btc_total == 0.0 and b.eth_total == 0.0
+
+    @pytest.mark.xfail(strict=False, reason=(
+        "GAP (module-side, pinned not fixed; production fix belongs to the "
+        "orchestrator): a non-numeric cost string such as 'abc' raises "
+        "ValueError from float(cost) and crashes compute_liquidity_risk, "
+        "although the neighbouring test's name says non-numeric costs are "
+        "treated as zero. If this XPASSes the cost coercion is hardened and "
+        "the assertion becomes the contract."))
+    def test_non_numeric_cost_string_is_zero(self, tmp_path):
+        b = _compute(tmp_path, positions=[
+            {"symbol": "BTC", "cost": "abc", "end_date": "W1"}])
+        assert b.btc_total == 0.0
+
+    def test_lowercase_and_mixed_case_symbols_aggregated(self, tmp_path):
+        b = _compute(tmp_path, positions=[
+            _pos("btc", 10.0, "W1"), _pos("Eth", 20.0, "W1")])
+        assert b.btc_total == 10.0 and b.eth_total == 20.0
+        assert b.overlap_windows == ["W1"]
+        assert b.correlated_exposure == pytest.approx(25.5)
 
     def test_missing_end_date_becomes_unknown(self, tmp_path):
         b = _compute(tmp_path, positions=[{"symbol": "BTC", "cost": 10.0}])
@@ -369,6 +408,18 @@ class TestMain:
         assert slr.main() == 1
         out = capsys.readouterr().out
         assert "Cap exceeded: YES !" in out
+
+    def test_json_exit_1_when_cap_exceeded(self, monkeypatch, tmp_path, capsys):
+        state = _write_state(tmp_path, start_balance=1000.0,
+                             positions=[_pos("BTC", 1000.0, "W1"),
+                                        _pos("ETH", 1000.0, "W1")])
+        monkeypatch.setattr(sys, "argv", ["prog", "--json",
+                                         "--state-path", str(state),
+                                         "--db-path", str(tmp_path / "nope.db")])
+        assert slr.main() == 1
+        data = json.loads(capsys.readouterr().out)
+        assert data["cap_exceeded"] is True
+        assert data["cap_dollars"] == pytest.approx(150.0)
 
     def test_missing_state_file_is_empty_not_crash(self, monkeypatch, tmp_path, capsys):
         monkeypatch.setattr(sys, "argv", ["prog", "--state-path",
