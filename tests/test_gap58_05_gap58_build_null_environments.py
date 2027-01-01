@@ -125,11 +125,19 @@ class TestNeweyWestHACVarianceVect:
         assert result == 0.0
 
     def test_hac_variance_lag_zero(self):
-        """Lag 0 equals variance of returns (population variance)."""
+        """Lag 0 returns the HAC variance of the MEAN: gamma_0 / n.
+
+        Documented contract (scripts/build_null_environments.py::newey_west_hac_variance_vect):
+        (1/n) * [gamma_0 + 2 * sum_{k=1}^L w(k) * gamma_k]; at L=0 that is
+        gamma_0 / n, the variance of the sample mean, not the population
+        variance of returns. Corrected per GAP58-05 blocker
+        evt_20270101T230322_5cf287f4a8d5.
+        """
         rng = np.random.default_rng(42)
         r = rng.normal(0.0, 1.0, 100)
         result = bne.newey_west_hac_variance_vect(r, 0)
-        expected = float(np.mean(r ** 2)) - float(np.mean(r)) ** 2  # population variance
+        gamma0 = float(np.mean((r - np.mean(r)) ** 2))
+        expected = gamma0 / r.shape[0]
         assert abs(result - expected) < 1e-10
 
 
