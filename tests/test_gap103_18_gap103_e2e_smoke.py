@@ -308,6 +308,10 @@ class _MockDB:
     def set_control_state(self, key, value):
         self.control_state[key] = value
 
+    def upsert_venue_snapshot(self, venue, mode, cash, exposure, exposures,
+                              source_ts, written_at):
+        pass
+
     def get_control_state(self, key):
         return self.control_state.get(key)
 
@@ -387,15 +391,22 @@ class _Pillar6Edge:
             self._saved_modules[name] = sys.modules.get(name)
             sys.modules[name] = mod
 
-        self._saved_attrs["drain"] = (es.control, es.control.drain_and_apply)
-        self._saved_attrs["mockn8n"] = (es, es._MockN8n)
-        self._saved_attrs["signed_row"] = (es, es._signed_row)
-        self._saved_attrs["pnl_keys"] = (es, es._pnl_ledger_keys)
-        self._saved_attrs["scalar"] = (es, es._scalar)
-        self._saved_attrs["pending"] = (es, es._pending_outbox_count)
-        self._saved_attrs["inbox"] = (es, es._control_inbox_rows)
+        self._saved_attrs["drain"] = (es.control, "drain_and_apply",
+                                   es.control.drain_and_apply)
+        self._saved_attrs["mockn8n"] = (es, "_MockN8n", es._MockN8n)
+        self._saved_attrs["signed_row"] = (es, "_signed_row", es._signed_row)
+        self._saved_attrs["pnl_keys"] = (es, "_pnl_ledger_keys", es._pnl_ledger_keys)
+        self._saved_attrs["scalar"] = (es, "_scalar", es._scalar)
+        self._saved_attrs["pending"] = (es, "_pending_outbox_count",
+                                       es._pending_outbox_count)
+        self._saved_attrs["inbox"] = (es, "_control_inbox_rows",
+                                     es._control_inbox_rows)
 
         def fake_drain(db, risk_halted=False, positions=None, source=None):
+            if any(r.get("status") == "applied" for r in self.drain_result):
+                # a real applied resume lifts the pause flag and its persisted row
+                es.control.STATE.pause_entries = False
+                db.set_control_state("pause_entries", {"paused": False})
             return list(self.drain_result)
 
         def fake_pnl_keys(db, like):
@@ -424,8 +435,8 @@ class _Pillar6Edge:
                 sys.modules.pop(name, None)
             else:
                 sys.modules[name] = mod
-        for target, value in self._saved_attrs.values():
-            setattr(target, value)
+        for obj, name, value in self._saved_attrs.values():
+            setattr(obj, name, value)
         return False
 
     def run(self):
@@ -467,6 +478,11 @@ class TestPillar6KalshiEdges:
         assert "resume/status not applied" in detail
 
     def test_missing_control_applied_event_fails(self):
+        status_json = json.dumps({
+            "status": {"positions_open": 0, "risk_halted": False,
+                       "caps": {"max_trade_dollars": 50.0},
+                       "control": {"pause_entries": False}},
+        })
         with self._env(
             envelopes=[_envelope("order.placed", {"order_id": ORDER_ID}),
                        _envelope("order.filled", {"order_id": ORDER_ID}),
@@ -475,10 +491,7 @@ class TestPillar6KalshiEdges:
             pnl_rows=[(f"settle:{TICKER}:{ORDER_ID}", 1.5)],
             inbox_rows=[("pause_entries", "applied", "{}"),
                         ("resume_entries", "applied", "{}"),
-                        ("request_status", "applied", json.dumps({
-                            "status": {"positions_open": 0, "risk_halted": False,
-                                       "caps": {"max_trade_dollars": 50.0},
-                                       "control": {"pause_entries": False}}}})],
+                        ("request_status", "applied", status_json)],
             scalars=[1, 1, "confirmed"],
             pending_counts=[2, 0, 0, 0],
         ) as env:
