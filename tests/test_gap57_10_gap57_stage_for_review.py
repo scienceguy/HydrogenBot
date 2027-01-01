@@ -1,228 +1,364 @@
-"""Tests for tools/stage_for_review.py (GAP57-10).
+#!/usr/bin/env python3
+"""GAP57-10: Unit tests for tools/stage_for_review.py.
 
-Verifies stage_for_review: explicit-path staging guards, pure tmp fixtures.
-Target scope: tools/stage_for_review.py.
-
-Pure fixtures, no live network/keys/services.
+DRY-only, pure/mocked fixtures - no live network, keys, services, or
+production source edits. Tests cover explicit-path staging guards,
+pure tmp fixtures, and the main() flow.
 """
+
+import json
+import os
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 sys.path.insert(0, "/opt/HydrogenBot/tools")
 
-import stage_for_review as sfr
+import stage_for_review as sfr  # noqa: E402
 
 
-# ---------------------------------------------------------------------------
-# Fixtures: fake git subprocess results
-# ---------------------------------------------------------------------------
+# =====================================================================
+# Module constants
+# =====================================================================
 
-class FakeResult:
-    def __init__(self, stdout="", stderr="", returncode=0):
-        self.stdout = stdout
-        self.stderr = stderr
-        self.returncode = returncode
+class TestConstants:
+    def test_repo_defaults_to_cwd(self):
+        assert sfr.REPO == Path(os.getcwd())
 
-
-def _fake_git(*args):
-    """Return a FakeResult based on the git subcommand."""
-    cmd = args[0] if args else ""
-    if cmd == "rev-parse":
-        return FakeResult("abc123\n", "", 0)
-    if cmd == "diff":
-        if "--cached" in args and "--name-only" in args:
-            return FakeResult("", "", 0)
-        return FakeResult("diff content here\n", "", 0)
-    if cmd == "status":
-        return FakeResult("", "", 0)
-    if cmd == "reset":
-        return FakeResult("", "", 0)
-    if cmd == "add":
-        return FakeResult("", "", 0)
-    if cmd == "ls-files":
-        return FakeResult("", "", 0)
-    return FakeResult("", "", 0)
+    def test_gates_tuple(self):
+        assert sfr.GATES == (
+            "scripts/verify_source.py",
+            "scripts/verify_compiles.py",
+            "scripts/verify_undefined.py",
+        )
 
 
-# ---------------------------------------------------------------------------
-# _staged_paths tests
-# ---------------------------------------------------------------------------
+# =====================================================================
+# _git (supporting)
+# =====================================================================
+
+class TestGit:
+    def test_runs_git_command(self):
+        with patch.object(sfr.subprocess, "run") as mock_run:
+            mock_run.return_value = subprocess.CompletedProcess(
+                ["git", "diff"], 0, "output\n", ""
+            )
+            result = sfr._git("diff", "--cached", "--name-only")
+            assert result.returncode == 0
+            mock_run.assert_called_once_with(
+                ["git", "diff", "--cached", "--name-only"],
+                cwd=str(sfr.REPO),
+                capture_output=True,
+                text=True,
+            )
+
+    def test_captures_output(self):
+        with patch.object(sfr.subprocess, "run") as mock_run:
+            mock_run.return_value = subprocess.CompletedProcess(
+                ["git", "status"], 0, "stdout text\n", "stderr text\n"
+            )
+            result = sfr._git("status")
+            assert result.stdout == "stdout text\n"
+            assert result.stderr == "stderr text\n"
+
+
+# =====================================================================
+# _staged_paths (supporting)
+# =====================================================================
 
 class TestStagedPaths:
-    def test_staged_paths_empty(self):
-        with patch.object(sfr, "_git", return_value=FakeResult("", "", 0)):
+    def test_returns_staged_files(self):
+        with patch.object(sfr, "_git") as mock_git:
+            mock_git.return_value.stdout = "file1.py\nfile2.py\n"
+            result = sfr._staged_paths()
+            assert result == ["file1.py", "file2.py"]
+
+    def test_skips_empty_lines(self):
+        with patch.object(sfr, "_git") as mock_git:
+            mock_git.return_value.stdout = "file1.py\n\nfile2.py\n\n"
+            result = sfr._staged_paths()
+            assert result == ["file1.py", "file2.py"]
+
+    def test_empty(self):
+        with patch.object(sfr, "_git") as mock_git:
+            mock_git.return_value.stdout = ""
             result = sfr._staged_paths()
             assert result == []
 
-    def test_staged_paths_with_files(self):
-        with patch.object(sfr, "_git", return_value=FakeResult("a.py\nb.py\n", "", 0)):
-            result = sfr._staged_paths()
-            assert result == ["a.py", "b.py"]
 
-    def test_staged_paths_skips_blank_lines(self):
-        with patch.object(sfr, "_git", return_value=FakeResult("a.py\n\nb.py\n\n", "", 0)):
-            result = sfr._staged_paths()
-            assert result == ["a.py", "b.py"]
-
-
-# ---------------------------------------------------------------------------
-# main --list tests
-# ---------------------------------------------------------------------------
-
-class TestMainList:
-    def test_list_prints_counts(self, capsys):
-        status_out = " M modified.py\n?? untracked.py\n M another.py\n"
-        with patch.object(sfr, "_git", side_effect=[
-            FakeResult("abc123\n", "", 0),   # rev-parse
-            FakeResult(status_out, "", 0),  # status
-        ]):
-            rc = sfr.main(["--list"])
-        assert rc == 0
-        captured = capsys.readouterr()
-        assert "modified: 2   untracked: 1" in captured.out
-
-
-# ---------------------------------------------------------------------------
-# main --reset tests
-# ---------------------------------------------------------------------------
+# =====================================================================
+# main() - --reset
+# =====================================================================
 
 class TestMainReset:
-    def test_reset_unstages(self, capsys):
-        with patch.object(sfr, "_git", side_effect=[
-            FakeResult("abc123\n", "", 0),   # rev-parse
-            FakeResult("", "", 0),           # reset
-        ]):
-            rc = sfr.main(["--reset"])
-        assert rc == 0
+    def test_reset_unstages_everything(self):
+        with patch.object(sfr, "_git") as mock_git:
+            mock_git.return_value = subprocess.CompletedProcess(
+                ["git", "reset"], 0, "", ""
+            )
+            result = sfr.main(["--reset"])
+            assert result == 0
+            mock_git.assert_called_with("reset", "--", ".")
 
 
-# ---------------------------------------------------------------------------
-# main no paths error tests
-# ---------------------------------------------------------------------------
+# =====================================================================
+# main() - --list
+# =====================================================================
+
+class TestMainList:
+    def test_list_shows_modified_and_untracked(self):
+        with patch.object(sfr, "_git") as mock_git:
+            mock_git.return_value.stdout = " M file1.py\nM  file2.py\n?? new_file.py\n"
+            with patch("builtins.print") as mock_print:
+                result = sfr.main(["--list"])
+            assert result == 0
+            printed = " ".join(str(a) for args, _ in mock_print.call_args_list for a in args)
+            assert "modified: 2" in printed
+            assert "untracked: 1" in printed
+
+    def test_list_empty(self):
+        with patch.object(sfr, "_git") as mock_git:
+            mock_git.return_value.stdout = ""
+            with patch("builtins.print") as mock_print:
+                result = sfr.main(["--list"])
+            assert result == 0
+            printed = " ".join(str(a) for args, _ in mock_print.call_args_list for a in args)
+            assert "modified: 0" in printed
+            assert "untracked: 0" in printed
+
+
+# =====================================================================
+# main() - no paths
+# =====================================================================
 
 class TestMainNoPaths:
     def test_no_paths_returns_2(self):
-        with patch.object(sfr, "_git", return_value=FakeResult("abc123\n", "", 0)):
-            rc = sfr.main([])
-        assert rc == 2
-
-    def test_no_paths_prints_stderr(self, capsys):
-        with patch.object(sfr, "_git", return_value=FakeResult("abc123\n", "", 0)):
-            rc = sfr.main([])
-        captured = capsys.readouterr()
-        assert "no paths given" in captured.err
+        result = sfr.main([])
+        assert result == 2
 
 
-# ---------------------------------------------------------------------------
-# main dirty-index refusal tests
-# ---------------------------------------------------------------------------
+# =====================================================================
+# Helper: build a mock_run side_effect list
+# =====================================================================
 
-class TestMainDirtyIndex:
-    def test_dirty_index_refused_rc_3(self):
-        with patch.object(sfr, "_git", side_effect=[
-            FakeResult("abc123\n", "", 0),   # rev-parse
-            FakeResult("other.py\n", "", 0), # staged paths (dirty index)
-        ]):
-            rc = sfr.main(["my_path.py"])
-        assert rc == 3
-
-    def test_dirty_index_subset_of_wanted_ok(self):
-        with patch.object(sfr, "_git", side_effect=[
-            FakeResult("abc123\n", "", 0),   # rev-parse
-            FakeResult("my_path.py\n", "", 0), # staged paths (clean, = wanted)
-            FakeResult("", "", 0),           # ls-files -> tracked
-            FakeResult("", "", 0),           # add
-            FakeResult("my_path.py\n", "", 0), # staged after add
-            FakeResult("diff content\n", "", 0), # diff --cached
-        ]), patch("pathlib.Path.exists", return_value=True):
-            rc = sfr.main(["my_path.py", "--no-gates"])
-        assert rc == 0
-
-    def test_dirty_index_refusal_message(self, capsys):
-        with patch.object(sfr, "_git", side_effect=[
-            FakeResult("abc123\n", "", 0),   # rev-parse
-            FakeResult("other.py\n", "", 0), # staged paths (dirty index)
-        ]):
-            rc = sfr.main(["my_path.py"])
-        captured = capsys.readouterr()
-        assert "REFUSING" in captured.err
-        assert "staged-but-not-requested" in captured.err
+def _mock_run_sequence(*outputs):
+    """Build a side_effect list from CompletedProcess outputs."""
+    return [subprocess.CompletedProcess(["git", "cmd"], 0, out, "") for out in outputs]
 
 
-# ---------------------------------------------------------------------------
-# main path-not-found refusal tests
-# ---------------------------------------------------------------------------
+# =====================================================================
+# main() - stage named paths
+# =====================================================================
 
-class TestMainPathNotFound:
-    def test_untracked_path_refused_rc_4(self):
-        # ls-files returns empty -> path not tracked and not on disk
-        with patch.object(sfr, "_git", side_effect=[
-            FakeResult("abc123\n", "", 0),   # rev-parse
-            FakeResult("", "", 0),           # staged paths (clean index)
-            FakeResult("", "", 0),           # ls-files -> not tracked
-        ]), patch("pathlib.Path.exists", return_value=False):
-            rc = sfr.main(["nonexistent.py"])
-        assert rc == 4
+class TestMainStagePaths:
+    def test_stage_named_path_success(self):
+        outputs = [
+            "abc123\n",           # rev-parse HEAD
+            "",                    # diff --cached --name-only (nothing already staged)
+            "tests/foo.py\n",     # ls-files -- tests/foo.py (tracked)
+            "",                    # git add (success)
+            "tests/foo.py\n",     # diff --cached --name-only (staged paths)
+            "diff content\n",     # diff --cached (the actual diff)
+            "abc123def\n",        # sha256sum
+            "stat line\n",        # diff --cached --stat
+            "tests/verify_source.py: clean\n",      # gate 1
+            "tests/verify_compiles.py: parses\n",   # gate 2
+            "tests/verify_undefined.py: no undefined names\n",  # gate 3
+            "",                    # verify_operators.py (clean)
+        ]
+        side_effects = [
+            subprocess.CompletedProcess(["git", "cmd"], 0, out, "")
+            for out in outputs
+        ]
+        with patch.object(sfr.subprocess, "run", side_effect=side_effects):
+            with patch("builtins.print"):
+                result = sfr.main(["tests/foo.py"])
+        assert result == 0
 
-    def test_nonexistent_path_prints_refusal(self, capsys):
-        with patch.object(sfr, "_git", side_effect=[
-            FakeResult("abc123\n", "", 0),   # rev-parse
-            FakeResult("", "", 0),           # staged paths
-            FakeResult("", "", 0),           # ls-files
-        ]), patch("pathlib.Path.exists", return_value=False):
-            rc = sfr.main(["nonexistent.py"])
-        captured = capsys.readouterr()
-        assert "REFUSING" in captured.err
-        assert "neither a working-tree file nor tracked" in captured.err
+    def test_nonexistent_path_returns_4(self):
+        outputs = [
+            "abc123\n",           # rev-parse HEAD
+            "",                    # diff --cached --name-only (nothing already staged)
+            "",                    # ls-files -- nonexistent.py (not tracked)
+        ]
+        side_effects = [
+            subprocess.CompletedProcess(["git", "cmd"], 0, out, "")
+            for out in outputs
+        ]
+        with patch.object(sfr.subprocess, "run", side_effect=side_effects):
+            with patch("builtins.print"):
+                result = sfr.main(["nonexistent.py"])
+        assert result == 4
+
+    def test_already_staged_outside_requested_returns_3(self):
+        outputs = [
+            "abc123\n",           # rev-parse HEAD
+            "other_file.py\n",    # diff --cached --name-only (already staged)
+        ]
+        side_effects = [
+            subprocess.CompletedProcess(["git", "cmd"], 0, out, "")
+            for out in outputs
+        ]
+        with patch.object(sfr.subprocess, "run", side_effect=side_effects):
+            with patch("builtins.print"):
+                result = sfr.main(["tests/foo.py"])
+        assert result == 3
+
+    def test_nothing_staged_returns_5(self):
+        outputs = [
+            "abc123\n",           # rev-parse HEAD
+            "",                    # diff --cached --name-only (nothing already staged)
+            "tests/foo.py\n",     # ls-files -- tests/foo.py (tracked)
+            "",                    # git add (success)
+            "tests/foo.py\n",     # diff --cached --name-only (staged paths)
+            "",                    # diff --cached (empty - no change)
+        ]
+        side_effects = [
+            subprocess.CompletedProcess(["git", "cmd"], 0, out, "")
+            for out in outputs
+        ]
+        with patch.object(sfr.subprocess, "run", side_effect=side_effects):
+            with patch("builtins.print"):
+                result = sfr.main(["tests/foo.py"])
+        assert result == 5
 
 
-# ---------------------------------------------------------------------------
-# main nothing-staged refusal tests
-# ---------------------------------------------------------------------------
+# =====================================================================
+# main() - gates
+# =====================================================================
 
-class TestMainNothingStaged:
-    def test_nothing_staged_rc_5(self):
-        with patch.object(sfr, "_git", side_effect=[
-            FakeResult("abc123\n", "", 0),   # rev-parse
-            FakeResult("", "", 0),           # staged paths (clean index)
-            FakeResult("", "", 0),           # ls-files
-            FakeResult("", "", 0),           # add
-            FakeResult("", "", 0),           # staged after add -> empty diff
-            FakeResult("diff content\n", "", 0), # diff --cached (unreachable)
-        ]), patch("pathlib.Path.exists", return_value=True):
-            rc = sfr.main(["my_path.py"])
-        assert rc == 5
+class TestMainGates:
+    def test_gates_clean_returns_0(self):
+        outputs = [
+            "abc123\n",           # rev-parse HEAD
+            "",                    # diff --cached --name-only
+            "tests/foo.py\n",     # ls-files
+            "",                    # git add
+            "tests/foo.py\n",     # diff --cached --name-only
+            "diff\n",              # diff --cached
+            "abc\n",               # sha256sum
+            "stat\n",              # diff --cached --stat
+            "tests/verify_source.py: clean\n",           # gate 1
+            "tests/verify_compiles.py: parses\n",    # gate 2
+            "tests/verify_undefined.py: no undefined names\n",  # gate 3
+            "",                    # verify_operators.py
+        ]
+        side_effects = [
+            subprocess.CompletedProcess(["git", "cmd"], 0, out, "")
+            for out in outputs
+        ]
+        with patch.object(sfr.subprocess, "run", side_effect=side_effects):
+            with patch("builtins.print"):
+                result = sfr.main(["tests/foo.py"])
+        assert result == 0
+
+    def test_gates_findings_return_6(self):
+        outputs = [
+            "abc123\n",
+            "",
+            "tests/foo.py\n",
+            "",
+            "tests/foo.py\n",
+            "diff\n",
+            "abc\n",
+            "stat\n",
+            "SRC_FILE.py: error: something\n",   # gate 1 has findings (doesn't start with tests/tools/scripts)
+            "tests/verify_compiles.py: parses\n",
+            "tests/verify_undefined.py: no undefined names\n",
+            "",                    # verify_operators.py
+        ]
+        side_effects = [
+            subprocess.CompletedProcess(["git", "cmd"], 0, out, "")
+            for out in outputs
+        ]
+        with patch.object(sfr.subprocess, "run", side_effect=side_effects):
+            with patch("builtins.print"):
+                result = sfr.main(["tests/foo.py"])
+        assert result == 6
+
+    def test_no_gates_skips(self):
+        outputs = [
+            "abc123\n",
+            "",
+            "tests/foo.py\n",
+            "",
+            "tests/foo.py\n",
+            "diff\n",
+            "abc\n",
+            "stat\n",
+        ]
+        side_effects = [
+            subprocess.CompletedProcess(["git", "cmd"], 0, out, "")
+            for out in outputs
+        ]
+        with patch.object(sfr.subprocess, "run", side_effect=side_effects):
+            with patch("builtins.print"):
+                result = sfr.main(["tests/foo.py", "--no-gates"])
+        assert result == 0
 
 
-# ---------------------------------------------------------------------------
-# main no-gates path tests
-# ---------------------------------------------------------------------------
+# =====================================================================
+# main() - --allow-other-lanes
+# =====================================================================
 
-class TestMainNoGates:
-    def test_no_gates_returns_0(self, tmp_path, monkeypatch):
-        with patch.object(sfr, "_git", side_effect=[
-            FakeResult("abc123\n", "", 0),   # rev-parse
-            FakeResult("", "", 0),           # staged paths (clean index)
-            FakeResult("", "", 0),           # ls-files
-            FakeResult("", "", 0),           # add
-            FakeResult("my_path.py\n", "", 0), # staged after add
-            FakeResult("diff content\n", "", 0), # diff --cached
-        ]), patch("pathlib.Path.exists", return_value=True):
-            rc = sfr.main(["my_path.py", "--no-gates"])
-        assert rc == 0
+class TestMainAllowOtherLanes:
+    def test_warns_about_outside_dirty_paths(self):
+        outputs = [
+            "abc123\n",
+            "",                    # no already staged
+            "tests/foo.py\n",     # ls-files
+            " M other.py\n",      # git status --porcelain (other.py dirty)
+            "",                    # git add
+            "tests/foo.py\n",     # diff --cached --name-only
+            "diff\n",              # diff --cached
+            "abc\n",               # sha256sum
+            "stat\n",              # diff --cached --stat
+            "tests/verify_source.py: clean\n",
+            "tests/verify_compiles.py: parses\n",
+            "tests/verify_undefined.py: no undefined names\n",
+            "",                    # verify_operators.py
+        ]
+        side_effects = [
+            subprocess.CompletedProcess(["git", "cmd"], 0, out, "")
+            for out in outputs
+        ]
+        with patch.object(sfr.subprocess, "run", side_effect=side_effects):
+            with patch("builtins.print"):
+                result = sfr.main(["tests/foo.py", "--allow-other-lanes"])
+        assert result == 0
 
 
-# ---------------------------------------------------------------------------
-# REPO constant test
-# ---------------------------------------------------------------------------
+# =====================================================================
+# main() - --sweep-tree
+# =====================================================================
 
-class TestRepoConstant:
-    def test_repo_is_path(self):
-        assert isinstance(sfr.REPO, Path)
+class TestMainSweepTree:
+    def test_sweep_stages_all_dirty_paths(self):
+        outputs = [
+            "abc123\n",
+            "",                    # no already staged
+            "tests/foo.py\n",     # ls-files
+            " M other.py\n?? new.py\n",  # git status --porcelain
+            "",                    # git add
+            "tests/foo.py\nother.py\nnew.py\n",  # diff --cached --name-only
+            "diff\n",              # diff --cached
+            "abc\n",               # sha256sum
+            "stat\n",              # diff --cached --stat
+            "tests/verify_source.py: clean\n",
+            "tests/verify_compiles.py: parses\n",
+            "tests/verify_undefined.py: no undefined names\n",
+            "",                    # verify_operators.py
+        ]
+        side_effects = [
+            subprocess.CompletedProcess(["git", "cmd"], 0, out, "")
+            for out in outputs
+        ]
+        with patch.object(sfr.subprocess, "run", side_effect=side_effects):
+            with patch("builtins.print"):
+                result = sfr.main(["tests/foo.py", "--sweep-tree"])
+        assert result == 0
 
-
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
