@@ -4,7 +4,7 @@
 Tests cover:
   * audit: valid leaderboard + tracker, malformed JSONL, missing fields,
     suspicious passed rows, tracker close_allowed mismatch, missing files
-  * REQUIRED_FIELDS: all 14 required fields
+  * REQUIRED_FIELDS: all 12 required fields
   * main: CLI entry point with --json flag
   * pure fixtures, no live network/keys/services
 
@@ -75,7 +75,8 @@ class TestAudit:
              "strategy_name": "s1", "params": {}, "oos_trades": 200,
              "oos_net_ev": 1.0, "oos_net_pnl": 10.0,
              "simulated_terminal_equity": 100.0, "max_drawdown_pct": 5.0,
-             "calmar_ratio": 2.0, "passed_stress_test": True},
+             "calmar_ratio": 2.0, "passed_stress_test": True,
+             "outcome_source": "settlement_recorded"},
             {"timestamp": "2027-01-01T00:01:00Z", "exp_id": "e2", "venue": "polymarket_us",
              "strategy_name": "s2", "params": {}, "oos_trades": 150,
              "oos_net_ev": 0.5, "oos_net_pnl": 5.0,
@@ -207,3 +208,116 @@ class TestMain:
         out = capsys.readouterr().out
         parsed = json.loads(out)
         assert parsed["ok"] is True
+
+
+# --- Test class: input robustness (strict xfails: real source gaps) ---------
+
+class TestAuditInputRobustness:
+    """Genuine contract gaps, probe-verified before writing:
+
+      * a valid-JSON but non-object leaderboard row (int/list) crashes audit()
+        with TypeError/AttributeError instead of being surfaced as an error;
+      * a passed row whose oos_trades/oos_net_ev is non-numeric crashes audit()
+        with ValueError instead of surfacing an error line;
+      * a tracker venue that is not a dict crashes audit() with AttributeError;
+      * a non-numeric terminal_target_usd crashes audit() with ValueError;
+      * oos_net_ev = NaN/Inf with passed_stress_test=true is accepted as a
+        clean pass (ok=True, suspicious=0) instead of being rejected.
+
+    No production fix is in scope for a test-only lane, so each is a strict
+    xfail. Every fixture is otherwise clean, so silently ignoring the bad input
+    would flip ok to True and the assertions would catch that too.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _paths(self, monkeypatch, tmp_path):
+        lb = tmp_path / "lb.jsonl"
+        tr = tmp_path / "tracker.json"
+        monkeypatch.setattr(sla, "LB_PATH", lb)
+        monkeypatch.setattr(sla, "TRACKER_PATH", tr)
+        return lb, tr
+
+    @staticmethod
+    def _good_row(**overrides):
+        row = {"timestamp": "t", "exp_id": "e1", "venue": "kalshi",
+               "strategy_name": "s", "params": {}, "oos_trades": 200,
+               "oos_net_ev": 1.0, "oos_net_pnl": 1.0,
+               "simulated_terminal_equity": 100.0, "max_drawdown_pct": 1.0,
+               "calmar_ratio": 1.0, "passed_stress_test": True,
+               "outcome_source": "settlement_recorded"}
+        row.update(overrides)
+        return json.dumps(row)
+
+    @staticmethod
+    def _clean_tracker(**overrides):
+        tracker = {"terminal_target_usd": 0.0,
+                   "venues": {"kalshi": {"live_verified_equity_usd": 50.0,
+                                        "simulated_best_equity_usd": 60.0},
+                              "polymarket_us": {"live_verified_equity_usd": 50.0,
+                                                "simulated_best_equity_usd": 60.0}},
+                   "close_allowed": True}
+        tracker.update(overrides)
+        return json.dumps(tracker)
+
+    @pytest.mark.xfail(strict=True, reason="a non-object JSON leaderboard row crashes audit() with TypeError/AttributeError instead of being surfaced as an error")
+    def test_audit_non_object_json_row_is_surfaced_not_crashing(self, _paths):
+        """A JSON row that is not an object must be surfaced as an error, not crash."""
+        lb, tr = _paths
+        lb.write_text(self._good_row() + "\n42\n")
+        tr.write_text(self._clean_tracker())
+        result = sla.audit()
+        assert result["ok"] is False
+
+    @pytest.mark.xfail(strict=True, reason="a non-object JSON leaderboard row crashes audit() with TypeError/AttributeError instead of being surfaced as an error")
+    def test_audit_non_object_json_list_row_is_surfaced_not_crashing(self, _paths):
+        lb, tr = _paths
+        lb.write_text(self._good_row() + "\n[1, 2]\n")
+        tr.write_text(self._clean_tracker())
+        result = sla.audit()
+        assert result["ok"] is False
+
+    @pytest.mark.parametrize("field,value", [("oos_trades", "abc"),
+                                            ("oos_net_ev", "abc")])
+    @pytest.mark.xfail(strict=True, reason="a passed row with non-numeric oos_trades/oos_net_ev crashes audit() with ValueError instead of surfacing an error")
+    def test_audit_passed_row_non_numeric_metric_is_surfaced_not_crashing(
+            self, _paths, field, value):
+        """A passed row with a non-numeric metric must be surfaced as an error."""
+        lb, tr = _paths
+        lb.write_text(self._good_row(**{field: value}) + "\n")
+        tr.write_text(self._clean_tracker())
+        result = sla.audit()
+        assert result["ok"] is False
+
+    @pytest.mark.xfail(strict=True, reason="a non-dict tracker venue crashes audit() with AttributeError instead of surfacing a tracker issue")
+    def test_audit_tracker_non_dict_venue_is_surfaced_not_crashing(self, _paths):
+        """A tracker venue that is not an object must be surfaced, not crash."""
+        lb, tr = _paths
+        lb.write_text("")
+        tr.write_text(json.dumps({
+            "terminal_target_usd": 0.0,
+            "venues": {"kalshi": "not-a-dict",
+                       "polymarket_us": {"live_verified_equity_usd": 50.0,
+                                         "simulated_best_equity_usd": 60.0}},
+            "close_allowed": True,
+        }))
+        result = sla.audit()
+        assert result["ok"] is False
+
+    @pytest.mark.xfail(strict=True, reason="a non-numeric terminal_target_usd crashes audit() with ValueError instead of surfacing a tracker issue")
+    def test_audit_tracker_non_numeric_target_is_surfaced_not_crashing(self, _paths):
+        """A non-numeric terminal_target_usd must be surfaced, not crash."""
+        lb, tr = _paths
+        lb.write_text(self._good_row())
+        tr.write_text(self._clean_tracker(terminal_target_usd="abc"))
+        result = sla.audit()
+        assert result["ok"] is False
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf")])
+    @pytest.mark.xfail(strict=True, reason="oos_net_ev NaN/Inf on a passed row is accepted as a clean pass (ok=True) instead of being rejected")
+    def test_audit_non_finite_ev_pass_is_not_skill(self, _paths, value):
+        """NaN/Inf oos_net_ev on a passed row must not count as a clean pass."""
+        lb, tr = _paths
+        lb.write_text(self._good_row(oos_net_ev=value) + "\n")
+        tr.write_text(self._clean_tracker())
+        result = sla.audit()
+        assert result["ok"] is False
