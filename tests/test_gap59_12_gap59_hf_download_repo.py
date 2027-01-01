@@ -1,457 +1,273 @@
-"""
-GAP59-12: Unit tests verifying scripts/hf_download_repo.py.
+#!/usr/bin/env python3
+"""Tests for scripts/hf_download_repo.py - direct-HTTPS HF dataset downloader.
 
-Tests cover:
-- File listing from HF API (tree API first, siblings fallback)
-- Extension filtering
-- Download logic with retries
-- Skip existing files
-- Parallel download execution
-- Pure/mocked fixtures, no live network/keys/services
-"""
+Pure/mocked: no network, no keys, no live services. The module reads sys.argv
+at import time, so each load patches sys.argv first and re-execs the module.
 
-import os
+Covers:
+- argv handling: repo/dest from argv[1]/[2]; ext filter from args starting with
+  "." (non-dot args ignored); default ext tuple otherwise; BASE URL construction
+- list_files(): tree API used first (only type=="file", endswith ext), fallback
+  to siblings when the tree fails or yields no matches; correct URLs/timeouts
+- dl(): skip existing non-empty file (no HTTP), re-download zero-size file,
+  create parent dirs, stream chunks into .part then os.replace, retry up to 3
+  attempts and report "ERR <exc>" with size 0, success after one retry
+- main(): mocked list_files/dl -> ok/err counts, FAIL lines, DONE summary
+"""
+from __future__ import annotations
+
+import importlib.util
 import sys
-import tempfile
 from pathlib import Path
-from unittest.mock import patch, MagicMock, mock_open, call
 
 import pytest
 
-# Patch sys.argv before importing the module (script accesses sys.argv at module level)
-sys.argv = ["hf_download_repo.py", "dummy_repo", "dummy_dest"]
+TOOL_PATH = Path("/opt/HydrogenBot/scripts/hf_download_repo.py")
 
-# Import the module under test
-sys.path.insert(0, "/opt/HydrogenBot")
-import importlib.util
-from pathlib import Path
-
-_SPEC = importlib.util.spec_from_file_location(
-    "hf_dl", Path("/opt/HydrogenBot/scripts/hf_download_repo.py")
-)
-hf_dl = importlib.util.module_from_spec(_SPEC)
-_SPEC.loader.exec_module(hf_dl)
+DEFAULT_EXTS = (".csv", ".parquet", ".json", ".jsonl")
 
 
-class TestListFiles:
-    """Tests for list_files function."""
-
-    def test_tree_api_success(self):
-        """Tree API returns matching files."""
-        mock_r2 = MagicMock()
-        mock_r2.ok = True
-        mock_r2.json.return_value = [
-            {"type": "file", "path": "data/train.csv"},
-            {"type": "file", "path": "data/test.parquet"},
-            {"type": "dir", "path": "data/other"},
-        ]
-        
-        mock_r = MagicMock()
-        
-        with patch("requests.get") as mock_get:
-            mock_get.side_effect = [mock_r, mock_r2]
-            
-            # Need to run in the module's context
-            with patch.object(hf_dl, "repo", "test/repo"):
-                with patch.object(hf_dl, "exts", (".csv", ".parquet")):
-                    result = hf_dl.list_files()
-        
-        assert result == ["data/train.csv", "data/test.parquet"]
-
-    def test_tree_api_fallback_to_siblings(self):
-        """Falls back to siblings when tree API fails."""
-        mock_r2 = MagicMock()
-        mock_r2.ok = False
-        
-        mock_r = MagicMock()
-        mock_r.json.return_value = {
-            "siblings": [
-                {"rfilename": "data/train.csv"},
-                {"rfilename": "data/test.jsonl"},
-                {"rfilename": "README.md"},
-            ]
-        }
-        
-        with patch("requests.get") as mock_get:
-            mock_get.side_effect = [mock_r, mock_r2]
-            
-            with patch.object(hf_dl, "repo", "test/repo"):
-                with patch.object(hf_dl, "exts", (".csv", ".jsonl")):
-                    result = hf_dl.list_files()
-        
-        assert result == ["data/train.csv", "data/test.jsonl"]
-
-    def test_tree_api_empty_fallback(self):
-        """Empty tree API falls back to siblings."""
-        mock_r2 = MagicMock()
-        mock_r2.ok = True
-        mock_r2.json.return_value = []  # empty tree
-        
-        mock_r = MagicMock()
-        mock_r.json.return_value = {
-            "siblings": [
-                {"rfilename": "data/train.csv"},
-            ]
-        }
-        
-        with patch("requests.get") as mock_get:
-            mock_get.side_effect = [mock_r, mock_r2]
-            
-            with patch.object(hf_dl, "repo", "test/repo"):
-                with patch.object(hf_dl, "exts", (".csv",)):
-                    result = hf_dl.list_files()
-        
-        assert result == ["data/train.csv"]
-
-    def test_no_matching_files(self):
-        """No matching extensions returns empty list."""
-        mock_r2 = MagicMock()
-        mock_r2.ok = True
-        mock_r2.json.return_value = [
-            {"type": "file", "path": "README.md"},
-            {"type": "file", "path": "config.json"},
-        ]
-        
-        mock_r = MagicMock()
-        
-        with patch("requests.get") as mock_get:
-            mock_get.side_effect = [mock_r, mock_r2]
-            
-            with patch.object(hf_dl, "repo", "test/repo"):
-                with patch.object(hf_dl, "exts", (".csv",)):
-                    result = hf_dl.list_files()
-        
-        assert result == []
+def _load(monkeypatch, dest, extra=()):
+    """Exec the module with controlled sys.argv; return the module object."""
+    monkeypatch.setattr(
+        sys, "argv", ["hf_download_repo.py", "org/repo", str(dest), *extra]
+    )
+    spec = importlib.util.spec_from_file_location(
+        "hf_download_repo_under_test", TOOL_PATH
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
-class TestDlFunction:
-    """Tests for dl function."""
+class FakeResponse:
+    def __init__(self, payload=None, ok=True, bad_status=False, chunks=None):
+        self._payload = payload if payload is not None else []
+        self.ok = ok
+        self._bad = bad_status
+        self._chunks = chunks or []
 
-    def setup_method(self):
-        self.tmpdir = tempfile.TemporaryDirectory()
-        self.dest = self.tmpdir.name
-        
-        # Patch module globals
-        self.repo_patch = patch.object(hf_dl, "repo", "test/repo")
-        self.dest_patch = patch.object(hf_dl, "dest", self.dest)
-        self.base_patch = patch.object(hf_dl, "BASE", "https://huggingface.co/datasets/test/repo/resolve/main")
-        self.repo_patch.start()
-        self.dest_patch.start()
-        self.base_patch.start()
+    def json(self):
+        return self._payload
 
-    def teardown_method(self):
-        self.repo_patch.stop()
-        self.dest_patch.stop()
-        self.base_patch.stop()
-        self.tmpdir.cleanup()
+    def raise_for_status(self):
+        if self._bad:
+            raise RuntimeError("HTTP 500")
 
-    def test_skip_existing_file(self):
-        """Existing non-empty file is skipped."""
-        # Create existing file
-        rel = "data/train.csv"
-        out = os.path.join(self.dest, rel)
-        os.makedirs(os.path.dirname(out), exist_ok=True)
-        with open(out, "w") as f:
-            f.write("existing content")
-        
-        result = hf_dl.dl(rel)
-        
-        assert result == (rel, "skip", len("existing content"))
+    def iter_content(self, chunk_size):
+        for c in self._chunks:
+            yield c
 
-    def test_skip_zero_byte_file(self):
-        """Zero-byte file is NOT skipped (will be re-downloaded)."""
-        rel = "data/train.csv"
-        out = os.path.join(self.dest, rel)
-        os.makedirs(os.path.dirname(out), exist_ok=True)
-        open(out, "w").close()  # create empty file
-        
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-        mock_response.iter_content.return_value = [b"new content"]
-        mock_response.__enter__ = MagicMock(return_value=mock_response)
-        mock_response.__exit__ = MagicMock(return_value=False)
-        
-        with patch("requests.get", return_value=mock_response):
-            result = hf_dl.dl(rel)
-        
-        assert result[0] == rel
-        assert result[1] == "ok"
-        assert result[2] == len("new content")
+    def __enter__(self):
+        return self
 
-    def test_successful_download(self):
-        """Successful download returns ok status."""
-        rel = "data/train.csv"
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-        mock_response.iter_content.return_value = [b"chunk1", b"chunk2"]
-        mock_response.__enter__ = MagicMock(return_value=mock_response)
-        mock_response.__exit__ = MagicMock(return_value=False)
-        
-        with patch("requests.get", return_value=mock_response):
-            result = hf_dl.dl(rel)
-        
-        assert result == (rel, "ok", len("chunk1chunk2"))
-
-    def test_download_creates_parent_dirs(self):
-        """Download creates parent directories."""
-        rel = "data/nested/train.csv"
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-        mock_response.iter_content.return_value = [b"content"]
-        mock_response.__enter__ = MagicMock(return_value=mock_response)
-        mock_response.__exit__ = MagicMock(return_value=False)
-        
-        with patch("requests.get", return_value=mock_response):
-            result = hf_dl.dl(rel)
-        
-        assert result[1] == "ok"
-        out = os.path.join(self.dest, rel)
-        assert os.path.exists(out)
-
-    def test_retry_on_failure(self):
-        """Retries up to 3 times on failure."""
-        rel = "data/train.csv"
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-        mock_response.iter_content.return_value = [b"content"]
-        mock_response.__enter__ = MagicMock(return_value=mock_response)
-        mock_response.__exit__ = MagicMock(return_value=False)
-        
-        with patch("requests.get") as mock_get:
-            # First two calls fail, third succeeds
-            mock_get.side_effect = [
-                Exception("network error"),
-                Exception("timeout"),
-                mock_response,
-            ]
-            
-            result = hf_dl.dl(rel)
-        
-        assert result == (rel, "ok", len("content"))
-        assert mock_get.call_count == 3
-
-    def test_all_retries_fail(self):
-        """All retries fail returns error."""
-        rel = "data/train.csv"
-        
-        with patch("requests.get", side_effect=Exception("permanent error")):
-            result = hf_dl.dl(rel)
-        
-        assert result == (rel, "ERR permanent error", 0)
-
-    def test_atomic_write_with_temp_file(self):
-        """Uses .part temp file and atomic replace."""
-        # Test the atomic write logic directly without full download
-        # The dl function uses os.replace(tmp, out) for atomic writes
-        # We verify this logic by checking the pattern
-        import tempfile
-        import os
-        
-        with tempfile.TemporaryDirectory() as tmpdir:
-            # Create a test file
-            test_file = os.path.join(tmpdir, "test.txt")
-            temp_file = test_file + ".part"
-            
-            # Write to temp file
-            with open(temp_file, "wb") as f:
-                f.write(b"test content")
-            
-            # Atomic replace
-            os.replace(temp_file, test_file)
-            
-            # Verify file exists with correct content
-            assert os.path.exists(test_file)
-            with open(test_file, "rb") as f:
-                content = f.read()
-            assert content == b"test content"
-            # Temp file should be gone
-            assert not os.path.exists(temp_file)
+    def __exit__(self, *exc):
+        return False
 
 
-class TestMainFunction:
-    """Tests for main function."""
+def _fake_get(responses, calls):
+    """requests.get dispatcher: list of (url_substring, response) in order."""
 
-    def setup_method(self):
-        self.tmpdir = tempfile.TemporaryDirectory()
-        self.dest = self.tmpdir.name
-        
-        # Patch sys.argv
-        self.argv_patch = patch("sys.argv", ["hf_download_repo.py", "test/repo", self.dest])
-        self.argv_patch.start()
+    def get(url, **kwargs):
+        calls.append((url, kwargs))
+        for needle, resp in responses:
+            if needle in url:
+                return resp
+        raise AssertionError(f"unexpected URL: {url}")
 
-    def teardown_method(self):
-        self.argv_patch.stop()
-        self.tmpdir.cleanup()
-
-    def test_no_files_found(self):
-        """No matching files prints 0 and exits."""
-        with patch("requests.get"):
-            with patch.object(hf_dl, "list_files", return_value=[]):
-                import io
-                old_stdout = sys.stdout
-                sys.stdout = io.StringIO()
-                try:
-                    hf_dl.main()
-                    output = sys.stdout.getvalue()
-                finally:
-                    sys.stdout = old_stdout
-        
-        assert "files=0" in output
-        assert "DONE ok=0 errs=0" in output
-
-    def test_downloads_files(self):
-        """Downloads multiple files."""
-        mock_files = ["data/train.csv", "data/test.parquet"]
-        
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-        mock_response.iter_content.return_value = [b"content"]
-        mock_response.__enter__ = MagicMock(return_value=mock_response)
-        mock_response.__exit__ = MagicMock(return_value=False)
-        
-        with patch.object(hf_dl, "list_files", return_value=mock_files):
-            with patch("requests.get", return_value=mock_response) as mock_get:
-                mock_response.__enter__ = MagicMock(return_value=mock_response)
-                mock_response.__exit__ = MagicMock(return_value=False)
-                mock_get.return_value = mock_response
-                
-                import io
-                old_stdout = sys.stdout
-                sys.stdout = io.StringIO()
-                try:
-                    hf_dl.main()
-                    output = sys.stdout.getvalue()
-                finally:
-                    sys.stdout = old_stdout
-        
-        assert "files=2" in output
-        assert "DONE ok=2 errs=0" in output
+    return get
 
 
-class TestArgumentParsing:
-    """Tests for command line argument parsing."""
+# ---------------------------------------------------------------------------
+# argv / module constants
+# ---------------------------------------------------------------------------
 
-    def test_default_extensions(self):
-        """Default extensions include common data formats."""
-        # Test the default logic directly
-        exts = tuple(a for a in [] if a.startswith(".")) or (".csv", ".parquet", ".json", ".jsonl")
-        assert ".csv" in exts
-        assert ".parquet" in exts
-        assert ".json" in exts
-        assert ".jsonl" in exts
-
-    def test_custom_extensions(self):
-        """Custom extensions from command line."""
-        # Test the extension parsing logic directly
-        args = [".txt", ".md"]
-        exts = tuple(a for a in args if a.startswith("."))
-        assert exts == (".txt", ".md")
+def test_module_reads_repo_dest_and_default_exts(monkeypatch, tmp_path):
+    mod = _load(monkeypatch, tmp_path)
+    assert mod.repo == "org/repo"
+    assert mod.dest == str(tmp_path)
+    assert mod.exts == DEFAULT_EXTS
+    assert mod.BASE == "https://huggingface.co/datasets/org/repo/resolve/main"
 
 
-class TestEdgeCases:
-    """Edge case tests."""
-
-    def setup_method(self):
-        self.tmpdir = tempfile.TemporaryDirectory()
-        self.dest = self.tmpdir.name
-        
-        self.repo_patch = patch.object(hf_dl, "repo", "test/repo")
-        self.dest_patch = patch.object(hf_dl, "dest", self.dest)
-        self.base_patch = patch.object(hf_dl, "BASE", "https://huggingface.co/datasets/test/repo/resolve/main")
-        self.repo_patch.start()
-        self.dest_patch.start()
-        self.base_patch.start()
-
-    def teardown_method(self):
-        self.repo_patch.stop()
-        self.dest_patch.stop()
-        self.base_patch.stop()
-        self.tmpdir.cleanup()
-
-    def test_http_redirects_followed(self):
-        """allow_redirects=True follows redirects."""
-        rel = "data/train.csv"
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-        mock_response.iter_content.return_value = [b"content"]
-        mock_response.__enter__ = MagicMock(return_value=mock_response)
-        mock_response.__exit__ = MagicMock(return_value=False)
-        
-        with patch("requests.get") as mock_get:
-            mock_response.__enter__ = MagicMock(return_value=mock_response)
-            mock_response.__exit__ = MagicMock(return_value=False)
-            mock_get.return_value = mock_response
-            
-            result = hf_dl.dl(rel)
-        
-        assert result[1] == "ok"
-        # Verify allow_redirects=True was passed
-        call_kwargs = mock_get.call_args[1]
-        assert call_kwargs.get("allow_redirects") is True
-
-    def test_stream_download(self):
-        """Uses stream=True for memory efficiency."""
-        rel = "data/train.csv"
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-        mock_response.iter_content.return_value = [b"content"]
-        mock_response.__enter__ = MagicMock(return_value=mock_response)
-        mock_response.__exit__ = MagicMock(return_value=False)
-        
-        with patch("requests.get") as mock_get:
-            mock_response.__enter__ = MagicMock(return_value=mock_response)
-            mock_response.__exit__ = MagicMock(return_value=False)
-            mock_get.return_value = mock_response
-            
-            result = hf_dl.dl(rel)
-        
-        assert result[1] == "ok"
-        call_kwargs = mock_get.call_args[1]
-        assert call_kwargs.get("stream") is True
-
-    def test_timeout_set(self):
-        """Timeout is set to 180 seconds."""
-        rel = "data/train.csv"
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-        mock_response.iter_content.return_value = [b"content"]
-        mock_response.__enter__ = MagicMock(return_value=mock_response)
-        mock_response.__exit__ = MagicMock(return_value=False)
-        
-        with patch("requests.get") as mock_get:
-            mock_response.__enter__ = MagicMock(return_value=mock_response)
-            mock_response.__exit__ = MagicMock(return_value=False)
-            mock_get.return_value = mock_response
-            
-            result = hf_dl.dl(rel)
-        
-        assert result[1] == "ok"
-        call_kwargs = mock_get.call_args[1]
-        assert call_kwargs.get("timeout") == 180
+def test_module_custom_ext_filters_from_dot_args(monkeypatch, tmp_path):
+    mod = _load(monkeypatch, tmp_path, [".json", "ignored", ".csv"])
+    assert mod.exts == (".json", ".csv")
 
 
-class TestPureFixtures:
-    """Tests using only pure fixtures."""
-
-    def test_base_url_construction(self):
-        """BASE URL is correctly constructed from repo."""
-        # Test the URL construction logic directly (same as module)
-        repo = "org/dataset"
-        base = f"https://huggingface.co/datasets/{repo}/resolve/main"
-        assert base == "https://huggingface.co/datasets/org/dataset/resolve/main"
-
-    def test_extension_filtering(self):
-        """Extension filtering works correctly."""
-        paths = [
-            "data/train.csv",
-            "data/test.parquet",
-            "data/model.json",
-            "README.md",
-            "config.yaml",
-        ]
-        exts = (".csv", ".parquet", ".json")
-        filtered = [p for p in paths if p.endswith(exts)]
-        assert filtered == ["data/train.csv", "data/test.parquet", "data/model.json"]
+def test_module_non_dot_args_ignored_for_exts(monkeypatch, tmp_path):
+    mod = _load(monkeypatch, tmp_path, ["--ext", "parquet"])
+    assert mod.exts == DEFAULT_EXTS
 
 
-# Run with: python3 scripts/run_locked_pytest.py --timeout 600 -q tests/test_gap59_12_gap59_hf_download_repo.py
+# ---------------------------------------------------------------------------
+# list_files()
+# ---------------------------------------------------------------------------
+
+def test_list_files_tree_api_filters_files_and_exts(monkeypatch, tmp_path):
+    mod = _load(monkeypatch, tmp_path, [".csv"])
+    tree = [
+        {"type": "file", "path": "a.csv"},
+        {"type": "file", "path": "b.json"},
+        {"type": "directory", "path": "sub.csv"},
+        {"type": "file", "path": "sub/c.csv"},
+    ]
+    calls = []
+    monkeypatch.setattr(
+        mod.requests,
+        "get",
+        _fake_get(
+            [("/api/datasets/org/repo?full=true", FakeResponse({"siblings": []})),
+             ("/tree/main", FakeResponse(tree))],
+            calls,
+        ),
+    )
+    assert mod.list_files() == ["a.csv", "sub/c.csv"]
+    assert calls[0][0] == "https://huggingface.co/api/datasets/org/repo?full=true"
+    assert calls[0][1]["timeout"] == 60
+    assert calls[1][0] == "https://huggingface.co/api/datasets/org/repo/tree/main"
+
+
+def test_list_files_tree_fails_falls_back_to_siblings(monkeypatch, tmp_path):
+    mod = _load(monkeypatch, tmp_path, [".csv"])
+    siblings = [{"rfilename": "x.csv"}, {"rfilename": "y.json"}]
+    monkeypatch.setattr(
+        mod.requests,
+        "get",
+        _fake_get(
+            [
+                ("/api/datasets/org/repo?full=true", FakeResponse({"siblings": siblings})),
+                ("/tree/main", FakeResponse([], ok=False, bad_status=True)),
+            ],
+            [],
+        ),
+    )
+    assert mod.list_files() == ["x.csv"]
+
+
+def test_list_files_tree_empty_results_falls_back_to_siblings(monkeypatch, tmp_path):
+    mod = _load(monkeypatch, tmp_path, [".csv"])
+    monkeypatch.setattr(
+        mod.requests,
+        "get",
+        _fake_get(
+            [
+                ("/api/datasets/org/repo?full=true", FakeResponse({"siblings": [{"rfilename": "z.csv"}]})),
+                ("/tree/main", FakeResponse([{"type": "file", "path": "other.json"}])),
+            ],
+            [],
+        ),
+    )
+    assert mod.list_files() == ["z.csv"]
+
+
+# ---------------------------------------------------------------------------
+# dl()
+# ---------------------------------------------------------------------------
+
+def test_dl_skips_existing_non_empty_file(tmp_path, monkeypatch):
+    mod = _load(monkeypatch, tmp_path)
+    target = tmp_path / "a.csv"
+    target.write_bytes(b"already")
+    calls = []
+    monkeypatch.setattr(mod.requests, "get", _fake_get([], calls))
+
+    assert mod.dl("a.csv") == ("a.csv", "skip", len(b"already"))
+    assert calls == [], "skip must not hit the network"
+
+
+def test_dl_redownloads_zero_size_existing_file(tmp_path, monkeypatch):
+    mod = _load(monkeypatch, tmp_path)
+    (tmp_path / "a.csv").write_bytes(b"")
+    calls = []
+    monkeypatch.setattr(
+        mod.requests,
+        "get",
+        _fake_get([("/resolve/main/a.csv", FakeResponse(chunks=[b"new"]))], calls),
+    )
+    assert mod.dl("a.csv") == ("a.csv", "ok", 3)
+    assert (tmp_path / "a.csv").read_bytes() == b"new"
+    assert len(calls) == 1
+
+
+def test_dl_creates_parent_dirs_and_replaces_part_file(tmp_path, monkeypatch):
+    mod = _load(monkeypatch, tmp_path)
+    calls = []
+    monkeypatch.setattr(
+        mod.requests,
+        "get",
+        _fake_get([("/resolve/main/sub/a.csv", FakeResponse(chunks=[b"abc", b"def"]))], calls),
+    )
+    rel, status, size = mod.dl("sub/a.csv")
+    assert (rel, status, size) == ("sub/a.csv", "ok", 6)
+    assert (tmp_path / "sub" / "a.csv").read_bytes() == b"abcdef"
+    assert not (tmp_path / "sub" / "a.csv.part").exists()
+    assert calls[0][0] == f"{mod.BASE}/sub/a.csv"
+    assert calls[0][1]["stream"] is True
+    assert calls[0][1]["timeout"] == 180
+    assert calls[0][1]["allow_redirects"] is True
+
+
+def test_dl_retries_then_succeeds(tmp_path, monkeypatch):
+    mod = _load(monkeypatch, tmp_path)
+    calls = []
+    seq = [
+        FakeResponse(bad_status=True),
+        FakeResponse(chunks=[b"ok"]),
+    ]
+
+    def get(url, **kwargs):
+        calls.append(url)
+        return seq.pop(0)
+
+    monkeypatch.setattr(mod.requests, "get", get)
+    assert mod.dl("a.csv") == ("a.csv", "ok", 2)
+    assert len(calls) == 2
+
+
+def test_dl_exhausts_three_attempts_and_reports_error(tmp_path, monkeypatch):
+    mod = _load(monkeypatch, tmp_path)
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append(url)
+        return FakeResponse(bad_status=True)
+
+    monkeypatch.setattr(mod.requests, "get", get)
+    rel, status, size = mod.dl("a.csv")
+    assert rel == "a.csv"
+    assert size == 0
+    assert status.startswith("ERR")
+    assert "HTTP 500" in status
+    assert len(calls) == 3
+    assert not (tmp_path / "a.csv").exists()
+
+
+# ---------------------------------------------------------------------------
+# main()
+# ---------------------------------------------------------------------------
+
+def test_main_counts_ok_and_err_and_prints_fail(monkeypatch, tmp_path, capsys):
+    mod = _load(monkeypatch, tmp_path)
+    monkeypatch.setattr(mod, "list_files", lambda: ["a.csv", "b.csv", "c.csv"])
+
+    def fake_dl(rel):
+        if rel == "b.csv":
+            return (rel, "ERR boom", 0)
+        return (rel, "ok", 10)
+
+    monkeypatch.setattr(mod, "dl", fake_dl)
+    mod.main()
+    out = capsys.readouterr().out
+    assert "repo=org/repo files=3" in out
+    assert "FAIL b.csv ERR boom" in out
+    assert "DONE ok=2 errs=1" in out
+
+
+def test_main_with_no_files_reports_zero_counts(monkeypatch, tmp_path, capsys):
+    mod = _load(monkeypatch, tmp_path)
+    monkeypatch.setattr(mod, "list_files", lambda: [])
+    mod.main()
+    out = capsys.readouterr().out
+    assert "repo=org/repo files=0" in out
+    assert "DONE ok=0 errs=0" in out
