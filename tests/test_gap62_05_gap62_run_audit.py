@@ -111,7 +111,7 @@ def test_success_extra_args_appended_and_subprocess_kwargs(
         "x",
     ]
     kwargs = captured["kwargs"]
-    assert kwargs["cwd"] == str(ra.REPO_ROOT)
+    assert kwargs["cwd"] == ra.REPO_ROOT
     assert kwargs["capture_output"] is True
     assert kwargs["text"] is True
     assert kwargs["timeout"] == 300
@@ -211,17 +211,19 @@ def test_whitespace_only_stdout_is_failed(monkeypatch, tmp_path):
     [
         "provider error",
         "authentication failed",
-        "rate limit exceeded",
+        "rate limit",
         "quota exceeded",
         "model not available",
         "signup required",
-        "invalid api key",
-        "unauthorized request",
+        "api key",
+        "unauthorized",
     ],
 )
 def test_provider_error_indicators_are_failed(
     monkeypatch, tmp_path, indicator
 ):
+    # The wrapper returns on the FIRST matching indicator in its fixed list,
+    # so the parametrize values are the exact list entries.
     _redirected_dir(monkeypatch, tmp_path)
     _patch_run(monkeypatch, _completed(f"Oops: {indicator}\n"))
     res = ra.run_audit()
