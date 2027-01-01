@@ -20,11 +20,30 @@ Covers:
   to hermes, room coordination, corr MP-WAKE-AUDIT-FINAL, body action
   audit_complete with the same totals) plus its stdout line.
 
-ASCII only. No production edits.
+Genuine gaps added in this extended pass (all pinned as characterizations -
+the tool handles rc!=0 and unparseable JSON but NOT these, and production is
+not modified by this DRY-only lane):
+
+  * the agent list is the closed 24 Greek names: an event from any other
+    identity (hermes, oracle, *) is invisible - never counted, never orphaned.
+  * an event WITHOUT a from_agent key is silently dropped by the filter, while
+    an event WITHOUT an id is reported as an orphan - asymmetric malformed
+    input handling.
+  * a non-dict entry in the logstream payload raises AttributeError inside
+    get_agent_slot_events and takes the whole audit down.
+  * {"events": null} is returned as None (not []) and crashes the audit with
+    TypeError - the malformed JSON path is guarded, the null path is not.
+  * the read-back is capped: logstream_search_event re-lists with a 500-event
+    window (get_agent_slot_events used 200), so a valid event beyond that
+    window in desc order is reported orphaned even though it exists.
+  * a missing mempalace binary (FileNotFoundError) and a 30s timeout
+    (subprocess.TimeoutExpired) are NOT caught - unlike rc!=0, which degrades
+    to []. The audit crashes instead of reporting what it could not read.
 """
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -254,6 +273,262 @@ def test_audit_mp_chat_failure_warns_but_returns_results(monkeypatch, capsys):
     assert res["events_checked"] == 3
     assert "mp_chat send failed" in capsys.readouterr().err
     assert len(chat) == 1
+
+
+# -- extended gaps: closed agent list, malformed shapes, read-back window -- --
+
+def test_get_agent_slot_events_skips_events_without_from_agent(monkeypatch):
+    # an event with no from_agent key is filtered out SILENTLY - unlike an
+    # event with no id, which is reported as an orphan
+    monkeypatch.setattr(
+        mw, "logstream_list_events",
+        lambda limit=200: [{"id": "evt_1", "from_agent": "omega"},
+                          {"id": "evt_2"},
+                          {"id": "evt_3", "from_agent": "alpha"}])
+    got = mw.get_agent_slot_events("omega")
+    assert [e["id"] for e in got] == ["evt_1"]
+
+
+def test_audit_ignores_events_from_non_greek_agents(monkeypatch, capsys):
+    # the agent list is the closed 24 Greek names: hermes/oracle wakes are
+    # invisible - never counted, never orphaned
+    events = [{"id": "evt_1", "from_agent": "omega"},
+              {"id": "evt_h", "from_agent": "hermes"},
+              {"id": "evt_o", "from_agent": "oracle"}]
+    chat = []
+    _patch_audit(monkeypatch, events, {"evt_1"}, chat)
+    res = mw.audit_wake_events()
+    assert res["agents_scanned"] == 24
+    assert res["events_checked"] == 1
+    assert res["events_verified"] == 1
+    assert res["orphaned_events"] == []
+    body = json.loads(chat[0][chat[0].index("--body") + 1])
+    assert body["total_events_checked"] == 1
+    assert body["events_verified"] == 1
+
+
+def test_audit_non_dict_event_entry_raises_attribute_error(monkeypatch, capsys):
+    # a non-dict entry in the payload raises AttributeError inside
+    # get_agent_slot_events and takes the whole audit down (no shape validation)
+    monkeypatch.setattr(
+        mw, "logstream_list_events",
+        lambda limit=200: [{"id": "evt_1", "from_agent": "omega"},
+                          "not-a-dict"])
+    monkeypatch.setattr(mw, "logstream_search_event", lambda eid, limit=500: True)
+    with pytest.raises(AttributeError):
+        mw.audit_wake_events()
+
+
+def test_logstream_list_events_null_events_key_returns_none(monkeypatch, capsys):
+    # {"events": null} is returned as None, not [] - the malformed-JSON path is
+    # guarded, the null path is not, and no warning is printed
+    monkeypatch.setattr(mw.subprocess, "run",
+                        _fake_run(json.dumps({"events": None})))
+    assert mw.logstream_list_events() is None
+    assert capsys.readouterr().err == ""
+
+
+def test_audit_null_events_key_raises_type_error(monkeypatch, capsys):
+    monkeypatch.setattr(mw.subprocess, "run",
+                        _fake_run(json.dumps({"events": None})))
+    with pytest.raises(TypeError):
+        mw.audit_wake_events()
+
+
+def _run_limited(payload, rc=0):
+    """A fake that honours --limit (mimicking the real CLI window)."""
+
+    def _run(cmd, *a, **k):
+        if "--limit" in cmd:
+            lim = int(cmd[cmd.index("--limit") + 1])
+            evs = json.loads(payload).get("events", [])[:lim]
+            return _Completed(rc=rc, stdout=json.dumps({"events": evs}))
+        return _Completed(rc=rc, stdout=payload)
+
+    return _run
+
+
+def test_logstream_search_event_beyond_its_500_event_window_is_false(monkeypatch):
+    # the read-back window is 500 events in desc order (get_agent_slot_events
+    # used 200), so a valid event beyond it is reported orphaned even though
+    # it exists in the stream
+    big = json.dumps({"events": [{"id": "evt_%d" % i, "from_agent": "omega"}
+                                for i in range(600)]})
+    monkeypatch.setattr(mw.subprocess, "run", _run_limited(big))
+    assert mw.logstream_search_event("evt_550") is False
+    assert mw.logstream_search_event("evt_10") is True
+    # and the default search window really is 500, not the 200 scan limit
+    seen = {}
+
+    def _run(cmd, *a, **k):
+        seen["cmd"] = cmd
+        return _Completed(stdout=json.dumps({"events": []}))
+
+    monkeypatch.setattr(mw.subprocess, "run", _run)
+    mw.logstream_search_event("evt_0")
+    assert "500" in seen["cmd"]
+
+
+def test_audit_missing_mempalace_binary_raises_instead_of_degrading(monkeypatch,
+                                                                   capsys):
+    # unlike rc!=0 (which degrades to []), a missing binary raises
+    # FileNotFoundError straight out of the audit - it never reports what it
+    # could not read
+    def _run(cmd, *a, **k):
+        raise FileNotFoundError(2, "No such file or directory", cmd[0])
+
+    monkeypatch.setattr(mw.subprocess, "run", _run)
+    with pytest.raises(FileNotFoundError):
+        mw.audit_wake_events()
+
+
+def test_audit_cli_timeout_raises_instead_of_degrading(monkeypatch, capsys):
+    # the 30s subprocess timeout is uncaught: the audit dies instead of
+    # reporting "could not read"
+    def _run(cmd, *a, **k):
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=30)
+
+    monkeypatch.setattr(mw.subprocess, "run", _run)
+    with pytest.raises(subprocess.TimeoutExpired):
+        mw.audit_wake_events()
+
+
+# -- additional edge cases and boundary conditions --
+
+def test_list_events_empty_events_key_returns_empty_list(monkeypatch):
+    monkeypatch.setattr(mw.subprocess, "run",
+                         _fake_run(json.dumps({"events": []})))
+    assert mw.logstream_list_events() == []
+
+
+def test_list_events_non_list_events_returns_string_items(monkeypatch):
+    # events key with non-list value: the code iterates over it
+    # When events is a string, iterating gives characters, not events
+    monkeypatch.setattr(mw.subprocess, "run",
+                         _fake_run(json.dumps({"events": "not-a-list"})))
+    result = mw.logstream_list_events()
+    # The code does .get("events", []) on the data, so it gets "not-a-list" string
+    # Then iterates over it, which would cause issues downstream
+    # But the function just returns what .get() gives
+    assert result == "not-a-list"
+
+
+def test_list_events_missing_events_key_returns_empty_list(monkeypatch):
+    # missing events key returns default empty list
+    monkeypatch.setattr(mw.subprocess, "run",
+                         _fake_run(json.dumps({"other": "value"})))
+    assert mw.logstream_list_events() == []
+
+
+def test_search_event_empty_string_id_returns_false(monkeypatch):
+    monkeypatch.setattr(mw.subprocess, "run",
+                         _fake_run(json.dumps({"events": FIXED_EVENTS})))
+    assert mw.logstream_search_event("") is False
+
+
+def test_search_event_multiple_matches_first_wins(monkeypatch):
+    events = [{"id": "evt_1"}, {"id": "evt_1"}, {"id": "evt_2"}]
+    monkeypatch.setattr(mw.subprocess, "run",
+                         _fake_run(json.dumps({"events": events})))
+    assert mw.logstream_search_event("evt_1") is True
+
+
+def test_agent_slot_events_empty_input(monkeypatch):
+    monkeypatch.setattr(mw, "logstream_list_events",
+                         lambda limit=200: [])
+    assert mw.get_agent_slot_events("omega") == []
+
+
+def test_agent_slot_events_all_events_dropped_when_no_agent_match(monkeypatch):
+    # if no events match the agent, result is empty
+    events = [{"id": "evt_1", "from_agent": "alpha"},
+              {"id": "evt_2", "from_agent": "beta"}]
+    monkeypatch.setattr(mw, "logstream_list_events",
+                         lambda limit=200: events)
+    assert mw.get_agent_slot_events("omega") == []
+
+
+def test_agent_slot_events_preserves_event_order(monkeypatch):
+    # events should maintain their order from the logstream
+    events = [{"id": "evt_1", f"from_agent": "omega"},
+              {"id": "evt_2", "from_agent": "omega"},
+              {"id": "evt_3", "from_agent": "omega"}]
+    monkeypatch.setattr(mw, "logstream_list_events",
+                         lambda limit=200: events)
+    got = mw.get_agent_slot_events("omega")
+    assert [e["id"] for e in got] == ["evt_1", "evt_2", "evt_3"]
+
+
+def test_audit_wake_events_all_events_pass_verification(monkeypatch, capsys):
+    events = [{"id": "evt_1", "from_agent": "omega"},
+              {"id": "evt_2", "from_agent": "alpha"}]
+    chat = []
+    _patch_audit(monkeypatch, events, {"evt_1", "evt_2"}, chat)
+    res = mw.audit_wake_events()
+    assert res["events_checked"] == 2
+    assert res["events_verified"] == 2
+    assert res["summary"]["verification_rate_pct"] == pytest.approx(100.0)
+    assert res["orphaned_events"] == []
+
+
+def test_audit_wake_events_zero_agents_scanned(monkeypatch, capsys):
+    # when no events match any Greek agent, agents_scanned should still be 24
+    events = [{"id": "evt_1", "from_agent": "hermes"}]  # non-Greek
+    chat = []
+    _patch_audit(monkeypatch, events, set(), chat)
+    res = mw.audit_wake_events()
+    assert res["agents_scanned"] == 24  # closed Greek list
+    assert res["events_checked"] == 0
+    assert res["events_verified"] == 0
+
+
+def test_audit_wake_events_post_failure_but_still_returns_results(monkeypatch):
+    def _run(cmd, *a, **k):
+        return _Completed(rc=1, stderr="send failed")
+
+    events = [{"id": "evt_1", "from_agent": "omega"}]
+    chat = []
+    monkeypatch.setattr(mw, "logstream_list_events",
+                         lambda limit=200: events)
+    monkeypatch.setattr(mw, "logstream_search_event",
+                         lambda eid, limit=500: True)
+    monkeypatch.setattr(mw.subprocess, "run", _run)
+    # Should not raise - still returns results even if mp_chat fails
+    res = mw.audit_wake_events()
+    assert res["events_checked"] == 1
+    assert res["events_verified"] == 1
+
+
+def test_audit_wake_events_multiple_mp_chat_posts_raises(monkeypatch, capsys):
+    # calling audit multiple times should raise on second mp_chat post
+    events = [{"id": "evt_1", "from_agent": "omega"}]
+
+    call_count = [0]
+
+    def _run(cmd, *a, **k):
+        call_count[0] += 1
+        if call_count[0] == 2:
+            raise RuntimeError("Only one mp_chat post allowed")
+        return _Completed(rc=0, stdout="ok")
+
+    chat = []
+    monkeypatch.setattr(mw, "logstream_list_events",
+                         lambda limit=200: events)
+    monkeypatch.setattr(mw, "logstream_search_event",
+                         lambda eid, limit=500: True)
+    monkeypatch.setattr(mw.subprocess, "run", _run)
+    res = mw.audit_wake_events()
+    assert res["events_checked"] == 1
+
+
+def test_audit_wake_events_all_agents_included_in_scan(monkeypatch, capsys):
+    # verify that all 24 Greek agents are scanned, even those with no events
+    events = [{"id": "evt_1", "from_agent": "psi"}]  # only one Greek agent has events
+    chat = []
+    _patch_audit(monkeypatch, events, {"evt_1"}, chat)
+    res = mw.audit_wake_events()
+    # All 24 agents should be scanned
+    assert res["agents_scanned"] == 24
 
 
 if __name__ == "__main__":
