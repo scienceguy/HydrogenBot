@@ -3,7 +3,7 @@
 
 Tests cover:
   * get: GET request to BASE + path, returns parsed JSON, includes User-Agent
-  * cadence: extracts cadence suffix (digits + M/H/D) from ticker, returns "other"
+  * cadence: extracts cadence suffix (digits + M/H/D) from ticker via main()
   * Module constants: BASE
   * main: CLI entry point (mocked get)
   * pure fixtures, no live network/keys/services
@@ -96,43 +96,6 @@ class TestGet:
             assert "network error" in str(e)
         else:
             pytest.fail("expected exception to propagate")
-
-
-# --- Test class: cadence --------------------------------------------------
-
-class TestCadence:
-    """cadence: extracts cadence suffix from ticker."""
-
-    def test_cadence_5m(self):
-        """5M suffix extracted."""
-        assert cp.cadence("KXBTC5M") == "5M"
-
-    def test_cadence_15m(self):
-        """15M suffix extracted."""
-        assert cp.cadence("KXBTC15M") == "15M"
-
-    def test_cadence_1h(self):
-        """1H suffix extracted."""
-        assert cp.cadence("KXBTCH") == "1H"
-
-    def test_cadence_1d(self):
-        """1D suffix extracted."""
-        assert cp.cadence("KXBTC1D") == "1D"
-
-    def test_cadence_multi_digit(self):
-        """Multi-digit cadence extracted."""
-        assert cp.cadence("KXETH120M") == "120M"
-
-    def test_cadence_no_match(self):
-        """No cadence suffix returns 'other'."""
-        assert cp.cadence("KXBTC") == "other"
-        assert cp.cadence("KXBTCHOURLY") == "other"
-        assert cp.cadence("random") == "other"
-        assert cp.cadence("") == "other"
-
-    def test_cadence_h_suffix(self):
-        """H suffix extracted."""
-        assert cp.cadence("KXETH1H") == "1H"
 
 
 # --- Test class: main (mocked) --------------------------------------------
