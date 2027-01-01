@@ -123,10 +123,18 @@ class TestSchedulerStaleness:
 
     def test_not_stale_exactly_300s(self, monkeypatch):
         mod = _load_module()
+        fixed_now = time.time() + 1000.0
+
+        class _FixedTime:
+            @staticmethod
+            def time():
+                return fixed_now
+
+        monkeypatch.setattr(mod, "time", _FixedTime)
         monkeypatch.setattr(mod, "git_head", lambda: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         monkeypatch.setattr(mod, "ledger_head_hash", lambda: "aaaaaaaa")
         monkeypatch.setattr(mod, "systemd_unit_states", lambda: {"hydrogenbot-kalshi-dry.service": "active"})
-        monkeypatch.setattr(mod, "scheduler_updated_ts", lambda: time.time() - 300)
+        monkeypatch.setattr(mod, "scheduler_updated_ts", lambda: fixed_now - 300)
         findings = mod.build_findings()
         stale = [f for f in findings if f.drift and "scheduler_state.json updated_ts" in f.source]
         # age == 300 is not > 300, so should not be stale
