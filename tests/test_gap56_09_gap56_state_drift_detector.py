@@ -197,7 +197,7 @@ class TestBuildFindings:
     def test_build_findings_git_head_matches_ledger(self, monkeypatch, tmp_path):
         """No drift when git HEAD matches ledger hash."""
         ledger = tmp_path / "TASK_LEDGER.MD"
-        ledger.write_text("HEAD abc1234def\n")
+        ledger.write_text("HEAD abc1234def5678901234567890123456789012\n")
         monkeypatch.setattr(sdd, "LEDGER_PATH", ledger)
         monkeypatch.setattr(sdd, "git_head", lambda: "abc1234def5678901234567890123456789012")
         monkeypatch.setattr(sdd, "systemd_unit_states", lambda: {"hydrogenbot-x.service": "active"})
