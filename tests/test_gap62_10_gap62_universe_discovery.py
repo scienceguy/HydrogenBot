@@ -22,6 +22,9 @@ Covered:
                           covering now
   settlement_index_for    resolved wins; kalshi table then UNKNOWN; poly table
                           then UNKNOWN (lower-cased underlying)
+                          NOTE: the module docstring also names 'classify' as a
+                          pure function, but no such symbol exists in the file
+                          (doc/impl mismatch, not tested - reported)
   index_from_market_rules CF Benchmarks (+BTC->BRTI alias), S&P 500, all-caps
                           Pyth, KPOW, basket (>=2 coins), "Pyth Network" names
                           no symbol -> (None, ""), non-string/empty -> (None, "")
@@ -159,8 +162,14 @@ class TestCmeSessionOpen:
     def test_friday_after_1700_closed(self):
         assert ud.cme_session_open(_dt(2026, 12, 4, 17, 0, 0, ET)) is False  # Fri
 
-    def test_friday_before_1700_open(self):
-        assert ud.cme_session_open(_dt(2026, 12, 4, 16, 59, 0, ET)) is True
+    def test_friday_before_cutoff_open(self):
+        # Friday before the settlement cutoff (16:56:59) is open
+        assert ud.cme_session_open(_dt(2026, 12, 4, 16, 56, 59, ET)) is True
+
+    def test_friday_in_settlement_cutoff_closed(self):
+        # the 3-minute pre-settlement cutoff applies on Friday too
+        assert ud.cme_session_open(_dt(2026, 12, 4, 16, 57, 0, ET)) is False
+        assert ud.cme_session_open(_dt(2026, 12, 4, 16, 59, 0, ET)) is False
 
     def test_weekday_break_closed(self):
         assert ud.cme_session_open(_dt(2026, 12, 2, 17, 30, 0, ET)) is False  # Wed
@@ -326,13 +335,14 @@ class TestResolveSeriesIndex:
         assert out["origin"] == ud.ORIGIN_RULES.format(ticker="KXSOL15M")
         assert out["basis"] == ""
 
-    def test_settled_market_fallback(self):
-        series = {"ticker": "KXSOL15M"}
-        markets = []  # no open; pass settled via the list anyway
-        out = ud.resolve_series_index(series, markets)
-        # with no markets at all it falls to the series record -> UNKNOWN basis
-        assert out["index"] == "UNKNOWN"
-        assert "no settlement_sources" in out["basis"]
+    def test_settled_market_without_rules_falls_to_series_record(self):
+        series = {"ticker": "KXSOL15M",
+                  "settlement_sources": [{"name": "n",
+                                         "url": "https://x/explore/Z"}]}
+        # market rules empty -> falls through to the series record
+        out = ud.resolve_series_index(series, [{"rules_primary": ""}])
+        assert out["index"] == "Z"
+        assert out["origin"] == ud.ORIGIN_SERIES
 
     def test_series_record_last(self):
         series = {"ticker": "KXSOL15M",
