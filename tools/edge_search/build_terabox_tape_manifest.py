@@ -76,6 +76,11 @@ def enumerate_rclone_all() -> List[Dict[str, Any]]:
                 "size_bytes": int(e.get("Size", 0)),
                 "mod_time": e.get("ModTime", ""),
                 "utc_hint": _infer_utc_hint(rel),
+                "start_utc": _infer_utc_hint(rel) or e.get("ModTime", ""),
+                "end_utc": _infer_utc_hint(rel) or e.get("ModTime", ""),
+                "coverage_source": "mod_time_estimate",
+                "sha256": None,
+                "hash_kind": None,
                 "manifest_id": hashlib.sha256(f"{rel}|{e.get('Size', 0)}|{e.get('ModTime', '')}".encode()).hexdigest()[:16],
             })
     return out
@@ -154,8 +159,13 @@ def build_manifest() -> Dict[str, Any]:
     manifest = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "source_mode": "rclone" if use_rclone else "pcs_api",
+        "remotes": {
+            "kalshi": f"{RCLONE_REMOTE.rstrip('/')}/kalshi_depth",
+            "polymarket_us": f"{RCLONE_REMOTE.rstrip('/')}/polymarket_us",
+        },
         "total_archives": len(archives),
         "summary_by_venue": summary,
+        "entries": archives,
         "archives": archives,
     }
     MANIFEST_OUT.parent.mkdir(parents=True, exist_ok=True)
