@@ -24,6 +24,7 @@ import hashlib
 import hmac
 import importlib.util
 import json
+import pytest
 import sqlite3
 import tempfile
 from pathlib import Path
@@ -518,7 +519,7 @@ class TestMain:
                             assert result == 0  # success
 
     def test_main_missing_storage_error(self):
-        """main should return 1 when Terabox storage not found."""
+        """main should return 1 when Terabox storage not found (repair path)."""
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = tmpdir + "/test.db"
             config_path = tmpdir + "/config.json"
@@ -534,13 +535,13 @@ class TestMain:
                 'ALIST_DB': db_path,
                 'ALIST_CONFIG': config_path,
             }):
-                with patch.object(MOD, 'mint_admin_token') as mock_token:
-                    with patch.object(MOD, '_terabox_storage') as mock_ts:
-                        mock_ts.side_effect = MOD.RepairError("no Terabox storage")
-                        mock_token.return_value = "fake_token"
-                        result = MOD.main(['--dry-run'])
-
-                        assert result == 1  # error
+                # main([]) calls repair() which calls mint_admin_token() and _terabox_storage()
+                # We need to mock mint_admin_token to return a token, then mock _terabox_storage to raise
+                with patch.object(MOD, 'mint_admin_token', return_value="fake_token"):
+                    with patch.object(MOD, '_terabox_storage', side_effect=MOD.RepairError("no Terabox storage")):
+                        # main() with no args calls repair() which catches RepairError
+                        result = MOD.main([])  
+                        assert result == 1  # error, caught and reported
 
     def test_main_with_verify_requires_two_args(self):
         """main --verify should require two arguments (remote_path local_file)."""
@@ -651,17 +652,15 @@ class TestBoundaryConditions:
             config_path = tmpdir + "/config.json"
 
             conn = sqlite3.connect(db_path)
-            conn.execute("CREATE TABLE x_users (id INTEGER PRIMARY KEY)")
+            conn.execute("CREATE TABLE x_users (id INTEGER PRIMARY KEY, username TEXT)")
             conn.commit()
             conn.close()
 
             Path(config_path).write_text('{"jwt_secret": "test_secret"}')
 
-            # Override module-level paths before calling mint_admin_token
-            MOD.ALIST_DB = Path(db_path)
-            MOD.ALIST_CONFIG = Path(config_path)
+            # Pass db and config explicitly to bypass default parameter binding
             try:
-                MOD.mint_admin_token(username="nonexistent")
+                MOD.mint_admin_token(db=Path(db_path), config=Path(config_path), username="nonexistent")
                 assert False, "Should have raised RepairError"
             except MOD.RepairError as e:
                 assert "no alist user" in str(e)
