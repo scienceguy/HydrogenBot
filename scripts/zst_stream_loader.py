@@ -8,6 +8,7 @@ Zero-Bloat Dual-Mode Streamer for TeraBox .zst / .tar.zst Recorder Archives
 
 import io
 import json
+import logging
 import os
 import subprocess
 import tarfile
@@ -19,6 +20,8 @@ from pathlib import Path
 from typing import Iterator
 
 import zstandard as zstd
+
+log = logging.getLogger(__name__)
 
 RCLONE_REMOTE = os.getenv("TERABOX_RCLONE_REMOTE", "terabox:l2_data").rstrip("/")
 PCS_DIR = os.getenv("TERABOX_PCS_DIR", "/hydrogenbot-recorders").rstrip("/")
@@ -385,12 +388,20 @@ def _extract_top_of_book(rec: dict):
     return None
 
 
-def _extract_record(rec: dict, edge_threshold: float):
+# Void-run detection (GAP105-01): breakdown of the last _collect_trades call.
+# A run where records were seen but zero trades qualified is a VOID measurement
+# (no real edge data), never a negative result - last_load_stats["void"] flags it.
+last_load_stats: dict = {}
+
+
+def _extract_record(rec: dict, edge_threshold: float, prob_model=None):
     """Return (entry_price, win_prob, edge) using real book prices + model_prob.
 
-    Without a record-level model_prob, the volatility-free book microprice is used
-    as the fair probability. Entry is at the actionable touch (ask for YES, 1-bid
-    for NO), so sub-spread noise cannot fabricate an edge. No synthetic shifts.
+    Fair-probability precedence: record-level model_prob, then a wired
+    prob_model(rec) callable (a real repo model), then the volatility-free book
+    microprice as the last resort. Entry is at the actionable touch (ask for
+    YES, 1-bid for NO), so sub-spread noise cannot fabricate an edge. No
+    synthetic shifts.
     """
     tob = _extract_top_of_book(rec)
     if tob is None:
@@ -414,9 +425,18 @@ def _extract_record(rec: dict, edge_threshold: float):
             pass
 
     raw_mp = rec.get("model_prob")
-    try:
-        model_prob = float(raw_mp) if raw_mp is not None else micro
-    except (TypeError, ValueError):
+    if raw_mp is not None:
+        try:
+            model_prob = float(raw_mp)
+        except (TypeError, ValueError):
+            model_prob = micro
+    elif prob_model is not None:
+        # GAP105-01: wired real model; invalid output falls back to microprice.
+        try:
+            model_prob = float(prob_model(rec))
+        except Exception:
+            model_prob = micro
+    else:
         model_prob = micro
     if not (0.01 <= model_prob <= 0.99):
         return None
@@ -442,17 +462,37 @@ def _extract_record(rec: dict, edge_threshold: float):
     return None
 
 
-def _collect_trades(records, max_records: int, edge_threshold: float):
+def _collect_trades(records, max_records: int, edge_threshold: float,
+                    prob_model=None):
     prices: list[float] = []
     win_probs: list[float] = []
     trade_edges: list[float] = []
+    seen = no_book = 0
     for rec in records:
-        t = _extract_record(rec, edge_threshold)
+        seen += 1
+        if _extract_top_of_book(rec) is None:
+            no_book += 1
+            continue
+        t = _extract_record(rec, edge_threshold, prob_model=prob_model)
         if t is None:
             continue
         prices.append(t[0]); win_probs.append(t[1]); trade_edges.append(t[2])
         if len(prices) >= max_records:
             break
+    last_load_stats.clear()
+    last_load_stats.update({
+        "records_seen": seen,
+        "no_top_of_book": no_book,
+        "returned": len(prices),
+        # void: real records were measured but none qualified - the run carries
+        # no edge information (e.g. microprice fallback on tight spreads).
+        "void": seen > 0 and len(prices) == 0,
+    })
+    if last_load_stats["void"]:
+        log.warning(
+            "SIGMA OOS VOID: %d records seen, 0 qualifying trades at "
+            "edge_threshold=%.4f (%d without top-of-book) - void measurement, "
+            "not a negative result", seen, edge_threshold, no_book)
     return prices, win_probs, trade_edges
 
 
