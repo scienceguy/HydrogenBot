@@ -1,586 +1,519 @@
-#!/usr/bin/env python3
-"""GAP102-18: Unit tests for scripts/dryrun_growth_sim.py.
+"""GAP102-18: extended audit tests for the data layer of
+scripts/dryrun_growth_sim.py.
 
-DRY-only, pure/mocked fixtures - no live network, keys, services, or
-production source edits. Tests cover the named public symbols
-(load_days, build_tickers, load_collected, load_index_ticks, index_spot_at,
-repriced_against_index) plus supporting symbols (_finite, Sim, market_at) and
-module constants (HF_REPO, SCRATCH, HF_CACHE, ENRICHED_DIR, MIN_INDEX_CALIBRATION).
+DRY-only: pure/mocked fixtures. Real pandas in tmp_path, a fake
+huggingface_hub module for the download path, no network, keys, services, and
+no production source edits. Parquet uses pyarrow when it imports; the shared
+.venv ships pyarrow that needs NumPy 2.0 but ships NumPy 1.26.4, so when that
+fault is present the tests write JSON sidecars and dispatch them through
+pandas.read_parquet - the module's path selection (enriched/cache/download/
+cache-hit) stays under test, and the failure is reported as environmental,
+not as a load_days() defect.
 
-The module imports config/fees/gates/risk/signals/market_finder at module
-level; all are mocked via sys.modules before import. pandas and
-huggingface_hub are imported locally inside load_days/load_collected and are
-mocked via patch.dict("sys.modules", ...) where needed.
+Focus (the GAP102-18 target symbols): load_days, build_tickers, load_collected,
+load_index_ticks, index_spot_at, repriced_against_index. The existing
+test_gap100_24 / test_gap64_07 files mock pandas heavily or cover basics, so
+this file pins the edges they leave open: real parquet precedence/download/cache
+and multi-day concat, cent rounding and volume fallback in build_tickers,
+non-finite spot/sigma, settlement-row metadata/result preference, grouping by
+ticker vs series, minute sorting, string coercion in the index files, ties in
+index_spot_at, and SOL asset extraction / int coercion / copy semantics in
+repriced_against_index.
+
+No RED expected: every assertion here is of documented or currently observed
+behavior; the suite is run through the locked runner before any commit.
 """
 
-import json
-import os
-import sys
-import tempfile
-from pathlib import Path
-from unittest.mock import MagicMock, patch
+from __future__ import annotations
 
+import json
+import math
+import shutil
+import sys
+import types
+from pathlib import Path
+
+import pandas as pd
 import pytest
 
-# --- Mock all modules imported at module level ---
-config_mock = MagicMock()
-config_mock.DRY_RUN = True
-config_mock.ENTRY_WINDOW_START_MIN = 8
-config_mock.ENTRY_WINDOW_END_MIN = 14
-config_mock.PER_TRADE_PCT = 0.05
-config_mock.MAX_TRADE_DOLLARS = 50.0
-sys.modules["config"] = config_mock
-
-fees_mock = MagicMock()
-fees_mock.buy_cash_out = lambda contracts, price, taker=False, series=None: contracts * price
-fees_mock.sell_cash_in = lambda contracts, payout, taker=False: contracts * payout
-sys.modules["fees"] = fees_mock
-
-gates_mock = MagicMock()
-gates_mock.spot_for = lambda asset: None
-gates_mock.sigma_per_min = lambda asset: None
-sys.modules["gates"] = gates_mock
-
-risk_mock = MagicMock()
-class RiskManager:
-    def __init__(self):
-        self.state = MagicMock()
-        self.state.halted = False
-        self.state.halt_reason = None
-    def initialize(self, balance):
-        pass
-    def max_trade_dollars(self, *a, **k):
-        return 10.0
-    def record_trade_outcome(self, *a, **k):
-        pass
-    def record_market_loss(self, *a, **k):
-        pass
-    def update_balance(self, *a, **k):
-        pass
-    def check(self, *a, **k):
-        return True, "ok"
-risk_mock.RiskManager = RiskManager
-sys.modules["risk"] = risk_mock
-
-signals_mock = MagicMock()
-class SigPick:
-    def __init__(self, is_trade=True, entry_price=50.0, contracts=1.0,
-                 aggressive_fill=False, dollar_risk=1.0, win_prob=0.5,
-                 side="yes"):
-        self.is_trade = is_trade
-        self.entry_price = entry_price
-        self.contracts = contracts
-        self.aggressive_fill = aggressive_fill
-        self.dollar_risk = dollar_risk
-        self.win_prob = win_prob
-        self.side = side
-signals_mock.evaluate = lambda mkt, eq, max_trade_override=None: [SigPick()]
-signals_mock.floor_contracts = lambda n: max(0.0, float(n))
-sys.modules["signals"] = signals_mock
-
-market_finder_mock = MagicMock()
-class MarketInfo:
-    def __init__(self, **kwargs):
-        self.__dict__.update(kwargs)
-market_finder_mock.MarketInfo = MarketInfo
-sys.modules["market_finder"] = market_finder_mock
-
-measure_index_basis_mock = MagicMock()
-measure_index_basis_mock.settlement_basis = lambda rows: {"n": 0, "mean_bps": 0.0}
-sys.modules["measure_index_basis"] = measure_index_basis_mock
-
-sys.path.insert(0, "/opt/HydrogenBot/scripts")
+REPO = Path(__file__).resolve().parent.parent
+if not (REPO / "scripts" / "dryrun_growth_sim.py").exists():
+    REPO = Path("/opt/HydrogenBot")
+sys.path.insert(0, str(REPO / "scripts"))
 
 import dryrun_growth_sim as dgs  # noqa: E402
 
 
-# =====================================================================
-# Constants
-# =====================================================================
-
-class TestConstants:
-    def test_hf_repo(self):
-        assert dgs.HF_REPO == "papylove/kalshi-15m-data"
-
-    def test_min_index_calibration(self):
-        assert dgs.MIN_INDEX_CALIBRATION == 10
-
-    def test_scratch(self):
-        assert isinstance(dgs.SCRATCH, Path)
-
-    def test_hf_cache(self):
-        assert isinstance(dgs.HF_CACHE, Path)
-
-    def test_enriched_dir(self):
-        assert isinstance(dgs.ENRICHED_DIR, Path)
-
-
-# =====================================================================
-# _finite (supporting)
-# =====================================================================
-
-class TestFinite:
-    def test_normal(self):
-        assert dgs._finite(50.0) == 50.0
-
-    def test_none(self):
-        assert dgs._finite(None) == 0.0
-
-    def test_nan(self):
-        assert dgs._finite(float("nan")) == 0.0
-
-    def test_inf(self):
-        assert dgs._finite(float("inf")) == 0.0
-
-    def test_neg_inf(self):
-        assert dgs._finite(float("-inf")) == 0.0
-
-    def test_string_number(self):
-        assert dgs._finite("42.5") == 42.5
-
-    def test_invalid_string(self):
-        assert dgs._finite("abc") == 0.0
+def _row(**kw):
+    base = {
+        "ticker": "T1",
+        "series": "KXBTC15M",
+        "minute": 1,
+        "open_ts": 1_700_000_000,
+        "close_ts": 1_700_000_900,
+        "floor_strike": 100_000.0,
+        "expiration_value": 1_700_000_900.0,
+        "yes_bid": 0.45,
+        "yes_ask": 0.50,
+        "volume": 100,
+        "spot": 100_000.0,
+        "sigma_per_min": 0.5,
+        "result": "yes",
+    }
+    base.update(kw)
+    return base
 
 
-# =====================================================================
-# load_index_ticks (named target)
-# =====================================================================
-
-class TestLoadIndexTicks:
-    def test_basic(self, tmp_path):
-        p = tmp_path / "ticks.jsonl"
-        p.write_text(
-            '{"asset":"BTC","time":1731234567000,"value":99000.0}\n'
-            '{"asset":"BTC","time":1731234568000,"value":99100.0}\n'
-            '{"asset":"ETH","time":1731234567000,"value":3500.0}\n'
-        )
-        ticks = dgs.load_index_ticks(str(p))
-        assert "BTC" in ticks
-        assert "ETH" in ticks
-        assert len(ticks["BTC"]) == 2
-        assert ticks["BTC"][0] == (1731234567000, 99000.0)
-        assert ticks["BTC"][1] == (1731234568000, 99100.0)
-        assert ticks["ETH"][0] == (1731234567000, 3500.0)
-
-    def test_empty_file(self, tmp_path):
-        p = tmp_path / "empty.jsonl"
-        p.write_text("")
-        assert dgs.load_index_ticks(str(p)) == {}
-
-    def test_blank_lines_skipped(self, tmp_path):
-        p = tmp_path / "ticks.jsonl"
-        p.write_text("\n\n")
-        assert dgs.load_index_ticks(str(p)) == {}
-
-    def test_sorted_by_time(self, tmp_path):
-        p = tmp_path / "ticks.jsonl"
-        p.write_text(
-            '{"asset":"BTC","time":1731234568000,"value":99100.0}\n'
-            '{"asset":"BTC","time":1731234567000,"value":99000.0}\n'
-        )
-        ticks = dgs.load_index_ticks(str(p))
-        assert ticks["BTC"][0][0] == 1731234567000
-        assert ticks["BTC"][1][0] == 1731234568000
+def _df(*rows):
+    return pd.DataFrame(list(rows))
 
 
-# =====================================================================
-# index_spot_at (named target)
-# =====================================================================
-
-class TestIndexSpotAt:
-    def test_basic(self):
-        ticks = {
-            "BTC": [(1731234567000, 99000.0), (1731234568000, 99100.0)],
-        }
-        # ts_s=1731234567 -> ms=1731234567000 -> exact match
-        result = dgs.index_spot_at(ticks, "BTC", 1731234567)
-        assert result == 99000.0
-
-    def test_latest_at_or_before(self):
-        ticks = {
-            "BTC": [(1731234567000, 99000.0), (1731234568000, 99100.0)],
-        }
-        # ts_s=1731234567.5 -> ms=1731234567500 -> between ticks, should get 99000
-        result = dgs.index_spot_at(ticks, "BTC", 1731234567.5)
-        assert result == 99000.0
-
-    def test_before_first_tick(self):
-        ticks = {
-            "BTC": [(1731234568000, 99100.0)],
-        }
-        # ts_s=1731234567 -> ms=1731234567000 -> before first tick at ...68000
-        result = dgs.index_spot_at(ticks, "BTC", 1731234567)
-        assert result is None
-
-    def test_unknown_asset(self):
-        ticks = {"BTC": [(1731234567000, 99000.0)]}
-        assert dgs.index_spot_at(ticks, "ETH", 1731234567000) is None
-
-    def test_empty_dict(self):
-        assert dgs.index_spot_at({}, "BTC", 1731234567000) is None
+def _pyarrow_usable() -> bool:
+    """The shared .venv ships pyarrow built for NumPy 2.0 but NumPy 1.26.4,
+    so `import pyarrow` raises and pandas has no parquet engine. That is an
+    environment fault, not a load_days() defect; when it bites, write JSON
+    sidecars and dispatch them through pandas.read_parquet so the module's
+    path-selection logic stays under test."""
+    try:
+        import pyarrow  # noqa: F401
+    except ImportError:
+        return False
+    return True
 
 
-# =====================================================================
-# repriced_against_index (named target)
-# =====================================================================
+@pytest.fixture(autouse=True)
+def _parquet_backend(monkeypatch):
+    """Hermetic parquet stand-in when pyarrow cannot import (see above)."""
+    if _pyarrow_usable():
+        return
+    real_read = pd.read_parquet
 
-class TestRepricedAgainstIndex:
-    def test_basic(self):
-        import pandas as pd
-        df = pd.DataFrame([
-            {"series": "KXBTC15M", "open_ts": 1731234567, "minute": 1, "spot": 98000.0},
-        ])
-        ticks = {
-            "BTC": [(1731234567000, 99000.0)],  # ts = open_ts + (1-1)*60 = 1731234567
-        }
-        result_df, matched, total = dgs.repriced_against_index(df, ticks)
-        assert total == 1
-        assert matched == 1
-        assert result_df["spot"].iloc[0] == 99000.0
+    def fake_read_parquet(path, *args, **kwargs):
+        p = Path(path)
+        if p.suffix == ".json":
+            return pd.read_json(p)
+        return real_read(path, *args, **kwargs)
 
-    def test_no_index_coverage_keeps_feed(self):
-        import pandas as pd
-        df = pd.DataFrame([
-            {"series": "KXBTC15M", "open_ts": 1731234567, "minute": 1, "spot": 98000.0},
-        ])
-        ticks = {"ETH": [(1731234567000, 3500.0)]}  # wrong asset
-        result_df, matched, total = dgs.repriced_against_index(df, ticks)
-        assert total == 1
-        assert matched == 0
-        assert result_df["spot"].iloc[0] == 98000.0
-
-    def test_multiple_rows(self):
-        import pandas as pd
-        df = pd.DataFrame([
-            {"series": "KXBTC15M", "open_ts": 1731234567, "minute": 1, "spot": 98000.0},
-            {"series": "KXETH15M", "open_ts": 1731234567, "minute": 1, "spot": 3400.0},
-        ])
-        ticks = {
-            "BTC": [(1731234567000, 99000.0)],
-            "ETH": [(1731234567000, 3600.0)],
-        }
-        result_df, matched, total = dgs.repriced_against_index(df, ticks)
-        assert total == 2
-        assert matched == 2
-        assert result_df["spot"].iloc[0] == 99000.0
-        assert result_df["spot"].iloc[1] == 3600.0
-
-    def test_asset_extraction(self):
-        # KXBTC15M -> BTC (str[2:-3] = "BTC")
-        import pandas as pd
-        df = pd.DataFrame([
-            {"series": "KXBTC15M", "open_ts": 1731234567, "minute": 1, "spot": 1.0},
-        ])
-        ticks = {"BTC": [(1731234567000, 42.0)]}
-        result_df, matched, total = dgs.repriced_against_index(df, ticks)
-        assert matched == 1
-        assert result_df["spot"].iloc[0] == 42.0
+    monkeypatch.setattr(pd, "read_parquet", fake_read_parquet)
 
 
-# =====================================================================
-# build_tickers (named target)
-# =====================================================================
-
-class TestBuildTickers:
-    def test_basic_hf_style(self):
-        import pandas as pd
-        df = pd.DataFrame([
-            {
-                "ticker": "KXBTC15M-26NOV0521-48000",
-                "series": "KXBTC15M",
-                "minute": 1,
-                "yes_bid": 0.50,
-                "yes_ask": 0.51,
-                "volume": 10.0,
-                "yes_vol": None,
-                "no_vol": None,
-                "open_ts": 1731234567,
-                "close_ts": 1731234567 + 900,
-                "floor_strike": 100.0,
-                "expiration_value": 100.0,
-                "result": "yes",
-                "spot": 99000.0,
-                "sigma_per_min": 0.5,
-            },
-        ])
-        tickers = dgs.build_tickers(df)
-        assert "KXBTC15M-26NOV0521-48000" in tickers
-        meta = tickers["KXBTC15M-26NOV0521-48000"]
-        assert meta["series"] == "KXBTC15M"
-        assert meta["open_ts"] == 1731234567
-        assert meta["strike"] == 100.0
-        assert meta["yes_won"] is True
-        assert meta["has_result"] is True
-        assert 1 in meta["book"]
-        q = meta["book"][1]
-        assert q["bid"] == 50  # 0.50 * 100
-        assert q["ask"] == 51  # 0.51 * 100
-        # yes_vol=None -> yvol=0.0 (falsy), so vol=nvol=0.0
-        assert q["vol"] == 0.0
-        assert q["yes_vol"] == 0.0
-        assert q["no_vol"] == 0.0
-
-    def test_live_style_with_sides(self):
-        import pandas as pd
-        df = pd.DataFrame([
-            {
-                "ticker": "KXETH15M-26DEC31-3600",
-                "series": "KXETH15M",
-                "minute": 1,
-                "yes_bid": 0.30,
-                "yes_ask": 0.31,
-                "volume": 0.0,
-                "yes_vol": 5.0,
-                "no_vol": 8.0,
-                "open_ts": 1731234567,
-                "close_ts": 1731234567 + 900,
-                "floor_strike": 3500.0,
-                "expiration_value": 0.0,
-                "result": "no",
-                "spot": 3500.0,
-                "sigma_per_min": 0.3,
-            },
-        ])
-        tickers = dgs.build_tickers(df)
-        meta = tickers["KXETH15M-26DEC31-3600"]
-        assert meta["yes_won"] is False
-        assert meta["strike"] == 3500.0
-        q = meta["book"][1]
-        assert q["yes_vol"] == 5.0
-        assert q["no_vol"] == 8.0
-        assert q["vol"] == 5.0  # yes_vol is truthy
-
-    def test_no_result(self):
-        import pandas as pd
-        df = pd.DataFrame([
-            {
-                "ticker": "KXBTC15M-26NOV0521-48000",
-                "series": "KXBTC15M",
-                "minute": 1,
-                "yes_bid": 0.50,
-                "yes_ask": 0.51,
-                "volume": 10.0,
-                "open_ts": 1731234567,
-                "close_ts": 1731234567 + 900,
-                "floor_strike": 100.0,
-                "expiration_value": 100.0,
-                "result": "",
-                "spot": 99000.0,
-                "sigma_per_min": 0.5,
-            },
-        ])
-        tickers = dgs.build_tickers(df)
-        meta = tickers["KXBTC15M-26NOV0521-48000"]
-        assert meta["yes_won"] is False
-        assert meta["has_result"] is False
-
-    def test_multiple_tickers(self):
-        import pandas as pd
-        df = pd.DataFrame([
-            {
-                "ticker": "KXBTC15M-A", "series": "KXBTC15M", "minute": 1,
-                "yes_bid": 0.50, "yes_ask": 0.51, "volume": 10.0,
-                "open_ts": 1731234567, "close_ts": 1731234567 + 900,
-                "floor_strike": 100.0, "expiration_value": 100.0,
-                "result": "yes", "spot": 99000.0, "sigma_per_min": 0.5,
-            },
-            {
-                "ticker": "KXETH15M-B", "series": "KXETH15M", "minute": 1,
-                "yes_bid": 0.30, "yes_ask": 0.31, "volume": 5.0,
-                "open_ts": 1731234567, "close_ts": 1731234567 + 900,
-                "floor_strike": 3500.0, "expiration_value": 0.0,
-                "result": "no", "spot": 3500.0, "sigma_per_min": 0.3,
-            },
-        ])
-        tickers = dgs.build_tickers(df)
-        assert len(tickers) == 2
-        assert "KXBTC15M-A" in tickers
-        assert "KXETH15M-B" in tickers
-
-    def test_book_sorted_by_minute(self):
-        import pandas as pd
-        df = pd.DataFrame([
-            {
-                "ticker": "KXBTC15M-A", "series": "KXBTC15M", "minute": 3,
-                "yes_bid": 0.50, "yes_ask": 0.51, "volume": 10.0,
-                "open_ts": 1731234567, "close_ts": 1731234567 + 900,
-                "floor_strike": 100.0, "expiration_value": 100.0,
-                "result": "yes", "spot": 99000.0, "sigma_per_min": 0.5,
-            },
-            {
-                "ticker": "KXBTC15M-A", "series": "KXBTC15M", "minute": 1,
-                "yes_bid": 0.40, "yes_ask": 0.41, "volume": 5.0,
-                "open_ts": 1731234567, "close_ts": 1731234567 + 900,
-                "floor_strike": 100.0, "expiration_value": 100.0,
-                "result": "yes", "spot": 99000.0, "sigma_per_min": 0.5,
-            },
-        ])
-        tickers = dgs.build_tickers(df)
-        book = tickers["KXBTC15M-A"]["book"]
-        assert list(book.keys()) == [1, 3]
+def _write_parquet(path: Path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if _pyarrow_usable():
+        pd.DataFrame(rows).to_parquet(path)
+    else:
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
 
 
-# =====================================================================
-# load_collected (named target)
-# =====================================================================
+def _fake_hf(source: Path, calls):
+    """A huggingface_hub stand-in that copies a local parquet and returns it."""
+    mod = types.ModuleType("huggingface_hub")
 
-class TestLoadCollected:
-    def test_basic(self, tmp_path):
-        p = tmp_path / "collected.jsonl"
-        p.write_text(
-            '{"ticker":"KXBTC15M-A","series":"KXBTC15M","minute":1,"yes_bid":0.50,"yes_ask":0.51,"volume":10.0}\n'
-            '{"ticker":"KXBTC15M-A","series":"KXBTC15M","minute":2,"yes_bid":0.49,"yes_ask":0.50,"volume":8.0}\n'
-        )
-        with patch.dict("sys.modules", {"pandas": MagicMock()}):
-            import pandas as pd
-            pd.read_json = MagicMock(return_value={"rows": 2})
-            result = dgs.load_collected(str(p))
-            pd.read_json.assert_called_once()
-            call_args = pd.read_json.call_args
-            assert str(Path(call_args[0][0])) == str(p)
-            assert call_args[1].get("lines") is True
+    def hf_hub_download(repo_id, filename, repo_type="dataset"):
+        calls.append((repo_id, filename, repo_type))
+        copied = source.with_name("downloaded_source.parquet")
+        shutil.copyfile(source, copied)
+        return str(copied)
+
+    mod.hf_hub_download = hf_hub_download
+    return mod
 
 
-# =====================================================================
-# load_days (named target) - mocked pandas + huggingface_hub
-# =====================================================================
+# ---------------------------------------------------------------------------
+# load_days
+# ---------------------------------------------------------------------------
+
 
 class TestLoadDays:
-    def test_enriched_exists(self, tmp_path):
+    def test_uses_enriched_parquet_when_available(self, tmp_path, monkeypatch):
         enriched_dir = tmp_path / "enriched"
-        enriched_dir.mkdir()
-        (enriched_dir / "quote_history_2026-07-23.enriched.parquet").write_text("fake")
-        hf_cache = tmp_path / "hf_cache"
-        hf_cache.mkdir()
-        with patch.object(dgs, "ENRICHED_DIR", enriched_dir), \
-             patch.object(dgs, "HF_CACHE", hf_cache), \
-             patch.dict("sys.modules", {"pandas": MagicMock()}):
-            import pandas as pd
-            pd.read_parquet = MagicMock(return_value="frame")
-            pd.concat = MagicMock(return_value="concat_result")
-            result = dgs.load_days(["2026-07-23"])
-            assert result == "concat_result"
-            pd.read_parquet.assert_called_once()
-            call_path = str(pd.read_parquet.call_args[0][0])
-            assert "2026-07-23.enriched.parquet" in call_path
+        cache = tmp_path / "cache"
+        _write_parquet(
+            enriched_dir / "quote_history_2026-07-23.enriched.parquet",
+            [{"src": "enriched", "value": 1}],
+        )
+        _write_parquet(
+            cache / "quote_history_2026-07-23.parquet",
+            [{"src": "cache", "value": 2}],
+        )
+        monkeypatch.setattr(dgs, "ENRICHED_DIR", enriched_dir)
+        monkeypatch.setattr(dgs, "HF_CACHE", cache)
 
-    def test_raw_parquet_download(self, tmp_path):
+        out = dgs.load_days(["2026-07-23"])
+
+        assert out["src"].tolist() == ["enriched"]
+
+    def test_uses_cache_when_no_enriched(self, tmp_path, monkeypatch):
+        enriched_dir = tmp_path / "no_enriched"
+        cache = tmp_path / "cache"
+        _write_parquet(
+            cache / "quote_history_2026-07-23.parquet",
+            [{"src": "cache", "value": 2}],
+        )
+        monkeypatch.setattr(dgs, "ENRICHED_DIR", enriched_dir)
+        monkeypatch.setattr(dgs, "HF_CACHE", cache)
+
+        out = dgs.load_days(["2026-07-23"])
+
+        assert out["src"].tolist() == ["cache"]
+
+    def test_downloads_caches_and_reads_when_neither_exists(
+        self, tmp_path, monkeypatch
+    ):
         enriched_dir = tmp_path / "enriched"
-        enriched_dir.mkdir()
-        hf_cache = tmp_path / "hf_cache"
-        hf_cache.mkdir()
-        # Do NOT create the raw parquet - force the download path
-        with patch.object(dgs, "ENRICHED_DIR", enriched_dir), \
-             patch.object(dgs, "HF_CACHE", hf_cache), \
-             patch.object(dgs.Path, "read_bytes", return_value=b"raw parquet bytes"), \
-             patch.dict("sys.modules", {"pandas": MagicMock(), "huggingface_hub": MagicMock()}):
-            import pandas as pd
-            import huggingface_hub as hf
-            pd.read_parquet = MagicMock(return_value="frame")
-            pd.concat = MagicMock(return_value="concat_result")
-            hf.hf_hub_download = MagicMock(return_value="/tmp/src.parquet")
-            result = dgs.load_days(["2026-07-23"])
-            assert result == "concat_result"
-            hf.hf_hub_download.assert_called_once()
+        cache = tmp_path / "cache"
+        source = tmp_path / "source.parquet"
+        _write_parquet(source, [{"src": "downloaded", "value": 3}])
+        calls = []
+        monkeypatch.setitem(sys.modules, "huggingface_hub",
+                            _fake_hf(source, calls))
+        monkeypatch.setattr(dgs, "ENRICHED_DIR", enriched_dir)
+        monkeypatch.setattr(dgs, "HF_CACHE", cache)
 
-    def test_no_days(self, tmp_path):
+        out = dgs.load_days(["2026-07-23"])
+
+        assert out["src"].tolist() == ["downloaded"]
+        assert calls == [(
+            "papylove/kalshi-15m-data",
+            "quote_history/2026-07-23.parquet",
+            "dataset",
+        )]
+        cached = cache / "quote_history_2026-07-23.parquet"
+        assert cached.exists()
+        assert cached.read_bytes() == source.read_bytes()
+
+    def test_local_cache_is_not_re_downloaded(self, tmp_path, monkeypatch):
+        enriched_dir = tmp_path / "no_enriched"
+        cache = tmp_path / "cache"
+        _write_parquet(
+            cache / "quote_history_2026-07-23.parquet",
+            [{"src": "cache", "value": 2}],
+        )
+        calls = []
+
+        def boom(*args, **kwargs):
+            calls.append(args)
+            raise AssertionError("hf_hub_download must not be called")
+
+        mod = types.ModuleType("huggingface_hub")
+        mod.hf_hub_download = boom
+        monkeypatch.setitem(sys.modules, "huggingface_hub", mod)
+        monkeypatch.setattr(dgs, "ENRICHED_DIR", enriched_dir)
+        monkeypatch.setattr(dgs, "HF_CACHE", cache)
+
+        out = dgs.load_days(["2026-07-23"])
+
+        assert out["src"].tolist() == ["cache"]
+        assert calls == []
+
+    def test_multiple_days_concatenate_in_order_with_reset_index(
+        self, tmp_path, monkeypatch
+    ):
         enriched_dir = tmp_path / "enriched"
-        enriched_dir.mkdir()
-        hf_cache = tmp_path / "hf_cache"
-        hf_cache.mkdir()
-        with patch.object(dgs, "ENRICHED_DIR", enriched_dir), \
-             patch.object(dgs, "HF_CACHE", hf_cache), \
-             patch.dict("sys.modules", {"pandas": MagicMock()}):
-            import pandas as pd
-            pd.concat = MagicMock(return_value="empty")
-            result = dgs.load_days([])
-            assert result == "empty"
+        cache = tmp_path / "cache"
+        _write_parquet(enriched_dir / "quote_history_2026-07-23.enriched.parquet",
+                       [{"src": "d1", "v": 1}, {"src": "d1", "v": 2}])
+        _write_parquet(enriched_dir / "quote_history_2026-07-24.enriched.parquet",
+                       [{"src": "d2", "v": 3}])
+        monkeypatch.setattr(dgs, "ENRICHED_DIR", enriched_dir)
+        monkeypatch.setattr(dgs, "HF_CACHE", cache)
+
+        out = dgs.load_days(["2026-07-23", "2026-07-24"])
+
+        assert out["src"].tolist() == ["d1", "d1", "d2"]
+        assert out["v"].tolist() == [1, 2, 3]
+        assert list(out.index) == [0, 1, 2]
+
+    def test_empty_days_raises_value_error(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(dgs, "ENRICHED_DIR", tmp_path / "enriched")
+        monkeypatch.setattr(dgs, "HF_CACHE", tmp_path / "cache")
+
+        with pytest.raises(ValueError):
+            dgs.load_days([])
 
 
-# =====================================================================
-# market_at (supporting)
-# =====================================================================
-
-class TestMarketAt:
-    def test_basic(self):
-        meta = {
-            "series": "KXBTC15M",
-            "close_ts": 1731234567 + 900,
-            "strike": 100.0,
-            "expiration": 100.0,
-            "book": {
-                1: {"bid": 50, "ask": 51, "yes_vol": 10, "no_vol": 8},
-            },
-        }
-        mkt = dgs.market_at("KXBTC15M-A", meta, 1)
-        assert mkt.ticker == "KXBTC15M-A"
-        assert mkt.series == "KXBTC15M"
-        assert mkt.strike == 100.0
-        assert mkt.yes_bid == 50
-        assert mkt.yes_ask == 51
-        assert mkt.no_bid == 49  # 100 - 51
-        assert mkt.no_ask == 50  # 100 - 50
-        assert mkt.yes_liquidity == 10
-        assert mkt.no_liquidity == 8
-        assert mkt.minutes_left == 14  # 15 - 1
+# ---------------------------------------------------------------------------
+# build_tickers
+# ---------------------------------------------------------------------------
 
 
-# =====================================================================
-# Sim dataclass (supporting)
-# =====================================================================
+class TestBuildTickers:
+    def test_rounds_prices_to_cents(self):
+        out = dgs.build_tickers(_df(
+            _row(minute=1, yes_bid=0.4567, yes_ask=0.5049),
+        ))
+        book = out["T1"]["book"][1]
+        assert book["bid"] == 46
+        assert book["ask"] == 50
 
-class TestSim:
-    def test_defaults(self):
-        s = dgs.Sim(start_balance=35.0)
-        assert s.start_balance == 35.0
-        assert s.cash == 35.0
-        assert s.peak == 35.0
-        assert s.max_dd == 0.0
-        assert s.trades == []
-        assert s.positions == []
-        assert s.attempts == 0
-        assert s.fills == 0
-        assert s.equity_curve == []
-        assert s.daily_equity == {}
-        assert s.rm is not None
+    def test_volume_prefers_yes_then_no_side(self):
+        out = dgs.build_tickers(_df(
+            _row(minute=1, yes_vol=0, no_vol=7),
+            _row(minute=2, yes_vol=5, no_vol=7),
+        ))
+        assert out["T1"]["book"][1]["vol"] == 7.0
+        assert out["T1"]["book"][1]["yes_vol"] == 0.0
+        assert out["T1"]["book"][1]["no_vol"] == 7.0
+        assert out["T1"]["book"][2]["vol"] == 5.0
 
-    def test_equity(self):
-        s = dgs.Sim(start_balance=35.0)
-        s.cash = 30.0
-        s.positions = [{"cost": 4.0}, {"cost": 1.0}]
-        assert s.equity() == 35.0
+    def test_volume_zero_when_both_sides_zero_ignores_raw_volume(self):
+        out = dgs.build_tickers(_df(
+            _row(minute=1, yes_vol=0, no_vol=0, volume=999),
+        ))
+        assert out["T1"]["book"][1]["vol"] == 0.0
 
-    def test_exposure(self):
-        s = dgs.Sim(start_balance=35.0)
-        s.positions = [{"cost": 4.0}, {"cost": 1.0}]
-        assert s.exposure() == 5.0
+    def test_nonfinite_spot_and_sigma_become_zero(self):
+        out = dgs.build_tickers(_df(
+            _row(minute=1, spot=float("nan"), sigma_per_min=float("inf"),
+                 result="yes"),
+            _row(minute=2, spot=None, sigma_per_min="garbage", result="yes"),
+        ))
+        assert out["T1"]["book"][1]["spot"] == 0.0
+        assert out["T1"]["book"][1]["sigma_per_min"] == 0.0
+        assert out["T1"]["book"][2]["spot"] == 0.0
+        assert out["T1"]["book"][2]["sigma_per_min"] == 0.0
 
-    def test_mtm(self):
-        s = dgs.Sim(start_balance=35.0)
-        s.cash = 30.0
-        s.positions = [{"cost": 4.0}]
-        assert s.mtm() == 4.0
+    def test_settlement_row_supplies_metadata_and_result(self):
+        out = dgs.build_tickers(_df(
+            _row(minute=1, floor_strike=100_000.0, result="",
+                 yes_bid=0.10, yes_ask=0.20),
+            _row(minute=15, floor_strike=100_001.0, result="YES",
+                 yes_bid=0.30, yes_ask=0.40),
+        ))
+        meta = out["T1"]
+        assert meta["strike"] == 100_001.0
+        assert meta["yes_won"] is True
+        assert meta["has_result"] is True
+        assert set(meta["book"]) == {1, 15}
 
-    def test_tick(self):
-        s = dgs.Sim(start_balance=35.0)
-        s.tick(1731234567.0)
-        assert dgs._CLOCK["t"] == 1731234567.0
+    def test_uppercase_result_counts_as_yes(self):
+        out = dgs.build_tickers(_df(_row(minute=1, result="YES")))
+        assert out["T1"]["yes_won"] is True
 
-    def test_mark_updates_peak_and_dd(self):
-        s = dgs.Sim(start_balance=100.0)
-        s.cash = 90.0
-        s.positions = [{"cost": 5.0}]
-        s.mark()
-        assert s.peak == 100.0
-        assert s.max_dd == pytest.approx(0.05)  # (100-95)/100 = 5%
-        assert len(s.equity_curve) == 1
-        assert s.equity_curve[0] == 95.0
+    def test_groups_by_ticker_not_series(self):
+        out = dgs.build_tickers(_df(
+            _row(ticker="T1", minute=1),
+            _row(ticker="T2", minute=1),
+        ))
+        assert set(out) == {"T1", "T2"}
+        assert set(out["T1"]["book"]) == {1}
+        assert set(out["T2"]["book"]) == {1}
+        assert out["T1"]["series"] == "KXBTC15M"
+        assert out["T2"]["series"] == "KXBTC15M"
 
-    def test_mark_drawdown(self):
-        s = dgs.Sim(start_balance=100.0)
-        s.mark()  # peak = 100, eq = 100
-        s.cash = 80.0
-        s.positions = [{"cost": 5.0}]
-        s.mark()  # eq = 85, peak stays 100, dd = 15%
-        assert s.max_dd == pytest.approx(0.15)
+    def test_sorts_rows_by_minute(self):
+        out = dgs.build_tickers(_df(
+            _row(minute=5, yes_bid=0.55),
+            _row(minute=1, yes_bid=0.11),
+            _row(minute=3, yes_bid=0.33),
+        ))
+        assert sorted(out["T1"]["book"]) == [1, 3, 5]
+        assert out["T1"]["book"][1]["bid"] == 11
+        assert out["T1"]["book"][3]["bid"] == 33
+        assert out["T1"]["book"][5]["bid"] == 55
 
+    def test_expiration_zero_when_column_missing(self):
+        rows = _row(minute=1)
+        rows.pop("expiration_value")
+        out = dgs.build_tickers(pd.DataFrame([rows]))
+        assert out["T1"]["expiration"] == 0.0
+
+    def test_empty_dataframe_returns_empty_dict(self):
+        df = pd.DataFrame(columns=["ticker", "series", "minute", "open_ts",
+                                   "close_ts", "floor_strike", "expiration_value",
+                                   "yes_bid", "yes_ask", "volume", "spot",
+                                   "sigma_per_min", "result"])
+        assert dgs.build_tickers(df) == {}
+
+
+# ---------------------------------------------------------------------------
+# load_collected
+# ---------------------------------------------------------------------------
+
+
+class TestLoadCollected:
+    def test_reads_jsonl_with_inferred_types(self, tmp_path):
+        p = tmp_path / "books.jsonl"
+        p.write_text(
+            '{"ticker": "T1", "series": "KXBTC15M", "minute": 1, '
+            '"open_ts": 1700000000, "close_ts": 1700000900, '
+            '"floor_strike": 100000.0, "yes_bid": 0.80, "yes_ask": 0.82, '
+            '"yes_vol": 50, "no_vol": 50, "spot": 100.5, '
+            '"sigma_per_min": 0.003, "result": "yes"}\n'
+            '{"ticker": "T2", "series": "KXETH15M", "minute": 2, '
+            '"open_ts": 1700000000, "close_ts": 1700000900, '
+            '"floor_strike": 200000.0, "yes_bid": 0.70, "yes_ask": 0.72, '
+            '"yes_vol": 30, "no_vol": 30, "spot": 99.5, '
+            '"sigma_per_min": 0.002, "result": "no"}\n'
+        )
+
+        df = dgs.load_collected(str(p))
+
+        assert len(df) == 2
+        assert str(df["minute"].dtype) == "int64"
+        assert abs(df["yes_bid"].iloc[0] - 0.80) < 1e-12
+        assert abs(df["spot"].iloc[1] - 99.5) < 1e-12
+        assert df["ticker"].tolist() == ["T1", "T2"]
+
+    def test_null_spot_becomes_nan_and_build_tickers_zero(self, tmp_path):
+        p = tmp_path / "books.jsonl"
+        p.write_text(
+            '{"ticker": "T1", "series": "KXBTC15M", "minute": 1, '
+            '"open_ts": 1700000000, "close_ts": 1700000900, '
+            '"floor_strike": 100000.0, "yes_bid": 0.80, "yes_ask": 0.82, '
+            '"yes_vol": 50, "no_vol": 50, "spot": null, '
+            '"sigma_per_min": 0.003, "result": "yes"}\n'
+        )
+        df = dgs.load_collected(str(p))
+        assert math.isnan(df["spot"].iloc[0])
+
+        out = dgs.build_tickers(df)
+        assert out["T1"]["book"][1]["spot"] == 0.0
+
+
+# ---------------------------------------------------------------------------
+# load_index_ticks
+# ---------------------------------------------------------------------------
+
+
+class TestLoadIndexTicks:
+    def test_coerces_string_time_and_value(self, tmp_path):
+        p = tmp_path / "ticks.jsonl"
+        p.write_text(
+            '{"asset": "BTC", "time": "2000", "value": "60100.5"}\n'
+            '{"asset": "BTC", "time": "1000", "value": "60000"}\n'
+        )
+
+        ticks = dgs.load_index_ticks(str(p))
+
+        assert ticks["BTC"] == [(1000, 60000.0), (2000, 60100.5)]
+        assert all(isinstance(t, int) for t, _ in ticks["BTC"])
+        assert all(isinstance(v, float) for _, v in ticks["BTC"])
+
+    def test_preserves_duplicate_times_and_ignores_extra_keys(self, tmp_path):
+        p = tmp_path / "ticks.jsonl"
+        p.write_text(
+            '{"asset": "BTC", "time": 1000, "value": 1.0, "venue": "x"}\n'
+            '{"asset": "BTC", "time": 1000, "value": 2.0, "venue": "y"}\n'
+            '{"asset": "BTC", "time": 2000, "value": 3.0}\n'
+        )
+
+        ticks = dgs.load_index_ticks(str(p))
+
+        assert ticks["BTC"] == [(1000, 1.0), (1000, 2.0), (2000, 3.0)]
+
+    def test_malformed_json_line_raises(self, tmp_path):
+        p = tmp_path / "ticks.jsonl"
+        p.write_text('{"asset": "BTC", "time": 1000, "value": 1.0}\nnot json\n')
+
+        with pytest.raises(json.JSONDecodeError):
+            dgs.load_index_ticks(str(p))
+
+
+# ---------------------------------------------------------------------------
+# index_spot_at
+# ---------------------------------------------------------------------------
+
+
+class TestIndexSpotAt:
+    def test_tie_returns_last_tick_at_same_ms(self):
+        ticks = {"BTC": [(1000, 1.0), (1000, 2.0), (2000, 3.0)]}
+        assert dgs.index_spot_at(ticks, "BTC", 1) == 2.0
+
+    def test_after_last_tick_returns_last(self):
+        ticks = {"BTC": [(1000, 1.0), (2000, 3.0)]}
+        assert dgs.index_spot_at(ticks, "BTC", 99) == 3.0
+
+    def test_single_tick_at_epoch_zero(self):
+        assert dgs.index_spot_at({"BTC": [(0, 42.0)]}, "BTC", 0) == 42.0
+
+    def test_one_millisecond_before_first_is_none(self):
+        ticks = {"BTC": [(1000, 1.0)]}
+        assert dgs.index_spot_at(ticks, "BTC", 0) is None
+
+
+# ---------------------------------------------------------------------------
+# repriced_against_index
+# ---------------------------------------------------------------------------
+
+
+class TestRepricedAgainstIndex:
+    def test_reprices_sol_and_keeps_uncovered_assets(self):
+        df = _df(
+            {"series": "KXSOL15M", "open_ts": 1000, "minute": 1, "spot": 999.0},
+            {"series": "KXBTC15M", "open_ts": 2000, "minute": 1, "spot": 111.0},
+        )
+        ticks = {"SOL": [(1_060_000, 55.5)]}  # minute 2 would be 1060s; minute 1 is 1000s
+
+        # The SOL row is minute 1 -> ts 1000s, so add a tick at that instant.
+        ticks["SOL"] = [(1_000_000, 55.5)]
+        result, matched, total = dgs.repriced_against_index(df, ticks)
+
+        assert total == 2
+        assert matched == 1
+        assert result.iloc[0]["spot"] == 55.5
+        assert result.iloc[1]["spot"] == 111.0  # BTC has no coverage
+
+    def test_minute_string_and_float_open_ts_are_int_coerced(self):
+        df = _df(
+            {"series": "KXBTC15M", "open_ts": 1000.0, "minute": "2",
+             "spot": 999.0},
+        )
+        ticks = {"BTC": [(1_060_000, 77.7)]}
+
+        result, matched, total = dgs.repriced_against_index(df, ticks)
+
+        assert matched == 1
+        assert total == 1
+        assert result.iloc[0]["spot"] == 77.7
+
+    def test_zero_spot_with_coverage_is_replaced(self):
+        df = _df({"series": "KXBTC15M", "open_ts": 1000, "minute": 1,
+                  "spot": 0})
+        ticks = {"BTC": [(1_000_000, 42.42)]}
+
+        result, matched, _ = dgs.repriced_against_index(df, ticks)
+
+        assert matched == 1
+        assert result.iloc[0]["spot"] == 42.42
+
+    def test_matched_counts_rows_not_tickers(self):
+        df = _df(
+            {"series": "KXBTC15M", "open_ts": 1000, "minute": 1, "spot": 1.0},
+            {"series": "KXBTC15M", "open_ts": 1000, "minute": 2, "spot": 2.0},
+        )
+        ticks = {"BTC": [(1_000_000, 10.0), (1_060_000, 20.0)]}
+
+        result, matched, total = dgs.repriced_against_index(df, ticks)
+
+        assert (matched, total) == (2, 2)
+        assert result["spot"].tolist() == [10.0, 20.0]
+
+    def test_returns_copy_and_preserves_input_index(self):
+        df = pd.DataFrame(
+            [{"series": "KXBTC15M", "open_ts": 1000, "minute": 1, "spot": 1.0},
+             {"series": "KXBTC15M", "open_ts": 1000, "minute": 2, "spot": 2.0}],
+            index=[10, 20],
+        )
+        original = df["spot"].tolist()
+        ticks = {"BTC": [(1_000_000, 10.0), (1_060_000, 20.0)]}
+
+        result, matched, total = dgs.repriced_against_index(df, ticks)
+
+        assert matched == 2 and total == 2
+        assert df["spot"].tolist() == original
+        assert list(result.index) == [10, 20]
+        assert result["spot"].tolist() == [10.0, 20.0]
+
+    def test_mixed_coverage_counts_and_keeps_feed(self):
+        df = _df(
+            {"series": "KXBTC15M", "open_ts": 1000, "minute": 1, "spot": 1.0},
+            {"series": "KXBTC15M", "open_ts": 1000, "minute": 2, "spot": 2.0},
+            {"series": "KXETH15M", "open_ts": 2000, "minute": 1, "spot": 3.0},
+        )
+        ticks = {"BTC": [(1_000_000, 10.0), (1_060_000, 20.0)]}
+
+        result, matched, total = dgs.repriced_against_index(df, ticks)
+
+        assert (matched, total) == (2, 3)
+        assert result["spot"].tolist() == [10.0, 20.0, 3.0]
