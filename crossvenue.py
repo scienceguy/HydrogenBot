@@ -1028,34 +1028,40 @@ def fetch_poly_us_updown_15m(slug: str, timeout: int = 20) -> Optional[Tuple[flo
     if not market:
         return None
 
-    # The market has marketSides with YES (Up) and NO (Down) outcomes
-    # Also check bestBidQuote/bestAskQuote
+    # The market has marketSides with YES (Up) and NO (Down) outcomes.
     yes_price = None
     no_price = None
 
-    # Try marketSides first
     for side in market.get("marketSides", []):
-        if side.get("long") and side.get("marketSideType") == "YES":
-            # Up side
-            price = _f(side.get("price"))
-            if price is not None:
+        if not isinstance(side, dict):
+            continue
+        price = _f(side.get("price"))
+        if price is None:
+            quote = side.get("quote")
+            if isinstance(quote, dict):
+                price = _f(quote.get("value"))
+        if price is None:
+            continue
+        if side.get("long") is True:
+            if yes_price is None:
                 yes_price = price
-        elif not side.get("long") and side.get("marketSideType") == "NO":
-            # Down side
-            price = _f(side.get("price"))
-            if price is not None:
+        elif side.get("long") is False:
+            if no_price is None:
                 no_price = price
 
-    # Try bestBidQuote/bestAskQuote
-    if market.get("bestBidQuote") and market.get("bestAskQuote"):
-        # Need to determine which is YES vs NO from outcomePrices or context
-        pass
-
-    # Fall back to outcomePrices
+    # outcomePrices can arrive as a JSON-encoded string on the live venue.
     if yes_price is None or no_price is None:
-        outcomes = market.get("outcomePrices", [])
-        if isinstance(outcomes, list) and len(outcomes) >= 2:
-            # Usually outcomes[0] is Up/Yes, outcomes[1] is Down/No
+        raw = market.get("outcomePrices")
+        outcomes = None
+        if isinstance(raw, list):
+            outcomes = raw
+        elif isinstance(raw, str):
+            try:
+                parsed = json.loads(raw)
+                outcomes = parsed if isinstance(parsed, list) else None
+            except json.JSONDecodeError:
+                outcomes = None
+        if outcomes and len(outcomes) >= 2:
             if yes_price is None:
                 yes_price = _f(outcomes[0])
             if no_price is None:

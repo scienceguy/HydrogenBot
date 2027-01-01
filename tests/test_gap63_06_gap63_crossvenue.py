@@ -352,16 +352,14 @@ class TestFetchPolyUsUpdown15m:
         assert CM.fetch_poly_us_updown_15m(
             "cpc-btc-updown-15m-2026-11-20-1530z") is None
 
-    def test_fetch_poly_us_updown_15m_string_outcome_prices_is_none_gap(self, monkeypatch):
-        # GAP (reported, not fixed): the live Polymarket US gateway sends
-        # outcomePrices as a JSON-encoded string (pmxt#2616), but this fallback
-        # only accepts a list, so a market with no marketSides returns None
-        # instead of parsing it. Pinned, not worked around.
+    def test_fetch_poly_us_updown_15m_string_outcome_prices_parses(self, monkeypatch):
+        # Live Polymarket US gateway sends outcomePrices as a JSON-encoded
+        # string (pmxt#2616); the fallback parses it and returns the tuple.
         _patch_poly_client(monkeypatch, mapping={
             "cpc-btc-updown-15m-2026-11-20-1530z": {
                 "outcomePrices": "[\"0.57\",\"0.43\"]"}})
         assert CM.fetch_poly_us_updown_15m(
-            "cpc-btc-updown-15m-2026-11-20-1530z") is None
+            "cpc-btc-updown-15m-2026-11-20-1530z") == (0.57, 0.43)
 
     def test_fetch_poly_us_updown_15m_client_error_is_none(self, monkeypatch):
         _patch_poly_client(monkeypatch, exc=RuntimeError("429"))
