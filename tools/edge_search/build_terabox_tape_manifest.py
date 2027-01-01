@@ -55,25 +55,29 @@ def _infer_utc_hint(path: str) -> str:
 
 
 def enumerate_rclone_all() -> List[Dict[str, Any]]:
-    res = subprocess.run(
-        ["rclone", "lsjson", "--recursive", "--files-only", RCLONE_REMOTE],
-        capture_output=True, text=True, check=True, timeout=180,
-    )
-    items = json.loads(res.stdout or "[]")
-    out = []
-    for e in items:
-        rel = e.get("Path", "")
-        if not rel.lower().endswith(".zst"):
-            continue
-        out.append({
-            "remote_path": f"{RCLONE_REMOTE}/{rel}",
-            "venue": _infer_venue(rel),
-            "series": _infer_series(rel),
-            "size_bytes": int(e.get("Size", 0)),
-            "mod_time": e.get("ModTime", ""),
-            "utc_hint": _infer_utc_hint(rel),
-            "manifest_id": hashlib.sha256(f"{rel}|{e.get('Size', 0)}|{e.get('ModTime', '')}".encode()).hexdigest()[:16],
-        })
+    # Enumerate the venue-scoped remotes first: they are much smaller than the
+    # shared root and avoid the 180s root-listing timeout on large trees.
+    remotes = [f"{RCLONE_REMOTE.rstrip('/')}/{sub}" for sub in ("kalshi_depth", "polymarket_us")]
+    out: List[Dict[str, Any]] = []
+    for remote in remotes:
+        res = subprocess.run(
+            ["rclone", "lsjson", "--recursive", "--files-only", remote],
+            capture_output=True, text=True, check=True, timeout=180,
+        )
+        items = json.loads(res.stdout or "[]")
+        for e in items:
+            rel = e.get("Path", "")
+            if not rel.lower().endswith(".zst"):
+                continue
+            out.append({
+                "remote_path": f"{remote}/{rel}",
+                "venue": "kalshi" if "kalshi" in remote else ("polymarket_us" if ("poly" in remote or "polymarket" in remote) else _infer_venue(rel)),
+                "series": _infer_series(rel),
+                "size_bytes": int(e.get("Size", 0)),
+                "mod_time": e.get("ModTime", ""),
+                "utc_hint": _infer_utc_hint(rel),
+                "manifest_id": hashlib.sha256(f"{rel}|{e.get('Size', 0)}|{e.get('ModTime', '')}".encode()).hexdigest()[:16],
+            })
     return out
 
 

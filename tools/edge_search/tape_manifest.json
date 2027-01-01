@@ -1,0 +1,2394 @@
+{
+  "generated_at": "2027-01-01T20:50:06.701482+00:00",
+  "source_mode": "rclone",
+  "total_archives": 263,
+  "summary_by_venue": {
+    "kalshi": {
+      "archive_count": 7,
+      "total_gb": 0.071,
+      "earliest_utc_hint": "2026-12-28T01:26:46Z",
+      "latest_utc_hint": "2026-12-28T01:26:46Z"
+    },
+    "polymarket_us": {
+      "archive_count": 256,
+      "total_gb": 2.303,
+      "earliest_utc_hint": "2026-12-05T06:53:11Z",
+      "latest_utc_hint": "2026-12-05T06:53:11Z"
+    },
+    "unknown": {
+      "archive_count": 0,
+      "total_gb": 0.0,
+      "earliest_utc_hint": null,
+      "latest_utc_hint": null
+    }
+  },
+  "archives": [
+    {
+      "remote_path": "terabox:l2_data/kalshi_depth/book_kxbtc15m.jsonl.1.zst",
+      "venue": "kalshi",
+      "series": "BTC",
+      "size_bytes": 6501385,
+      "mod_time": "2026-12-26T06:38:57Z",
+      "utc_hint": "",
+      "manifest_id": "b886a6fd12e2531b"
+    },
+    {
+      "remote_path": "terabox:l2_data/kalshi_depth/trade_kxbtc15m.jsonl.1.zst",
+      "venue": "kalshi",
+      "series": "BTC",
+      "size_bytes": 23805453,
+      "mod_time": "2026-12-26T19:53:29Z",
+      "utc_hint": "",
+      "manifest_id": "1aade4daad517f40"
+    },
+    {
+      "remote_path": "terabox:l2_data/kalshi_depth/l2_kxbtc15m.jsonl.1.zst",
+      "venue": "kalshi",
+      "series": "BTC",
+      "size_bytes": 3524410,
+      "mod_time": "2026-12-27T17:49:59Z",
+      "utc_hint": "",
+      "manifest_id": "9fafcaaae18b191c"
+    },
+    {
+      "remote_path": "terabox:l2_data/kalshi_depth/l2_kxbtc15m.jsonl.1_20261228_012646.zst",
+      "venue": "kalshi",
+      "series": "BTC",
+      "size_bytes": 3524410,
+      "mod_time": "2026-12-27T17:26:46Z",
+      "utc_hint": "2026-12-28T01:26:46Z",
+      "manifest_id": "497fd1f0eb15f014"
+    },
+    {
+      "remote_path": "terabox:l2_data/kalshi_depth/book_kxeth15m.jsonl.1.zst",
+      "venue": "kalshi",
+      "series": "ETH",
+      "size_bytes": 5544002,
+      "mod_time": "2026-12-26T06:39:29Z",
+      "utc_hint": "",
+      "manifest_id": "20d80fb60cfa474e"
+    },
+    {
+      "remote_path": "terabox:l2_data/kalshi_depth/l2_kxeth15m.jsonl.1.zst",
+      "venue": "kalshi",
+      "series": "ETH",
+      "size_bytes": 4272669,
+      "mod_time": "2026-12-26T06:39:52Z",
+      "utc_hint": "",
+      "manifest_id": "7dbe3862d2ff6f06"
+    },
+    {
+      "remote_path": "terabox:l2_data/kalshi_depth/trade_kxeth15m.jsonl.1.zst",
+      "venue": "kalshi",
+      "series": "ETH",
+      "size_bytes": 29024907,
+      "mod_time": "2026-12-26T19:53:13Z",
+      "utc_hint": "",
+      "manifest_id": "a0cd265b29e40e0b"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS/2026-12-04/book_continuous.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 1289993,
+      "mod_time": "2026-12-04T23:11:09Z",
+      "utc_hint": "",
+      "manifest_id": "0837505274cef353"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS_TRADES/2026-12-04/tape_continuous_trades.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 1949037,
+      "mod_time": "2026-12-04T23:11:31Z",
+      "utc_hint": "",
+      "manifest_id": "fa5a8f365a97f6d9"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS/2026-12-04/book_continuous_20261205_065311.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 1278311,
+      "mod_time": "2026-12-04T22:53:11Z",
+      "utc_hint": "2026-12-05T06:53:11Z",
+      "manifest_id": "8b07410c958028e3"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS/2026-12-05/book_continuous.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 2434363,
+      "mod_time": "2026-12-05T10:14:12Z",
+      "utc_hint": "",
+      "manifest_id": "7811c2ea560c9c9b"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS_TRADES/2026-12-05/tape_continuous_trades.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8751082,
+      "mod_time": "2026-12-05T10:15:26Z",
+      "utc_hint": "",
+      "manifest_id": "9f0013f78f90f09a"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-05/book_deltas.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 6107835,
+      "mod_time": "2026-12-05T10:17:42Z",
+      "utc_hint": "",
+      "manifest_id": "3fdff1c422d068f0"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-05/book_deltas.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 6107835,
+      "mod_time": "2026-12-05T10:17:42Z",
+      "utc_hint": "",
+      "manifest_id": "3fdff1c422d068f0"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS_TRADES/2026-12-05/tape_continuous_trades.jsonl.1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 18656539,
+      "mod_time": "2026-12-05T21:33:38Z",
+      "utc_hint": "",
+      "manifest_id": "1ad10ace8748b343"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-05/book_deltas.jsonl.1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9389598,
+      "mod_time": "2026-12-05T23:53:16Z",
+      "utc_hint": "",
+      "manifest_id": "2900b4f7418c8308"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-05/book_deltas.jsonl.1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9389598,
+      "mod_time": "2026-12-05T23:53:16Z",
+      "utc_hint": "",
+      "manifest_id": "2900b4f7418c8308"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9513796,
+      "mod_time": "2026-12-06T03:38:19Z",
+      "utc_hint": "",
+      "manifest_id": "52e68e710537adfe"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9513796,
+      "mod_time": "2026-12-06T03:38:19Z",
+      "utc_hint": "",
+      "manifest_id": "52e68e710537adfe"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.fce9fdfee4c3a3ab.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9652982,
+      "mod_time": "2026-12-06T06:04:16Z",
+      "utc_hint": "",
+      "manifest_id": "03d06ddd6a53b37e"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.fce9fdfee4c3a3ab.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9652982,
+      "mod_time": "2026-12-06T06:04:16Z",
+      "utc_hint": "",
+      "manifest_id": "03d06ddd6a53b37e"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.d989bb04c4d1eec8.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9771478,
+      "mod_time": "2026-12-06T06:33:35Z",
+      "utc_hint": "",
+      "manifest_id": "bb157f4e05d46947"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.d989bb04c4d1eec8.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9771478,
+      "mod_time": "2026-12-06T06:33:35Z",
+      "utc_hint": "",
+      "manifest_id": "bb157f4e05d46947"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.4446ba15b10d0224.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9812040,
+      "mod_time": "2026-12-06T07:33:23Z",
+      "utc_hint": "",
+      "manifest_id": "e006e18ee96dd457"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.4446ba15b10d0224.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9812040,
+      "mod_time": "2026-12-06T07:33:23Z",
+      "utc_hint": "",
+      "manifest_id": "e006e18ee96dd457"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.611caf6dd6f4cd11.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9492228,
+      "mod_time": "2026-12-06T08:38:40Z",
+      "utc_hint": "",
+      "manifest_id": "59149764e76c9a7a"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.611caf6dd6f4cd11.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9492228,
+      "mod_time": "2026-12-06T08:38:40Z",
+      "utc_hint": "",
+      "manifest_id": "59149764e76c9a7a"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.b551a12ec548e6a9.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9264343,
+      "mod_time": "2026-12-06T09:38:12Z",
+      "utc_hint": "",
+      "manifest_id": "da863c95434b2599"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.b551a12ec548e6a9.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9264343,
+      "mod_time": "2026-12-06T09:38:12Z",
+      "utc_hint": "",
+      "manifest_id": "da863c95434b2599"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS_TRADES/2026-12-06/tape_continuous_trades.jsonl.1.164f9428e60dab69.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 18706547,
+      "mod_time": "2026-12-06T09:53:22Z",
+      "utc_hint": "",
+      "manifest_id": "11ccca92e9ebbbb0"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.7802768d457bfa5c.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9227014,
+      "mod_time": "2026-12-06T10:39:03Z",
+      "utc_hint": "",
+      "manifest_id": "3ae8c13bbfe310d1"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.7802768d457bfa5c.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9227014,
+      "mod_time": "2026-12-06T10:39:03Z",
+      "utc_hint": "",
+      "manifest_id": "3ae8c13bbfe310d1"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.6aff8d4329c1ec19.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9809944,
+      "mod_time": "2026-12-06T11:43:16Z",
+      "utc_hint": "",
+      "manifest_id": "d009d14edf0fa94a"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.6aff8d4329c1ec19.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9809944,
+      "mod_time": "2026-12-06T11:43:16Z",
+      "utc_hint": "",
+      "manifest_id": "d009d14edf0fa94a"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.c14faa5348f3f434.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8937216,
+      "mod_time": "2026-12-06T12:53:16Z",
+      "utc_hint": "",
+      "manifest_id": "90e37ca34ad3cc20"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.c14faa5348f3f434.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8937216,
+      "mod_time": "2026-12-06T12:53:16Z",
+      "utc_hint": "",
+      "manifest_id": "90e37ca34ad3cc20"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.e34c79cc7f8a01b9.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9335483,
+      "mod_time": "2026-12-06T14:03:42Z",
+      "utc_hint": "",
+      "manifest_id": "34b12e360c0a8dab"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.e34c79cc7f8a01b9.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9335483,
+      "mod_time": "2026-12-06T14:03:42Z",
+      "utc_hint": "",
+      "manifest_id": "34b12e360c0a8dab"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS/2026-12-06/book_continuous.jsonl.1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 28665106,
+      "mod_time": "2026-12-06T14:23:28Z",
+      "utc_hint": "",
+      "manifest_id": "d1e08650be30205c"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.d37cb07f6b9c02e5.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9218073,
+      "mod_time": "2026-12-06T15:15:19Z",
+      "utc_hint": "",
+      "manifest_id": "2ec77c039478ae4e"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.d37cb07f6b9c02e5.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9218073,
+      "mod_time": "2026-12-06T15:15:19Z",
+      "utc_hint": "",
+      "manifest_id": "2ec77c039478ae4e"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.8b78f1a877008ce7.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9486127,
+      "mod_time": "2026-12-06T16:29:48Z",
+      "utc_hint": "",
+      "manifest_id": "12a4ce984a2c6374"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.8b78f1a877008ce7.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9486127,
+      "mod_time": "2026-12-06T16:29:48Z",
+      "utc_hint": "",
+      "manifest_id": "12a4ce984a2c6374"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.0f7a18b8cbed5e34.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9848298,
+      "mod_time": "2026-12-06T17:43:16Z",
+      "utc_hint": "",
+      "manifest_id": "d66a2f8a610fa9ec"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.0f7a18b8cbed5e34.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9848298,
+      "mod_time": "2026-12-06T17:43:16Z",
+      "utc_hint": "",
+      "manifest_id": "d66a2f8a610fa9ec"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.7fe72b9de3405804.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8899361,
+      "mod_time": "2026-12-06T20:14:20Z",
+      "utc_hint": "",
+      "manifest_id": "5cbb2f515434466c"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-06/book_deltas.jsonl.1.7fe72b9de3405804.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8899361,
+      "mod_time": "2026-12-06T20:14:20Z",
+      "utc_hint": "",
+      "manifest_id": "5cbb2f515434466c"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.48dd7d4a44d81a86.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7966137,
+      "mod_time": "2026-12-07T00:08:15Z",
+      "utc_hint": "",
+      "manifest_id": "cfe5fc2bf32587fb"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.48dd7d4a44d81a86.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7966137,
+      "mod_time": "2026-12-07T00:08:15Z",
+      "utc_hint": "",
+      "manifest_id": "cfe5fc2bf32587fb"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.e7d782a002a03389.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8802665,
+      "mod_time": "2026-12-07T03:08:57Z",
+      "utc_hint": "",
+      "manifest_id": "bd2dc6296226af19"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.e7d782a002a03389.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8802665,
+      "mod_time": "2026-12-07T03:08:57Z",
+      "utc_hint": "",
+      "manifest_id": "bd2dc6296226af19"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.08d38f3819dca856.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9162062,
+      "mod_time": "2026-12-07T04:43:16Z",
+      "utc_hint": "",
+      "manifest_id": "5a639e34d539c6fc"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.08d38f3819dca856.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9162062,
+      "mod_time": "2026-12-07T04:43:16Z",
+      "utc_hint": "",
+      "manifest_id": "5a639e34d539c6fc"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.31e47f9a1d58f9d6.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9354152,
+      "mod_time": "2026-12-07T06:04:54Z",
+      "utc_hint": "",
+      "manifest_id": "3644ee36d8043816"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.31e47f9a1d58f9d6.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9354152,
+      "mod_time": "2026-12-07T06:04:54Z",
+      "utc_hint": "",
+      "manifest_id": "3644ee36d8043816"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.5a823a3ce26beb08.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8424577,
+      "mod_time": "2026-12-07T07:25:09Z",
+      "utc_hint": "",
+      "manifest_id": "0614c57f423a9f2e"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.5a823a3ce26beb08.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8424577,
+      "mod_time": "2026-12-07T07:25:09Z",
+      "utc_hint": "",
+      "manifest_id": "0614c57f423a9f2e"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.6ef8d097ed69c4c5.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8192878,
+      "mod_time": "2026-12-07T08:48:14Z",
+      "utc_hint": "",
+      "manifest_id": "a0d40bcb7c60af74"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.6ef8d097ed69c4c5.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8192878,
+      "mod_time": "2026-12-07T08:48:14Z",
+      "utc_hint": "",
+      "manifest_id": "a0d40bcb7c60af74"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS_TRADES/2026-12-07/tape_continuous_trades.jsonl.1.c974b24a4ee46147.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 18057202,
+      "mod_time": "2026-12-07T10:09:59Z",
+      "utc_hint": "",
+      "manifest_id": "6551f08d9aeb58ba"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.0c091cefab4883af.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8952239,
+      "mod_time": "2026-12-07T10:10:31Z",
+      "utc_hint": "",
+      "manifest_id": "b57a3925f65fdc3d"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.0c091cefab4883af.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8952239,
+      "mod_time": "2026-12-07T10:10:31Z",
+      "utc_hint": "",
+      "manifest_id": "b57a3925f65fdc3d"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.08fb0a78bb32786c.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8064686,
+      "mod_time": "2026-12-07T11:33:13Z",
+      "utc_hint": "",
+      "manifest_id": "d1d3552feedd6e02"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.08fb0a78bb32786c.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8064686,
+      "mod_time": "2026-12-07T11:33:13Z",
+      "utc_hint": "",
+      "manifest_id": "d1d3552feedd6e02"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.c90060784276c739.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8176997,
+      "mod_time": "2026-12-07T12:53:15Z",
+      "utc_hint": "",
+      "manifest_id": "00dfdf7f32e1ab0f"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.c90060784276c739.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8176997,
+      "mod_time": "2026-12-07T12:53:15Z",
+      "utc_hint": "",
+      "manifest_id": "00dfdf7f32e1ab0f"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.ff31f6b9272925ab.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8427491,
+      "mod_time": "2026-12-07T14:18:13Z",
+      "utc_hint": "",
+      "manifest_id": "1a1b293688ee8c4d"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.ff31f6b9272925ab.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8427491,
+      "mod_time": "2026-12-07T14:18:13Z",
+      "utc_hint": "",
+      "manifest_id": "1a1b293688ee8c4d"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.e0982f4853d6e067.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8550891,
+      "mod_time": "2026-12-07T15:29:26Z",
+      "utc_hint": "",
+      "manifest_id": "5750d2a2e29b29cc"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.e0982f4853d6e067.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8550891,
+      "mod_time": "2026-12-07T15:29:26Z",
+      "utc_hint": "",
+      "manifest_id": "5750d2a2e29b29cc"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.fcce0b586798f63c.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8250715,
+      "mod_time": "2026-12-07T16:53:14Z",
+      "utc_hint": "",
+      "manifest_id": "23d6a995b10c9176"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.fcce0b586798f63c.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8250715,
+      "mod_time": "2026-12-07T16:53:14Z",
+      "utc_hint": "",
+      "manifest_id": "23d6a995b10c9176"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.c84ccb5e43d01352.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7843210,
+      "mod_time": "2026-12-07T18:11:06Z",
+      "utc_hint": "",
+      "manifest_id": "eaedff20b956aecf"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.c84ccb5e43d01352.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7843210,
+      "mod_time": "2026-12-07T18:11:06Z",
+      "utc_hint": "",
+      "manifest_id": "eaedff20b956aecf"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.02f1e7fe3f4efc86.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 6473052,
+      "mod_time": "2026-12-07T19:38:14Z",
+      "utc_hint": "",
+      "manifest_id": "76872b51fb4cfb0d"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.02f1e7fe3f4efc86.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 6473052,
+      "mod_time": "2026-12-07T19:38:14Z",
+      "utc_hint": "",
+      "manifest_id": "76872b51fb4cfb0d"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.c7bdbb56cfb8a682.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8710414,
+      "mod_time": "2026-12-07T20:58:12Z",
+      "utc_hint": "",
+      "manifest_id": "608600723d213a0a"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.c7bdbb56cfb8a682.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8710414,
+      "mod_time": "2026-12-07T20:58:12Z",
+      "utc_hint": "",
+      "manifest_id": "608600723d213a0a"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.b9f0c1cb32006f46.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8075891,
+      "mod_time": "2026-12-07T22:38:14Z",
+      "utc_hint": "",
+      "manifest_id": "c126e7a73343007b"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-07/book_deltas.jsonl.1.b9f0c1cb32006f46.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8075891,
+      "mod_time": "2026-12-07T22:38:14Z",
+      "utc_hint": "",
+      "manifest_id": "c126e7a73343007b"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-10/book_deltas.jsonl.1.2586514a373b8e32.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 10583790,
+      "mod_time": "2026-12-10T14:58:15Z",
+      "utc_hint": "",
+      "manifest_id": "b28eaae7a07e68f1"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-10/book_deltas.jsonl.1.2586514a373b8e32.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 10583790,
+      "mod_time": "2026-12-10T14:58:15Z",
+      "utc_hint": "",
+      "manifest_id": "b28eaae7a07e68f1"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-10/book_deltas.jsonl.1.ef7b02c3f93734c0.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 10102249,
+      "mod_time": "2026-12-10T15:48:12Z",
+      "utc_hint": "",
+      "manifest_id": "814bd7be3e89da01"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-10/book_deltas.jsonl.1.ef7b02c3f93734c0.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 10102249,
+      "mod_time": "2026-12-10T15:48:12Z",
+      "utc_hint": "",
+      "manifest_id": "814bd7be3e89da01"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-10/book_deltas.jsonl.1.6af89b3fe0dd2e42.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 10313768,
+      "mod_time": "2026-12-10T16:43:34Z",
+      "utc_hint": "",
+      "manifest_id": "b62f875d0254ea45"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-10/book_deltas.jsonl.1.6af89b3fe0dd2e42.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 10313768,
+      "mod_time": "2026-12-10T16:43:34Z",
+      "utc_hint": "",
+      "manifest_id": "b62f875d0254ea45"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-10/book_deltas.jsonl.1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9692583,
+      "mod_time": "2026-12-10T17:48:14Z",
+      "utc_hint": "",
+      "manifest_id": "b24e8b6d29465f2b"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-10/book_deltas.jsonl.1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9692583,
+      "mod_time": "2026-12-10T17:48:14Z",
+      "utc_hint": "",
+      "manifest_id": "b24e8b6d29465f2b"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-10/book_deltas.jsonl.1.9677c1d7b5204386.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9686992,
+      "mod_time": "2026-12-10T18:48:15Z",
+      "utc_hint": "",
+      "manifest_id": "04d0f2e5741f847d"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-10/book_deltas.jsonl.1.9677c1d7b5204386.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9686992,
+      "mod_time": "2026-12-10T18:48:15Z",
+      "utc_hint": "",
+      "manifest_id": "04d0f2e5741f847d"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-10/book_deltas.jsonl.1.725d3c3577e6cfe9.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9656715,
+      "mod_time": "2026-12-10T19:49:49Z",
+      "utc_hint": "",
+      "manifest_id": "3b6acdabc54ce50e"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-10/book_deltas.jsonl.1.725d3c3577e6cfe9.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9656715,
+      "mod_time": "2026-12-10T19:49:49Z",
+      "utc_hint": "",
+      "manifest_id": "3b6acdabc54ce50e"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-10/book_deltas.jsonl.1.27b301c6214c4f40.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9374185,
+      "mod_time": "2026-12-10T20:58:12Z",
+      "utc_hint": "",
+      "manifest_id": "93609aa979e5663a"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-10/book_deltas.jsonl.1.27b301c6214c4f40.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9374185,
+      "mod_time": "2026-12-10T20:58:12Z",
+      "utc_hint": "",
+      "manifest_id": "93609aa979e5663a"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-10/book_deltas.jsonl.1.130a17529f06d5c0.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9231267,
+      "mod_time": "2026-12-10T22:08:30Z",
+      "utc_hint": "",
+      "manifest_id": "cba8268fda5a1567"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-10/book_deltas.jsonl.1.130a17529f06d5c0.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9231267,
+      "mod_time": "2026-12-10T22:08:30Z",
+      "utc_hint": "",
+      "manifest_id": "cba8268fda5a1567"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS/2026-12-11/book_continuous.jsonl.1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 10993645,
+      "mod_time": "2026-12-12T01:53:35Z",
+      "utc_hint": "",
+      "manifest_id": "01a92b459b9c9863"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.328a21a780bc5ed6.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8561396,
+      "mod_time": "2026-12-12T03:18:14Z",
+      "utc_hint": "",
+      "manifest_id": "d407add593f26b53"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.328a21a780bc5ed6.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8561396,
+      "mod_time": "2026-12-12T03:18:14Z",
+      "utc_hint": "",
+      "manifest_id": "d407add593f26b53"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.86b31168eef8ba6e.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7964490,
+      "mod_time": "2026-12-12T04:58:35Z",
+      "utc_hint": "",
+      "manifest_id": "94f57ae9417f0364"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.86b31168eef8ba6e.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7964490,
+      "mod_time": "2026-12-12T04:58:35Z",
+      "utc_hint": "",
+      "manifest_id": "94f57ae9417f0364"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.7c37a2416d45250c.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8095914,
+      "mod_time": "2026-12-12T06:43:30Z",
+      "utc_hint": "",
+      "manifest_id": "0afd15dea76176e2"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.7c37a2416d45250c.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8095914,
+      "mod_time": "2026-12-12T06:43:30Z",
+      "utc_hint": "",
+      "manifest_id": "0afd15dea76176e2"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS_TRADES/2026-12-12/tape_continuous_trades.jsonl.1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 18375992,
+      "mod_time": "2026-12-12T07:13:17Z",
+      "utc_hint": "",
+      "manifest_id": "e8f912bdecce8fd6"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.48b30b38a0696a04.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7805636,
+      "mod_time": "2026-12-12T08:38:11Z",
+      "utc_hint": "",
+      "manifest_id": "526cea66420a7db9"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.48b30b38a0696a04.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7805636,
+      "mod_time": "2026-12-12T08:38:11Z",
+      "utc_hint": "",
+      "manifest_id": "526cea66420a7db9"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.7d38f5e9045b6030.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7577359,
+      "mod_time": "2026-12-12T10:43:11Z",
+      "utc_hint": "",
+      "manifest_id": "38f6673a0a99d872"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.7d38f5e9045b6030.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7577359,
+      "mod_time": "2026-12-12T10:43:11Z",
+      "utc_hint": "",
+      "manifest_id": "38f6673a0a99d872"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.228e6f252c662ba4.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7564906,
+      "mod_time": "2026-12-12T12:39:05Z",
+      "utc_hint": "",
+      "manifest_id": "7e1b42d07eb7e4f2"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.228e6f252c662ba4.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7564906,
+      "mod_time": "2026-12-12T12:39:05Z",
+      "utc_hint": "",
+      "manifest_id": "7e1b42d07eb7e4f2"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.228e6f252c662ba4.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7564906,
+      "mod_time": "2026-12-12T12:39:05Z",
+      "utc_hint": "",
+      "manifest_id": "7e1b42d07eb7e4f2"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.db868516eb164ea3.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8334269,
+      "mod_time": "2026-12-12T14:48:11Z",
+      "utc_hint": "",
+      "manifest_id": "499562b4ed1a0050"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.db868516eb164ea3.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8334269,
+      "mod_time": "2026-12-12T14:48:11Z",
+      "utc_hint": "",
+      "manifest_id": "499562b4ed1a0050"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.fef5cb2dbc18201d.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8138008,
+      "mod_time": "2026-12-12T16:43:11Z",
+      "utc_hint": "",
+      "manifest_id": "575f9c33b2cc35c3"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.fef5cb2dbc18201d.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8138008,
+      "mod_time": "2026-12-12T16:43:11Z",
+      "utc_hint": "",
+      "manifest_id": "575f9c33b2cc35c3"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.81a6e8ed93eeda83.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8100733,
+      "mod_time": "2026-12-12T18:53:10Z",
+      "utc_hint": "",
+      "manifest_id": "315bdb63e50de6cc"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.81a6e8ed93eeda83.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8100733,
+      "mod_time": "2026-12-12T18:53:10Z",
+      "utc_hint": "",
+      "manifest_id": "315bdb63e50de6cc"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.9178c2de0c7ebf98.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8051325,
+      "mod_time": "2026-12-12T20:33:11Z",
+      "utc_hint": "",
+      "manifest_id": "7ed8561c739d1c1c"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.9178c2de0c7ebf98.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8051325,
+      "mod_time": "2026-12-12T20:33:11Z",
+      "utc_hint": "",
+      "manifest_id": "7ed8561c739d1c1c"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.6f59015dacdd9f94.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7922188,
+      "mod_time": "2026-12-12T22:09:40Z",
+      "utc_hint": "",
+      "manifest_id": "173732f53c9c2940"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.6f59015dacdd9f94.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7922188,
+      "mod_time": "2026-12-12T22:09:40Z",
+      "utc_hint": "",
+      "manifest_id": "173732f53c9c2940"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.3150cc586c4610d5.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7941610,
+      "mod_time": "2026-12-12T23:23:12Z",
+      "utc_hint": "",
+      "manifest_id": "7ecd1295ec039467"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.3150cc586c4610d5.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7941610,
+      "mod_time": "2026-12-12T23:23:12Z",
+      "utc_hint": "",
+      "manifest_id": "7ecd1295ec039467"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-12/book_deltas.jsonl.1.3150cc586c4610d5.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7941610,
+      "mod_time": "2026-12-12T23:23:12Z",
+      "utc_hint": "",
+      "manifest_id": "7ecd1295ec039467"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.2bff4fec047d12e8.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8438406,
+      "mod_time": "2026-12-13T00:29:20Z",
+      "utc_hint": "",
+      "manifest_id": "6b3da961e6269eb5"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.2bff4fec047d12e8.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8438406,
+      "mod_time": "2026-12-13T00:29:20Z",
+      "utc_hint": "",
+      "manifest_id": "6b3da961e6269eb5"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS_TRADES/2026-12-13/tape_continuous_trades.jsonl.1.0e04983724b8024e.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 17363783,
+      "mod_time": "2026-12-13T01:13:41Z",
+      "utc_hint": "",
+      "manifest_id": "404396c83deaa989"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.d0d5068a476d3728.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8476354,
+      "mod_time": "2026-12-13T01:28:32Z",
+      "utc_hint": "",
+      "manifest_id": "3758de5ac29e3ea9"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.d0d5068a476d3728.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8476354,
+      "mod_time": "2026-12-13T01:28:32Z",
+      "utc_hint": "",
+      "manifest_id": "3758de5ac29e3ea9"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS/2026-12-13/book_continuous.jsonl.1.77507af7b2f29d93.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 15414389,
+      "mod_time": "2026-12-13T01:59:54Z",
+      "utc_hint": "",
+      "manifest_id": "785965978e70ab83"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.f41bb1e7708713bc.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8477241,
+      "mod_time": "2026-12-13T02:33:11Z",
+      "utc_hint": "",
+      "manifest_id": "0d2eb7b931072a71"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.f41bb1e7708713bc.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8477241,
+      "mod_time": "2026-12-13T02:33:11Z",
+      "utc_hint": "",
+      "manifest_id": "0d2eb7b931072a71"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.82c6a34f7e3dbd6b.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8054958,
+      "mod_time": "2026-12-13T03:38:14Z",
+      "utc_hint": "",
+      "manifest_id": "2f8ff9dfe4117768"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.82c6a34f7e3dbd6b.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8054958,
+      "mod_time": "2026-12-13T03:38:14Z",
+      "utc_hint": "",
+      "manifest_id": "2f8ff9dfe4117768"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.274080d3d771a0fd.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7941690,
+      "mod_time": "2026-12-13T04:43:55Z",
+      "utc_hint": "",
+      "manifest_id": "461813500c2d0e7e"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.274080d3d771a0fd.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7941690,
+      "mod_time": "2026-12-13T04:43:55Z",
+      "utc_hint": "",
+      "manifest_id": "461813500c2d0e7e"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.3654c7d13a1a1d50.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8065839,
+      "mod_time": "2026-12-13T05:53:46Z",
+      "utc_hint": "",
+      "manifest_id": "1d2a2be92870ceec"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.3654c7d13a1a1d50.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8065839,
+      "mod_time": "2026-12-13T05:53:46Z",
+      "utc_hint": "",
+      "manifest_id": "1d2a2be92870ceec"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.ea19af83aedb8189.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8329928,
+      "mod_time": "2026-12-13T07:00:05Z",
+      "utc_hint": "",
+      "manifest_id": "214a4a24531cb776"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.ea19af83aedb8189.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8329928,
+      "mod_time": "2026-12-13T07:00:05Z",
+      "utc_hint": "",
+      "manifest_id": "214a4a24531cb776"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.b6c1cd8366e040e0.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8047044,
+      "mod_time": "2026-12-13T08:08:34Z",
+      "utc_hint": "",
+      "manifest_id": "ca7f3a3eebe8b02d"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.b6c1cd8366e040e0.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8047044,
+      "mod_time": "2026-12-13T08:08:34Z",
+      "utc_hint": "",
+      "manifest_id": "ca7f3a3eebe8b02d"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.b68ff251ceed4f8f.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8074565,
+      "mod_time": "2026-12-13T09:18:14Z",
+      "utc_hint": "",
+      "manifest_id": "22dc1f8abd05222d"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.b68ff251ceed4f8f.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8074565,
+      "mod_time": "2026-12-13T09:18:14Z",
+      "utc_hint": "",
+      "manifest_id": "22dc1f8abd05222d"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS_TRADES/2026-12-13/tape_continuous_trades.jsonl.1.60b9e3e983d71546.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 17908007,
+      "mod_time": "2026-12-13T09:19:09Z",
+      "utc_hint": "",
+      "manifest_id": "7f5df049d2556d74"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.d79f434a51002be4.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8205889,
+      "mod_time": "2026-12-13T10:23:34Z",
+      "utc_hint": "",
+      "manifest_id": "1c32931765b73fce"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.d79f434a51002be4.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8205889,
+      "mod_time": "2026-12-13T10:23:34Z",
+      "utc_hint": "",
+      "manifest_id": "1c32931765b73fce"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.888304943e6c283b.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7900959,
+      "mod_time": "2026-12-13T11:38:30Z",
+      "utc_hint": "",
+      "manifest_id": "ad6938b835f39b20"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.888304943e6c283b.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7900959,
+      "mod_time": "2026-12-13T11:38:30Z",
+      "utc_hint": "",
+      "manifest_id": "ad6938b835f39b20"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.d501eef7235eede0.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8366842,
+      "mod_time": "2026-12-13T12:48:14Z",
+      "utc_hint": "",
+      "manifest_id": "82a80091b88f9c96"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.d501eef7235eede0.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8366842,
+      "mod_time": "2026-12-13T12:48:14Z",
+      "utc_hint": "",
+      "manifest_id": "82a80091b88f9c96"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.1ddf421a1f832a7b.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8042870,
+      "mod_time": "2026-12-13T14:03:18Z",
+      "utc_hint": "",
+      "manifest_id": "e6620ee175107c1b"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.1ddf421a1f832a7b.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8042870,
+      "mod_time": "2026-12-13T14:03:18Z",
+      "utc_hint": "",
+      "manifest_id": "e6620ee175107c1b"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.43e50f8cbcc1e936.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8608372,
+      "mod_time": "2026-12-13T15:14:38Z",
+      "utc_hint": "",
+      "manifest_id": "8b7aa0327e424b0b"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.43e50f8cbcc1e936.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8608372,
+      "mod_time": "2026-12-13T15:14:38Z",
+      "utc_hint": "",
+      "manifest_id": "8b7aa0327e424b0b"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.b7c3f853688d4280.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8251232,
+      "mod_time": "2026-12-13T16:33:11Z",
+      "utc_hint": "",
+      "manifest_id": "6a8eaa37131f6fe2"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.b7c3f853688d4280.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8251232,
+      "mod_time": "2026-12-13T16:33:11Z",
+      "utc_hint": "",
+      "manifest_id": "6a8eaa37131f6fe2"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.769572770195b2cd.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8328133,
+      "mod_time": "2026-12-13T17:58:11Z",
+      "utc_hint": "",
+      "manifest_id": "56c6b099269532f9"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.769572770195b2cd.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8328133,
+      "mod_time": "2026-12-13T17:58:11Z",
+      "utc_hint": "",
+      "manifest_id": "56c6b099269532f9"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.bdb0f7c49b640d5c.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8086269,
+      "mod_time": "2026-12-13T19:23:57Z",
+      "utc_hint": "",
+      "manifest_id": "aec6a5deaebcb29a"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.bdb0f7c49b640d5c.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8086269,
+      "mod_time": "2026-12-13T19:23:57Z",
+      "utc_hint": "",
+      "manifest_id": "aec6a5deaebcb29a"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.019958d4ebbd1b4f.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8050416,
+      "mod_time": "2026-12-13T20:55:50Z",
+      "utc_hint": "",
+      "manifest_id": "5ecfc01c191b2557"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.019958d4ebbd1b4f.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8050416,
+      "mod_time": "2026-12-13T20:55:50Z",
+      "utc_hint": "",
+      "manifest_id": "5ecfc01c191b2557"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.5ed90d682b133bf1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7768219,
+      "mod_time": "2026-12-13T22:38:37Z",
+      "utc_hint": "",
+      "manifest_id": "b3b49f3650c2bb1b"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-13/book_deltas.jsonl.1.5ed90d682b133bf1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7768219,
+      "mod_time": "2026-12-13T22:38:37Z",
+      "utc_hint": "",
+      "manifest_id": "b3b49f3650c2bb1b"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-14/book_deltas.jsonl.1.0278339efc117fe7.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8910337,
+      "mod_time": "2026-12-14T00:09:02Z",
+      "utc_hint": "",
+      "manifest_id": "4f3712deb71e8644"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-14/book_deltas.jsonl.1.103f5269a680176d.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8730304,
+      "mod_time": "2026-12-14T01:43:12Z",
+      "utc_hint": "",
+      "manifest_id": "d87990eee15b770c"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS_TRADES/2026-12-14/tape_continuous_trades.jsonl.1.abc5d8659bc55c5e.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 17768508,
+      "mod_time": "2026-12-14T02:08:16Z",
+      "utc_hint": "",
+      "manifest_id": "8ee37de90393d49b"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-14/book_deltas.jsonl.1.b53b7817b4be1b19.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8442756,
+      "mod_time": "2026-12-14T03:28:16Z",
+      "utc_hint": "",
+      "manifest_id": "495a24e5362eb7c1"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-14/book_deltas.jsonl.1.4e7d771481ef3c71.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8788834,
+      "mod_time": "2026-12-14T05:08:12Z",
+      "utc_hint": "",
+      "manifest_id": "baa046d8b6376053"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-14/book_deltas.jsonl.1.7bd05a211c75d36f.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8703401,
+      "mod_time": "2026-12-14T06:39:23Z",
+      "utc_hint": "",
+      "manifest_id": "25b6f05dcf780065"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-14/book_deltas.jsonl.1.2fab322680370e9a.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8424009,
+      "mod_time": "2026-12-14T08:23:29Z",
+      "utc_hint": "",
+      "manifest_id": "0ff9ee5a3ef98787"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-14/book_deltas.jsonl.1.ad82a574d0a24fd5.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8159190,
+      "mod_time": "2026-12-14T10:13:33Z",
+      "utc_hint": "",
+      "manifest_id": "e5c1761e1c9603ae"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-14/book_deltas.jsonl.1.c86a4b847d37f101.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8534251,
+      "mod_time": "2026-12-14T11:58:41Z",
+      "utc_hint": "",
+      "manifest_id": "a4cb11c6bef228ea"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-14/book_deltas.jsonl.1.44437fc7f2c6c567.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8868137,
+      "mod_time": "2026-12-14T13:43:33Z",
+      "utc_hint": "",
+      "manifest_id": "40a0d39d7e50b89c"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-14/book_deltas.jsonl.1.6d30ec196b3a80d5.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9574090,
+      "mod_time": "2026-12-14T15:23:12Z",
+      "utc_hint": "",
+      "manifest_id": "90ba6e25c088d8ec"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-14/book_deltas.jsonl.1.537dda6c01e36fe8.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8736945,
+      "mod_time": "2026-12-14T17:14:05Z",
+      "utc_hint": "",
+      "manifest_id": "9706075887aa751d"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS/2026-12-14/book_continuous.jsonl.1.c95a50ffd4ae527b.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 26683734,
+      "mod_time": "2026-12-14T17:58:20Z",
+      "utc_hint": "",
+      "manifest_id": "5174163e9b7d5143"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-14/book_deltas.jsonl.1.69fedfbe0f0eb72f.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8780220,
+      "mod_time": "2026-12-14T19:13:12Z",
+      "utc_hint": "",
+      "manifest_id": "cbff5f97bce71720"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-14/book_deltas.jsonl.1.dd623c5b89bb83e5.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9003459,
+      "mod_time": "2026-12-14T20:48:15Z",
+      "utc_hint": "",
+      "manifest_id": "90bd019cf44ceb72"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-14/book_deltas.jsonl.1.9e2656de567dc257.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8844447,
+      "mod_time": "2026-12-14T22:13:41Z",
+      "utc_hint": "",
+      "manifest_id": "89b7d49392203590"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-14/book_deltas.jsonl.1.8cb58bc4b3f53c23.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9166751,
+      "mod_time": "2026-12-14T23:33:11Z",
+      "utc_hint": "",
+      "manifest_id": "74f0fb86dbd6347d"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-15/book_deltas.jsonl.1.76125b2c4440b856.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9754360,
+      "mod_time": "2026-12-15T00:38:12Z",
+      "utc_hint": "",
+      "manifest_id": "4d05b954f8420ae5"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS_TRADES/2026-12-15/tape_continuous_trades.jsonl.1.329542efb2726b4c.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 17727771,
+      "mod_time": "2026-12-15T01:10:10Z",
+      "utc_hint": "",
+      "manifest_id": "3e5c79aad6e3072d"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-15/book_deltas.jsonl.1.85ce1456f54e37f8.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9493641,
+      "mod_time": "2026-12-15T01:35:19Z",
+      "utc_hint": "",
+      "manifest_id": "941d80d3930c6990"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-15/book_deltas.jsonl.1.b86e576482c4b4c9.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9952703,
+      "mod_time": "2026-12-15T02:28:38Z",
+      "utc_hint": "",
+      "manifest_id": "74d57ed674741636"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-15/book_deltas.jsonl.1.421635ffb046808c.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9220004,
+      "mod_time": "2026-12-15T03:33:12Z",
+      "utc_hint": "",
+      "manifest_id": "b9c7ecb5d6c8932f"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-15/book_deltas.jsonl.1.489fb59bc4190ed1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9588550,
+      "mod_time": "2026-12-15T04:33:35Z",
+      "utc_hint": "",
+      "manifest_id": "8b9799cf23803b26"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-15/book_deltas.jsonl.1.af8fa9c042d3e800.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9314824,
+      "mod_time": "2026-12-15T05:38:14Z",
+      "utc_hint": "",
+      "manifest_id": "589d6d9ace5c86a3"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-15/book_deltas.jsonl.1.146d77ed8f97eeff.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9344041,
+      "mod_time": "2026-12-15T06:43:12Z",
+      "utc_hint": "",
+      "manifest_id": "523c081cff088e40"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-15/book_deltas.jsonl.1.093e023387105f11.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9216311,
+      "mod_time": "2026-12-15T07:55:29Z",
+      "utc_hint": "",
+      "manifest_id": "62a4e064dca848b5"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-15/book_deltas.jsonl.1.767ec6c16105829c.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9036477,
+      "mod_time": "2026-12-15T09:13:48Z",
+      "utc_hint": "",
+      "manifest_id": "fea732bfa2b10b0b"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-15/book_deltas.jsonl.1.3635871d3dfd2f5d.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9511394,
+      "mod_time": "2026-12-15T10:23:15Z",
+      "utc_hint": "",
+      "manifest_id": "2a529141ceb875ed"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-15/book_deltas.jsonl.1.0f6d78e68d9ec652.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9674555,
+      "mod_time": "2026-12-15T11:33:32Z",
+      "utc_hint": "",
+      "manifest_id": "0bfce1eff8bcb2e4"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-15/book_deltas.jsonl.1.e84e4b7984ae1253.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9381453,
+      "mod_time": "2026-12-15T12:48:48Z",
+      "utc_hint": "",
+      "manifest_id": "d505abe42c70f16f"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS_TRADES/2026-12-15/tape_continuous_trades.jsonl.1.7b8e877ff5515261.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 18657273,
+      "mod_time": "2026-12-15T12:58:17Z",
+      "utc_hint": "",
+      "manifest_id": "8554d0757fb9e2c1"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-15/book_deltas.jsonl.1.7b8e10bf38a2c0af.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9829608,
+      "mod_time": "2026-12-15T13:58:13Z",
+      "utc_hint": "",
+      "manifest_id": "10f544ac71ed913c"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-15/book_deltas.jsonl.1.87ad82e4170ae4f1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9531133,
+      "mod_time": "2026-12-15T15:08:39Z",
+      "utc_hint": "",
+      "manifest_id": "a20beebe18961b9a"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-15/book_deltas.jsonl.1.d4837f5c0c9ff5a7.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9655594,
+      "mod_time": "2026-12-15T16:24:49Z",
+      "utc_hint": "",
+      "manifest_id": "a1b4838cf52aecad"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-15/book_deltas.jsonl.1.c8334023ab3b2485.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9894035,
+      "mod_time": "2026-12-15T17:28:54Z",
+      "utc_hint": "",
+      "manifest_id": "d32d06bd0fbdc98e"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-15/book_deltas.jsonl.1.94dd7eef2c4acdee.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9391370,
+      "mod_time": "2026-12-15T18:59:44Z",
+      "utc_hint": "",
+      "manifest_id": "b6b5aab87adf6c8f"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-15/book_deltas.jsonl.1.a973efc9843b716e.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9083508,
+      "mod_time": "2026-12-15T20:38:11Z",
+      "utc_hint": "",
+      "manifest_id": "ce14c062b67faee0"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-15/book_deltas.jsonl.1.ca2f4cc28e0fca7b.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9169723,
+      "mod_time": "2026-12-15T22:13:15Z",
+      "utc_hint": "",
+      "manifest_id": "25df50996ce3a2e4"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-16/book_deltas.jsonl.1.807c5b653e393188.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8304793,
+      "mod_time": "2026-12-16T00:13:10Z",
+      "utc_hint": "",
+      "manifest_id": "7061611dd266defd"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-16/book_deltas.jsonl.1.dc18d1d1e5523283.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9196670,
+      "mod_time": "2026-12-16T01:54:33Z",
+      "utc_hint": "",
+      "manifest_id": "173c8265f42f21ce"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-16/book_deltas.jsonl.1.3639cf008f89978f.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9676059,
+      "mod_time": "2026-12-16T03:28:12Z",
+      "utc_hint": "",
+      "manifest_id": "da2dc5352a0bf463"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-16/book_deltas.jsonl.1.cbc8938d341dd3d5.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8860378,
+      "mod_time": "2026-12-16T05:18:37Z",
+      "utc_hint": "",
+      "manifest_id": "3458e8fb72b2111d"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-16/book_deltas.jsonl.1.5220de0acf135335.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8616381,
+      "mod_time": "2026-12-16T07:23:42Z",
+      "utc_hint": "",
+      "manifest_id": "eda9f8bda8e23734"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-16/book_deltas.jsonl.1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8851233,
+      "mod_time": "2026-12-16T11:18:13Z",
+      "utc_hint": "",
+      "manifest_id": "669813a6ec10ff26"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS_TRADES/2026-12-17/tape_continuous_trades.jsonl.1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 18928556,
+      "mod_time": "2026-12-17T02:58:18Z",
+      "utc_hint": "",
+      "manifest_id": "d30ad2612c20bba8"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS/2026-12-18/book_continuous.jsonl.1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 30095548,
+      "mod_time": "2026-12-18T03:38:25Z",
+      "utc_hint": "",
+      "manifest_id": "42cee141d21f4eb0"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-21/book_deltas.jsonl.1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9204764,
+      "mod_time": "2026-12-21T08:18:13Z",
+      "utc_hint": "",
+      "manifest_id": "fa0732d3c03e0fe5"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS_TRADES/2026-12-22/tape_continuous_trades.jsonl.1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 19436919,
+      "mod_time": "2026-12-22T14:53:16Z",
+      "utc_hint": "",
+      "manifest_id": "dafd1454e7d8597d"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS/2026-12-22/book_continuous.jsonl.1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 29200142,
+      "mod_time": "2026-12-22T23:33:21Z",
+      "utc_hint": "",
+      "manifest_id": "17ac68d039b71605"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-26/book_deltas.jsonl.1.e670e457bb35b671.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 12288819,
+      "mod_time": "2026-12-26T20:34:05Z",
+      "utc_hint": "",
+      "manifest_id": "024179023d228ba5"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS_TRADES/2026-12-26/tape_continuous_trades.jsonl.1.d146d5872e9dfa7f.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 19433840,
+      "mod_time": "2026-12-26T20:48:50Z",
+      "utc_hint": "",
+      "manifest_id": "c6b3afa9225660ea"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-26/book_deltas.jsonl.1.93efd698174f5aa6.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 10059065,
+      "mod_time": "2026-12-26T21:43:59Z",
+      "utc_hint": "",
+      "manifest_id": "7e781465673081f2"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-26/book_deltas.jsonl.1.d6a4c4516ed8b4eb.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 10147202,
+      "mod_time": "2026-12-26T22:55:17Z",
+      "utc_hint": "",
+      "manifest_id": "f0c006b8b2e5d666"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-26/book_deltas.jsonl.1.b8fe6c0682dfd33e.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 10591154,
+      "mod_time": "2026-12-27T00:04:10Z",
+      "utc_hint": "",
+      "manifest_id": "275c465eb255eb2c"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-27/book_deltas.jsonl.1.05270a043c89fc28.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 10469696,
+      "mod_time": "2026-12-27T01:03:45Z",
+      "utc_hint": "",
+      "manifest_id": "8daec0f905f3a6f6"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-27/book_deltas.jsonl.1.d420147d971f99f5.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 10347607,
+      "mod_time": "2026-12-27T02:13:27Z",
+      "utc_hint": "",
+      "manifest_id": "beec81aa5a3654dd"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS/2026-12-27/book_continuous.jsonl.1.5260550f521ebbbe.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 27518189,
+      "mod_time": "2026-12-27T02:44:28Z",
+      "utc_hint": "",
+      "manifest_id": "6f60d517f7c1ee62"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-27/book_deltas.jsonl.1.3691bc5f472cc289.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 10258825,
+      "mod_time": "2026-12-27T03:18:46Z",
+      "utc_hint": "",
+      "manifest_id": "63613ab41451762e"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-27/book_deltas.jsonl.1.3ee8e5ad7c01e3bb.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9651448,
+      "mod_time": "2026-12-27T04:39:22Z",
+      "utc_hint": "",
+      "manifest_id": "76087c3ea301d814"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-27/book_deltas.jsonl.1.a2672a986513aa02.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9953465,
+      "mod_time": "2026-12-27T05:49:41Z",
+      "utc_hint": "",
+      "manifest_id": "dbd0a19e9b1a7755"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-27/book_deltas.jsonl.1.e8ae4e80568758e2.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9539487,
+      "mod_time": "2026-12-27T07:08:16Z",
+      "utc_hint": "",
+      "manifest_id": "d8dee3eb11565564"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-27/book_deltas.jsonl.1.f711d9a0c79588d2.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9472450,
+      "mod_time": "2026-12-27T08:29:03Z",
+      "utc_hint": "",
+      "manifest_id": "801d7f6d25b7135c"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS_TRADES/2026-12-27/tape_continuous_trades.jsonl.1.ddfd5d914d9c544c.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 18868591,
+      "mod_time": "2026-12-27T09:43:24Z",
+      "utc_hint": "",
+      "manifest_id": "5482fe3f21ca4ba4"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-27/book_deltas.jsonl.1.0d01632878438740.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9566884,
+      "mod_time": "2026-12-27T09:53:16Z",
+      "utc_hint": "",
+      "manifest_id": "3abb993722d6fd18"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-27/book_deltas.jsonl.1.1f9f63fc6b896dec.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9570268,
+      "mod_time": "2026-12-27T11:15:48Z",
+      "utc_hint": "",
+      "manifest_id": "e16175136aa56012"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-27/book_deltas.jsonl.1.39a2b56f760fade5.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9453035,
+      "mod_time": "2026-12-27T12:40:11Z",
+      "utc_hint": "",
+      "manifest_id": "b7331d18adf80276"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-27/book_deltas.jsonl.1.8bc327020198f9bf.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8867383,
+      "mod_time": "2026-12-27T14:09:00Z",
+      "utc_hint": "",
+      "manifest_id": "b9ee9dbb101020d7"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-27/book_deltas.jsonl.1.e97645c8dc2af412.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9047653,
+      "mod_time": "2026-12-27T15:38:15Z",
+      "utc_hint": "",
+      "manifest_id": "96b3727248b69bae"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-27/book_deltas.jsonl.1.3b5ecf15c8c6fe35.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9003468,
+      "mod_time": "2026-12-27T16:54:03Z",
+      "utc_hint": "",
+      "manifest_id": "eae62a82ebafabad"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-27/book_deltas.jsonl.1.66c7f34e4be3401d.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8186417,
+      "mod_time": "2026-12-27T18:08:23Z",
+      "utc_hint": "",
+      "manifest_id": "09f3c00d66f32eef"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-27/book_deltas.jsonl.1.041a7bd4e3c77c7c.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8614108,
+      "mod_time": "2026-12-27T19:09:04Z",
+      "utc_hint": "",
+      "manifest_id": "9823dbd603790732"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-27/book_deltas.jsonl.1.02b733b920d43763.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7640260,
+      "mod_time": "2026-12-27T20:23:35Z",
+      "utc_hint": "",
+      "manifest_id": "7c0f13ef4baf9174"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-27/book_deltas.jsonl.1.fa9aeda142088797.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7385850,
+      "mod_time": "2026-12-27T21:43:26Z",
+      "utc_hint": "",
+      "manifest_id": "0977ce7fc7a207dd"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-27/book_deltas.jsonl.1.8c860d3dd1ca0d81.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 6983557,
+      "mod_time": "2026-12-27T22:58:29Z",
+      "utc_hint": "",
+      "manifest_id": "85e569563a865dbd"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-28/book_deltas.jsonl.1.981968e15b3fc588.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 6844251,
+      "mod_time": "2026-12-28T00:33:34Z",
+      "utc_hint": "",
+      "manifest_id": "ec1236ee09fb32c9"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-28/book_deltas.jsonl.1.e6069e4e11f5fba5.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7169946,
+      "mod_time": "2026-12-28T01:44:15Z",
+      "utc_hint": "",
+      "manifest_id": "742d80dbc67795ea"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-28/book_deltas.jsonl.1.921034db93e5274a.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7746831,
+      "mod_time": "2026-12-28T02:53:24Z",
+      "utc_hint": "",
+      "manifest_id": "0009436bd7a15eab"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-28/book_deltas.jsonl.1.c6be44e71b116757.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7108693,
+      "mod_time": "2026-12-28T04:19:11Z",
+      "utc_hint": "",
+      "manifest_id": "674a0fe3e426db35"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-28/book_deltas.jsonl.1.25559089128f056b.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7259158,
+      "mod_time": "2026-12-28T05:53:55Z",
+      "utc_hint": "",
+      "manifest_id": "80f7abb1e2fdd485"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-28/book_deltas.jsonl.1.6ee323179bd8411d.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7156352,
+      "mod_time": "2026-12-28T07:15:39Z",
+      "utc_hint": "",
+      "manifest_id": "dd56c4be508ededa"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-29/book_deltas.jsonl.1.3446380f5873ff10.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 11351067,
+      "mod_time": "2026-12-29T19:20:40Z",
+      "utc_hint": "",
+      "manifest_id": "53371f1be004c9f2"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-29/book_deltas.jsonl.1.b0f96872f5638ff8.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8028283,
+      "mod_time": "2026-12-29T20:34:37Z",
+      "utc_hint": "",
+      "manifest_id": "59c5d8485bebf437"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-29/book_deltas.jsonl.1.ec834b1112dc84d3.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8401415,
+      "mod_time": "2026-12-29T21:43:21Z",
+      "utc_hint": "",
+      "manifest_id": "4aaf4425d3d2c9c4"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-29/book_deltas.jsonl.1.04620d5f95fabdda.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7571726,
+      "mod_time": "2026-12-29T23:09:23Z",
+      "utc_hint": "",
+      "manifest_id": "29788f9bd78434bd"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-30/book_deltas.jsonl.1.dcb4e4040520e79c.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7549784,
+      "mod_time": "2026-12-30T00:34:02Z",
+      "utc_hint": "",
+      "manifest_id": "f25c38ff3a8242f9"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS/2026-12-30/book_continuous.jsonl.1.1484ae69bca30e01.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 26716324,
+      "mod_time": "2026-12-30T01:38:23Z",
+      "utc_hint": "",
+      "manifest_id": "658c0e8f7abf876b"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-30/book_deltas.jsonl.1.4c6bdd05250c292a.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 7660045,
+      "mod_time": "2026-12-30T01:48:13Z",
+      "utc_hint": "",
+      "manifest_id": "379ad27d944dce44"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-30/book_deltas.jsonl.1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8012433,
+      "mod_time": "2026-12-30T03:08:52Z",
+      "utc_hint": "",
+      "manifest_id": "80b5c9e90b2f12f7"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-30/book_deltas.jsonl.1.60b4512328aeba4d.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8609246,
+      "mod_time": "2026-12-30T04:07:22Z",
+      "utc_hint": "",
+      "manifest_id": "7721e519beaff9f5"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-30/book_deltas.jsonl.1.3cfa658b6bfc47e8.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8844216,
+      "mod_time": "2026-12-30T04:58:50Z",
+      "utc_hint": "",
+      "manifest_id": "097b9e799b2c9aca"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-30/book_deltas.jsonl.1.2fe82a912b51fc94.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8892900,
+      "mod_time": "2026-12-30T06:19:59Z",
+      "utc_hint": "",
+      "manifest_id": "63ff3a7ee3257c4d"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/CONTINUOUS_TRADES/2026-12-30/tape_continuous_trades.jsonl.1.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 19777349,
+      "mod_time": "2026-12-30T06:34:37Z",
+      "utc_hint": "",
+      "manifest_id": "eb515de549149659"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-30/book_deltas.jsonl.1.0788b91a5b2d4b33.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9122478,
+      "mod_time": "2026-12-30T07:23:13Z",
+      "utc_hint": "",
+      "manifest_id": "6b071366a450734d"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-30/book_deltas.jsonl.1.92fa74163e14e79c.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9202786,
+      "mod_time": "2026-12-30T08:28:50Z",
+      "utc_hint": "",
+      "manifest_id": "7600d0e2c0e8a83f"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-30/book_deltas.jsonl.1.0fe95abf53412afc.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8922528,
+      "mod_time": "2026-12-30T09:43:13Z",
+      "utc_hint": "",
+      "manifest_id": "6a5df393c16aa277"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-30/book_deltas.jsonl.1.ef53d2167512565e.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9043385,
+      "mod_time": "2026-12-30T10:53:19Z",
+      "utc_hint": "",
+      "manifest_id": "e7454205620a9343"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-30/book_deltas.jsonl.1.b42dcaf3fad8cfd9.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 8540294,
+      "mod_time": "2026-12-30T12:08:12Z",
+      "utc_hint": "",
+      "manifest_id": "69f4566b9c8bc180"
+    },
+    {
+      "remote_path": "terabox:l2_data/polymarket_us/DELTAS/2026-12-30/book_deltas.jsonl.1.91250c61c70700ca.zst",
+      "venue": "polymarket_us",
+      "series": "UNKNOWN",
+      "size_bytes": 9280967,
+      "mod_time": "2026-12-30T13:13:17Z",
+      "utc_hint": "",
+      "manifest_id": "2be36898ae62241e"
+    }
+  ]
+}
