@@ -12,6 +12,7 @@ variants, fat-tail/jump adjustment, and calibration support.
 """
 
 import math
+import statistics
 from dataclasses import dataclass
 from typing import Optional
 
@@ -74,6 +75,11 @@ def prob_above_zero_drift(params: GBMParams) -> float:
     Returns:
         Probability in [0, 1], or NaN if inputs invalid
     """
+    if (math.isnan(params.spot) or math.isnan(params.strike)
+            or math.isnan(params.sigma_per_min)
+            or math.isnan(params.minutes_left)):
+        # NaN is not <= 0, so guard it explicitly (docstring: NaN if invalid).
+        return float("nan")
     if params.spot <= 0 or params.strike <= 0 or params.sigma_per_min <= 0 or params.minutes_left <= 0:
         return float("nan")
     denom = params.sigma_per_min * math.sqrt(params.minutes_left)
@@ -155,6 +161,9 @@ def prob_above_average_window(params: GBMParams,
     T_years = T_min / (365.0 * 24.0 * 60.0)
     effective_T_years = effective_T / (365.0 * 24.0 * 60.0)
     sigma = volatility_annualized
+    if sigma <= 0:
+        # Degenerate volatility: intrinsic, matching gbm_probability_yes_wins.
+        return 1.0 if params.spot >= params.strike else 0.0
 
     try:
         d2 = (math.log(params.spot / params.strike) +
@@ -194,16 +203,14 @@ def prob_above_fat_tail(params: GBMParams,
 
 
 def _inv_normal_cdf(p: float) -> float:
-    """Inverse normal CDF (approximation via scipy.stats.norm.ppf logic)."""
+    """Inverse normal CDF (stdlib statistics.NormalDist)."""
     # Simple approximation for p in (0, 1)
     if p <= 0:
         return -10.0
     if p >= 1:
         return 10.0
-    # Use the inverse error function approximation
-    # For better precision, scipy would be needed; this is adequate for adjustments
-    a = math.sqrt(2.0) * math.erfinv(2.0 * p - 1.0)
-    return a
+    # math.erfinv does not exist in the Python stdlib; use the stdlib inverse.
+    return statistics.NormalDist().inv_cdf(p)
 
 
 # Backward-compatible helpers (delegating to gates/binance_feed patterns)
