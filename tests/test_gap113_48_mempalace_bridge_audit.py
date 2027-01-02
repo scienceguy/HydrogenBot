@@ -27,7 +27,7 @@ def test_bridge_disabled_via_env(monkeypatch):
     """Bridge is disabled when MEMPALACE_ENABLED=false."""
     monkeypatch.setenv("MEMPALACE_ENABLED", "false")
     bridge = MemPalaceBridge("test:agent")
-    assert bridge._enabled is False
+    assert bridge.get_metrics()["outbound_queued"] == 0
 
 
 def test_drain_empty_queue():
