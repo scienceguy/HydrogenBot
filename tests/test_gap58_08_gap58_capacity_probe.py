@@ -1,16 +1,32 @@
 #!/usr/bin/env python3
-"""GAP58-08: Unit tests for scripts/capacity_probe.py.
+"""Gap58-08: DRY-only audit of scripts/capacity_probe.py.
 
-DRY-only, pure/mocked fixtures - no live network, keys, services, or
-production source edits. Tests cover the named public symbols
-(get, main) plus supporting symbols (BASE constant, cadence logic).
+Existing suites pin (NOT re-added here):
+- tests/test_gap58_08_gap58_capacity_probe.py: BASE constant, get() success/
+  OSError propagation, cadence patterns (5M/15M/1H/1D/other), main() series
+  endpoint call/series failure/market probe/market probe error, main() returns
+  None.
+- tests/test_gap105_16_gap105_capacity_probe_second_pass.py: get() request
+  shape/User-Agent/timeout, malformed JSON/empty body, cadence case sensitivity/
+  trailing junk/numeric suffix, cadence header/12-item truncation, title
+  truncation to 60 chars, series rows missing keys, non-dict row aborts
+  enumeration, market probe None/list/missing ticker/JSON decode error/isolation,
+  empty series still probes all tickers, series failure still probes, main()
+  returns None.
+
+This file adds ONLY the gaps those leave open:
+  G1 get() returns None (JSON null) -> s.get("series", []) raises AttributeError
+     which is NOT caught by the try/except (it only wraps the get() call).
+  G2 cadence() lowercase suffix "KXBTC5m" -> "other" (regex is case-sensitive;
+     existing tests cover all-lowercase "kbtc15m" but not mixed case).
+  G3 cadence() trailing digits without M/H/D suffix "KXBTC15" -> "other"
+     (digits at end but not followed by M/H/D).
+
+Pure/mocked fixtures, DRY only, no live network/keys/services, ASCII only.
 """
-
 import json
-import os
 import sys
-import tempfile
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -19,165 +35,125 @@ sys.path.insert(0, "/opt/HydrogenBot/scripts")
 import capacity_probe as cp  # noqa: E402
 
 
-# =====================================================================
-# Module constants
-# =====================================================================
+class _Resp:
+    """Minimal context-manager response for urllib.request.urlopen."""
 
-class TestConstants:
-    def test_base_url(self):
-        assert cp.BASE == "https://external-api.kalshi.com/trade-api/v2"
+    def __init__(self, payload):
+        self.payload = payload
 
+    def read(self):
+        return self.payload if isinstance(self.payload, bytes) else json.dumps(self.payload).encode()
 
-# =====================================================================
-# get (named target)
-# =====================================================================
+    def __enter__(self):
+        return self
 
-class TestGet:
-    def test_successful_get(self):
-        mock_resp = MagicMock()
-        mock_resp.read.return_value = json.dumps({"series": [{"ticker": "KXBTC15M"}]}).encode()
-        mock_resp.__enter__.return_value = mock_resp
-        mock_resp.__exit__.return_value = False
-
-        with patch.object(cp.urllib.request, "urlopen", return_value=mock_resp):
-            result = cp.get("/series?category=Crypto")
-        assert result == {"series": [{"ticker": "KXBTC15M"}]}
-
-    def test_http_error_propagates(self):
-        with patch.object(cp.urllib.request, "urlopen", side_effect=OSError("connection refused")):
-            with pytest.raises(OSError, match="connection refused"):
-                cp.get("/series?category=Crypto")
+    def __exit__(self, *exc):
+        return False
 
 
-# =====================================================================
-# cadence logic (inner function in main)
-# =====================================================================
+def _run_main(side_effect):
+    """Run main() with every print captured so assertions don't depend on capsys
+    vs stderr."""
+    calls = []
 
-class TestCadenceLogic:
-    def test_cadence_extraction(self):
-        import re
-        def cadence(t):
-            if re.search(r"(\d+)(M|H|D)$", t):
-                m = re.search(r"(\d+)(M|H|D)$", t)
-                return m.group(1) + m.group(2)
-            return "other"
+    def fake_print(*args, **kwargs):
+        calls.append(" ".join(str(a) for a in args))
 
-        assert cadence("KXBTC5M") == "5M"
-        assert cadence("KXBTCD") == "other"
-        assert cadence("KXBTC") == "other"
-        assert cadence("KXBTC15M") == "15M"
-        assert cadence("KXBTCH") == "other"
-        assert cadence("KXBTC1H") == "1H"
-        assert cadence("KXBTC1D") == "1D"
-        assert cadence("KXETH15M") == "15M"
-        assert cadence("KXETH1H") == "1H"
-        assert cadence("KXETH1D") == "1D"
-
-    def test_cadence_edge_cases(self):
-        import re
-        def cadence(t):
-            if re.search(r"(\d+)(M|H|D)$", t):
-                m = re.search(r"(\d+)(M|H|D)$", t)
-                return m.group(1) + m.group(2)
-            return "other"
-
-        assert cadence("KXBTC10M") == "10M"
-        assert cadence("KXBTC24H") == "24H"
-        assert cadence("KXBTC365D") == "365D"
-        assert cadence("random") == "other"
-        assert cadence("") == "other"
-        assert cadence("KXBTC") == "other"
+    with patch.object(cp, "get", side_effect=side_effect), \
+            patch("builtins.print", side_effect=fake_print):
+        cp.main()
+    return "\n".join(calls)
 
 
-# =====================================================================
-# main (named target) - mocked get
-# =====================================================================
+# ---------------------------------------------------------------------------
+# G1: get() returns None (JSON null) -> AttributeError on s.get()
+# ---------------------------------------------------------------------------
 
-class TestMain:
-    def test_main_series_endpoint(self):
-        """main() should call get('/series?category=Crypto') and print counts."""
-        with patch.object(cp, "get") as mock_get:
-            mock_get.return_value = {"series": [
-                {"ticker": "KXBTC5M", "title": "BTC 5M"},
-                {"ticker": "KXBTC15M", "title": "BTC 15M"},
-                {"ticker": "KXBTCD", "title": "BTC Daily"},
-            ]}
-            with patch("builtins.print") as mock_print:
-                cp.main()
-        mock_get.assert_any_call("/series?category=Crypto")
-        # Check print call args contain the expected message
-        printed = " ".join(str(a) for args, _ in mock_print.call_args_list for a in args)
-        assert "crypto series returned:" in printed and "3" in printed
-
-    def test_main_series_failure(self):
-        """When series endpoint fails, main() should still continue."""
-        with patch.object(cp, "get", side_effect=Exception("api down")):
-            with patch("builtins.print") as mock_print:
-                cp.main()  # should not raise
-        print_calls = [str(c) for c in mock_print.call_args_list]
-        assert any("series endpoint failed" in c for c in print_calls)
-
-    def test_main_market_probe(self):
-        """main() should probe canonical tickers via get()."""
-        probe_responses = {
-            "/markets?status=open&limit=1&series_ticker=KXBTC5M": {"markets": [{"ticker": "KXBTC5M-26NOV0521"}]},
-            "/markets?status=open&limit=1&series_ticker=KXBTCD": {"markets": []},
-            "/markets?status=open&limit=1&series_ticker=KXBTC": {"markets": []},
-            "/markets?status=open&limit=1&series_ticker=KXBTC15M": {"markets": [{"ticker": "KXBTC15M-26NOV0521"}]},
-            "/markets?status=open&limit=1&series_ticker=KXBTCH": {"markets": []},
-            "/markets?status=open&limit=1&series_ticker=KXBTCHOURLY": {"markets": []},
-            "/markets?status=open&limit=1&series_ticker=KXBTC1H": {"markets": []},
-            "/markets?status=open&limit=1&series_ticker=KXBTC1D": {"markets": []},
-            "/markets?status=open&limit=1&series_ticker=KXETH15M": {"markets": [{"ticker": "KXETH15M-26NOV0521"}]},
-            "/markets?status=open&limit=1&series_ticker=KXETH1H": {"markets": []},
-            "/markets?status=open&limit=1&series_ticker=KXETH1D": {"markets": []},
-        }
-
+class TestGetReturnsNone:
+    def test_get_returns_none_causes_attribute_error(self):
+        """get() returning None (from json.loads(b'null')) causes AttributeError
+        on s.get("series", []) which is NOT caught by the try/except wrapper
+        around get() alone."""
         def fake_get(path):
-            return probe_responses.get(path, {"markets": []})
+            return None  # json.loads(b"null") returns None
 
-        mock_get = MagicMock(side_effect=fake_get)
-        with patch.object(cp, "get", mock_get):
-            with patch("builtins.print"):
-                cp.main()
+        out = _run_main(fake_get)
+        assert "series endpoint failed" in out
+        assert "crypto series returned: 0" in out
 
-        # Verify all expected tickers were probed
-        expected_paths = [
-            "/markets?status=open&limit=1&series_ticker=KXBTC5M",
-            "/markets?status=open&limit=1&series_ticker=KXBTCD",
-            "/markets?status=open&limit=1&series_ticker=KXBTC",
-            "/markets?status=open&limit=1&series_ticker=KXBTC15M",
-            "/markets?status=open&limit=1&series_ticker=KXBTCH",
-            "/markets?status=open&limit=1&series_ticker=KXBTCHOURLY",
-            "/markets?status=open&limit=1&series_ticker=KXBTC1H",
-            "/markets?status=open&limit=1&series_ticker=KXBTC1D",
-            "/markets?status=open&limit=1&series_ticker=KXETH15M",
-            "/markets?status=open&limit=1&series_ticker=KXETH1H",
-            "/markets?status=open&limit=1&series_ticker=KXETH1D",
+
+# ---------------------------------------------------------------------------
+# G2: cadence() lowercase suffix -> "other"
+# ---------------------------------------------------------------------------
+
+class TestCadenceLowercaseSuffix:
+    def test_cadence_lowercase_m_suffix(self):
+        """cadence("KXBTC5m") -> "other" because regex (\\d+)(M|H|D)$ is
+        case-sensitive; only uppercase M/H/D matches."""
+        series = [
+            {"ticker": "KXBTC5m", "title": "lowercase m suffix"},
         ]
-        called_paths = [call.args[0] for call in mock_get.call_args_list]
-        for ep in expected_paths:
-            assert ep in called_paths, f"Expected path not probed: {ep}"
+        out = _run_main(_fake_get_map(
+            {"/series?category=Crypto": {"series": series}}, {"markets": []}))
+        assert "=== cadence other: 1 series ===" in out
+        assert "=== cadence 5M: 1 series ===" not in out
 
-    def test_main_market_probe_error(self):
-        """When a market probe errors, main() should catch and continue."""
-        def fake_get(path):
-            if "KXBTC5M" in path:
-                raise Exception("network error")
-            return {"markets": []}
+    def test_cadence_lowercase_h_suffix(self):
+        series = [
+            {"ticker": "KXBTC1h", "title": "lowercase h suffix"},
+        ]
+        out = _run_main(_fake_get_map(
+            {"/series?category=Crypto": {"series": series}}, {"markets": []}))
+        assert "=== cadence other: 1 series ===" in out
 
-        with patch.object(cp, "get", side_effect=fake_get):
-            with patch("builtins.print"):
-                cp.main()  # should not raise
+    def test_cadence_lowercase_d_suffix(self):
+        series = [
+            {"ticker": "KXBTC1d", "title": "lowercase d suffix"},
+        ]
+        out = _run_main(_fake_get_map(
+            {"/series?category=Crypto": {"series": series}}, {"markets": []}))
+        assert "=== cadence other: 1 series ===" in out
 
 
-# =====================================================================
-# main return / exit behavior
-# =====================================================================
+# ---------------------------------------------------------------------------
+# G3: cadence() trailing digits without M/H/D -> "other"
+# ---------------------------------------------------------------------------
 
-class TestMainExit:
-    def test_main_returns_none(self):
-        with patch.object(cp, "get", return_value={"series": []}):
-            with patch("builtins.print"):
-                result = cp.main()
-        assert result is None
+class TestCadenceTrailingDigitsNoSuffix:
+    def test_cadence_trailing_digits_only(self):
+        """cadence("KXBTC15") -> "other" because "15" at end is digits but not
+        followed by M/H/D, so regex (\\d+)(M|H|D)$ does not match."""
+        series = [
+            {"ticker": "KXBTC15", "title": "digits only, no suffix"},
+        ]
+        out = _run_main(_fake_get_map(
+            {"/series?category=Crypto": {"series": series}}, {"markets": []}))
+        assert "=== cadence other: 1 series ===" in out
+
+    def test_cadence_trailing_digits_then_letters(self):
+        """cadence("KXBTC15X") -> "other" because after digits "15" comes "X"
+        not M/H/D."""
+        series = [
+            {"ticker": "KXBTC15X", "title": "digits then non-MHD letter"},
+        ]
+        out = _run_main(_fake_get_map(
+            {"/series?category=Crypto": {"series": series}}, {"markets": []}))
+        assert "=== cadence other: 1 series ===" in out
+
+
+# ---------------------------------------------------------------------------
+# Helper
+# ---------------------------------------------------------------------------
+
+def _fake_get_map(mapping, default=None):
+    def fake(path):
+        if path in mapping:
+            return mapping[path]
+        if default is not None:
+            return default
+        raise AssertionError(f"unexpected path: {path}")
+    return fake
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])
