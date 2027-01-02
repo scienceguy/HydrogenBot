@@ -9,6 +9,7 @@ Tests cover:
 - Pure/mocked fixtures, no live network/keys/services
 """
 
+import base64
 import json
 import tempfile
 from datetime import datetime, timezone
@@ -412,6 +413,102 @@ class TestPureFixtures:
         assert prompt == 25
         assert completion == 15
         assert cache == 3
+
+
+class TestOpenEdgesSecondPass:
+    """Open edges not covered by the first pass (no duplicate assertions).
+
+    Gaps recorded as behavior (no production fix): duplicate Greek sessions
+    keep the LAST (overwrite, not summed); a non-numeric token string raises
+    ValueError with no validation.
+    """
+
+    def test_auth_header_success_returns_basic(self):
+        """A service.json with a password yields the Basic header and stops."""
+        first = MagicMock()
+        first.read_text.return_value = json.dumps({"password": "s3cret"})
+        second = MagicMock()
+        second.read_text.return_value = json.dumps({})
+        with patch("tools.token_cost_rollup.Path", side_effect=[first, second]):
+            result = tcr._auth_header()
+        assert result == "Basic " + base64.b64encode(b"opencode:s3cret").decode()
+
+    def test_auth_header_empty_password_continues_to_second_path(self):
+        """An empty password on the first path is falsy: the second is tried."""
+        first = MagicMock()
+        first.read_text.return_value = json.dumps({"password": ""})
+        second = MagicMock()
+        second.read_text.return_value = json.dumps({"password": "pw2"})
+        with patch("tools.token_cost_rollup.Path", side_effect=[first, second]):
+            result = tcr._auth_header()
+        assert result == "Basic " + base64.b64encode(b"opencode:pw2").decode()
+
+    def test_req_propagates_url_error(self):
+        """_req does not swallow transport errors (only _get_sessions does)."""
+        with patch("tools.token_cost_rollup.urllib.request.urlopen",
+                   side_effect=OSError("boom")):
+            with pytest.raises(OSError):
+                tcr._req("/api/session")
+
+    def test_get_sessions_exception_returns_empty(self):
+        """_get_sessions swallows any exception and returns []."""
+        with patch.object(tcr, "_req", side_effect=RuntimeError("down")):
+            assert tcr._get_sessions() == []
+
+    def test_rollup_empty_sessions_all_zero(self):
+        """Empty input: 24 all-zero rows, zero totals, 0.0% cache rate, dry_run."""
+        with patch.object(tcr, "_get_sessions", return_value=[]):
+            with patch.object(tcr, "_load_oak_state", return_value={}):
+                data = tcr.rollup()
+        assert len(data["rows"]) == 24
+        assert all(r["prompt_tokens"] == 0 and r["completion_tokens"] == 0
+                   and r["cache_hits"] == 0 and r["oak_hops"] == 0
+                   for r in data["rows"])
+        assert data["totals"]["prompt_tokens"] == 0
+        assert data["totals"]["completion_tokens"] == 0
+        assert data["totals"]["cache_hits"] == 0
+        assert data["totals"]["oak_hops"] == 0
+        assert data["totals"]["cache_hit_rate_pct"] == 0.0
+        assert data["dry_run"] is True
+
+    def test_rollup_duplicate_greek_last_session_wins(self):
+        """GAP/quirk: greek_sessions[g] is overwritten, so the LAST session for
+        a Greek wins and earlier ones are dropped (not summed). Pinned."""
+        sessions = [
+            {"id": "a1", "title": "Alpha [first]", "prompt_tokens": 100,
+             "completion_tokens": 10, "cache_hits": 1},
+            {"id": "a2", "title": "Alpha [second]", "prompt_tokens": 200,
+             "completion_tokens": 20, "cache_hits": 2},
+        ]
+        with patch.object(tcr, "_get_sessions", return_value=sessions):
+            with patch.object(tcr, "_load_oak_state", return_value={}):
+                data = tcr.rollup()
+        alpha = next(r for r in data["rows"] if r["greek"] == "Alpha")
+        assert alpha["session_id"] == "a2"
+        assert alpha["prompt_tokens"] == 200  # first (100) dropped, not summed
+
+    def test_extract_tokens_non_numeric_string_raises_gap(self):
+        """GAP (recorded, no fix): a non-numeric token string raises ValueError
+        out of _extract_tokens and would crash rollup; no validation."""
+        with pytest.raises(ValueError):
+            tcr._extract_tokens({"prompt_tokens": "not-a-number"})
+
+    def test_print_table_empty_rows(self):
+        """print_table with zero rows still prints the header and the TOTAL line."""
+        import sys
+        from io import StringIO
+        data = {"rows": [], "totals": {"prompt_tokens": 0, "completion_tokens": 0,
+                                       "cache_hits": 0, "cache_hit_rate_pct": 0.0,
+                                       "oak_hops": 0}}
+        old = sys.stdout
+        sys.stdout = StringIO()
+        try:
+            tcr.print_table(data)
+            out = sys.stdout.getvalue()
+        finally:
+            sys.stdout = old
+        assert "Greek" in out
+        assert "TOTAL" in out
 
 
 # Run with: python3 scripts/run_locked_pytest.py --timeout 600 -q tests/test_gap57_12_gap57_token_cost_rollup.py
