@@ -905,8 +905,12 @@ def _fetch_klines_paginated(
                 cursor = int(data[-1][0]) + 1  # Binance: after newest
             if len(data) < limit_per_req:
                 break
-            if cursor <= previous:
-                # A page that does not advance can only spin forever.
+            # Progress is direction-aware: a forward walk advances the cursor
+            # upward, a reverse walk moves it downward. The old `cursor <= previous`
+            # guard broke the reverse loop after a single page, because a decreasing
+            # cursor is correct progress there (GAP107-STALL2).
+            if (reverse_results and cursor >= previous) or (
+                    not reverse_results and cursor <= previous):
                 log.warning("klines pagination stalled at %s", cursor)
                 break
         return all_klines
