@@ -750,6 +750,23 @@ class GreekSlotScheduler:
         )
         return candidates[0]
 
+    def _release_sticky_owner_if_busy_elsewhere(self, task: TaskItem) -> None:
+        """Release sticky owner_agent when the owner slot is RUNNING on a different task.
+
+        Keeps sticky ownership when the owner is idle or still holds the same task,
+        so the owner can retry it. Releases when the owner is busy elsewhere so any
+        idle slot can pick up the requeued task, preventing READY-work starvation
+        while idle slots sit empty.
+        """
+        owner = task.owner_agent
+        if not owner:
+            return
+        owner_slot = self.slots.get(owner)
+        if owner_slot is None:
+            return
+        if owner_slot.status == "RUNNING" and owner_slot.current_task_id != task.task_id:
+            task.owner_agent = None
+
     def complete_and_chain(self, agent: str, task_id: Optional[str] = None) -> None:
         slot = self.slots[agent]
         current_id = slot.current_task_id
@@ -891,6 +908,7 @@ class GreekSlotScheduler:
                 if task.requeue_count >= MAX_TASK_REQUEUES:
                     task.status = "BLOCKED"
                     task.updated_ts = now
+                    self._release_sticky_owner_if_busy_elsewhere(task)
                     log.warning("Blocked orphaned task %s after %d requeues",
                                 task.task_id, task.requeue_count)
                     emit_logstream("TASK_BLOCKED_MAX_REQUEUES", task_id=task.task_id)
@@ -899,6 +917,7 @@ class GreekSlotScheduler:
                 task.status = "READY"
                 task.assigned_agent = None
                 task.updated_ts = now
+                self._release_sticky_owner_if_busy_elsewhere(task)
                 requeued_ids.add(task.task_id)
                 log.warning("Re-queued orphaned IN_PROGRESS task %s", task.task_id)
                 emit_logstream("TASK_ORPHAN_REQUEUED", task_id=task.task_id)
@@ -929,12 +948,14 @@ class GreekSlotScheduler:
                                 task.status = "BLOCKED"
                                 task.assigned_agent = None
                                 task.updated_ts = now
+                                self._release_sticky_owner_if_busy_elsewhere(task)
                                 emit_logstream("TASK_BLOCKED_MAX_REQUEUES", task_id=task.task_id)
                             else:
                                 task.requeue_count += 1
                                 task.status = "READY"
                                 task.assigned_agent = None
                                 task.updated_ts = now
+                                self._release_sticky_owner_if_busy_elsewhere(task)
                                 requeued_ids.add(task.task_id)
                 slot.status = "IDLE"
                 slot.current_task_id = None
