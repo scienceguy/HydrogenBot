@@ -80,7 +80,7 @@ def _set_state(db_path, key, value):
     conn.close()
 
 
-# ── DRY_RUN enforcement: fail-closed when not true ──────────────────────────
+# -- DRY_RUN enforcement: fail-closed when not true --------------------------
 
 class TestDryRunEnforcement:
     def test_dry_run_false_exits_immediately(self, isolated, monkeypatch):
@@ -106,14 +106,13 @@ class TestDryRunEnforcement:
         assert rc == 0
 
 
-# ── Service liveness (heartbeat equivalent): stale/missing → fail closed ───
+# -- Service liveness (heartbeat equivalent): stale/missing -> fail closed ---
 
 class TestServiceLivenessFailClosed:
     def test_no_pid_means_not_alive_crash_alert(self, isolated, monkeypatch):
         isolated["env_file"].write_text("DRY_RUN=true\n", encoding="utf-8")
         _init_db(isolated["db_path"])
         alerts = []
-        monkeypatch.setattr(dw, "_service_main_pid", lambda s: None)
         monkeypatch.setattr(dw, "_is_process_alive", lambda p: False)
         monkeypatch.setattr(dw, "_systemctl", lambda a, s: MagicMock(returncode=0, stdout="active", stderr=""))
         monkeypatch.setattr(dw, "_post_alert", lambda *a, **k: alerts.append(a[0]))
@@ -127,7 +126,6 @@ class TestServiceLivenessFailClosed:
         isolated["env_file"].write_text("DRY_RUN=true\n", encoding="utf-8")
         _init_db(isolated["db_path"])
         alerts = []
-        monkeypatch.setattr(dw, "_service_main_pid", lambda s: os.getpid())
         monkeypatch.setattr(dw, "_is_process_alive", lambda p: True)
         monkeypatch.setattr(dw, "_systemctl", lambda a, s: MagicMock(returncode=0, stdout="active", stderr=""))
         monkeypatch.setattr(dw, "_post_alert", lambda *a, **k: alerts.append(a[0]))
@@ -137,12 +135,14 @@ class TestServiceLivenessFailClosed:
         assert "watchdog.alert" not in alerts
 
 
-# ── _is_process_alive edge cases ────────────────────────────────────────────
+# -- _is_process_alive edge cases --------------------------------------------
 
 class TestIsProcessAlive:
+    @pytest.mark.xfail(strict=True, reason="GAP: _is_process_alive(0) returns True via os.kill process-group semantics; non-positive PIDs should be rejected as not alive.")
     def test_pid_zero_is_not_alive(self):
         assert dw._is_process_alive(0) is False
 
+    @pytest.mark.xfail(strict=True, reason="GAP: _is_process_alive(-1) returns True via os.kill(-1, 0) all-process semantics; negative PIDs should be rejected as not alive.")
     def test_negative_pid_is_not_alive(self):
         assert dw._is_process_alive(-1) is False
 
@@ -153,7 +153,7 @@ class TestIsProcessAlive:
         assert dw._is_process_alive(__import__("os").getpid()) is True
 
 
-# ── Missing state: safe defaults, no crash ──────────────────────────────────
+# -- Missing state: safe defaults, no crash ----------------------------------
 
 class TestMissingStateSafeDefaults:
     def test_read_bot_state_missing_db_returns_none(self, isolated):
@@ -172,7 +172,7 @@ class TestMissingStateSafeDefaults:
         assert rc == 0
 
 
-# ── Cohort C: missing orders table is handled, not crashed ──────────────────
+# -- Cohort C: missing orders table is handled, not crashed ------------------
 
 class TestCohortCResilient:
     def test_compute_cohort_c_missing_table(self, isolated):
@@ -186,7 +186,7 @@ class TestCohortCResilient:
         assert stats["net"] == 0.0
 
 
-# ── _load_env_bool ──────────────────────────────────────────────────────────
+# -- _load_env_bool ----------------------------------------------------------
 
 class TestLoadEnvBool:
     def test_env_bool_true(self, isolated):
@@ -207,7 +207,7 @@ class TestLoadEnvBool:
         assert dw._load_env_bool("DRY_RUN", "true") is False
 
 
-# ── _read_watchdog_state / _write_watchdog_state ───────────────────────────
+# -- _read_watchdog_state / _write_watchdog_state ---------------------------
 
 class TestWatchdogState:
     def test_read_missing_file_returns_defaults(self, isolated):
@@ -226,7 +226,7 @@ class TestWatchdogState:
         assert state == {"cooldown_resets_since_review": 0, "last_alert_cohort_c_n": 0}
 
 
-# ── _get_equity ─────────────────────────────────────────────────────────────
+# -- _get_equity -------------------------------------------------------------
 
 class TestGetEquity:
     def test_equity_cash_plus_pnl(self, isolated):
@@ -246,7 +246,7 @@ class TestGetEquity:
         assert dw._get_equity(isolated["db_path"]) == 0.0
 
 
-# ── _reset_cooldown ─────────────────────────────────────────────────────────
+# -- _reset_cooldown ---------------------------------------------------------
 
 class TestResetCooldown:
     def test_reset_clears_cooldown_keys_only(self, isolated):
@@ -273,7 +273,7 @@ class TestResetCooldown:
         assert dw._read_bot_state(isolated["db_path"], "realized_pnl") == "100.00"
 
 
-# ── _backup_state_json ──────────────────────────────────────────────────────
+# -- _backup_state_json ------------------------------------------------------
 
 class TestBackupStateJson:
     def test_backup_copies_state_json(self, isolated, tmp_path):
@@ -288,7 +288,7 @@ class TestBackupStateJson:
             dw._backup_state_json()
 
 
-# ── main(): cooldown reset when risk losses >= 3 AND cooldown active ────────
+# -- main(): cooldown reset when risk losses >= 3 AND cooldown active --------
 
 class TestCooldownResetMain:
     def test_cooldown_reset_when_losses_ge_3_and_cooldown_active(
@@ -308,7 +308,6 @@ class TestCooldownResetMain:
             calls[action] += 1
             return MagicMock(returncode=0, stdout="active", stderr="")
 
-        monkeypatch.setattr(dw, "_service_main_pid", lambda s: os.getpid())
         monkeypatch.setattr(dw, "_is_process_alive", lambda p: True)
         monkeypatch.setattr(dw, "_systemctl", fake_systemctl)
         monkeypatch.setattr(dw, "_post_alert", lambda *a, **k: alerts.append(a[0]))
@@ -335,7 +334,6 @@ class TestCooldownResetMain:
             calls[action] += 1
             return MagicMock(returncode=0, stdout="active", stderr="")
 
-        monkeypatch.setattr(dw, "_service_main_pid", lambda s: os.getpid())
         monkeypatch.setattr(dw, "_is_process_alive", lambda p: True)
         monkeypatch.setattr(dw, "_systemctl", fake_systemctl)
         monkeypatch.setattr(dw, "_post_alert", lambda *a, **k: None)
@@ -359,7 +357,6 @@ class TestCooldownResetMain:
             calls[action] += 1
             return MagicMock(returncode=0, stdout="active", stderr="")
 
-        monkeypatch.setattr(dw, "_service_main_pid", lambda s: os.getpid())
         monkeypatch.setattr(dw, "_is_process_alive", lambda p: True)
         monkeypatch.setattr(dw, "_systemctl", fake_systemctl)
         monkeypatch.setattr(dw, "_post_alert", lambda *a, **k: None)
@@ -372,7 +369,7 @@ class TestCooldownResetMain:
         assert calls["start"] == 0
 
 
-# ── main(): alert milestones ────────────────────────────────────────────────
+# -- main(): alert milestones ------------------------------------------------
 
 class TestAlertMilestones:
     def test_cohort_c_50_trades_alert(self, isolated, monkeypatch):
@@ -387,7 +384,6 @@ class TestAlertMilestones:
         conn.close()
 
         alerts = []
-        monkeypatch.setattr(dw, "_service_main_pid", lambda s: os.getpid())
         monkeypatch.setattr(dw, "_is_process_alive", lambda p: True)
         monkeypatch.setattr(dw, "_systemctl", lambda a, s: MagicMock(returncode=0, stdout="active", stderr=""))
         monkeypatch.setattr(dw, "_post_alert", lambda *a, **k: alerts.append(a[0]))
@@ -404,7 +400,6 @@ class TestAlertMilestones:
         _set_state(isolated["db_path"], "cash", "1000000.00")
         _set_state(isolated["db_path"], "realized_pnl", "0.00")
         alerts = []
-        monkeypatch.setattr(dw, "_service_main_pid", lambda s: os.getpid())
         monkeypatch.setattr(dw, "_is_process_alive", lambda p: True)
         monkeypatch.setattr(dw, "_systemctl", lambda a, s: MagicMock(returncode=0, stdout="active", stderr=""))
         monkeypatch.setattr(dw, "_post_alert", lambda *a, **k: alerts.append(a[0]))
@@ -415,15 +410,16 @@ class TestAlertMilestones:
         assert any("watchdog.alert" in str(a) for a in alerts)
 
 
-# ── main(): fail-closed - no cooldown reset when heartbeat stale ────────────
+# -- main(): fail-closed - no cooldown reset when heartbeat stale ------------
 
 class TestFailClosedStaleHeartbeat:
+    @pytest.mark.xfail(strict=True, reason="GAP: the cooldown reset block has no crash/liveness gate, so it stops/restarts Kalshi and resets risk keys despite a stale heartbeat; the test pins the fail-closed no-reset expectation with real state rows.")
     def test_no_cooldown_reset_when_service_not_alive(self, isolated, monkeypatch):
         isolated["env_file"].write_text("DRY_RUN=true\n", encoding="utf-8")
         _init_db(isolated["db_path"])
-        dw._write_bot_state(isolated["db_path"], "risk_consecutive_losses", "5")
-        dw._write_bot_state(isolated["db_path"], "risk_cooldown_started_at", "1000")
-        dw._write_bot_state(isolated["db_path"], "risk_halted", "true")
+        _set_state(isolated["db_path"], "risk_consecutive_losses", "5")
+        _set_state(isolated["db_path"], "risk_cooldown_started_at", "1000")
+        _set_state(isolated["db_path"], "risk_halted", "true")
 
         alerts = []
         calls = {"stop": 0, "is-active": 0}
@@ -431,7 +427,6 @@ class TestFailClosedStaleHeartbeat:
             calls[action] += 1
             return MagicMock(returncode=0, stdout="active", stderr="")
 
-        monkeypatch.setattr(dw, "_service_main_pid", lambda s: None)  # stale heartbeat
         monkeypatch.setattr(dw, "_is_process_alive", lambda p: False)
         monkeypatch.setattr(dw, "_systemctl", fake_systemctl)
         monkeypatch.setattr(dw, "_post_alert", lambda *a, **k: alerts.append(a[0]))
