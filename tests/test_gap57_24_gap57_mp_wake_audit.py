@@ -39,6 +39,19 @@ not modified by this DRY-only lane):
   * a missing mempalace binary (FileNotFoundError) and a 30s timeout
     (subprocess.TimeoutExpired) are NOT caught - unlike rc!=0, which degrades
     to []. The audit crashes instead of reporting what it could not read.
+  * the windows and the subprocess budget are pinned: the scan default is
+    300, get_agent_slot_events defaults to 200, the read-back is 500, and
+    every subprocess.run carries timeout=30 (an uncaught TimeoutExpired there
+    kills the audit rather than degrading).
+  * rc==0 with empty stdout is still unparseable JSON: [] plus the
+    "unparseable" warning, not a crash.
+  * a non-dict entry also crashes get_agent_slot_events directly; a non-list
+    "events" string does NOT crash logstream_search_event - the whole body
+    (including the any() over the events slot) sits inside
+    try/except Exception, so it degrades to False silently (a silent miss).
+  * summary.missing_correlations is a key the module never populates - it
+    stays [] even when orphans exist; and audit_ts_start is a UTC ISO8601
+    timestamp close to now.
 """
 from __future__ import annotations
 
@@ -529,6 +542,106 @@ def test_audit_wake_events_all_agents_included_in_scan(monkeypatch, capsys):
     res = mw.audit_wake_events()
     # All 24 agents should be scanned
     assert res["agents_scanned"] == 24
+
+
+# -- remaining gaps: default limits, subprocess budget, schema, timestamp ----
+
+def test_list_events_default_limit_is_300(monkeypatch):
+    seen = {}
+
+    def _run(cmd, *a, **k):
+        seen["cmd"] = cmd
+        return _Completed(stdout=json.dumps({"events": []}))
+
+    monkeypatch.setattr(mw.subprocess, "run", _run)
+    mw.logstream_list_events()
+    assert "300" in seen["cmd"], "default scan window is 300 events"
+
+
+def test_list_events_subprocess_timeout_is_30s(monkeypatch):
+    seen = {}
+
+    def _run(cmd, *a, **k):
+        seen["kw"] = k
+        return _Completed(stdout=json.dumps({"events": []}))
+
+    monkeypatch.setattr(mw.subprocess, "run", _run)
+    mw.logstream_list_events()
+    assert seen["kw"]["timeout"] == 30
+
+
+def test_list_events_empty_stdout_rc0_returns_empty_with_warning(monkeypatch, capsys):
+    # rc==0 with empty stdout is still unparseable JSON: [] plus the
+    # "unparseable" warning, not a crash and not an unguarded KeyError
+    monkeypatch.setattr(mw.subprocess, "run", _fake_run(""))
+    assert mw.logstream_list_events() == []
+    assert "unparseable" in capsys.readouterr().err
+
+
+def test_get_agent_slot_events_default_limit_is_200(monkeypatch):
+    seen = {}
+
+    def _list_events(limit=200):
+        seen["limit"] = limit
+        return []
+
+    monkeypatch.setattr(mw, "logstream_list_events", _list_events)
+    mw.get_agent_slot_events("omega")
+    assert seen["limit"] == 200
+
+
+def test_get_agent_slot_events_non_dict_entry_raises_attribute_error(monkeypatch):
+    # same shape hole as in the audit, reachable directly: one non-dict
+    # entry in the payload crashes the filter
+    monkeypatch.setattr(
+        mw, "logstream_list_events",
+        lambda limit=200: [{"id": "evt_1"}, "not-a-dict"])
+    with pytest.raises(AttributeError):
+        mw.get_agent_slot_events("omega")
+
+
+def test_logstream_search_event_non_list_events_returns_false_silently(monkeypatch):
+    # a string in the events slot would iterate characters (each has no .get),
+    # but the whole body - including the any() over the events slot - sits
+    # inside try/except Exception, so the read-back degrades to False: a silent
+    # miss, not a crash and not a raise
+    monkeypatch.setattr(
+        mw.subprocess, "run",
+        _fake_run(json.dumps({"events": "not-a-list"})))
+    assert mw.logstream_search_event("evt_1") is False
+
+
+def test_logstream_search_event_subprocess_timeout_is_30s(monkeypatch):
+    seen = {}
+
+    def _run(cmd, *a, **k):
+        seen["kw"] = k
+        return _Completed(stdout=json.dumps({"events": []}))
+
+    monkeypatch.setattr(mw.subprocess, "run", _run)
+    mw.logstream_search_event("evt_1")
+    assert seen["kw"]["timeout"] == 30
+
+
+def test_audit_missing_correlations_key_stays_empty(monkeypatch, capsys):
+    # the summary carries a missing_correlations list the module never
+    # populates - pinning that it stays empty even with orphans present
+    chat = []
+    _patch_audit(monkeypatch, FIXED_EVENTS, {"evt_1"}, chat)
+    res = mw.audit_wake_events()
+    assert res["missing_correlations"] == []
+
+
+def test_audit_ts_start_is_iso8601_utc_and_recent(monkeypatch, capsys):
+    from datetime import datetime, timedelta, timezone
+
+    chat = []
+    _patch_audit(monkeypatch, FIXED_EVENTS, {"evt_1", "evt_3"}, chat)
+    res = mw.audit_wake_events()
+    parsed = datetime.fromisoformat(res["audit_ts_start"])
+    assert parsed.tzinfo is not None
+    assert parsed.utcoffset() == timedelta(0)
+    assert abs((datetime.now(timezone.utc) - parsed).total_seconds()) < 60
 
 
 if __name__ == "__main__":
