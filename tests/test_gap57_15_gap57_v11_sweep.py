@@ -33,6 +33,42 @@ Contract under test:
     (None, day0_balance_empty).
   * main: monkeypatched load_trades/load_day0_balance, argv out dir, prints and
     returns 0.
+
+New gaps filled by this re-audit (NOT restating the first GAP57-15 pass):
+  1. chronological_split off-by-one/truncation: for n<10 the int() cut means
+     a single trade is ALL OOS (IS 0 / OOS 1), n=3 is 2/1, and the 70/30 is
+     approximate; oos_fraction > 1 makes the cut negative so a 4-row tape
+     splits 2/2 instead of 0/4; oos_fraction < 0 over-splits (4/0); a
+     missing/None order_ts sorts as "" first but the row keeps its raw value;
+     mixed str/int order_ts raises TypeError on the sort.
+  2. select_rows: NaN/inf price is counted outside_band (not price_missing),
+     a string price is price_missing, a REVERSED band (low > high) selects
+     nothing and counts outside_band, lam None raises TypeError from
+     shrink_edge_cents instead of being treated as unmeasurable, and lam>1 /
+     lam<0 flip the edge sign (lam=2 makes a 10c edge -10c; lam=-1 doubles it).
+  3. shrink_edge_cents: lam None raises TypeError (no guard on lam), string
+     probabilities are coerced by float (0.6-0.5 -> ~10c), bool probabilities
+     coerce to 1.0/0.0 (True/False -> 100c).
+  4. metrics_for does NOT filter: a row missing the realized_pnl_dollars key
+     raises KeyError and a None realized_pnl raises TypeError (callers must
+     pre-filter, which run()/select_rows() do); market_won 0.0/1.0 count as
+     settled (float equality with the 0/1 tuple) while 2 is unmeasurable; a
+     bool entry_price_cents=True is accepted as a win row (0.01) with
+     win_rate_unmeasurable 0, inconsistent with select_rows which rejects
+     bool prices.
+  5. metrics_for max_drawdown DOWNSIDE BUG: the running peak starts at the
+     FIRST cumulative value, so an initial losing streak understates drawdown
+     from the day-0 bankroll - a single -100 trade reports 0.0 (true 100) and
+     [-100,-50] reports 50.0 (true 150). Pinned as a characterization finding.
+  6. metrics_for bankroll edges: NaN and negative bankroll leave pnl_pct None
+     (BANKROLL_MISSING), but inf bankroll yields non-None 0.0 pnl_pct and
+     max_drawdown_pct (total/inf) which could pass a <2.5% criterion.
+  7. load_day0_balance: a zero balance returns (0.0, provenance) not None,
+     a negative balance is returned as-is, multiple kalshi rows take the
+     first (LIMIT 1, no ORDER BY), and a non-numeric balance string raises
+     ValueError outside the try block instead of returning a missing marker.
+  8. walk_grid: a single-row OOS population makes every grid signature
+     identical and emits parameter_invariance on every row.
 """
 
 from __future__ import annotations
@@ -440,3 +476,271 @@ def test_main_prints_and_writes_with_monkeypatched_inputs(tmp_path, monkeypatch,
     assert "wrote" in out
     assert (tmp_path / "v11_sweep_real.json").exists()
     assert (tmp_path / "v11_sweep_real.md").exists()
+
+# --- chronological_split: truncation, fraction edges, missing order_ts ---------
+
+
+@pytest.mark.parametrize("n,expected_is,expected_oos", [
+    (1, 0, 1),   # int(1*0.7) == 0: a single trade is ALL OOS
+    (2, 1, 1),
+    (3, 2, 1),
+    (7, 4, 3),
+    (10, 7, 3),
+])
+def test_chronological_split_int_truncation(n, expected_is, expected_oos):
+    trades = [_trade(f"t{i}", 50, 0.6, 0.5) for i in range(n)]
+    is_rows, oos_rows = v.chronological_split(trades)
+    assert len(is_rows) == expected_is
+    assert len(oos_rows) == expected_oos
+
+
+def test_chronological_split_fraction_above_one_negative_cut():
+    # oos_fraction=1.5 -> cut=int(4*(1-1.5))=-2: IS=ordered[:-2] (2 rows),
+    # OOS=ordered[-2:] (2 rows): silently 50/50, not 0/4.
+    trades = [_trade(f"t{i}", 50, 0.6, 0.5) for i in range(4)]
+    is_rows, oos_rows = v.chronological_split(trades, oos_fraction=1.5)
+    assert len(is_rows) == 2 and len(oos_rows) == 2
+
+
+def test_chronological_split_negative_fraction_oversplits():
+    # oos_fraction=-0.5 -> cut=int(4*1.5)=6 > len: all 4 in IS, OOS empty.
+    trades = [_trade(f"t{i}", 50, 0.6, 0.5) for i in range(4)]
+    is_rows, oos_rows = v.chronological_split(trades, oos_fraction=-0.5)
+    assert len(is_rows) == 4 and oos_rows == []
+
+
+def test_chronological_split_missing_order_ts_sorts_first_keeps_raw_value():
+    empty = {"venue": "kalshi", "order_ts": "",
+             "entry_price_cents": 50, "model_prob": 0.6, "market_prob": 0.5,
+             "realized_pnl_dollars": 1.0, "market_won": 1}
+    none_ts = {"venue": "kalshi", "order_ts": None,
+               "entry_price_cents": 50, "model_prob": 0.6, "market_prob": 0.5,
+               "realized_pnl_dollars": 1.0, "market_won": 1}
+    later = _trade("2026-01-02T00:00:00Z", 50, 0.6, 0.5)
+    is_rows, oos_rows = v.chronological_split([later, empty, none_ts])
+    # "" and None both sort as "" and are stable-first; the row keeps its raw value
+    assert is_rows[0] is empty
+    assert is_rows[1] is none_ts
+    assert is_rows[0]["order_ts"] == ""
+    assert is_rows[1]["order_ts"] is None
+    assert oos_rows == [later]
+
+
+def test_chronological_split_mixed_str_int_order_ts_raises():
+    trades = [_trade("t1", 50, 0.6, 0.5), _trade(5, 50, 0.6, 0.5)]
+    with pytest.raises(TypeError):
+        v.chronological_split(trades)
+
+
+# --- select_rows: NaN/inf/string prices, reversed band, lam edges --------------
+
+
+def test_select_rows_nan_and_inf_price_counted_outside_band():
+    trades = [
+        _trade("t0", float("nan"), 0.6, 0.5),
+        _trade("t1", float("inf"), 0.6, 0.5),
+        _trade("t2", float("-inf"), 0.6, 0.5),
+        _trade("t3", 50, 0.6, 0.5),
+    ]
+    selected, diag = v.select_rows(trades, 0.0, 0.0, (0.0, 100.0))
+    assert [t["order_ts"] for t in selected] == ["t3"]
+    # NaN never satisfies the band comparison, so it is outside_band, not
+    # price_missing; inf likewise.
+    assert diag["outside_band"] == 3
+    # diag is dict(Counter): an unobserved category key is ABSENT, not 0.
+    assert diag.get("price_missing", 0) == 0
+
+
+def test_select_rows_string_price_counted_price_missing():
+    trades = [_trade("t0", "50", 0.6, 0.5)]
+    selected, diag = v.select_rows(trades, 0.0, 0.0, (0.0, 100.0))
+    assert selected == []
+    assert diag["price_missing"] == 1
+
+
+def test_select_rows_reversed_band_selects_nothing():
+    trades = [_trade("t0", 50, 0.6, 0.5)]
+    selected, diag = v.select_rows(trades, 0.0, 0.0, (60.0, 40.0))
+    assert selected == []
+    assert diag["outside_band"] == 1
+
+
+def test_select_rows_lam_none_raises_type_error():
+    # shrink_edge_cents guards model/market None but not lam itself.
+    with pytest.raises(TypeError):
+        v.select_rows([_trade("t0", 50, 0.6, 0.5)], 0.0, None, (0.0, 100.0))
+
+
+def test_select_rows_lam_greater_than_one_flips_edge_sign():
+    # lam=2 -> edge = (1-2)*(model-market)*100 = -10 for a 10c edge, so a
+    # >=0 min_edge rejects it: the shrinkage grid never has lam>1, but the
+    # function does not reject it.
+    trades = [_trade("t0", 50, 0.6, 0.5)]
+    selected, diag = v.select_rows(trades, 0.0, 2.0, (0.0, 100.0))
+    assert selected == []
+    assert diag["below_min_edge"] == 1
+
+
+def test_select_rows_lam_negative_doubles_edge():
+    trades = [_trade("t0", 50, 0.6, 0.5)]  # edge 10c; lam=-1 -> 20c
+    selected, diag = v.select_rows(trades, 15.0, -1.0, (0.0, 100.0))
+    assert [t["order_ts"] for t in selected] == ["t0"]
+    assert diag.get("below_min_edge", 0) == 0
+
+
+# --- shrink_edge_cents: lam/prob type edges ------------------------------------
+
+
+def test_shrink_edge_cents_lam_none_raises_type_error():
+    with pytest.raises(TypeError):
+        v.shrink_edge_cents(0.6, 0.5, None)
+
+
+def test_shrink_edge_cents_string_probabilities_coerced():
+    # float() coercion, not validation: numeric strings work.
+    assert v.shrink_edge_cents("0.6", "0.5", 0.0) == pytest.approx(10.0)
+
+
+def test_shrink_edge_cents_bool_probabilities_coerce_to_one_zero():
+    # True is 1.0, False is 0.0 -> a 100c edge, the same as the boundary.
+    assert v.shrink_edge_cents(True, False, 0.0) == pytest.approx(100.0)
+
+
+# --- metrics_for: missing pnl key / None pnl are caller-filtered ----------------
+
+
+def test_metrics_for_missing_pnl_key_raises_keyerror():
+    # metrics_for itself does not filter; a row without the key raises KeyError.
+    row = {"venue": "kalshi", "order_ts": "t0", "entry_price_cents": 50,
+           "model_prob": 0.6, "market_prob": 0.5, "market_won": 1}
+    with pytest.raises(KeyError):
+        v.metrics_for([row])
+
+
+def test_metrics_for_none_pnl_raises_type_error():
+    # None is not float-able; callers (run v10 / select_rows) must exclude it.
+    with pytest.raises(TypeError):
+        v.metrics_for([_trade("t0", 50, 0.6, 0.5, pnl=None)])
+
+
+def test_metrics_for_market_won_zero_and_one_float_counted():
+    # 0.0 == 0 and 1.0 == 1, so float outcomes count as settled.
+    m = v.metrics_for([
+        _trade("t0", 75, 0.6, 0.5, pnl=1.0, won=0.0),
+        _trade("t1", 75, 0.6, 0.5, pnl=1.0, won=1.0),
+    ], bankroll=1000.0)
+    assert m["win_rate_unmeasurable"] == 0
+    assert m["band_win_rate_n"] == 2
+    assert m["band_win_rate"] == 0.5
+
+
+def test_metrics_for_market_won_two_unmeasurable():
+    m = v.metrics_for([_trade("t0", 75, 0.6, 0.5, pnl=1.0, won=2)],
+                      bankroll=1000.0)
+    assert m["win_rate_unmeasurable"] == 1
+    assert m["band_win_rate_n"] == 0
+    assert m["band_win_rate"] is None
+
+
+def test_metrics_for_bool_entry_price_accepted_as_win_row():
+    # Unlike select_rows (which rejects bool prices), metrics_for's isinstance
+    # check accepts True as 1 -> 0.01 price, a win row, not unmeasurable.
+    m = v.metrics_for([_trade("t0", True, 0.6, 0.5, pnl=1.0, won=1)],
+                      bankroll=1000.0)
+    assert m["trades"] == 1
+    assert m["win_rate_unmeasurable"] == 0
+    assert m["band_win_rate_n"] == 0  # 0.01 is outside the default win band
+    assert m["band_win_rate"] is None
+
+
+# --- metrics_for: drawdown starts at the first cumulative (understatement) -----
+
+
+def test_metrics_for_single_losing_trade_drawdown_zero_finding():
+    # The peak starts at cumulative[0] = -100, so the drop from the day-0
+    # bankroll (0 P&L) to -100 is not counted: 0.0 instead of the true 100.
+    m = v.metrics_for([_trade("t0", 75, 0.6, 0.5, pnl=-100.0, won=0)],
+                      bankroll=1000.0)
+    assert m["max_drawdown_dollars"] == 0.0
+    assert m["max_drawdown_dollars"] != 100.0
+
+
+def test_metrics_for_initial_losing_streak_understates_drawdown_finding():
+    # cumulative [-100, -150]; code peak starts at -100 -> dd 50; true from 0
+    # is 150. Pinned as a finding, not fixed.
+    m = v.metrics_for([
+        _trade("t0", 75, 0.6, 0.5, pnl=-100.0, won=0),
+        _trade("t1", 75, 0.6, 0.5, pnl=-50.0, won=0),
+    ], bankroll=1000.0)
+    assert m["max_drawdown_dollars"] == pytest.approx(50.0)
+    assert m["max_drawdown_dollars"] != pytest.approx(150.0)
+
+
+# --- metrics_for: bankroll NaN/negative/inf ------------------------------------
+
+
+def test_metrics_for_nan_bankroll_missing():
+    m = v.metrics_for([_trade("t0", 75, 0.6, 0.5, pnl=100.0, won=1)],
+                      bankroll=float("nan"))
+    assert m["pnl_pct"] is None
+    assert m["pnl_pct_missing_reason"] == v.BANKROLL_MISSING
+
+
+def test_metrics_for_negative_bankroll_missing():
+    m = v.metrics_for([_trade("t0", 75, 0.6, 0.5, pnl=100.0, won=1)],
+                      bankroll=-1000.0)
+    assert m["pnl_pct"] is None
+    assert m["pnl_pct_missing_reason"] == v.BANKROLL_MISSING
+
+
+def test_metrics_for_infinite_bankroll_yields_zero_percent_not_none():
+    # inf > 0 is True, so pnl_pct = total/inf = 0.0 and max_drawdown_pct =
+    # dd/inf = 0.0: non-None zeros that could pass a <2.5% criterion.
+    m = v.metrics_for([_trade("t0", 75, 0.6, 0.5, pnl=100.0, won=1)],
+                      bankroll=float("inf"))
+    assert m["pnl_pct"] == 0.0
+    assert m["max_drawdown_pct"] == 0.0
+
+
+# --- load_day0_balance: zero/negative/multiple/non-numeric ---------------------
+
+
+def test_load_day0_balance_zero_balance_returned_not_missing(tmp_path, monkeypatch):
+    db = tmp_path / "kalshi.db"
+    _make_db(db, [("kalshi", 0.0, "paper", None)])
+    monkeypatch.setattr(v, "KALSHI_DB", db)
+    balance, prov = v.load_day0_balance()
+    assert balance == 0.0  # not None: the loader does not treat 0 as missing
+    assert prov["source"] == "paper"
+
+
+def test_load_day0_balance_negative_and_multiple_kalshi_rows(tmp_path, monkeypatch):
+    db = tmp_path / "kalshi.db"
+    _make_db(db, [("kalshi", -50.0, "paper", None),
+                 ("kalshi", 999.0, "paper", None)])
+    monkeypatch.setattr(v, "KALSHI_DB", db)
+    balance, _ = v.load_day0_balance()
+    # LIMIT 1 with no ORDER BY: the first inserted kalshi row wins.
+    assert balance == -50.0
+
+
+def test_load_day0_balance_non_numeric_balance_raises_value_error(tmp_path, monkeypatch):
+    db = tmp_path / "kalshi.db"
+    _make_db(db, [("kalshi", "notanumber", "paper", None)])
+    monkeypatch.setattr(v, "KALSHI_DB", db)
+    # float() is outside the try block, so ValueError propagates instead of a
+    # (None, day0_balance_empty) marker.
+    with pytest.raises(ValueError):
+        v.load_day0_balance()
+
+
+# --- walk_grid: single-row population is fully invariant -----------------------
+
+
+def test_walk_grid_single_row_population_emits_invariance():
+    results = v.walk_grid([_trade("t0", 50, 0.6, 0.5, pnl=1.0)],
+                         bankroll=1000.0)
+    assert len(results) == (len(V11_MIN_EDGE_CENTS_GRID)
+                           * len(V11_SHRINKAGE_GRID)
+                           * len(V11_ENTRY_BAND_GRID))
+    assert all(r.get("parameter_invariance") for r in results)
