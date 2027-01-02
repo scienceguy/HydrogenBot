@@ -601,5 +601,71 @@ class TestFetchResultsNonDictCache:
                 oj.fetch_results(["KXBTC15M"], cp)
 
 
+class TestEmbargoParameterIsInert:
+    """join(embargo_windows=N) records the argument but never applies an embargo.
+
+    The module docstring (lines 26-27) requires any walk-forward split to
+    EMBARGO at least one window length between train and test. The
+    implementation only echoes the argument into walk_forward.embargo_windows;
+    the funnel and the per-band ROI are identical for 0 and for 3. Pinning the
+    current behaviour makes the gap visible and measurable instead of silently
+    ignored.
+    """
+
+    def _joined(self, gates_path, cache_path, embargo):
+        rows = [
+            _gate_row(ts="2026-12-04T10:00:00Z", close_ts="2026-12-04T10:05:00Z",
+                      price_cents=70, decision="allow"),
+            _gate_row(ts="2026-12-04T10:06:00Z", close_ts="2026-12-04T10:20:00Z",
+                      price_cents=70, decision="allow"),
+            _gate_row(ts="2026-12-04T10:21:00Z", close_ts="2026-12-04T10:35:00Z",
+                      price_cents=70, decision="allow"),
+        ]
+        gates_path.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+        cache_path.write_text(json.dumps({"KXBTC15M": "yes"}))
+        fake_kc = MagicMock()
+        fake_kc.KalshiClient = MagicMock()
+        with patch.dict(sys.modules, {"kalshi_client": fake_kc}):
+            return oj.join(gates_path=gates_path, cache_path=cache_path,
+                          embargo_windows=embargo)
+
+    def test_embargo_zero_and_three_produce_identical_results(self, tmp_path):
+        zero = self._joined(tmp_path / "g0.jsonl", tmp_path / "c0.json", 0)
+        three = self._joined(tmp_path / "g3.jsonl", tmp_path / "c3.json", 3)
+        assert zero["funnel"] == three["funnel"]
+        assert zero["overall"] == three["overall"]
+        assert zero["realized_roi_admitted_by_band"] == \
+            three["realized_roi_admitted_by_band"]
+        # the parameter is echoed but does not gate anything
+        assert three["walk_forward"]["embargo_windows"] == 3
+
+
+class TestWindowHintIsMinimumNotMedian:
+    """measured_median_window_hint is the MINIMUM positive window, not the median.
+
+    The docstring calls it the measured median window length and uses it as the
+    embargo hint; the implementation keeps the smallest positive span
+    (horizon starts at 0 and is replaced by min(...) after the first row).
+    Pinning the measured value makes the doc/impl mismatch visible.
+    """
+
+    def test_hint_is_the_minimum_window(self, tmp_path):
+        gates = tmp_path / "gates.jsonl"
+        rows = [
+            _gate_row(ts="2026-12-04T10:00:00Z", close_ts="2026-12-04T10:10:00Z"),  # 600s
+            _gate_row(ts="2026-12-04T10:20:00Z", close_ts="2026-12-04T10:25:00Z"),  # 300s
+            _gate_row(ts="2026-12-04T10:40:00Z", close_ts="2026-12-04T11:00:00Z"),  # 1200s
+        ]
+        gates.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+        cache = tmp_path / "cache.json"
+        cache.write_text(json.dumps({"KXBTC15M": "yes"}))
+        fake_kc = MagicMock()
+        fake_kc.KalshiClient = MagicMock()
+        with patch.dict(sys.modules, {"kalshi_client": fake_kc}):
+            res = oj.join(gates_path=gates, cache_path=cache)
+        # windows are 600s, 300s, 1200s: the hint is 300 (min), not 700 (median)
+        assert res["walk_forward"]["measured_median_window_hint"] == 300.0
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
