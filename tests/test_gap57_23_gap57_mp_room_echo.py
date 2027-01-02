@@ -13,6 +13,19 @@ Tests verify:
 - verify_readback: DRY mode returns True
 - main: --room, --all, invalid room handling
 
+Re-dispatch extension (this session; new edges the first pass left open):
+- FALSE-CLAIM DEFECT pinned: echo_to_room returns sent=True while the
+  imported cmd_send is NEVER invoked (module namespace patched, zero calls)
+  - the "echo" is a stub that reports success without sending
+- DEDUP ABSENCE pinned (the dispatch's dedup focus): with time frozen, two
+  echoes to the SAME room in the same second produce IDENTICAL correlation
+  ids - no dedup, no nonce; cross-room corrs stay unique only because the
+  room name is embedded
+- main() REALLY invoked through argparse/sys.argv: --room valid -> 0,
+  --room invalid -> 1 + stderr message, --room '*' wildcard -> 0,
+  default (no args) -> all-rooms path prints 11 entries
+- main() wiring uses verify_readback (DRY True) in its output lines
+
 Pure/mocked fixtures, no live network/keys/services, ASCII only, no production edits.
 """
 
@@ -213,6 +226,96 @@ class TestCorrelationIdFormat:
         """Body includes the room name."""
         result = mod.echo_to_room("broadcast")
         assert "broadcast" in result["body"]
+
+
+class TestFalseClaimDefect:
+    """The module's core defect: sent=True is reported without sending."""
+
+    def test_sent_true_but_cmd_send_never_called(self):
+        """Pinned defect: echo_to_room builds an Args namespace, never calls
+        the imported cmd_send, and still reports sent=True - a success claim
+        with no side effect (repro helper only, but the flag lies)."""
+        with patch.object(mod, "cmd_send") as mock_send:
+            result = mod.echo_to_room("coordination")
+            assert mock_send.call_count == 0
+        assert result["sent"] is True
+
+    def test_echo_all_sends_nothing(self):
+        """echo_to_all_rooms reports 11 successful sends; cmd_send stays at 0."""
+        with patch.object(mod, "cmd_send") as mock_send:
+            results = mod.echo_to_all_rooms()
+            assert mock_send.call_count == 0
+        assert len(results) == 11
+        assert all(r["sent"] is True for r in results.values())
+
+
+class TestCorrCollisionNoDedup:
+    """The dispatch's dedup focus: the module has none - pin the collision."""
+
+    def test_same_room_same_second_identical_corrs(self):
+        """With time frozen, two echoes to the same room yield the SAME corr:
+        no dedup, no nonce, no counter - colliding correlation ids."""
+        with patch.object(mod.time, "time", return_value=1234567890):
+            first = mod.echo_to_room("coordination")
+            second = mod.echo_to_room("coordination")
+        assert first["corr"] == second["corr"]
+        assert first["corr"] == "echo-coordination-1234567890"
+
+    def test_cross_room_corrs_unique_even_in_same_second(self):
+        """Corrs differ across rooms in the same second ONLY because the room
+        name is embedded in the id (10 rooms + wildcard, frozen clock)."""
+        with patch.object(mod.time, "time", return_value=1234567890):
+            results = mod.echo_to_all_rooms()
+        corrs = [r["corr"] for r in results.values()]
+        assert len(set(corrs)) == 11
+        assert all(c.endswith("-1234567890") for c in corrs)
+
+    def test_custom_corr_bypasses_timestamp_entirely(self):
+        """A caller-supplied corr replaces the generated one wholesale."""
+        result = mod.echo_to_room("qa-pytest", corr="fixed-id")
+        assert result["corr"] == "fixed-id"
+
+
+class TestMainInvocation:
+    """main() actually run through argparse (sys.argv), not just helpers."""
+
+    def _run_main(self, monkeypatch, capsys, argv):
+        monkeypatch.setattr(sys, "argv", ["mp_room_echo"] + argv)
+        return mod.main()
+
+    def test_room_valid_returns_zero_and_prints(self, monkeypatch, capsys):
+        rc = self._run_main(monkeypatch, capsys, ["--room", "coordination"])
+        out = capsys.readouterr().out
+        assert rc == 0
+        assert "Echoed to room: coordination" in out
+        assert "Read-back verified: True" in out
+
+    def test_room_invalid_returns_one_and_stderr(self, monkeypatch, capsys):
+        rc = self._run_main(monkeypatch, capsys, ["--room", "not-a-room"])
+        captured = capsys.readouterr()
+        assert rc == 1
+        assert "Invalid room: not-a-room" in captured.err
+        assert "coordination" in captured.err  # lists allowed rooms
+
+    def test_room_wildcard_returns_zero(self, monkeypatch, capsys):
+        rc = self._run_main(monkeypatch, capsys, ["--room", "*"])
+        out = capsys.readouterr().out
+        assert rc == 0
+        assert "Echoed to room: *" in out
+
+    def test_all_flag_returns_zero(self, monkeypatch, capsys):
+        rc = self._run_main(monkeypatch, capsys, ["--all"])
+        out = capsys.readouterr().out
+        assert rc == 0
+        assert "Echoed to 11 rooms:" in out
+        for room in mod.ROOMS:
+            assert f"  {room}: corr=" in out
+
+    def test_no_args_defaults_to_all_rooms(self, monkeypatch, capsys):
+        rc = self._run_main(monkeypatch, capsys, [])
+        out = capsys.readouterr().out
+        assert rc == 0
+        assert "Echoed to 11 rooms:" in out  # 10 rooms + wildcard
 
 
 if __name__ == "__main__":
