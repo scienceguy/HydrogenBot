@@ -97,7 +97,7 @@ class TestVolatilityAdjustedKellyFifthPass:
         result = volatility_adjusted_kelly_fraction(0.6, 1, regime="trending")
         # Base Kelly at 1c = 0.6 * (1-0.01)/(0.01) = 0.6 * 99 = 59.4
         # But capped at 1.0 by max(0, min(1, ...))
-        # So vol_adj Kelly = 1.0 * 1.0 * (1/(1+0.1*0.49)) ≈ 0.953
+        # So vol_adj Kelly = 1.0 * 1.0 * (1/(1+0.1*0.49)) approximately 0.953
         assert result > 0.5
         assert result <= 1.0
 
@@ -129,7 +129,7 @@ class TestVolatilityAdjustedKellyFifthPass:
     def test_volatility_adjusted_mid_price_low_vol(self):
         """Price 50c: dist_from_mid=0 -> vol=0.01 (minimum clamp)."""
         result = volatility_adjusted_kelly_fraction(0.6, 50, regime="trending")
-        # Base Kelly at 50c = 0.2, vol_adj = 0.2 * 1/(1+0.1*0.01) ≈ 0.1998
+        # Base Kelly at 50c = 0.2, vol_adj = 0.2 * 1/(1+0.1*0.01) approximately 0.1998
         assert result > 0.19
         assert result < 0.21
 
@@ -207,7 +207,7 @@ class TestKellyFractionWinProbOne:
     def test_volatility_adjusted_win_prob_10_nearly_one(self):
         """volatility_adjusted_kelly_fraction with win_prob=1.0 caps near 1.0 due to vol adjustment."""
         result = volatility_adjusted_kelly_fraction(1.0, 50, regime="trending")
-        # With vol adjustment: 1.0 * 1.0 * (1/(1+0.1*0.01)) ≈ 0.999
+        # With vol adjustment: 1.0 * 1.0 * (1/(1+0.1*0.01)) approximately 0.999
         # Result is capped at 1.0 but the formula gives ~0.999
         assert result > 0.99
         assert result <= 1.0
@@ -215,7 +215,7 @@ class TestKellyFractionWinProbOne:
     def test_voulatility_adjusted_win_prob_10_at_extreme_price(self):
         """volatility_adjusted_kelly_fraction at 1c with win_prob=1.0."""
         result = volatility_adjusted_kelly_fraction(1.0, 1, regime="trending")
-        # Base Kelly=1.0, vol_adj = 1/(1+0.1*0.49) ≈ 0.953
+        # Base Kelly=1.0, vol_adj = 1/(1+0.1*0.49) approximately 0.953
         assert result > 0.9
         assert result <= 1.0
 
@@ -439,7 +439,7 @@ class TestVolatilityAdjustedKellyFifthPassBehavior:
         adj = volatility_adjusted_kelly_fraction(0.6, 50, regime="trending")
         # volatility_adjusted_kelly_fraction returns raw Kelly adjusted by regime and vol
         # At 50c, vol=0.01, regime='trending' (mult=1.0)
-        # So adj ≈ 0.2 * 1/(1+0.1*0.01) ≈ 0.1998
+        # So adj approximately 0.2 * 1/(1+0.1*0.01) approximately 0.1998
         # This is CLOSE to base (0.2) because vol adjustment is small at 50c
         assert adj > 0.19
         assert adj < 0.21  # Not 0.05 (0.25*0.2)
