@@ -16,6 +16,24 @@ Covers the boot dependency & environment lock check:
 Pure/mocked: subprocess, os.path.isdir, importlib.metadata, and the check
 functions of main are mocked. No network, no keys, no live services.
 Production module read-only.
+
+SECOND-PASS EDGES ADDED HERE (2027-01-02, each probed first):
+  * Python boundary: 3.9.0 fails / 3.10.0 passes (the original only tested
+    this interpreter's pass).
+  * numpy 2.0.0 passes, two-part "1.26" parses, and 1.26.0rc1 (a prerelease
+    of the minimum) passes because only major/minor are compared.
+  * Malformed numpy version "unknown" raises ValueError out of the check
+    (only ImportError is caught) - pinned as characterization.
+  * Qlib commit past the minimum ("5435524...") passes via the int fallback,
+    not the prefix; a non-hex commit fails closed with an "error:" detail
+    instead of crashing.
+  * Contamination is exact version equality: "0.9.7.post1" passes clean, and
+    a distribution with no "Name" fails closed with "error checking qlib".
+  * main runs all four checks and prints all four labels even when the first
+    fails (no short-circuit).
+  * A non-zero git exit (CalledProcessError) from the offline commit probe is
+    recorded as (False, 'error: ...') by the broad except - fail closed, not a
+    crash.
 """
 
 from __future__ import annotations
@@ -23,6 +41,7 @@ from __future__ import annotations
 import importlib.metadata
 import subprocess
 import sys
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -240,6 +259,148 @@ class TestConstants:
     def test_minimums(self):
         assert bdc.PYTHON_MIN == "3.10"
         assert bdc.NUMPY_MIN == "1.26.0"
+
+
+# --- second-pass edges (probed; not in the original 22) ----------------------
+
+
+def _dist(name, version, locate="/"):
+    d = MagicMock()
+    d.metadata = {"Name": name}
+    d.version = version
+    d.locate_file = lambda _p="": locate
+    return d
+
+
+class _NoNameDist:
+    metadata = {}
+    version = "0.9.8"
+
+    def locate_file(self, p=""):
+        return "/"
+
+
+class TestPythonVersionBoundary:
+    def test_python_39_fails_and_310_passes(self):
+        with patch.object(sys, "version_info",
+                          SimpleNamespace(major=3, minor=9, micro=0)):
+            assert bdc.check_python_version() == (False, "3.9.0")
+        with patch.object(sys, "version_info",
+                          SimpleNamespace(major=3, minor=10, micro=0)):
+            assert bdc.check_python_version() == (True, "3.10.0")
+
+
+class TestNumpyVersionEdges:
+    def test_numpy_2_passes(self):
+        fake = MagicMock()
+        fake.__version__ = "2.0.0"
+        with patch.dict(sys.modules, {"numpy": fake}):
+            assert bdc.check_numpy_version() == (True, "2.0.0")
+
+    def test_numpy_two_part_version_parses(self):
+        fake = MagicMock()
+        fake.__version__ = "1.26"
+        with patch.dict(sys.modules, {"numpy": fake}):
+            assert bdc.check_numpy_version() == (True, "1.26")
+
+    def test_numpy_prerelease_of_minimum_passes(self):
+        fake = MagicMock()
+        fake.__version__ = "1.26.0rc1"
+        with patch.dict(sys.modules, {"numpy": fake}):
+            assert bdc.check_numpy_version() == (True, "1.26.0rc1")
+
+
+class TestNumpyMalformedVersionIsNotFailClosed:
+    def test_malformed_version_raises_value_error(self):
+        # Only ImportError is caught; a non-numeric version string raises
+        # ValueError out of the check instead of returning (False, ...).
+        fake = MagicMock()
+        fake.__version__ = "unknown"
+        with patch.dict(sys.modules, {"numpy": fake}):
+            with pytest.raises(ValueError, match="invalid literal"):
+                bdc.check_numpy_version()
+
+
+class TestQlibCommitIntComparisonAndMalformedOutput:
+    def test_commit_past_minimum_passes_via_int_comparison(self):
+        commit = "5435524deadbeef"
+        with patch.object(bdc.os.path, "isdir",
+                          side_effect=lambda p: p.endswith("/.git")), \
+             patch.object(bdc.subprocess, "check_output",
+                          return_value=commit + "\n"):
+            ok, detail = bdc.check_qlib_offline_commit()
+        assert ok is True
+        assert commit in detail
+
+    def test_non_hex_commit_fails_closed_with_error_detail(self):
+        with patch.object(bdc.os.path, "isdir",
+                          side_effect=lambda p: p.endswith("/.git")), \
+             patch.object(bdc.subprocess, "check_output",
+                          return_value="nothex\n"):
+            ok, detail = bdc.check_qlib_offline_commit()
+        assert ok is False
+        assert "error:" in detail
+        assert "invalid literal" in detail
+
+
+class TestQlibCommitGitFailureFailsClosed:
+    def test_nonzero_git_exit_is_recorded_as_error_not_raised(self):
+        # check_output raises CalledProcessError on a non-zero exit; the
+        # broad except turns that into (False, 'error: ...') instead of
+        # propagating, so a broken git invocation fails the boot check.
+        err = subprocess.CalledProcessError(
+            128, ["git", "-C", "/x", "rev-parse", "--short", "HEAD"])
+        with patch.object(bdc.os.path, "isdir",
+                          side_effect=lambda p: p.endswith("/.git")), \
+             patch.object(bdc.subprocess, "check_output",
+                          side_effect=err):
+            ok, detail = bdc.check_qlib_offline_commit()
+        assert ok is False
+        assert "error:" in detail
+        assert "128" in detail
+
+
+class TestQlibContaminationVersionEqualityAndMetadata:
+    def test_post_release_of_097_passes_clean_exact_equality(self):
+        # The check compares version == "0.9.7" exactly, so 0.9.7.post1 is
+        # treated as clean (characterization, not a requirement).
+        with patch("importlib.metadata.distributions",
+                   return_value=[_dist("qlib", "0.9.7.post1")]):
+            ok, detail = bdc.check_qlib_contamination()
+        assert ok is True
+        assert "no 0.9.7 contamination" in detail
+
+    def test_distribution_without_name_fails_closed(self):
+        with patch("importlib.metadata.distributions",
+                   return_value=[_NoNameDist()]):
+            ok, detail = bdc.check_qlib_contamination()
+        assert ok is False
+        assert "error checking qlib" in detail
+
+
+class TestMainNoShortCircuit:
+    def test_all_four_checks_run_when_first_fails(self, capsys):
+        order = ["check_python_version", "check_numpy_version",
+                 "check_qlib_offline_commit", "check_qlib_contamination"]
+        mocks = {n: MagicMock(return_value=(True, "ok")) for n in order}
+        mocks["check_python_version"].return_value = (False, "old python")
+        patches = [patch.object(bdc, n, m) for n, m in mocks.items()]
+        for p in patches:
+            p.start()
+        try:
+            with pytest.raises(SystemExit) as exc:
+                bdc.main()
+            assert exc.value.code == 1
+        finally:
+            for p in patches:
+                p.stop()
+        out = capsys.readouterr().out
+        assert all(m.call_count == 1 for m in mocks.values())
+        for label in ["Python version", "numpy version",
+                      "Qlib offline commit",
+                      "PyPI qlib 0.9.7 contamination"]:
+            assert label in out
+        assert "OVERALL STATUS: FAIL" in out
 
 
 if __name__ == "__main__":
