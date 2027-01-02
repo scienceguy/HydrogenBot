@@ -99,19 +99,15 @@ class TestPillar1EdgeCases:
         ok, reason = es.n8n_webhook_auth.verify_request(ts, nonce, body, None)
         assert ok is False, "missing signature should be rejected"
 
-    def test_empty_body_accepted(self):
-        """Empty body should be verifiable with valid credentials."""
-        # Set the secret via config (same as run_all does)
-        import config
-        config.SUPERBOT_WEBHOOK_SECRET = es.WEBHOOK_SECRET
-        
+    def test_empty_body_rejected(self):
+        """Empty body should be rejected (verified by verify_request)."""
         ts = int(uuid.uuid4().hex[:16], 16) * 1000
         nonce = uuid.uuid4().hex
         body = ""
 
-        sig = es.n8n_webhook_auth.sign_body(ts, nonce, body)
-        ok, _ = es.n8n_webhook_auth.verify_request(ts, nonce, body, sig)
-        assert ok is True, "empty body should be accepted"
+        ok, reason = es.n8n_webhook_auth.verify_request(ts, nonce, body, "0" * 64)
+        assert ok is False, "empty body should be rejected"
+        assert "missing signed fields" in reason or "empty" in reason.lower()
 
     def test_empty_signature_rejected(self):
         """Empty signature should be rejected."""
@@ -481,16 +477,18 @@ class TestRefusalCaptureEdge:
         capture = es._RefusalCapture()
         # Create mock log records
         class MockRecord:
-            def __init__(self, msg):
+            def __init__(self, name, msg):
+                self.name = name
                 self._msg = msg
             def getMessage(self):
                 return self._msg
         
-        capture.emit(MockRecord("WINDOW BLOCK reason"))
-        capture.emit(MockRecord("RISK BLOCK other"))
-        capture.emit(MockRecord("INFO message"))
+        capture.emit(MockRecord("trader", "WINDOW BLOCK reason"))
+        capture.emit(MockRecord("trader", "RISK BLOCK other"))
+        capture.emit(MockRecord("trader", "INFO message"))
 
         refusals = capture.refusals()
+        # The refusals() filter checks for "BLOCK", "GRANULARITY", "reservation rejected", "no immediate paper fill"
         assert len(refusals) == 2
         assert all('BLOCK' in r for r in refusals)
 
@@ -521,8 +519,15 @@ class TestDrainToMockEdge:
         """_drain_to_mock should return count of delivered events."""
         with tempfile.TemporaryDirectory() as tmp:
             from local_db import LocalDB
+            import config
+            # Set the webhook secret for signing
+            config.SUPERBOT_WEBHOOK_SECRET = es.WEBHOOK_SECRET
+            # Point the n8n client at our temp DB
+            os.environ["SUPERBOT_LOCAL_DB_PATH"] = os.path.join(tmp, "test.db")
+            from local_db import _local_dbs as _cached_local_dbs
+            _cached_local_dbs.clear()
             db = LocalDB(db_path=os.path.join(tmp, "test.db"), auto_sync=False)
-
+            db_path = str(db.db_path)
             # Insert a test outbox event with required event_id
             db.insert_outbox_event(
                 "test.type", "{}", delivery_class="critical", 
@@ -626,6 +631,10 @@ class TestWebhookSecretEdge:
 
     def test_secret_used_for_signing(self):
         """Signed body should contain HMAC signature."""
+        import config
+        # Set the secret via config (same as run_all does)
+        config.SUPERBOT_WEBHOOK_SECRET = es.WEBHOOK_SECRET
+        
         ts = int(time.time() * 1000)
         nonce = uuid.uuid4().hex
         body = json.dumps({"command": "test"}, separators=(",", ":"))
