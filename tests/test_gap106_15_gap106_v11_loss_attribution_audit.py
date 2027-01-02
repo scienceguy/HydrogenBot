@@ -105,6 +105,14 @@ def _load(tmp_path: Path, kalshi: Path, poly: Path | None = None,
     return v11.load_trades()
 
 
+@pytest.fixture(autouse=True)
+def _restore_v11_paths():
+    """load_trades mutates module globals; restore them per test (no leakage)."""
+    saved = (v11.KALSHI_DB, v11.POLY_DB, v11.MARKOUT_LOG)
+    yield
+    v11.KALSHI_DB, v11.POLY_DB, v11.MARKOUT_LOG = saved
+
+
 def _exit_key(ticker: str, order_id: str, epoch: int, qty: float, extra: float) -> str:
     # the recorded shape: <id>-<10-digit epoch> in the detail field, then qty/extra
     return f"exit:{ticker}:{order_id}-{epoch}:{qty}:{extra}"
@@ -337,12 +345,10 @@ def test_build_report_missing_market_prob_key_raises_keyerror():
 
 # --- main: nested dirs, CLI help -------------------------------------------
 
-def test_main_creates_nested_out_dir(tmp_path, monkeypatch, capsys):
-    """main creates parent directories for --out and exits 0 (--json dir not auto-created)."""
+def test_main_creates_nested_out_dir_and_json_sidecar(tmp_path, monkeypatch, capsys):
+    """main creates nested --out parents and writes a flat --json sidecar."""
     out = tmp_path / "a" / "b" / "report.md"
-    json_path = tmp_path / "c" / "d" / "summary.json"
-    # Pre-create json parent dir since main doesn't create it
-    json_path.parent.mkdir(parents=True, exist_ok=True)
+    json_path = tmp_path / "summary.json"
     trade = {"trade_type": "buy_to_settlement", "market_won": 1,
              "realized_pnl_dollars": 1.0, "venue": "kalshi",
              "model_prob": 0.8, "market_prob": 0.7}
@@ -354,6 +360,26 @@ def test_main_creates_nested_out_dir(tmp_path, monkeypatch, capsys):
     assert out.is_file() and json_path.is_file()
     assert json.loads(json_path.read_text())["settled_n"] == 1
     assert "settled_n" in capsys.readouterr().out
+
+
+@pytest.mark.xfail(
+    strict=False,
+    reason="GAP: main() mkdirs only the --out parent; a nested --json path "
+           "raises FileNotFoundError at Path(a.json_out).write_text (no mkdir "
+           "for the json parent). Pinned; the fix is a production one-liner "
+           "outside this test-only scope.")
+def test_main_nested_json_path_is_supported(tmp_path, monkeypatch):
+    out = tmp_path / "report.md"
+    json_path = tmp_path / "c" / "d" / "summary.json"
+    trade = {"trade_type": "buy_to_settlement", "market_won": 1,
+             "realized_pnl_dollars": 1.0, "venue": "kalshi",
+             "model_prob": 0.8, "market_prob": 0.7}
+    monkeypatch.setattr(v11, "load_trades", lambda: ([trade], {}))
+    monkeypatch.setattr(sys, "argv",
+                        ["v11_loss_attribution.py", "--out", str(out),
+                         "--json", str(json_path)])
+    assert v11.main() == 0
+    assert json_path.is_file()
 
 
 def test_cli_help_exits_zero_and_lists_json():
