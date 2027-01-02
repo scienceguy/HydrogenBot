@@ -25,10 +25,26 @@ journal, no network, no writes):
     with a message on a missing file, on files+--unit together, and on no
     tape at all.
 
-DRY-only audit. No production source edits, no commit, no live orders.
+DRY-only audit. No production source edits, no live orders. Tests are
+committed per the lane protocol.
+
+This pass adds edges the committed set left open (new, not restatements):
+pairing is per-slug; the window is inclusive at exactly PAIR_WINDOW_MS
+(2000ms) and exclusive at 2001ms; an unparseable or timestamp-less /bbo
+line overwrites the last good poll and shadows it (current behavior,
+recovered by a later good poll); a poll later in the tape but timestamped
+after the rejection still pairs because a negative delta is not rejected
+(clock skew); ISO-T/ISO-dot timestamps are not extracted by TS_RE even
+though _parse_ts accepts them, so they pair as no_recent_read; the exit
+rule is zero cycles AND zero rejections, so an orders-only tape still
+exits 2; sub buckets are banded with the same MIN_N as the class, so a
+significant class can have too_few_rows subs; the mocked --unit/journalctl
+path passes --no-pager --since and exits non-zero on a non-zero rc or a
+missing binary.
 """
 import json
 import pathlib
+import types
 
 import pytest
 
@@ -87,6 +103,15 @@ def _ts(ms):
     t = datetime.datetime(2026, 12, 6, 5, 47, 0) + datetime.timedelta(
         milliseconds=ms)
     return t.strftime("%Y-%m-%d %H:%M:%S,") + "%03d" % (t.microsecond // 1000)
+
+
+def _iso(ms, sep="T"):
+    """ISO-8601 timestamp with milliseconds, sep between date and time."""
+    import datetime
+    t = datetime.datetime(2026, 12, 6, 5, 47, 0) + datetime.timedelta(
+        milliseconds=ms)
+    return t.strftime("%Y-%m-%d") + sep + t.strftime("%H:%M:%S.") + "%03d" % (
+        t.microsecond // 1000)
 
 
 def _bbo(slug, status, ts):
@@ -339,3 +364,186 @@ def test_main_does_not_modify_the_tape(tmp_path, funnel):
     before = tape.read_bytes()
     funnel.main([str(tape), "--json"])
     assert tape.read_bytes() == before
+
+
+# ------------------------------------------------------------------ new edges
+# Not restating the committed coverage above: each pins a boundary or a
+# current behavior the committed set left open.
+
+def test_scan_pairing_is_per_slug(funnel):
+    """A /bbo poll for one slug never evidences a rejection for another."""
+    lines = [_bbo("SLUG1", "200", _ts(0)), _rejection("SLUG2", _ts(1000))]
+    out = funnel.scan(lines)
+    assert out["classes"]["book_unreadable_maker"]["sub"] == {"no_recent_read": 1}
+
+
+def test_pairing_window_boundary_exact_2000_pairs_2001_does_not(funnel):
+    """PAIR_WINDOW_MS is inclusive at 2000ms and exclusive at 2001ms."""
+    at_window = [_bbo("SLUG1", "200", _ts(0)), _rejection("SLUG1", _ts(2000))]
+    past_window = [_bbo("SLUG1", "200", _ts(0)), _rejection("SLUG1", _ts(2001))]
+    assert funnel.scan(at_window)["classes"]["book_unreadable_maker"]["sub"] == {
+        "read_200": 1
+    }
+    assert funnel.scan(past_window)["classes"]["book_unreadable_maker"]["sub"] == {
+        "no_recent_read": 1
+    }
+
+
+def test_unparseable_poll_shadows_valid_poll_current_behavior(funnel):
+    """Characterization: a later poll with an unparseable ts overwrites the last good poll, so the next rejection is no_recent_read even though a valid recent read exists; a later good poll recovers."""
+    lines = [
+        _bbo("SLUG1", "200", _ts(0)),
+        _bbo("SLUG1", "200", "not-a-timestamp"),
+        _rejection("SLUG1", _ts(1000)),
+    ]
+    assert funnel.scan(lines)["classes"]["book_unreadable_maker"]["sub"] == {
+        "no_recent_read": 1
+    }
+    # A fresh scan that still contains the shadowing poll but ends on a good
+    # poll: the last poll before the rejection is the good ts2000 one, so the
+    # single rejection pairs read_200.
+    recovered = [
+        _bbo("SLUG1", "200", _ts(0)),
+        _bbo("SLUG1", "200", "not-a-timestamp"),
+        _bbo("SLUG1", "200", _ts(2000)),
+        _rejection("SLUG1", _ts(2500)),
+    ]
+    assert funnel.scan(recovered)["classes"]["book_unreadable_maker"]["sub"] == {
+        "read_200": 1
+    }
+
+
+def test_no_timestamp_poll_shadows_valid_poll_current_behavior(funnel):
+    """A /bbo line with no machine timestamp stores (None, status) and shadows the last good poll."""
+    lines = [
+        _bbo("SLUG1", "200", _ts(0)),
+        'INFO httpx HTTP Request: GET http://10.0.0.5:8000/v1/markets/SLUG1/bbo "HTTP/1.1 200"',
+        _rejection("SLUG1", _ts(1000)),
+    ]
+    assert funnel.scan(lines)["classes"]["book_unreadable_maker"]["sub"] == {
+        "no_recent_read": 1
+    }
+
+
+def test_poll_after_rejection_in_order_with_later_ts_pairs_current_behavior(funnel):
+    """Characterization: pairing uses line order for the latest poll and rejects only deltas > window, never a negative delta, so a poll later in the tape but timestamped after the rejection still pairs (clock skew)."""
+    lines = [_bbo("SLUG1", "200", _ts(2000)), _rejection("SLUG1", _ts(1000))]
+    assert funnel.scan(lines)["classes"]["book_unreadable_maker"]["sub"] == {
+        "read_200": 1
+    }
+
+
+def test_scan_ignores_iso_t_timestamps_for_pairing_current_behavior(funnel):
+    """Characterization: TS_RE extracts only the comma journalctl form, so an ISO-T rejection pairs as no_recent_read even though _parse_ts accepts the T form."""
+    lines = [_bbo("SLUG1", "200", _ts(0)), _rejection("SLUG1", _iso(1000, "T"))]
+    assert funnel.scan(lines)["classes"]["book_unreadable_maker"]["sub"] == {
+        "no_recent_read": 1
+    }
+
+
+@pytest.mark.parametrize(
+    "text,expected_rc,expect_empty",
+    [
+        ("PolyUS Cycle: slot=1 Tradable Brackets: 3\n", 0, True),
+        (
+            "poly_us_trader - PAPER ORDER recorded for S\n",
+            2,
+            True,
+        ),
+        (
+            "poly_us_trader - A3 unreadable book for S yes - skipping paper maker order\n",
+            0,
+            False,
+        ),
+    ],
+)
+def test_main_exit_condition_requires_zero_cycles_and_zero_rejections(
+    tmp_path, capsys, funnel, text, expected_rc, expect_empty
+):
+    """Exit 2 needs zero cycles AND zero rejections; an orders-only tape still exits 2."""
+    tape = _write(tmp_path, text)
+    try:
+        rc = funnel.main([str(tape)])
+    except SystemExit as exc:
+        rc = exc.code
+    assert rc == expected_rc
+    assert ("FUNNEL_EMPTY" in capsys.readouterr().out) is expect_empty
+
+
+def test_sub_buckets_are_banded_independently_of_class(funnel):
+    """A 30-row class is significant while each sub bucket is banded with the same MIN_N."""
+    lines = [_bbo("SLUG1", "200", _ts(0)), _rejection("SLUG1", _ts(1000))]
+    lines += [_rejection("S%d" % i, _ts(2000 + i)) for i in range(29)]
+    out = funnel.scan(lines)
+    rec = out["classes"]["book_unreadable_maker"]
+    assert rec["n"] == 30
+    assert funnel._band(rec["n"]) == "significant"
+    assert rec["sub"] == {"read_200": 1, "no_recent_read": 29}
+    text = funnel.format_funnel(out, "test")
+    assert "class=book_unreadable_maker n=30 band=significant" in text
+    assert "sub=no_recent_read n=29 band=too_few_rows" in text
+    assert "sub=read_200 n=1 band=too_few_rows" in text
+
+
+def test_parse_ts_accepts_supported_formats_and_rejects_invalid(funnel):
+    """The three TS_FORMATS denote the same instant; garbage is None."""
+    comma = funnel._parse_ts("2026-12-06 05:47:01,514")
+    iso_t = funnel._parse_ts("2026-12-06T05:47:01.514")
+    iso_dot = funnel._parse_ts("2026-12-06 05:47:01.514")
+    assert comma == iso_t == iso_dot
+    assert comma > 0
+    assert funnel._parse_ts("not-a-timestamp") is None
+
+
+def test_main_unit_passes_since_to_journalctl_and_scans_output(
+    tmp_path, capsys, funnel, monkeypatch
+):
+    """The --unit path builds the read-only journalctl command with --since and scans its stdout."""
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        return types.SimpleNamespace(
+            returncode=0,
+            stdout=_cycle(4) + "\n" + _rejection("S1", _ts(0)) + "\n",
+            stderr="",
+        )
+
+    monkeypatch.setattr(
+        funnel, "subprocess", types.SimpleNamespace(run=fake_run)
+    )
+    rc = funnel.main(["--unit", "u.service", "--since", "-6 hours", "--json"])
+    assert rc == 0
+    assert calls == [
+        ["journalctl", "-u", "u.service", "--no-pager", "--since", "-6 hours"]
+    ]
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["source"] == "journalctl:u.service since=-6 hours"
+    assert payload["rows_in_cycles"] == 1
+    assert payload["admitted_brackets"] == 4
+    assert payload["rejected_in_total"] == 1
+
+
+def test_main_unit_journalctl_failure_exits_with_message(funnel, monkeypatch):
+    """A non-zero journalctl rc is a SystemExit carrying the rc and stderr."""
+
+    def fake_run(cmd, **kw):
+        return types.SimpleNamespace(returncode=1, stdout="", stderr="boom")
+
+    monkeypatch.setattr(funnel, "subprocess", types.SimpleNamespace(run=fake_run))
+    with pytest.raises(SystemExit) as exc:
+        funnel.main(["--unit", "u.service"])
+    assert "journalctl failed (1)" in str(exc.value.code)
+    assert "boom" in str(exc.value.code)
+
+
+def test_main_unit_missing_journalctl_exits_with_message(funnel, monkeypatch):
+    """A missing journalctl binary is a SystemExit, not a traceback."""
+
+    def fake_run(cmd, **kw):
+        raise FileNotFoundError("journalctl")
+
+    monkeypatch.setattr(funnel, "subprocess", types.SimpleNamespace(run=fake_run))
+    with pytest.raises(SystemExit) as exc:
+        funnel.main(["--unit", "u.service"])
+    assert "journalctl not found" in str(exc.value.code)
