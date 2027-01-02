@@ -6,6 +6,7 @@ Target scope: tools/outcome_join.py.
 Pure fixtures, no live network/keys/services.
 """
 import json
+import math
 import sys
 from pathlib import Path
 from unittest.mock import patch, MagicMock
@@ -431,6 +432,173 @@ class TestJoin:
         with patch.dict(sys.modules, {"kalshi_client": fake_kc}):
             rc = oj.main()
         assert rc == 0
+
+
+# ---------------------------------------------------------------------------
+# Gap-filling tests for uncovered edges
+# ---------------------------------------------------------------------------
+
+class TestLoadGateRowsPermissionAndOSError:
+    """load_gate_rows must return distinguishable errors, never silent []."""
+
+    def test_permission_denied(self, tmp_path, monkeypatch):
+        p = tmp_path / "gates.jsonl"
+        p.write_text('{"ticker": "KXBTC15M"}\n', encoding="utf-8")
+        with patch("builtins.open", side_effect=PermissionError("denied")):
+            rows, info = oj.load_gate_rows(p)
+        assert rows == []
+        assert info["error"] == "permission_denied"
+        assert "detail" in info
+
+    def test_os_error(self, tmp_path, monkeypatch):
+        p = tmp_path / "gates.jsonl"
+        p.write_text('{"ticker": "KXBTC15M"}\n', encoding="utf-8")
+        with patch("builtins.open", side_effect=OSError("disk error")):
+            rows, info = oj.load_gate_rows(p)
+        assert rows == []
+        assert info["error"] == "os_error"
+        assert "disk error" in info["detail"]
+
+
+class TestBandStatsZeroCost:
+    """_band_stats with cost=0 must produce nan ROI for the recorded basis."""
+
+    def test_cost_zero_roi_is_nan(self):
+        rows = [{"_win": True, "_cost": 0.0} for _ in range(30)]
+        st = oj._band_stats(rows)
+        assert st["n"] == 30
+        # recorded basis: cost=0 → division by zero → nan
+        assert math.isnan(st["realized_roi_pct"])
+        # ask basis adds 0.01 → cost_ask > 0 → finite
+        assert not math.isnan(st["realized_roi_pct_at_ask"])
+
+
+class TestJoinPermissionDenied:
+    """join must surface permission_denied from load_gate_rows."""
+
+    def test_permission_denied_gate_log(self, tmp_path, monkeypatch):
+        missing = tmp_path / "nonexistent.jsonl"
+        missing.write_text('{"ticker": "KXBTC15M"}\n', encoding="utf-8")
+        with patch("builtins.open", side_effect=PermissionError("denied")):
+            res = oj.join(gates_path=missing, cache_path=tmp_path / "cache.json")
+        assert "gate_log" in res
+        assert res["gate_log"]["error"] == "permission_denied"
+
+
+class TestJoinRowEdgeCases:
+    """join must skip rows that can't produce a valid settled outcome."""
+
+    def test_row_without_ticker_skipped(self, tmp_path, monkeypatch):
+        gates = tmp_path / "gates.jsonl"
+        gates.write_text(json.dumps({
+            "side": "yes", "entry_price_cents": 70, "fee": 0.01,
+            "decision": "allow", "ts": "2026-12-04T10:00:00Z",
+            "close_time": "2026-12-04T10:15:00Z",
+        }) + "\n")
+        cache = tmp_path / "cache.json"
+        cache.write_text("{}")
+        fake_kc = MagicMock()
+        fake_kc.KalshiClient = MagicMock()
+        with patch.dict(sys.modules, {"kalshi_client": fake_kc}):
+            res = oj.join(gates_path=gates, cache_path=cache)
+        assert res["funnel"]["gate_rows_total"] == 1
+        assert res["funnel"]["gate_rows_with_ticker"] == 0
+        assert res["funnel"]["rows_joined"] == 0
+
+    def test_row_invalid_price_unsettled(self, tmp_path, monkeypatch):
+        gates = tmp_path / "gates.jsonl"
+        gates.write_text(json.dumps({
+            "ticker": "KXBTC15M", "side": "yes",
+            "entry_price_cents": "not_a_number", "fee": 0.01,
+            "decision": "allow", "ts": "2026-12-04T10:00:00Z",
+            "close_time": "2026-12-04T10:15:00Z",
+        }) + "\n")
+        cache = tmp_path / "cache.json"
+        cache.write_text(json.dumps({"KXBTC15M": "yes"}))
+        mock_client = MagicMock()
+        mock_client.get_market.return_value = {"result": "yes"}
+        fake_kc = MagicMock()
+        fake_kc.KalshiClient.return_value = mock_client
+        with patch.dict(sys.modules, {"kalshi_client": fake_kc}):
+            res = oj.join(gates_path=gates, cache_path=cache)
+        assert res["funnel"]["unsettled_rows_excluded"] == 1
+        assert res["funnel"]["rows_joined"] == 0
+
+    def test_row_price_zero_unsettled(self, tmp_path, monkeypatch):
+        gates = tmp_path / "gates.jsonl"
+        gates.write_text(json.dumps({
+            "ticker": "KXBTC15M", "side": "yes",
+            "entry_price_cents": 0, "fee": 0.01,
+            "decision": "allow", "ts": "2026-12-04T10:00:00Z",
+            "close_time": "2026-12-04T10:15:00Z",
+        }) + "\n")
+        cache = tmp_path / "cache.json"
+        cache.write_text(json.dumps({"KXBTC15M": "yes"}))
+        mock_client = MagicMock()
+        mock_client.get_market.return_value = {"result": "yes"}
+        fake_kc = MagicMock()
+        fake_kc.KalshiClient.return_value = mock_client
+        with patch.dict(sys.modules, {"kalshi_client": fake_kc}):
+            res = oj.join(gates_path=gates, cache_path=cache)
+        assert res["funnel"]["unsettled_rows_excluded"] == 1
+        assert res["funnel"]["rows_joined"] == 0
+
+    def test_row_bad_side_unsettled(self, tmp_path, monkeypatch):
+        gates = tmp_path / "gates.jsonl"
+        gates.write_text(json.dumps({
+            "ticker": "KXBTC15M", "side": "maybe",
+            "entry_price_cents": 70, "fee": 0.01,
+            "decision": "allow", "ts": "2026-12-04T10:00:00Z",
+            "close_time": "2026-12-04T10:15:00Z",
+        }) + "\n")
+        cache = tmp_path / "cache.json"
+        cache.write_text(json.dumps({"KXBTC15M": "yes"}))
+        mock_client = MagicMock()
+        mock_client.get_market.return_value = {"result": "yes"}
+        fake_kc = MagicMock()
+        fake_kc.KalshiClient.return_value = mock_client
+        with patch.dict(sys.modules, {"kalshi_client": fake_kc}):
+            res = oj.join(gates_path=gates, cache_path=cache)
+        assert res["funnel"]["unsettled_rows_excluded"] == 1
+        assert res["funnel"]["rows_joined"] == 0
+
+
+class TestBootstrapROICINonPositiveCost:
+    """_bootstrap_roi_ci must report a note when every resample has non-positive cost."""
+
+    def test_every_resample_non_positive_cost(self):
+        # _cost negative enough that _cost + 0.01 <= 0 for every resample
+        rows = [{"_win": True, "_cost": -0.02} for _ in range(10)]
+        res = oj._bootstrap_roi_ci(rows, resamples=50, seed=1)
+        assert res["n"] == 10
+        assert "note" in res
+        assert "non-positive cost" in res["note"]
+        assert "roi_pct_median" not in res
+
+
+class TestMultipleTestingSurvivesBonferroni:
+    """_multiple_testing must report survives_bonferroni=True when a cell clears the corrected bar."""
+
+    def test_survives_bonferroni_true(self):
+        # 240 wins of 250 at 75c: edge large, z very high → survives Bonferroni
+        blocked = [{"_win": i < 240, "_cost": 0.75} for i in range(250)]
+        res = oj._multiple_testing([], blocked)
+        assert res["trials_m"] == 12
+        assert res["strongest_cell"] == "blocked"
+        assert res["survives_bonferroni"] is True
+
+
+class TestFetchResultsNonDictCache:
+    """fetch_results on a non-dict cache: documents latent bug (TypeError on cache[t])."""
+
+    def test_cache_is_list_raises_typeerror(self, tmp_path):
+        cp = tmp_path / "cache.json"
+        cp.write_text(json.dumps(["KXBTC15M", "KXETH15M"]))
+        fake_kc = MagicMock()
+        fake_kc.KalshiClient = MagicMock()
+        with patch.dict(sys.modules, {"kalshi_client": fake_kc}):
+            with pytest.raises(TypeError):
+                oj.fetch_results(["KXBTC15M"], cp)
 
 
 if __name__ == "__main__":
