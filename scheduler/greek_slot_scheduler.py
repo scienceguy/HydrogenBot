@@ -893,9 +893,41 @@ class GreekSlotScheduler:
             log.warning("Active-session poll failed (liveness unknown): %s", exc)
             return None
 
+    def reconcile_claim_races(self) -> int:
+        """Fix the READY-vs-lane-progress race: a lane claims a task (dispatch sets
+        IN_PROGRESS + slot.current_task_id), then a concurrent requeue/stale-copy
+        write marks the task READY with assigned_agent cleared while the lane keeps
+        working. select_next_task would then re-dispatch the same task/path to
+        another idle slot -> duplicate work (GAP107-01 incident). Trust live lane
+        progress: restore IN_PROGRESS with the claiming slot as assignee. Returns
+        the number of reconciled tasks."""
+        claiming = {}
+        for slot in self.slots.values():
+            if slot.status == "RUNNING" and slot.current_task_id:
+                claiming[slot.current_task_id] = slot
+        fixed = 0
+        for task in self.tasks:
+            if task.status != "READY" or task.task_id not in claiming:
+                continue
+            slot = claiming[task.task_id]
+            task.status = "IN_PROGRESS"
+            task.assigned_agent = slot.agent
+            if not task.owner_agent:
+                task.owner_agent = slot.agent
+            task.updated_ts = time.time()
+            fixed += 1
+            log.warning(
+                "Reconciled claim race on %s: READY -> IN_PROGRESS for %s",
+                task.task_id, slot.agent,
+            )
+            emit_logstream("TASK_CLAIM_RACE_RECONCILED",
+                           task_id=task.task_id, agent=slot.agent)
+        return fixed
+
     def tick(self, max_launches: int = MAX_ACTIVE_SLOTS) -> int:
         now = time.time()
         launched = 0
+        self.reconcile_claim_races()
         running_task_ids = {
             s.current_task_id for s in self.slots.values()
             if s.status == "RUNNING" and s.current_task_id
