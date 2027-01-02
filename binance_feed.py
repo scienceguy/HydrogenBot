@@ -934,7 +934,12 @@ def _get_okx_klines_range(symbol: str, start_ms: int, end_ms: int,
     
     OKX API: GET /api/v5/market/history-candles
     Params: instId, bar, before, after, limit
-    Returns: [[ts, o, h, l, c, vol, ...], ...] oldest first
+    
+    OKX real envelope format: {"code":"0","data":[[ts,o,h,l,c,vol,...]],...}
+    - 'data' field contains the actual kline array
+    - Pagination: 'after' returns older data (before timestamp), 'before' returns newer
+    
+    Returns [[ts, o, h, l, c, vol, ...], ...] oldest first
     """
     base = _base_asset(symbol)
     if not base:
@@ -945,23 +950,59 @@ def _get_okx_klines_range(symbol: str, start_ms: int, end_ms: int,
     bar_map = {"1m": "1m", "5m": "5m", "15m": "15m", "1H": "1H", "4H": "4H", "1D": "1D"}
     okx_bar = bar_map.get(interval, "1m")
     
+    # OKX uses 'after' for older data, 'before' for newer data
+    # We need to walk from end_ms backwards in time (towards start_ms)
+    # So we start from end_ms and use 'after' to get older klines
     def _params(cursor, start_ms, end_ms):
         return {
             "instId": okx_symbol,
             "bar": okx_bar,
-            "before": str(cursor),
+            "after": str(cursor),  # after=cursor returns klines before cursor time
             "limit": 100
         }
     
-    klines = _fetch_klines_paginated(
-        "https://www.okx.com/api/v5/market/history-candles",
-        _params, start_ms, end_ms, timeout, 100, True
-    )
-    if klines is None:
+    # Custom pagination for OKX - needs to unwrap 'data' envelope
+    # OKX returns newest-first, so we reverse to oldest-first
+    all_klines = []
+    cursor = end_ms  # Start from end, walk backwards to get older data
+    while cursor > start_ms:
+        try:
+            resp = _session.get(
+                "https://www.okx.com/api/v5/market/history-candles",
+                params=_params(cursor, start_ms, end_ms),
+                timeout=timeout,
+            )
+            resp.raise_for_status()
+            resp_json = resp.json()
+            
+            # Unwrap the data envelope - this was the bug
+            data = resp_json.get("data", [])
+            if not data:
+                break
+            
+            # OKX returns newest-first; reverse to oldest-first
+            data.reverse()
+            all_klines = data + all_klines  # prepend to maintain oldest-first order
+            
+            # Advance cursor to before the oldest kline in this batch.
+            # After reverse(), data[0] is the batch's OLDEST row.
+            if len(data) < 100:
+                break
+            oldest_ts = int(data[0][0])
+            new_cursor = oldest_ts - 1
+            if new_cursor >= cursor:
+                break  # no backward progress; avoid infinite loop
+            cursor = new_cursor
+        except Exception as e:
+            log.warning("OKX klines fetch failed for %s: %s", symbol, e)
+            break
+    
+    if not all_klines:
         return None
+    
     # Convert OKX format [ts, o, h, l, c, vol, ...] to Binance format [open_time, o, h, l, c, v, ...]
     converted = []
-    for k in klines:
+    for k in all_klines:
         converted.append([
             int(k[0]),      # open_time (ms)
             float(k[1]),    # open
