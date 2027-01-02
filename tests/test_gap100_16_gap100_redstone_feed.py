@@ -188,7 +188,7 @@ def test_load_endpoints_strips_trailing_slash_and_falls_back_ws(monkeypatch):
     monkeypatch.setenv(rf.ENV_WS_URL, "wss://gw.example/ws")
     monkeypatch.setenv(rf.ENV_FALLBACK_GATEWAY_URL, "https://fb.example///")
     monkeypatch.setenv(rf.ENV_FALLBACK_API_KEY, "fbkey-1234567890")
-    monkeypatch.delenv(rf.ENV_FALLBACK_WS_URL)
+    monkeypatch.delenv(rf.ENV_FALLBACK_WS_URL, raising=False)
 
     eps = rf.load_endpoints()
     assert [e.label for e in eps] == ["primary", "fallback"]
@@ -484,6 +484,25 @@ def _connect_factory(ws, log=None):
     return connect
 
 
+class _FailingCM:
+    def __init__(self, exc):
+        self._exc = exc
+
+    async def __aenter__(self):
+        raise self._exc
+
+    async def __aexit__(self, *exc_info):
+        return False
+
+
+def _failing_connect(calls, exc):
+    def connect(url, **kwargs):
+        calls.append(url)
+        return _FailingCM(exc)
+
+    return connect
+
+
 def test_start_ws_loop_returns_none_without_ws_url(caplog):
     c = rf.RedstoneFeedClient(endpoints=[_endpoint(ws="")], clock=lambda: 0)
     with caplog.at_level(logging.WARNING):
@@ -542,40 +561,34 @@ def test_run_ws_requires_ws_url_on_the_active_endpoint():
 
 
 def test_run_ws_gives_up_after_max_attempts_with_backoff():
-    urls = []
-
-    async def connect(url, **kwargs):
-        urls.append(url)
-        raise RuntimeError("handshake refused")
-
+    calls = []
     sleeps = []
     c = rf.RedstoneFeedClient(endpoints=[_endpoint(ws="wss://gw/ws")],
                              clock=lambda: 0)
-    c._connect = connect
-    c._async_sleep = sleeps.append
+    c._connect = _failing_connect(calls, RuntimeError("handshake refused"))
+    async def _sleep(delay):
+        sleeps.append(delay)
+    c._async_sleep = _sleep
     asyncio.run(c.run_ws(max_attempts=2))
-    assert urls == ["wss://gw/ws", "wss://gw/ws"]
+    assert calls == ["wss://gw/ws", "wss://gw/ws"]
     # no sleep after the final attempt: the loop returns before backing off
     assert len(sleeps) == 1
     assert sleeps[0] > 0
 
 
 def test_run_ws_rotates_to_fallback_after_three_failures():
-    urls = []
-
-    async def connect(url, **kwargs):
-        urls.append(url)
-        raise RuntimeError("handshake refused")
-
+    calls = []
     c = rf.RedstoneFeedClient(
         endpoints=[_endpoint(ws="wss://primary/ws"),
                    _endpoint(label="fallback", ws="wss://fallback/ws")],
         clock=lambda: 0)
-    c._connect = connect
-    c._async_sleep = lambda s: None
+    c._connect = _failing_connect(calls, RuntimeError("handshake refused"))
+    async def _sleep(delay):
+        return None
+    c._async_sleep = _sleep
     asyncio.run(c.run_ws(max_attempts=4))
     # rotation happens on the 3rd consecutive failure, before attempt 4
-    assert urls == ["wss://primary/ws"] * 3 + ["wss://fallback/ws"]
+    assert calls == ["wss://primary/ws"] * 3 + ["wss://fallback/ws"]
 
 
 # ---------------------------------------------------------------------------
@@ -632,5 +645,6 @@ def test_pull_once_returns_empty_dict_when_no_price_is_valid():
     assert len(session.calls) == 1
     url, kwargs = session.calls[0]
     assert url == "https://gw.example/prices"
-    assert kwargs["params"]["symbols"] == "BTC"
+    # the default request sends every DEFAULT_SYMBOLS entry, BTC included
+    assert kwargs["params"]["symbols"] == ",".join(rf.DEFAULT_SYMBOLS)
     assert kwargs["headers"]["x-api-key"] == "k-1234567890"
