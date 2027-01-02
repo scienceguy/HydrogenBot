@@ -10,6 +10,8 @@ ROLLBACKs and closes -- writing nothing. Verifies:
   * --db is honoured (the given db is locked, an unrelated db is not)
   * while held, a concurrent writer gets SQLITE_BUSY/"database is locked"; after
     release a write succeeds (real exclusion, via a threaded holder)
+  * while held, a concurrent READER still succeeds (WAL contract: a writer does
+    not block readers - GAP53-14 research addendum, sqlite.org/wal.html)
   * --seconds 0 still acquires and releases cleanly
 
 REPORTED GAP (not fixed; lanes must not edit production source): a --db pointing
@@ -184,6 +186,32 @@ class TestLockExclusion:
         finally:
             conn.close()
         assert after == 2  # original 1 + "after"
+
+    def test_reader_unblocked_during_hold(self, tmp_path):
+        # WAL contract (sqlite.org/wal.html): "readers do not block writers
+        # and a writer does not block readers". The tool only holds the WRITE
+        # lock, so a reader SELECT must succeed while the hold is active -
+        # deterministic because the tool itself switches the db to WAL.
+        db = _make_db(tmp_path / "log.sqlite", rows=2)
+        state = {}
+
+        def holder():
+            state["rc"] = V.main(["--db", str(db), "--seconds", "1.5"])
+
+        t = threading.Thread(target=holder)
+        t.start()
+        time.sleep(0.6)  # let the holder acquire BEGIN IMMEDIATE (+ WAL)
+        try:
+            conn = sqlite3.connect(str(db), timeout=0.5)
+            try:
+                rows = conn.execute("SELECT COUNT(*) FROM t").fetchone()[0]
+            finally:
+                conn.close()
+            assert rows == 2  # reader proceeded while the write lock was held
+        finally:
+            t.join()
+        assert state["rc"] == 0
+        assert _count(db) == 2  # read-only hold wrote nothing
 
     def test_default_db_not_required_for_custom_run(self, tmp_path):
         # running with --db must not touch the real logstream path
