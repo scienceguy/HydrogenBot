@@ -70,10 +70,12 @@ class TestExtractCorrsFromDb:
         """DB with correlation_id column extracts correlation IDs."""
         db = tmp_path / "with_corr.sqlite3"
         conn = sqlite3.connect(str(db))
-        conn.execute("CREATE TABLE logstream (id INTEGER, correlation_id TEXT, body TEXT)")
-        conn.execute("INSERT INTO logstream VALUES (1, 'hb-waveA-20261230', 'msg1')")
-        conn.execute("INSERT INTO logstream VALUES (2, 'hb-waveB-20261231', 'msg2')")
-        conn.execute("INSERT INTO logstream VALUES (3, NULL, 'msg3')")
+        # fixture intentionally has NO id column: the tool's second branch
+        # also reads id as a corr-id source (pinned in the edge block below)
+        conn.execute("CREATE TABLE logstream (correlation_id TEXT, body TEXT)")
+        conn.execute("INSERT INTO logstream VALUES ('hb-waveA-20261230', 'msg1')")
+        conn.execute("INSERT INTO logstream VALUES ('hb-waveB-20261231', 'msg2')")
+        conn.execute("INSERT INTO logstream VALUES (NULL, 'msg3')")
         conn.commit()
         conn.close()
         result = mcm._extract_corrs_from_db(db)
@@ -94,10 +96,12 @@ class TestExtractCorrsFromDb:
         """DB with multiple tables extracts from all tables with correlation_id."""
         db = tmp_path / "multi.sqlite3"
         conn = sqlite3.connect(str(db))
-        conn.execute("CREATE TABLE table1 (id INTEGER, correlation_id TEXT)")
-        conn.execute("INSERT INTO table1 VALUES (1, 'hb-waveD-20270102')")
-        conn.execute("CREATE TABLE table2 (id INTEGER, correlation_id TEXT)")
-        conn.execute("INSERT INTO table2 VALUES (2, 'hb-waveE-20270103')")
+        # fixtures intentionally have NO id column (see the edge block: the
+        # tool's id branch would leak the integer ids into the corr dict)
+        conn.execute("CREATE TABLE table1 (correlation_id TEXT)")
+        conn.execute("INSERT INTO table1 VALUES ('hb-waveD-20270102')")
+        conn.execute("CREATE TABLE table2 (correlation_id TEXT)")
+        conn.execute("INSERT INTO table2 VALUES ('hb-waveE-20270103')")
         conn.commit()
         conn.close()
         result = mcm._extract_corrs_from_db(db)
@@ -257,3 +261,108 @@ class TestMain:
         parsed = json.loads(out)
         assert parsed["total_corrs"] == 3
         assert parsed["migrated"] == 3
+
+
+# --- GAP57-22 edge block: closes the gaps the original block left open ---
+# (1) The two original clean-path fixtures accidentally carried an `id`
+#     INTEGER column; the tool ALSO reads `id` as a correlation-id source
+#     (mp_cursor_migration.py lines 47-53), so their expectations leaked
+#     integer keys. Fixtures are correlation_id-only now; the leak is pinned
+#     explicitly below as a reported gap (not fixed - production edits are
+#     out of scope for GAP57-22).
+# (2) _parse_corr_id uses re.match, not fullmatch: trailing text and a 9th
+#     date digit are ignored. (3) Non-string ids raise TypeError in
+#     _parse_corr_id and surface as migrate_cursors errors. (4) A corrupt
+#     existing cursor JSON is recorded as an error and left untouched.
+# (5) main does not catch migrate_cursors exceptions.
+
+def test_extract_corrs_dual_column_leaks_ids_as_corrs(tmp_path):
+    # reported gap (not fixed): with both id and correlation_id columns the
+    # integer ids are injected into the corr dict alongside the strings
+    db = tmp_path / "dual.sqlite3"
+    conn = sqlite3.connect(str(db))
+    conn.execute("CREATE TABLE logstream (id INTEGER, correlation_id TEXT)")
+    conn.execute("INSERT INTO logstream VALUES (1, 'hb-waveA-20261230')")
+    conn.execute("INSERT INTO logstream VALUES (2, NULL)")
+    conn.commit()
+    conn.close()
+    result = mcm._extract_corrs_from_db(db)
+    assert result["hb-waveA-20261230"] == "hb-waveA-20261230"
+    assert result[1] == 1
+    assert result[2] == 2
+
+
+def test_migrate_dual_column_records_non_string_id_errors(monkeypatch, tmp_path):
+    # the leaked int ids make _parse_corr_id raise TypeError per cid; the
+    # string corr still migrates, the ints land in errors
+    db = tmp_path / "dual.sqlite3"
+    conn = sqlite3.connect(str(db))
+    conn.execute("CREATE TABLE logstream (id INTEGER, correlation_id TEXT)")
+    conn.execute("INSERT INTO logstream VALUES (1, 'hb-waveA-20261230')")
+    conn.execute("INSERT INTO logstream VALUES (2, NULL)")
+    conn.commit()
+    conn.close()
+    cursor_dir = tmp_path / "cursors"
+    monkeypatch.setattr(mcm, "LOGSTREAM_DB", db)
+    monkeypatch.setattr(mcm, "CURSOR_DIR", cursor_dir)
+    result = mcm.migrate_cursors()
+    assert result["total_corrs"] == 3
+    assert result["migrated"] == 1
+    assert len(result["errors"]) == 2
+    assert all("expected string or bytes-like object" in e for e in result["errors"])
+    wave_a = json.loads((cursor_dir / "waveA.cursor").read_text())
+    assert wave_a == ["hb-waveA-20261230"]
+
+
+def test_migrate_corrupt_existing_cursor_records_error(monkeypatch, tmp_path):
+    # corrupt JSON is an error, not a crash, and the file is left untouched
+    db = tmp_path / "corrupt.sqlite3"
+    conn = sqlite3.connect(str(db))
+    conn.execute("CREATE TABLE logstream (correlation_id TEXT)")
+    conn.execute("INSERT INTO logstream VALUES ('hb-waveA-20261230')")
+    conn.commit()
+    conn.close()
+    cursor_dir = tmp_path / "cursors"
+    cursor_dir.mkdir()
+    (cursor_dir / "waveA.cursor").write_text("{not json")
+    monkeypatch.setattr(mcm, "LOGSTREAM_DB", db)
+    monkeypatch.setattr(mcm, "CURSOR_DIR", cursor_dir)
+    result = mcm.migrate_cursors()
+    assert result["total_corrs"] == 1
+    assert result["migrated"] == 0
+    assert len(result["errors"]) == 1
+    assert (cursor_dir / "waveA.cursor").read_text() == "{not json"
+
+
+def test_parse_corr_id_prefix_match_ignores_trailing_text():
+    # re.match, not fullmatch: trailing text and a 9th date digit are ignored
+    assert mcm._parse_corr_id("hb-waveE-20261230-extra") == {"wave": "waveE", "date": "20261230"}
+    assert mcm._parse_corr_id("hb-waveE-202612309") == {"wave": "waveE", "date": "20261230"}
+
+
+def test_parse_corr_id_non_string_raises_type_error():
+    with pytest.raises(TypeError):
+        mcm._parse_corr_id(1)
+
+
+def test_main_propagates_migrate_exception(monkeypatch, capsys):
+    # main has no try/except: a migrate failure propagates before any print
+    def boom():
+        raise RuntimeError("db gone")
+    monkeypatch.setattr(mcm, "migrate_cursors", boom)
+    with pytest.raises(RuntimeError, match="db gone"):
+        mcm.main()
+    assert capsys.readouterr().out == ""
+
+
+def test_migrate_creates_nested_cursor_dir(monkeypatch, tmp_path):
+    # _ensure_cursor_dir uses mkdir(parents=True): a nested absent dir is created
+    db = tmp_path / "empty.sqlite3"
+    sqlite3.connect(str(db)).close()
+    cursor_dir = tmp_path / "new" / "nested"
+    monkeypatch.setattr(mcm, "LOGSTREAM_DB", db)
+    monkeypatch.setattr(mcm, "CURSOR_DIR", cursor_dir)
+    result = mcm.migrate_cursors()
+    assert result["total_corrs"] == 0
+    assert result["migrated"] == 0
+    assert cursor_dir.is_dir()
