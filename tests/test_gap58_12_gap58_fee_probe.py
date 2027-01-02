@@ -206,3 +206,48 @@ def test_main_client_constructor_failure_returns_two(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert rc == 2
     assert "preview failed for yes 0.95 x100: no creds" in out
+
+
+# --- GAP58-12 edge block: closes the gaps the original block left open ---
+# Each expectation below was checked against scripts/fee_probe.py's actual
+# code (2027-01-02): bool False is an int subclass and lands as 0.0;
+# _implied_theta divides by contracts*price*(1-price) and returns None unless
+# that denominator is > 0, so prices outside (0,1) are None; and a successful
+# non-dict preview prints type(resp) with venue=None and diff=n/a while rc
+# stays 0 (rc is only set on an exception).
+
+def test_find_fees_boolean_false_is_collected_as_zero():
+    # bool is an int subclass: False is a numeric fee value of 0.0 (pinned)
+    assert TOOL._find_fees({"fee": False}) == [(".fee", 0.0)]
+
+
+def test_implied_theta_zero_fee_is_zero_not_none():
+    assert TOOL._implied_theta(0.0, 100, 0.5) == 0.0
+
+
+def test_implied_theta_negative_fee_is_negative():
+    assert TOOL._implied_theta(-0.1, 100, 0.5) == pytest.approx(-0.004)
+
+
+@pytest.mark.parametrize("price", [1.5, -0.5])
+def test_implied_theta_none_when_denominator_negative(price):
+    # contracts * price * (1-price) < 0 outside (0, 1)
+    assert TOOL._implied_theta(0.1, 100, price) is None
+
+
+def test_main_non_dict_preview_reports_type_and_stays_zero(monkeypatch, capsys):
+    # malformed input: a scalar preview body has no fee keys and must not crash
+    client = _FakeClient(response="fee")
+    rc, out = _run_main(monkeypatch, capsys, client)
+    assert rc == 0
+    assert "preview OK but no fee field in response keys: <class 'str'>" in out
+    assert "venue=None" in out
+    assert "diff=n/a" in out
+
+
+def test_main_finds_fee_nested_in_list(monkeypatch, capsys):
+    # the recursive collector reaches a fee inside a list, first-wins
+    client = _FakeClient(response={"data": [{"fee": 0.3}]})
+    rc, out = _run_main(monkeypatch, capsys, client)
+    assert rc == 0
+    assert "venue=0.3" in out
