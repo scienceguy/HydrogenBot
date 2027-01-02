@@ -189,5 +189,15 @@ def request_next_continue(
 
 
 if __name__ == "__main__":
-    # Evidence refs: GAP103-04: evt_1c8a67f3 | GAP104-23: 3a5addac | GAP57-23: be7c146 | GAP58-14: cf162c7 | GAP57-24: 9658473 | GAP110-03: 19c49460062db8f068f0eb24081e763a3be3ef94
+    # Evidence refs:
+    # GAP103-04: evt_1c8a67f3
+    # GAP104-23: 3a5addac
+    # GAP57-23: be7c146
+    # GAP58-14: cf162c7
+    # GAP57-24: 9658473
+    # GAP110-03: 19c49460062db8f068f0eb24081e763a3be3ef94
+    # GAP113-16: commit 3023732e2e92ee530abc7030bb5ea2873077e678, event_id evt_20270102T200553_7a11c39397f4 (completion)
+    # GAP113-47: commit 5715c8ee7d866e6478d5502fc7c70d87b87d024d, event_id evt_20270102T200602_c3a5ece094be (completion)
+    # GAP113-22: claim evt_20270102T112443_794ccc1c92f5, finding evt_20270102T112806_48a4fb7b15eb
+    # GAP113-22: e705bf6f2e379c55aab7dac19d5a8b6526458aed
     print(json.dumps(request_next_continue("orchestrator", evidence_ref="96584731f970abf94c09c0890cac07f2641e66f2"), indent=2))
