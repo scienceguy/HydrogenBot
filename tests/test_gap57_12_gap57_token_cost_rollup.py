@@ -511,4 +511,89 @@ class TestOpenEdgesSecondPass:
         assert "TOTAL" in out
 
 
+class TestOpenEdgesThirdPass:
+    """Open edges not covered by passes 1-2 (probe-confirmed; no production fix).
+
+    Recorded as behavior (no fix): a malformed session envelope is passed through
+    rather than normalized and then crashes rollup; title matching requires the
+    exact ' [' separator; malformed oak hop_count types crash; float/bool token
+    values truncate via int(); and the cache rate has no >100% clamp.
+    """
+
+    def test_get_sessions_dict_envelope_without_data_is_passed_through(self):
+        # A dict payload WITHOUT a "data" key is returned as-is (not []), so
+        # rollup would iterate its keys as sessions; the passthrough is pinned.
+        with patch.object(tcr, "_req", return_value={"unexpected": 1}):
+            assert tcr._get_sessions() == {"unexpected": 1}
+
+    def test_rollup_dict_sessions_raises_attributeerror(self):
+        # rollup assumes _get_sessions returns a list; a dict payload yields
+        # AttributeError (str has no .get) instead of a degraded empty rollup.
+        with patch.object(tcr, "_get_sessions", return_value={"unexpected": 1}):
+            with patch.object(tcr, "_load_oak_state", return_value={}):
+                with pytest.raises(AttributeError):
+                    tcr.rollup()
+
+    def test_title_requires_space_before_bracket(self):
+        # Matching is title.lower().startswith(g + " ["), so 'Zeta[task]' (no
+        # space) does NOT match while 'Zeta [task]' does. Pinned both sides.
+        no_space = [{"id": "s1", "title": "Zeta[no-space]", "prompt_tokens": 999,
+                     "completion_tokens": 1, "cache_hits": 0}]
+        with patch.object(tcr, "_get_sessions", return_value=no_space):
+            with patch.object(tcr, "_load_oak_state", return_value={}):
+                data = tcr.rollup()
+        zeta = next(r for r in data["rows"] if r["greek"] == "Zeta")
+        assert zeta["prompt_tokens"] == 0  # no-space title not matched
+
+        with_space = [{"id": "s2", "title": "Zeta [with-space]", "prompt_tokens": 999,
+                       "completion_tokens": 1, "cache_hits": 0}]
+        with patch.object(tcr, "_get_sessions", return_value=with_space):
+            with patch.object(tcr, "_load_oak_state", return_value={}):
+                data2 = tcr.rollup()
+        zeta2 = next(r for r in data2["rows"] if r["greek"] == "Zeta")
+        assert zeta2["prompt_tokens"] == 999  # space form matched
+
+    @pytest.mark.parametrize("oak,exc", [
+        ({"providers": {"Alpha": {"hop_count": "3"}}}, TypeError),      # str hop_count
+        ({"providers": {"Alpha": {"hop_count": None}}}, TypeError),      # None hop_count
+        ({"providers": {"Alpha": 5}}, AttributeError),                    # non-dict entry
+    ])
+    def test_malformed_oak_hop_count_crashes(self, oak, exc):
+        # hop_count is not type-coerced and providers[greek] is assumed to be a
+        # dict; malformed shapes raise instead of defaulting to 0.
+        sessions = [{"id": "s1", "title": "Alpha [x]", "prompt_tokens": 10,
+                     "completion_tokens": 1, "cache_hits": 0}]
+        with patch.object(tcr, "_get_sessions", return_value=sessions):
+            with patch.object(tcr, "_load_oak_state", return_value=oak):
+                with pytest.raises(exc):
+                    tcr.rollup()
+
+    def test_extract_tokens_float_and_bool_truncate(self):
+        # int() coercion: a float token count truncates toward zero and a bool
+        # counts as 1; no fractional/bool validation.
+        assert tcr._extract_tokens({"prompt_tokens": 1.7})[0] == 1
+        assert tcr._extract_tokens({"prompt_tokens": True})[0] == 1
+
+    def test_cache_rate_can_exceed_100_and_plus_one_denominator(self):
+        # No >100% clamp: prompt=1 cache=100 -> 100/2*100 = 5000.0. And the
+        # +1 denominator means cache==prompt is just under 100 (100/101*100=99.0).
+        with patch.object(tcr, "_get_sessions", return_value=[
+            {"id": "s1", "title": "Alpha [x]", "prompt_tokens": 1,
+             "completion_tokens": 0, "cache_hits": 100},
+        ]):
+            with patch.object(tcr, "_load_oak_state", return_value={}):
+                data = tcr.rollup()
+        alpha = next(r for r in data["rows"] if r["greek"] == "Alpha")
+        assert alpha["cache_hit_rate_pct"] == 5000.0
+
+        with patch.object(tcr, "_get_sessions", return_value=[
+            {"id": "s2", "title": "Beta [x]", "prompt_tokens": 100,
+             "completion_tokens": 0, "cache_hits": 100},
+        ]):
+            with patch.object(tcr, "_load_oak_state", return_value={}):
+                data2 = tcr.rollup()
+        beta = next(r for r in data2["rows"] if r["greek"] == "Beta")
+        assert beta["cache_hit_rate_pct"] == round((100 / 101) * 100, 1)  # 99.0
+
+
 # Run with: python3 scripts/run_locked_pytest.py --timeout 600 -q tests/test_gap57_12_gap57_token_cost_rollup.py
