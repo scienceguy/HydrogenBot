@@ -97,7 +97,7 @@ def test_cross_venue_spread_partial_and_missing():
     view = bv.BookView()
     # One-sided book where ask is missing
     view.update_kalshi_orderbook("BTC-100", {"yes_bids": [{"price": 50, "size": 10}], "yes_asks": []})
-    book = view.consolidate("m1", 100.0)
+    book = view.consolidate("m1", "100")
     
     spreads = view.cross_venue_spread("m1")
     # Since ask is missing, yes_spread should not be in result
@@ -108,7 +108,7 @@ def test_venue_prices_all_missing_sides():
     """venue_prices handles venues with completely empty order book sides."""
     view = bv.BookView()
     view.update_kalshi_orderbook("BTC-100", {"yes_bids": [], "yes_asks": [], "no_bids": [], "no_asks": []})
-    view.consolidate("m1", 100.0)
+    view.consolidate("m1", 100)
     
     vp = view.venue_prices("m1")
     assert vp["kalshi"]["yes_bid"] is None
